@@ -54,22 +54,31 @@ jobs:
       - name: Build Standalone Binary with PyInstaller
         run: ${{ matrix.build_cmd }}
 
-      - name: Compress Artifact (Windows / macOS)
-        if: matrix.archive_ext == 'zip'
+      - name: Build Windows Install Wizard with Inno Setup
+        if: matrix.os == 'windows-latest'
+        shell: cmd
+        run: |
+          "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
+
+      - name: Package Release Archives
         shell: bash
         run: |
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
             cd dist && zip -r ../${{ matrix.artifact_name }}.zip "Multi-Writer.app"
+          elif [ "${{ matrix.os }}" = "windows-latest" ]; then
+            python -m zipfile -c ${{ matrix.artifact_name }}.zip dist/Multi-Writer
           else
-            cd dist && zip -r ../${{ matrix.artifact_name }}.zip "Multi-Writer"
+            cd dist && tar -czvf ../${{ matrix.artifact_name }}.tar.gz "Multi-Writer"
           fi
 
-      - name: Compress Artifact (Linux)
-        if: matrix.archive_ext == 'tar.gz'
-        run: |
-          cd dist && tar -czvf ../${{ matrix.artifact_name }}.tar.gz "Multi-Writer"
+      - name: Upload Windows Setup Wizard Artifact
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Multi-Writer-Setup-Windows
+          path: dist/Multi-Writer-Setup.exe
 
-      - name: Upload Build Artifact
+      - name: Upload Archive Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
