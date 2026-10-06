@@ -59,6 +59,13 @@ class PreviewRenderer:
         return cls._wrap_html(html_body, title)
 
     @classmethod
+    def render_html(cls, markdown_text: str, title: str = "Preview",
+                    references: Optional[Dict[str, str]] = None, **kwargs) -> str:
+        """Alias for render() supporting explicit render_html calls."""
+        return cls.render(markdown_text=markdown_text, title=title, references=references)
+
+
+    @classmethod
     def _markdown_to_html(cls, text: str) -> str:
         # Check if markdown package is available
         try:

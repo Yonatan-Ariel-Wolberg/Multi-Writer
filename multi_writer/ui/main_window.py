@@ -21,6 +21,7 @@ from ..scrivener.outliner import OutlinerView
 from ..scrivener.inspector import InspectorPanel
 from ..scrivener.characters import CharacterDossierTab
 from ..editors.markdown_editor import OverleafMarkdownEditor
+from ..editors.latex_editor import OverleafLaTeXEditor
 from ..editors.diff_viewer import ManuscriptDiffViewer
 from ..editors.docx_viewer import DocxEditorTab
 from ..references.manager import ReferenceManager
@@ -85,11 +86,20 @@ class MultiWriterApp(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
 
-        # Tab 1: Overleaf / Markdown Split Editor
+        # Tab 1: Markdown Studio (Live KaTeX Preview + Citations + Mermaid)
         self.editor_tab = OverleafMarkdownEditor()
         self.editor_tab.text_changed.connect(self._on_editor_text_changed)
         self.editor_tab.request_citation_picker.connect(self.show_citation_picker)
-        self.tabs.addTab(self.editor_tab, "✍️ Draft Editor (Overleaf)")
+        self.editor_tab.send_to_latex.connect(self._transfer_to_latex)
+        self.tabs.addTab(self.editor_tab, "📝 Markdown Studio")
+
+        # Tab 2: Overleaf LaTeX Studio (Full Offline Suite)
+        self.latex_editor_tab = OverleafLaTeXEditor()
+        self.latex_editor_tab.text_changed.connect(self._on_latex_text_changed)
+        self.latex_editor_tab.request_citation_picker.connect(self.show_citation_picker)
+        self.latex_editor_tab.send_to_markdown.connect(self._transfer_to_markdown)
+        self.tabs.addTab(self.latex_editor_tab, "🔬 LaTeX Studio (Overleaf)")
+
 
         # Tab 2: Scrivener Corkboard
         self.corkboard = CorkboardView()
@@ -362,6 +372,9 @@ class MultiWriterApp(QMainWindow):
         self.plottr_tab.set_project(self.project)
         self.chars_tab.load_project(self.project)
         self.binder.load_project(self.project)
+        refs_dict = {k: f"{v.authors_display()} ({v.year}) {v.title}" for k, v in self.ref_manager.references.items()}
+        self.editor_tab.set_references(refs_dict)
+        self.latex_editor_tab.set_references(refs_dict)
 
         for item_id, item in self.project.items.items():
             if item.type == "text":
@@ -375,7 +388,10 @@ class MultiWriterApp(QMainWindow):
         if not self.project:
             return
         if self.active_doc_id:
-            self.project.save_text(self.active_doc_id, self.editor_tab.get_text())
+            active_text = (self.latex_editor_tab.get_text()
+                           if self.tabs.currentWidget() == self.latex_editor_tab
+                           else self.editor_tab.get_text())
+            self.project.save_text(self.active_doc_id, active_text)
         self.project.save()
         self.ref_manager.save()
         CrashRecoveryJournal(self.project.root_dir).clear_all()
@@ -389,14 +405,22 @@ class MultiWriterApp(QMainWindow):
         if not self.project or item_id not in self.project.items:
             return
         if self.active_doc_id and self.active_doc_id != item_id:
-            self.project.save_text(self.active_doc_id, self.editor_tab.get_text())
+            prev_text = (self.latex_editor_tab.get_text()
+                         if self.tabs.currentWidget() == self.latex_editor_tab
+                         else self.editor_tab.get_text())
+            self.project.save_text(self.active_doc_id, prev_text)
 
         self.active_doc_id = item_id
         text = self.project.get_text(item_id)
-        self.editor_tab.set_text(text)
+        if text.strip().startswith("\\documentclass") or "\\begin{document}" in text:
+            self.latex_editor_tab.set_text(text)
+            self.tabs.setCurrentWidget(self.latex_editor_tab)
+        else:
+            self.editor_tab.set_text(text)
+            self.tabs.setCurrentWidget(self.editor_tab)
+
         self.inspector.load_item(self.project, item_id)
         self.context_dock.analyze_text(text)
-        self.tabs.setCurrentWidget(self.editor_tab)
 
         words = len(text.split()) if text else 0
         chars = len(text)
@@ -453,8 +477,47 @@ class MultiWriterApp(QMainWindow):
         diag.exec()
 
     def _insert_citation_text(self, citation_str: str):
-        self.editor_tab.insert_text_at_cursor(citation_str)
+        if self.tabs.currentWidget() == self.latex_editor_tab:
+            clean_key = re.sub(r'^[\[@]*(.*?)[\]]*$', r'\1', citation_str.strip())
+            self.latex_editor_tab.insert_text_at_cursor(f"\\cite{{{clean_key}}}")
+            self.tabs.setCurrentWidget(self.latex_editor_tab)
+        else:
+            self.editor_tab.insert_text_at_cursor(citation_str)
+            self.tabs.setCurrentWidget(self.editor_tab)
+
+    def _on_latex_text_changed(self):
+        if self.project and self.active_doc_id:
+            txt = self.latex_editor_tab.get_text()
+            self.project.save_text(self.active_doc_id, txt)
+            self.inspector.update_progress()
+            self._mark_modified()
+
+    def _transfer_to_latex(self, md_text: str):
+        """Converts Markdown manuscript into Overleaf LaTeX and opens LaTeX Editor tab."""
+        title = self.project.title if self.project else "Manuscript"
+        author = self.project.author if self.project else "Author"
+        tex_content = ManuscriptExporter.export_latex(
+            content=md_text,
+            title=title,
+            author=author,
+            ref_manager=self.ref_manager
+        )
+        self.latex_editor_tab.set_text(tex_content)
+        self.tabs.setCurrentWidget(self.latex_editor_tab)
+        if hasattr(self, 'status_lbl'):
+            self.status_lbl.setText("● Converted to Overleaf LaTeX")
+            self.status_lbl.setStyleSheet("color: #38bdf8; font-weight: 600; padding: 0 10px;")
+
+    def _transfer_to_markdown(self, latex_text: str):
+        """Converts Overleaf LaTeX manuscript into Markdown and opens Markdown Editor tab."""
+        parsed = ManuscriptExporter.import_latex(latex_text)
+        md_content = parsed.get("content", "")
+        self.editor_tab.set_text(md_content)
         self.tabs.setCurrentWidget(self.editor_tab)
+        if hasattr(self, 'status_lbl'):
+            self.status_lbl.setText("● Converted to Markdown")
+            self.status_lbl.setStyleSheet("color: #38bdf8; font-weight: 600; padding: 0 10px;")
+
 
     def _import_docx_to_binder(self, title: str, text: str):
         if not self.project:
@@ -572,7 +635,9 @@ class MultiWriterApp(QMainWindow):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf Project Package", f"{self.project.title}_overleaf.zip", "ZIP Archives (*.zip)")
         if path:
-            text = self.editor_tab.get_text()
+            text = (self.latex_editor_tab.get_text()
+                    if self.tabs.currentWidget() == self.latex_editor_tab
+                    else self.editor_tab.get_text())
             ManuscriptExporter.export_overleaf_package(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
             QMessageBox.information(self, "Overleaf Package Exported", f"Ready-to-upload Overleaf package created at:\n{path}")
 
@@ -588,15 +653,23 @@ class MultiWriterApp(QMainWindow):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf LaTeX Document", f"{self.project.title}.tex", "LaTeX Files (*.tex)")
         if path:
-            text = self.editor_tab.get_text()
-            ManuscriptExporter.export_latex(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
+            text = (self.latex_editor_tab.get_text()
+                    if self.tabs.currentWidget() == self.latex_editor_tab
+                    else self.editor_tab.get_text())
+            if self.tabs.currentWidget() == self.latex_editor_tab:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            else:
+                ManuscriptExporter.export_latex(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
             QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
 
     def _export_markdown(self):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Markdown Document", f"{self.project.title}.md", "Markdown (*.md)")
         if path:
-            text = self.editor_tab.get_text()
+            text = (ManuscriptExporter.import_latex(self.latex_editor_tab.get_text())["content"]
+                    if self.tabs.currentWidget() == self.latex_editor_tab
+                    else self.editor_tab.get_text())
             ManuscriptExporter.export_markdown(text, path)
             QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
 
@@ -626,7 +699,11 @@ class MultiWriterApp(QMainWindow):
             journal = CrashRecoveryJournal(self.project.root_dir)
             active_item = self.project.items.get(self.active_doc_id)
             title = active_item.title if active_item else "Document"
-            journal.record_dirty_draft(self.active_doc_id, title, self.editor_tab.get_text())
+            current_text = (self.latex_editor_tab.get_text()
+                            if self.tabs.currentWidget() == self.latex_editor_tab
+                            else self.editor_tab.get_text())
+            journal.record_dirty_draft(self.active_doc_id, title, current_text)
+
 
     def _check_recovery(self):
         if not self.project:

@@ -51,11 +51,30 @@ class ManuscriptExporter:
 
         content_safe = re.sub(r'\[@([a-zA-Z0-9_\-;: ]+)\]', convert_citations, content_safe)
 
+        # Convert markdown images BEFORE hyperlinks
+        def md_img_to_latex(match):
+            alt = match.group(1).strip()
+            path = match.group(2).strip()
+            cap = alt if alt else "Figure"
+            stem = os.path.splitext(os.path.basename(path))[0]
+            clean_lbl = re.sub(r'[^a-zA-Z0-9_]', '', stem.lower()) or "fig"
+            return (
+                f"\n\\begin{{figure}}[htbp]\n"
+                f"  \\centering\n"
+                f"  \\includegraphics[width=0.8\\linewidth]{{{path}}}\n"
+                f"  \\caption{{{cap}}}\n"
+                f"  \\label{{fig:{clean_lbl}}}\n"
+                f"\\end{{figure}}\n"
+            )
+
+        content_safe = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', md_img_to_latex, content_safe)
+
         # Convert markdown inline styling
         content_safe = re.sub(r'\*\*(.+?)\*\*', r'\\textbf{\1}', content_safe)
         content_safe = re.sub(r'(?<!\*)\*([^*]+?)\*(?!\*)', r'\\textit{\1}', content_safe)
         content_safe = re.sub(r'`([^`]+)`', r'\\texttt{\1}', content_safe)
-        content_safe = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'\\href{\2}{\1}', content_safe)
+        content_safe = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)]+)\)', r'\\href{\2}{\1}', content_safe)
+
 
         tex_lines = [
             "\\documentclass[11pt,a4paper]{article}",
@@ -252,6 +271,41 @@ class ManuscriptExporter:
             return ' '.join(f'[@{k}]' for k in keys)
 
         body = re.sub(r'\\cite\{([^}]+)\}', cite_to_markdown, body)
+
+        # Figures: \begin{figure}...\includegraphics...\caption...\end{figure}
+        def fig_to_markdown(m):
+            fig_text = m.group(1)
+            m_img = re.search(r'\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}', fig_text)
+            m_cap = re.search(r'\\caption\{([^}]+)\}', fig_text)
+            fn = m_img.group(1).strip() if m_img else "image.png"
+            cap = m_cap.group(1).strip() if m_cap else ""
+            return f"\n![{cap}]({fn})\n"
+
+        body = re.sub(r'\\begin\{figure\}(.*?)\\end\{figure\}', fig_to_markdown, body, flags=re.DOTALL)
+        body = re.sub(r'\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}', r'![](\1)', body)
+
+        # Tables: \begin{table}...\begin{tabular}...\end{table}
+        def table_to_markdown(m):
+            tab_block = m.group(1)
+            m_tab = re.search(r'\\begin\{tabular\}\s*\{[^}]+\}(.*?)\\end\{tabular\}', tab_block, flags=re.DOTALL)
+            if not m_tab:
+                return ""
+            cleaned = re.sub(r'\\(toprule|midrule|bottomrule|hline)\s*', '', m_tab.group(1))
+            rows = [r.strip() for r in re.split(r'\\\\', cleaned) if r.strip()]
+            if not rows:
+                return ""
+            parsed_rows = [[c.strip() for c in r.split('&')] for r in rows]
+            max_c = max(len(r) for r in parsed_rows)
+            for r in parsed_rows:
+                while len(r) < max_c:
+                    r.append("")
+            res = ["| " + " | ".join(parsed_rows[0]) + " |"]
+            res.append("| " + " | ".join(["---"] * max_c) + " |")
+            for r in parsed_rows[1:]:
+                res.append("| " + " | ".join(r) + " |")
+            return "\n" + "\n".join(res) + "\n"
+
+        body = re.sub(r'\\begin\{table\}(.*?)\\end\{table\}', table_to_markdown, body, flags=re.DOTALL)
 
         # Sections
         body = re.sub(r'\\section\*?\{([^}]+)\}', r'# \1', body)

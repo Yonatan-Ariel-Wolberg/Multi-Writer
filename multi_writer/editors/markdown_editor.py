@@ -6,7 +6,7 @@ Synchronized editor and rendered preview with LaTeX math, citations, and Mermaid
 from typing import Optional, Dict
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, 
                              QPushButton, QSplitter, QLabel, QComboBox, 
-                             QTextBrowser, QMenu, QToolBar)
+                             QTextBrowser, QMenu, QToolBar, QFileDialog)
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl
 from PyQt6.QtGui import QFont, QTextCursor
 from .live_preview import PreviewRenderer
@@ -23,6 +23,7 @@ except ImportError:
 class OverleafMarkdownEditor(QWidget):
     text_changed = pyqtSignal()
     request_citation_picker = pyqtSignal()
+    send_to_latex = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -54,6 +55,10 @@ class OverleafMarkdownEditor(QWidget):
         btn_cite.setToolTip("Insert Citation (Ctrl+Shift+C)")
         btn_cite.clicked.connect(self.request_citation_picker.emit)
 
+        btn_image = QPushButton("🖼️ Image")
+        btn_image.setToolTip("Insert Markdown Image (![alt](path))")
+        btn_image.clicked.connect(self._insert_image)
+
         btn_diagram = QPushButton("📊 Mermaid")
         btn_diagram.setToolTip("Insert Mermaid Diagram")
         btn_diagram.clicked.connect(self._insert_mermaid)
@@ -61,6 +66,10 @@ class OverleafMarkdownEditor(QWidget):
         btn_table = QPushButton("▦ Table")
         btn_table.setToolTip("Insert Markdown Table")
         btn_table.clicked.connect(self._insert_table)
+
+        btn_send_latex = QPushButton("🔬 Send to LaTeX")
+        btn_send_latex.setToolTip("Convert this Markdown document to LaTeX and open in LaTeX Editor")
+        btn_send_latex.clicked.connect(self._emit_send_to_latex)
 
         self.cb_view = QComboBox()
         self.cb_view.addItems(["Split View (Overleaf)", "Editor Only", "Preview Only"])
@@ -70,8 +79,10 @@ class OverleafMarkdownEditor(QWidget):
         self.toolbar.addWidget(btn_italic)
         self.toolbar.addWidget(btn_math)
         self.toolbar.addWidget(btn_cite)
+        self.toolbar.addWidget(btn_image)
         self.toolbar.addWidget(btn_diagram)
         self.toolbar.addWidget(btn_table)
+        self.toolbar.addWidget(btn_send_latex)
         self.toolbar.addStretch()
         self.toolbar.addWidget(self.cb_view)
         layout.addLayout(self.toolbar)
@@ -222,3 +233,34 @@ class OverleafMarkdownEditor(QWidget):
                "| $\\alpha$ | Significance Threshold | 0.05 |\n"
                "| $\\beta$ | Power Factor | 0.80 |\n\n")
         self.insert_text_at_cursor(tbl)
+
+    def _insert_image(self):
+        try:
+            import os
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Select Image File", "",
+                "Images (*.png *.jpg *.jpeg *.svg *.gif *.bmp *.pdf);;All Files (*)"
+            )
+            if path:
+                filename = os.path.basename(path)
+                stem = os.path.splitext(filename)[0].replace("_", " ").title()
+                self.insert_text_at_cursor(f"\n![{stem}]({filename})\n")
+            else:
+                self.insert_text_at_cursor("\n![Figure description](image.png)\n")
+        except Exception:
+            self.insert_text_at_cursor("\n![Figure description](image.png)\n")
+
+    def _emit_send_to_latex(self):
+        text = self.get_text()
+        if text.strip():
+            self.send_to_latex.emit(text)
+
+    def load_latex(self, latex_text: str):
+        """Converts incoming LaTeX manuscript to Markdown and loads it into the editor."""
+        from ..export.exporter import ManuscriptExporter
+        parsed = ManuscriptExporter.import_latex(latex_text)
+        self.set_text(parsed.get("content", ""))
+
+
+MarkdownEditorTab = OverleafMarkdownEditor
+
