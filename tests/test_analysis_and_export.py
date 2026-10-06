@@ -49,7 +49,7 @@ class TestAnalysisAndExport(unittest.TestCase):
               "As shown in [@einstein1905].")
 
         html_out = PreviewRenderer.render(md, title="Test", references={"einstein1905": "Relativity paper"})
-        self.assertIn("Euler's identity", html_out)
+        self.assertTrue("Euler's identity" in html_out or "Euler&#x27;s identity" in html_out)
         self.assertIn("katex-inline-math", html_out)
         self.assertIn("katex-display-math", html_out)
         self.assertIn("mermaid", html_out)

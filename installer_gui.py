@@ -9,11 +9,199 @@ import os
 import shutil
 import platform
 import subprocess
-from PyQt6.QtWidgets import (QApplication, QWizard, QWizardPage, QLabel, 
-                             QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, 
-                             QFileDialog, QCheckBox, QProgressBar, QMessageBox)
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QPixmap, QIcon, QFont
+
+try:
+    from PyQt6.QtWidgets import (QApplication, QWizard, QWizardPage, QLabel, 
+                                 QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, 
+                                 QFileDialog, QCheckBox, QProgressBar, QMessageBox)
+    from PyQt6.QtCore import Qt, QThread, pyqtSignal
+    from PyQt6.QtGui import QPixmap, QIcon, QFont
+    HAS_PYQT = True
+except ImportError:
+    HAS_PYQT = False
+    def pyqtSignal(*args):
+        class Signal:
+            def connect(self, f): pass
+            def emit(self, *a): pass
+        return Signal()
+    class QThread:
+        def __init__(self, *args, **kwargs): pass
+    class QWizardPage:
+        def __init__(self, *args, **kwargs): pass
+        def setTitle(self, *a): pass
+        def setSubTitle(self, *a): pass
+        def registerField(self, *a): pass
+        def initializePage(self): pass
+        def isComplete(self): return True
+    class QWizard:
+        DialogCode = type("DialogCode", (), {"Accepted": 1})
+        def __init__(self, *args, **kwargs): pass
+        def setWindowTitle(self, *a): pass
+        def resize(self, *a): pass
+        def setWindowIcon(self, *a): pass
+        def addPage(self, *a): pass
+        def show(self): pass
+        def exec(self): return 0
+    class QApplication:
+        def __init__(self, *args, **kwargs): pass
+        def exec(self): return 0
+    class QLabel:
+        def __init__(self, *args, **kwargs): pass
+        def setPixmap(self, *a): pass
+        def setAlignment(self, *a): pass
+        def setWordWrap(self, *a): pass
+        def setText(self, *a): pass
+        def setStyleSheet(self, *a): pass
+    class QVBoxLayout:
+        def __init__(self, *args, **kwargs): pass
+        def setSpacing(self, *a): pass
+        def addWidget(self, *a): pass
+        def addLayout(self, *a): pass
+        def addStretch(self, *a): pass
+    class QHBoxLayout(QVBoxLayout): pass
+    class QLineEdit:
+        def __init__(self, text=""): self._t = text
+        def text(self): return self._t
+        def setText(self, t): self._t = t
+    class QPushButton:
+        def __init__(self, *args): self.clicked = pyqtSignal()
+    class QCheckBox:
+        def __init__(self, *args): self._c = True
+        def setChecked(self, c): self._c = c
+        def isChecked(self): return self._c
+    class QProgressBar:
+        def __init__(self, *args): pass
+        def setRange(self, *a): pass
+        def setValue(self, *a): pass
+    class QMessageBox:
+        @staticmethod
+        def critical(*a): pass
+    class QFileDialog:
+        @staticmethod
+        def getExistingDirectory(*a): return ""
+    class Qt:
+        class AspectRatioMode:
+            KeepAspectRatio = 1
+        class TransformationMode:
+            SmoothTransformation = 1
+        class AlignmentFlag:
+            AlignCenter = 1
+    class QPixmap:
+        def __init__(self, *a): pass
+        def scaled(self, *a): return self
+    class QIcon:
+        def __init__(self, *a): pass
+    class QFont:
+        def __init__(self, *a): pass
+
+
+def create_desktop_shortcut(target_dir: str):
+    """Creates desktop launcher shortcut on Linux or Windows."""
+    sys_name = platform.system()
+    icon_path = os.path.join(target_dir, "icon.png")
+
+    if sys_name == "Linux":
+        desktop_dir = os.path.expanduser("~/Desktop")
+        if os.path.exists(desktop_dir):
+            entry = f"""[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Multi-Writer
+Comment=Offline Writing Studio
+Exec=python3 "{os.path.join(target_dir, 'run.py')}" %F
+Icon={icon_path}
+Terminal=false
+Categories=Office;WordProcessor;
+"""
+            target_file = os.path.join(desktop_dir, "multi-writer.desktop")
+            with open(target_file, "w", encoding="utf-8") as f:
+                f.write(entry)
+            os.chmod(target_file, 0o755)
+
+    elif sys_name == "Windows":
+        try:
+            desktop_dir = os.path.expanduser("~/Desktop")
+            vbs_script = f"""
+Set oWS = WScript.CreateObject("WScript.Shell")
+sLinkFile = "{os.path.join(desktop_dir, 'Multi-Writer.lnk')}"
+Set oLink = oWS.CreateShortcut(sLinkFile)
+oLink.TargetPath = "pythonw.exe"
+oLink.Arguments = "\"{os.path.join(target_dir, 'run.py')}\""
+oLink.IconLocation = "{os.path.join(target_dir, 'icon.ico')}, 0"
+oLink.Save
+"""
+            tmp_vbs = os.path.join(target_dir, "create_shortcut.vbs")
+            with open(tmp_vbs, "w", encoding="utf-8") as f:
+                f.write(vbs_script)
+            subprocess.run(["cscript", "//nologo", tmp_vbs], check=False)
+            if os.path.exists(tmp_vbs):
+                os.remove(tmp_vbs)
+        except Exception:
+            pass
+
+
+def create_menu_shortcut(target_dir: str):
+    """Creates application menu item on Linux."""
+    if platform.system() == "Linux":
+        menu_dir = os.path.expanduser("~/.local/share/applications")
+        os.makedirs(menu_dir, exist_ok=True)
+        icon_path = os.path.join(target_dir, "icon.png")
+        entry = f"""[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Multi-Writer
+Comment=Offline Writing Studio
+Exec=python3 "{os.path.join(target_dir, 'run.py')}" %F
+Icon={icon_path}
+Terminal=false
+Categories=Office;WordProcessor;
+"""
+        target_file = os.path.join(menu_dir, "multi-writer.desktop")
+        with open(target_file, "w", encoding="utf-8") as f:
+            f.write(entry)
+        os.chmod(target_file, 0o755)
+
+
+def perform_installation(src_dir: str, target_dir: str, create_desktop: bool, create_menu: bool, progress_callback=None):
+    """Executes file copying and shortcut registration."""
+    def notify(pct, msg):
+        if progress_callback:
+            progress_callback(pct, msg)
+
+    notify(10, "Preparing target directory...")
+    os.makedirs(target_dir, exist_ok=True)
+
+    notify(25, "Copying application packages...")
+    pkg_src = os.path.join(src_dir, "multi_writer")
+    pkg_dst = os.path.join(target_dir, "multi_writer")
+    if os.path.exists(pkg_src):
+        if os.path.exists(pkg_dst):
+            shutil.rmtree(pkg_dst)
+        shutil.copytree(pkg_src, pkg_dst)
+
+    files_to_copy = ["run.py", "requirements.txt", "setup.py", "icon.png", "icon.ico", "README.md"]
+    for f in files_to_copy:
+        s = os.path.join(src_dir, f)
+        d = os.path.join(target_dir, f)
+        if os.path.exists(s):
+            shutil.copy2(s, d)
+
+    notify(60, "Configuring launcher...")
+    dist_bin = os.path.join(src_dir, "dist", "Multi-Writer")
+    if os.path.exists(dist_bin):
+        dist_dst = os.path.join(target_dir, "bin")
+        if os.path.exists(dist_dst):
+            shutil.rmtree(dist_dst)
+        shutil.copytree(dist_bin, dist_dst)
+
+    notify(80, "Creating shortcuts...")
+    if create_desktop:
+        create_desktop_shortcut(target_dir)
+
+    if create_menu:
+        create_menu_shortcut(target_dir)
+
+    notify(100, "Installation complete!")
 
 
 class InstallWorker(QThread):
@@ -29,110 +217,16 @@ class InstallWorker(QThread):
 
     def run(self):
         try:
-            self.progress.emit(10, "Preparing target directory...")
-            os.makedirs(self.target_dir, exist_ok=True)
-
-            self.progress.emit(25, "Copying application packages...")
-            # Copy source package if installing from repo or dist
-            pkg_src = os.path.join(self.src_dir, "multi_writer")
-            pkg_dst = os.path.join(self.target_dir, "multi_writer")
-            if os.path.exists(pkg_src):
-                if os.path.exists(pkg_dst):
-                    shutil.rmtree(pkg_dst)
-                shutil.copytree(pkg_src, pkg_dst)
-
-            # Copy entry scripts & assets
-            files_to_copy = ["run.py", "requirements.txt", "setup.py", "icon.png", "icon.ico", "README.md"]
-            for f in files_to_copy:
-                s = os.path.join(self.src_dir, f)
-                d = os.path.join(self.target_dir, f)
-                if os.path.exists(s):
-                    shutil.copy2(s, d)
-
-            self.progress.emit(60, "Configuring launcher...")
-            # If standalone binary exists in dist/Multi-Writer, copy that
-            dist_bin = os.path.join(self.src_dir, "dist", "Multi-Writer")
-            if os.path.exists(dist_bin):
-                dist_dst = os.path.join(self.target_dir, "bin")
-                if os.path.exists(dist_dst):
-                    shutil.rmtree(dist_dst)
-                shutil.copytree(dist_bin, dist_dst)
-
-            self.progress.emit(80, "Creating shortcuts...")
-            if self.create_desktop:
-                self._create_desktop_shortcut()
-
-            if self.create_menu:
-                self._create_menu_shortcut()
-
-            self.progress.emit(100, "Installation complete!")
+            perform_installation(
+                self.src_dir,
+                self.target_dir,
+                self.create_desktop,
+                self.create_menu,
+                lambda pct, msg: self.progress.emit(pct, msg)
+            )
             self.finished.emit(True, "Multi-Writer has been successfully installed on your computer.")
         except Exception as e:
             self.finished.emit(False, str(e))
-
-    def _create_desktop_shortcut(self):
-        sys_name = platform.system()
-        icon_path = os.path.join(self.target_dir, "icon.png")
-
-        if sys_name == "Linux":
-            desktop_dir = os.path.expanduser("~/Desktop")
-            if os.path.exists(desktop_dir):
-                entry = f"""[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Multi-Writer
-Comment=Offline Writing Studio
-Exec=python3 "{os.path.join(self.target_dir, 'run.py')}" %F
-Icon={icon_path}
-Terminal=false
-Categories=Office;WordProcessor;
-"""
-                target_file = os.path.join(desktop_dir, "multi-writer.desktop")
-                with open(target_file, "w", encoding="utf-8") as f:
-                    f.write(entry)
-                os.chmod(target_file, 0o755)
-
-        elif sys_name == "Windows":
-            # Create Windows .vbs shortcut script
-            try:
-                desktop_dir = os.path.expanduser("~/Desktop")
-                vbs_script = f"""
-Set oWS = WScript.CreateObject("WScript.Shell")
-sLinkFile = "{os.path.join(desktop_dir, 'Multi-Writer.lnk')}"
-Set oLink = oWS.CreateShortcut(sLinkFile)
-oLink.TargetPath = "pythonw.exe"
-oLink.Arguments = "\"{os.path.join(self.target_dir, 'run.py')}\""
-oLink.IconLocation = "{os.path.join(self.target_dir, 'icon.ico')}, 0"
-oLink.Save
-"""
-                tmp_vbs = os.path.join(self.target_dir, "create_shortcut.vbs")
-                with open(tmp_vbs, "w", encoding="utf-8") as f:
-                    f.write(vbs_script)
-                subprocess.run(["cscript", "//nologo", tmp_vbs], check=False)
-                if os.path.exists(tmp_vbs):
-                    os.remove(tmp_vbs)
-            except Exception:
-                pass
-
-    def _create_menu_shortcut(self):
-        if platform.system() == "Linux":
-            menu_dir = os.path.expanduser("~/.local/share/applications")
-            os.makedirs(menu_dir, exist_ok=True)
-            icon_path = os.path.join(self.target_dir, "icon.png")
-            entry = f"""[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Multi-Writer
-Comment=Offline Writing Studio
-Exec=python3 "{os.path.join(self.target_dir, 'run.py')}" %F
-Icon={icon_path}
-Terminal=false
-Categories=Office;WordProcessor;
-"""
-            target_file = os.path.join(menu_dir, "multi-writer.desktop")
-            with open(target_file, "w", encoding="utf-8") as f:
-                f.write(entry)
-            os.chmod(target_file, 0o755)
 
 
 class WelcomePage(QWizardPage):
@@ -309,7 +403,68 @@ class MultiWriterSetupWizard(QWizard):
         self.addPage(self.finish_page)
 
 
+def cli_installer():
+    """Text-based interactive setup wizard fallback when GUI is unavailable."""
+    print("=" * 60)
+    print("Multi-Writer Setup Wizard")
+    print("=" * 60)
+    
+    default_dir = os.path.expanduser("~/Multi-Writer")
+    if platform.system() == "Windows":
+        default_dir = os.path.join(os.environ.get("LOCALAPPDATA", "C:\\"), "Programs", "Multi-Writer")
+
+    print(f"\nDefault install folder: {default_dir}")
+    try:
+        user_dir = input(f"Enter target folder (press Enter for default): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        user_dir = ""
+    target_dir = user_dir if user_dir else default_dir
+
+    try:
+        resp_dt = input("Create Desktop Shortcut? [Y/n]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        resp_dt = "y"
+    create_dt = (resp_dt != 'n')
+
+    try:
+        resp_mn = input("Add to Applications Menu? [Y/n]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        resp_mn = "y"
+    create_mn = (resp_mn != 'n')
+
+    print("\nStarting installation...")
+    src_dir = os.path.abspath(os.path.dirname(__file__))
+    try:
+        perform_installation(
+            src_dir,
+            target_dir,
+            create_dt,
+            create_mn,
+            lambda pct, msg: print(f"[{pct}%] {msg}")
+        )
+        print("\nMulti-Writer was successfully installed!")
+        print(f"Location: {target_dir}")
+        print(f"Run command: python3 \"{os.path.join(target_dir, 'run.py')}\"\n")
+    except Exception as e:
+        print(f"\n[ERROR] Installation failed: {e}")
+
+
 def main():
+    if "-h" in sys.argv or "--help" in sys.argv:
+        print("Multi-Writer Setup Wizard")
+        print("Usage:")
+        print("  python installer_gui.py        Launch Graphical Setup Wizard (requires PyQt6)")
+        print("  python installer_gui.py --cli  Run interactive Command-Line Setup Wizard")
+        print("  python installer_gui.py --help Show this help message")
+        return
+
+    if "--cli" in sys.argv or not HAS_PYQT:
+        if not HAS_PYQT:
+            print("[INFO] PyQt6 GUI environment not detected.")
+            print("[INFO] Starting interactive Command-Line Setup Wizard...\n")
+        cli_installer()
+        return
+
     app = QApplication(sys.argv)
     wizard = MultiWriterSetupWizard()
     wizard.show()
@@ -325,3 +480,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
