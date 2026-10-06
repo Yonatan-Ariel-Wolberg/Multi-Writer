@@ -9,7 +9,8 @@ from typing import Optional
 
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, 
                              QSplitter, QTabWidget, QMenuBar, QMenu, QFileDialog, 
-                             QMessageBox, QInputDialog, QApplication)
+                             QMessageBox, QInputDialog, QApplication, QLineEdit,
+                             QLabel, QToolBar)
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence, QIcon
 
@@ -34,7 +35,6 @@ from ..core.security import VaultEncryption, SecurityError
 from ..core.recovery import CrashRecoveryJournal
 from .assistant_pane import LocalContextDock, AntigravityDock
 from .theme import LIGHT_THEME, DARK_THEME
-from PyQt6.QtWidgets import QLineEdit
 
 
 class MultiWriterApp(QMainWindow):
@@ -42,7 +42,7 @@ class MultiWriterApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Multi-Writer — Offline Academic & Creative Studio")
         self.resize(1400, 900)
-        self.is_dark_theme = False
+        self.is_dark_theme = True
         self.is_focus_mode = False
 
         # Core project & data managers
@@ -63,7 +63,7 @@ class MultiWriterApp(QMainWindow):
             default_dir = os.path.join(os.getcwd(), "My_Manuscript")
             self.create_new_project(default_dir, title="My New Manuscript", template="novel")
 
-        self.apply_theme(dark=False)
+        self.apply_theme(dark=True)
 
     def _init_ui(self):
         central = QWidget()
@@ -152,6 +152,84 @@ class MultiWriterApp(QMainWindow):
         self.recovery_timer = QTimer(self)
         self.recovery_timer.timeout.connect(self._on_auto_save_timer)
         self.recovery_timer.start(25000)
+
+        # Quick Actions Toolbar & Status Bar
+        self._create_toolbar()
+        self._create_statusbar()
+
+    def _create_toolbar(self):
+        tb = self.addToolBar("Quick Actions")
+        tb.setMovable(False)
+
+        act_save = QAction("💾 Save", self)
+        act_save.setToolTip("Save all manuscripts, references, and plots (Ctrl+S)")
+        act_save.triggered.connect(self.save_project)
+        tb.addAction(act_save)
+
+        act_add_doc = QAction("➕ Section", self)
+        act_add_doc.setToolTip("Add new draft document to Binder")
+        act_add_doc.triggered.connect(self._prompt_add_document)
+        tb.addAction(act_add_doc)
+
+        act_snap = QAction("📷 Snapshot", self)
+        act_snap.setToolTip("Capture immutable manuscript snapshot (Ctrl+Shift+S)")
+        act_snap.triggered.connect(self._take_quick_snapshot)
+        tb.addAction(act_snap)
+
+        tb.addSeparator()
+
+        act_cite = QAction("📚 Citation", self)
+        act_cite.setToolTip("Insert BibTeX reference citation (Ctrl+Shift+C)")
+        act_cite.triggered.connect(self.show_citation_picker)
+        tb.addAction(act_cite)
+
+        act_vault = QAction("🔐 Vault", self)
+        act_vault.setToolTip("Export project to AES-256 encrypted air-gapped vault")
+        act_vault.triggered.connect(self._export_encrypted_vault)
+        tb.addAction(act_vault)
+
+        tb.addSeparator()
+
+        act_theme = QAction("🌓 Theme", self)
+        act_theme.setToolTip("Toggle Dark / Light writing theme")
+        act_theme.triggered.connect(self.toggle_theme)
+        tb.addAction(act_theme)
+
+        act_focus = QAction("🔍 Focus", self)
+        act_focus.setToolTip("Distraction-free fullscreen writing mode (F11)")
+        act_focus.triggered.connect(self.toggle_focus_mode)
+        tb.addAction(act_focus)
+
+    def _create_statusbar(self):
+        sb = self.statusBar()
+        self.status_lbl = QLabel("● Ready")
+        self.status_lbl.setStyleSheet("color: #10b981; font-weight: 600; padding: 0 10px;")
+        
+        self.stats_chip = QLabel("0 words • 0 chars")
+        self.stats_chip.setStyleSheet("color: #94a3b8; padding: 0 10px;")
+
+        self.vault_chip = QLabel("🛡️ 100% Offline Vault")
+        self.vault_chip.setStyleSheet("color: #818cf8; font-weight: 500; padding: 0 10px;")
+
+        sb.addWidget(self.status_lbl)
+        sb.addWidget(self.stats_chip)
+        sb.addPermanentWidget(self.vault_chip)
+
+    def _prompt_add_document(self):
+        if not self.project:
+            return
+        title, ok = QInputDialog.getText(self, "New Document", "Document Title:")
+        if ok and title.strip():
+            folder_id = None
+            for i_id, item in self.project.items.items():
+                if item.type == "folder":
+                    folder_id = i_id
+                    break
+            doc = self.project.add_item(title.strip(), item_type="text", parent_id=folder_id)
+            self.project.save_text(doc.id, f"# {title.strip()}\n\nBegin writing here...\n")
+            self.project.save()
+            self.binder.load_project(self.project)
+            self._open_document_by_id(doc.id)
 
     def _create_menus(self):
         mb = self.menuBar()
@@ -298,6 +376,11 @@ class MultiWriterApp(QMainWindow):
         self.context_dock.analyze_text(text)
         self.tabs.setCurrentWidget(self.editor_tab)
 
+        words = len(text.split()) if text else 0
+        chars = len(text)
+        if hasattr(self, 'stats_chip'):
+            self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
+
     def _on_binder_item_selected(self, item_id: str):
         self._open_document_by_id(item_id)
 
@@ -310,9 +393,15 @@ class MultiWriterApp(QMainWindow):
 
     def _on_editor_text_changed(self):
         if self.project and self.active_doc_id:
-            self.project.save_text(self.active_doc_id, self.editor_tab.get_text())
+            txt = self.editor_tab.get_text()
+            self.project.save_text(self.active_doc_id, txt)
             self.inspector.update_progress()
             self.nlp_timer.start(1500)
+
+            words = len(txt.split()) if txt else 0
+            chars = len(txt)
+            if hasattr(self, 'stats_chip'):
+                self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
 
     def _trigger_nlp_analysis(self):
         if self.active_doc_id and self.project:
