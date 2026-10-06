@@ -151,21 +151,19 @@ class DocxEngine:
                 # Blockquote
                 p = doc.add_paragraph()
                 p.paragraph_format.left_indent = Inches(0.5)
-                r = p.add_run(stripped[2:])
-                r.font.name = "Georgia"
-                r.italic = True
+                cls._add_styled_runs(p, stripped[2:])
+                for r in p.runs:
+                    r.italic = True
             elif stripped.startswith("- ") or stripped.startswith("* "):
                 p = doc.add_paragraph(style="List Bullet")
-                p.add_run(stripped[2:])
+                cls._add_styled_runs(p, stripped[2:])
             elif re.match(r'^\d+\.\s', stripped):
                 p = doc.add_paragraph(style="List Number")
-                p.add_run(re.sub(r'^\d+\.\s', '', stripped))
+                cls._add_styled_runs(p, re.sub(r'^\d+\.\s', '', stripped))
             else:
                 p = doc.add_paragraph()
                 p.paragraph_format.line_spacing = 1.15
-                r = p.add_run(stripped)
-                r.font.name = "Georgia"
-                r.font.size = Pt(11)
+                cls._add_styled_runs(p, stripped)
 
         # Bibliography section if provided
         if bibliography:
@@ -177,11 +175,44 @@ class DocxEngine:
                     p_ref = doc.add_paragraph()
                     p_ref.paragraph_format.left_indent = Inches(0.5)
                     p_ref.paragraph_format.first_line_indent = Inches(-0.5)
-                    r = p_ref.add_run(ref_line.strip())
-                    r.font.name = "Georgia"
-                    r.font.size = Pt(10)
+                    cls._add_styled_runs(p_ref, ref_line.strip())
 
         doc.save(output_path)
+
+    @classmethod
+    def _add_styled_runs(cls, paragraph, text: str):
+        """Parses inline bold, italic, and code tokens into native Word runs."""
+        from docx.shared import Pt, RGBColor
+
+        token_pattern = r'(\*\*[^*]+?\*\*|\*[^*]+?\*|`[^`]+?`)'
+        tokens = re.split(token_pattern, text)
+        for token in tokens:
+            if not token:
+                continue
+            if token.startswith("**") and token.endswith("**") and len(token) > 4:
+                r = paragraph.add_run(token[2:-2])
+                r.font.name = "Georgia"
+                r.font.size = Pt(11)
+                r.bold = True
+            elif token.startswith("*") and token.endswith("*") and len(token) > 2:
+                r = paragraph.add_run(token[1:-1])
+                r.font.name = "Georgia"
+                r.font.size = Pt(11)
+                r.italic = True
+            elif token.startswith("`") and token.endswith("`") and len(token) > 2:
+                r = paragraph.add_run(token[1:-1])
+                r.font.name = "Consolas"
+                r.font.size = Pt(10)
+                r.font.color.rgb = RGBColor(40, 40, 40)
+            else:
+                r = paragraph.add_run(token)
+                r.font.name = "Georgia"
+                r.font.size = Pt(11)
+
+    @classmethod
+    def _rtf_escape(cls, text: str) -> str:
+        """Escapes control characters for RTF."""
+        return text.replace('\\', '\\\\').replace('{', '\\{').replace('}', '\\}')
 
     @classmethod
     def _export_via_rtf(cls, markdown_text: str, output_path: str, title: str,
@@ -190,25 +221,27 @@ class DocxEngine:
         rtf_path = output_path if output_path.endswith(".rtf") else output_path + ".rtf"
         header_rtf = "{\\rtf1\\ansi\\deff0\n{\\fonttbl{\\f0\\fnil\\fcharset0 Georgia;}}\n"
         content = header_rtf
-        content += f"\\fs36 \\b {title}\\b0 \\par\n"
-        content += f"\\fs24 \\i {author}\\i0 \\par\\par\n"
+        esc_title = cls._rtf_escape(title)
+        esc_author = cls._rtf_escape(author)
+        content += f"\\fs36 \\b {esc_title}\\b0 \\par\n"
+        content += f"\\fs24 \\i {esc_author}\\i0 \\par\\par\n"
 
         for line in markdown_text.split("\n"):
             line = line.strip()
             if not line:
                 content += "\\par\n"
             elif line.startswith("# "):
-                content += f"\\fs32 \\b {line[2:]}\\b0 \\par\n"
+                content += f"\\fs32 \\b {cls._rtf_escape(line[2:])}\\b0 \\par\n"
             elif line.startswith("## "):
-                content += f"\\fs28 \\b {line[3:]}\\b0 \\par\n"
+                content += f"\\fs28 \\b {cls._rtf_escape(line[3:])}\\b0 \\par\n"
             else:
-                content += f"\\fs22 {line}\\par\n"
+                content += f"\\fs22 {cls._rtf_escape(line)}\\par\n"
 
         if bibliography:
             content += "\\page \\fs28 \\b References\\b0 \\par\n"
             for ref in bibliography.split("\n"):
                 if ref.strip():
-                    content += f"\\fs20 {ref}\\par\n"
+                    content += f"\\fs20 {cls._rtf_escape(ref)}\\par\n"
 
         content += "}"
         with open(rtf_path, "w", encoding="utf-8") as f:

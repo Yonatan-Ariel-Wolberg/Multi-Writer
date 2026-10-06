@@ -27,6 +27,41 @@ class BinderTreeWidget(QTreeWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDefaultDropAction(Qt.DropAction.MoveAction)
 
+    def dropEvent(self, event):
+        source_item = self.currentItem()
+        if not source_item or not self.project:
+            super().dropEvent(event)
+            return
+
+        source_id = source_item.data(0, Qt.ItemDataRole.UserRole)
+        pos = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+        target_item = self.itemAt(pos)
+
+        new_parent_id = None
+        target_index = None
+
+        if target_item:
+            target_id = target_item.data(0, Qt.ItemDataRole.UserRole)
+            target_data = self.project.items.get(target_id)
+            if target_data and target_data.type == "folder":
+                new_parent_id = target_id
+            elif target_data:
+                new_parent_id = target_data.parent_id
+                if new_parent_id and new_parent_id in self.project.items:
+                    parent_children = self.project.items[new_parent_id].children
+                    if target_id in parent_children:
+                        target_index = parent_children.index(target_id) + 1
+                elif target_id in self.project.root_item_ids:
+                    target_index = self.project.root_item_ids.index(target_id) + 1
+
+        try:
+            self.project.move_item(source_id, new_parent_id, index=target_index)
+            self.project.save()
+            self.load_project(self.project)
+            event.accept()
+        except Exception:
+            event.ignore()
+
     def load_project(self, project: MultiWriterProject):
         self.project = project
         self.clear()

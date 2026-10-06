@@ -126,12 +126,39 @@ class ReferenceManager:
         if filepath and os.path.exists(filepath):
             self.load()
 
+    def _tokenize(self, text: str) -> List[str]:
+        return [t.lower() for t in re.findall(r'[a-zA-Z0-9_\-]+', text) if len(t) > 1]
+
+    def _index_item(self, item: ReferenceItem):
+        if not hasattr(self, "_token_index"):
+            self._token_index = {}
+        tokens = set()
+        tokens.update(self._tokenize(item.citekey))
+        tokens.update(self._tokenize(item.title))
+        tokens.update(self._tokenize(" ".join(item.authors)))
+        tokens.update(self._tokenize(item.year))
+        tokens.update(self._tokenize(item.journal or item.booktitle or item.publisher))
+        tokens.update(self._tokenize(" ".join(item.tags)))
+        for tok in tokens:
+            if tok not in self._token_index:
+                self._token_index[tok] = set()
+            self._token_index[tok].add(item.citekey)
+
+    def _build_index(self):
+        self._token_index = {}
+        for item in self.references.values():
+            self._index_item(item)
+
     def add(self, item: ReferenceItem):
         self.references[item.citekey] = item
+        self._index_item(item)
 
     def remove(self, citekey: str):
         if citekey in self.references:
             del self.references[citekey]
+            if hasattr(self, "_token_index"):
+                for s in self._token_index.values():
+                    s.discard(citekey)
 
     def get(self, citekey: str) -> Optional[ReferenceItem]:
         return self.references.get(citekey)
@@ -143,20 +170,38 @@ class ReferenceManager:
         query = query.lower().strip()
         if not query:
             return self.all_items()
-        results = []
-        for ref in self.references.values():
-            text_corpus = " ".join([
-                ref.citekey,
-                ref.title,
-                " ".join(ref.authors),
-                ref.year,
-                ref.journal,
-                ref.abstract,
-                " ".join(ref.tags)
-            ]).lower()
-            if query in text_corpus:
-                results.append(ref)
-        return results
+
+        if not hasattr(self, "_token_index") or not self._token_index:
+            self._build_index()
+
+        q_tokens = self._tokenize(query)
+        if not q_tokens:
+            return self.all_items()
+
+        matching_keys = None
+        for q_tok in q_tokens:
+            tok_keys = set()
+            if q_tok in self._token_index:
+                tok_keys.update(self._token_index[q_tok])
+            for indexed_tok, keys in self._token_index.items():
+                if indexed_tok.startswith(q_tok):
+                    tok_keys.update(keys)
+
+            if matching_keys is None:
+                matching_keys = tok_keys
+            else:
+                matching_keys = matching_keys & tok_keys
+
+        if not matching_keys:
+            # Fallback substring scan
+            results = []
+            for ref in self.references.values():
+                corpus = f"{ref.citekey} {ref.title} {' '.join(ref.authors)} {ref.year} {ref.journal}".lower()
+                if query in corpus:
+                    results.append(ref)
+            return results
+
+        return [self.references[k] for k in matching_keys if k in self.references]
 
     def import_bibtex(self, filepath_or_content: str):
         """Imports BibTeX file or raw string content."""
@@ -570,19 +615,29 @@ class ReferenceManager:
         if not ref:
             return f"[@{citekey}]"
 
-        first_author = ref.authors[0] if ref.authors else "Anonymous"
+        first_author = ref.authors[0].split(",")[0] if ref.authors else "Anonymous"
         year = ref.year or "n.d."
+        s = style.lower()
 
-        if style == "apa":
+        if s == "apa":
             if len(ref.authors) > 2:
                 return f"({first_author} et al., {year})"
             elif len(ref.authors) == 2:
-                return f"({ref.authors[0]} & {ref.authors[1]}, {year})"
+                second = ref.authors[1].split(",")[0]
+                return f"({first_author} & {second}, {year})"
             return f"({first_author}, {year})"
-        elif style == "ieee":
+        elif s == "ieee":
             return f"[{citekey}]"
-        elif style == "chicago":
+        elif s in ("chicago", "chicago-author-date"):
             return f"({first_author} {year})"
+        elif s == "harvard":
+            if len(ref.authors) > 2:
+                return f"({first_author} et al. {year})"
+            return f"({first_author}, {year})"
+        elif s in ("nature", "vancouver"):
+            return f"[{citekey}]"
+        elif s == "mla":
+            return f"({first_author})"
         return f"[@{citekey}]"
 
     def format_bibliography_entry(self, citekey: str, style: str = "apa") -> str:
@@ -591,12 +646,17 @@ class ReferenceManager:
             return f"[{citekey}] (Reference missing)"
 
         authors = ", ".join(ref.authors) if ref.authors else "Unknown Author"
-        year = f"({ref.year})" if ref.year else "(n.d.)"
+        year = ref.year or "n.d."
         title = ref.title
         journal = ref.journal or ref.booktitle or ref.publisher
+        vol = f", vol. {ref.volume}" if ref.volume else ""
+        num = f", no. {ref.number}" if ref.number else ""
+        pages = f", pp. {ref.pages}" if ref.pages else ""
+        doi_str = f". https://doi.org/{ref.doi}" if ref.doi else ""
 
-        if style == "apa":
-            out = f"{authors} {year}. *{title}*."
+        s = style.lower()
+        if s == "apa":
+            out = f"{authors} ({year}). *{title}*."
             if journal:
                 out += f" *{journal}*"
                 if ref.volume:
@@ -605,10 +665,9 @@ class ReferenceManager:
                         out += f"({ref.number})"
                 if ref.pages:
                     out += f", {ref.pages}"
-            if ref.doi:
-                out += f". https://doi.org/{ref.doi}"
+            out += doi_str
             return out
-        elif style == "ieee":
+        elif s == "ieee":
             out = f"[{citekey}] {authors}, \"{title},\""
             if journal:
                 out += f" *{journal}*,"
@@ -616,11 +675,59 @@ class ReferenceManager:
                 out += f" vol. {ref.volume},"
             if ref.pages:
                 out += f" pp. {ref.pages},"
-            out += f" {ref.year}."
+            out += f" {year}."
+            return out
+        elif s in ("chicago", "chicago-author-date"):
+            out = f"{authors}. {year}. \"{title}.\""
+            if journal:
+                out += f" *{journal}*"
+                if ref.volume:
+                    out += f" {ref.volume}"
+                    if ref.number:
+                        out += f" ({ref.number})"
+                if ref.pages:
+                    out += f": {ref.pages}"
+            out += f".{doi_str}"
+            return out
+        elif s == "harvard":
+            out = f"{authors} ({year}) '{title}', *{journal}*"
+            if ref.volume:
+                out += f", {ref.volume}"
+                if ref.number:
+                    out += f"({ref.number})"
+            if ref.pages:
+                out += f", pp. {ref.pages}"
+            out += f".{doi_str}"
+            return out
+        elif s == "nature":
+            out = f"{authors}. {title}. *{journal}*"
+            if ref.volume:
+                out += f" **{ref.volume}**"
+            if ref.pages:
+                out += f", {ref.pages}"
+            out += f" ({year}).{doi_str}"
+            return out
+        elif s == "vancouver":
+            j_clean = (journal or "").rstrip(".")
+            out = f"{authors}. {title}. {j_clean}. {year}"
+            if ref.volume:
+                out += f";{ref.volume}"
+                if ref.number:
+                    out += f"({ref.number})"
+            if ref.pages:
+                out += f":{ref.pages}"
+            out += f".{doi_str}"
+            return out
+        elif s == "mla":
+            out = f"{authors}. \"{title}.\" *{journal}*"
+            if ref.volume:
+                out += f", vol. {ref.volume}"
+            if ref.number:
+                out += f", no. {ref.number}"
+            out += f", {year}{pages}.{doi_str}"
             return out
 
-        # Generic markdown
-        return f"- **{authors}** ({ref.year}). *{title}*. {journal}."
+        return f"- **{authors}** ({year}). *{title}*. {journal}."
 
     def generate_bibliography(self, citekeys: List[str], style: str = "apa") -> str:
         entries = []

@@ -86,6 +86,9 @@ class MultiWriterProject:
         self.created_at = time.time()
         self.items: Dict[str, BinderItem] = {}
         self.root_item_ids: List[str] = []
+        self._dirty: bool = True
+        self._dirty_docs: set = set()
+        self._text_hash_cache: Dict[str, str] = {}
 
     def initialize_new(self, title: str = "New Manuscript", template: str = "novel"):
         """Initializes a new project directory structure with templates."""
@@ -216,9 +219,30 @@ class MultiWriterProject:
 
         del self.items[item_id]
 
+    def is_descendant(self, ancestor_id: str, candidate_id: Optional[str]) -> bool:
+        """Returns True if candidate_id is equal to or a descendant of ancestor_id."""
+        if not candidate_id or ancestor_id not in self.items:
+            return False
+        if candidate_id == ancestor_id:
+            return True
+        curr = self.items.get(candidate_id)
+        visited = set()
+        while curr and curr.parent_id:
+            if curr.parent_id in visited:
+                break
+            visited.add(curr.parent_id)
+            if curr.parent_id == ancestor_id:
+                return True
+            curr = self.items.get(curr.parent_id)
+        return False
+
     def move_item(self, item_id: str, new_parent_id: Optional[str], index: Optional[int] = None):
         if item_id not in self.items:
             return
+        # Prevent circular tree structures
+        if new_parent_id and self.is_descendant(item_id, new_parent_id):
+            raise ValueError(f"Cannot move item '{item_id}' into its descendant '{new_parent_id}'.")
+
         item = self.items[item_id]
 
         # Remove from old parent
@@ -226,7 +250,8 @@ class MultiWriterProject:
             if item_id in self.items[item.parent_id].children:
                 self.items[item.parent_id].children.remove(item_id)
         elif item_id in self.root_item_ids:
-            self.root_item_ids.remove(item_id)
+            if item_id in self.root_item_ids:
+                self.root_item_ids.remove(item_id)
 
         item.parent_id = new_parent_id
         if new_parent_id and new_parent_id in self.items:
@@ -240,6 +265,8 @@ class MultiWriterProject:
                 self.root_item_ids.insert(index, item_id)
             else:
                 self.root_item_ids.append(item_id)
+
+        self._dirty = True
 
     def get_trash_folder_id(self) -> Optional[str]:
         for item_id, item in self.items.items():
@@ -262,9 +289,17 @@ class MultiWriterProject:
         os.makedirs(self.docs_dir, exist_ok=True)
         safe_id = PathSecurity.sanitize_filename(item_id)
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
+
+        import hashlib
+        h = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if self._text_hash_cache.get(item_id) == h and os.path.exists(doc_path):
+            return
+
         atomic_write(doc_path, text)
+        self._text_hash_cache[item_id] = h
         if item_id in self.items:
             self.items[item_id].updated_at = time.time()
+            self._dirty = True
 
     def get_word_count(self, item_id: str) -> int:
         text = self.get_text(item_id)
@@ -279,6 +314,32 @@ class MultiWriterProject:
                 if text:
                     chunks.append(text)
         return "\n\n---\n\n".join(chunks)
+
+    def get_scrivenings_composite(self, item_ids: List[str]) -> str:
+        """Generates a composite text buffer with resilient boundary markers."""
+        from ..scrivener.scrivenings import ScriveningsEngine
+        items_data = []
+        for i_id in item_ids:
+            if i_id in self.items and self.items[i_id].type != "folder":
+                title = self.items[i_id].title
+                content = self.get_text(i_id)
+                items_data.append((i_id, title, content))
+        return ScriveningsEngine.compose(items_data)
+
+    def save_scrivenings_composite(self, composite_text: str) -> Dict[str, Any]:
+        """Decomposes composite text and updates individual document files."""
+        from ..scrivener.scrivenings import ScriveningsEngine
+        decomp = ScriveningsEngine.decompose(composite_text)
+        updated_count = 0
+        for i_id, content in decomp["scenes"].items():
+            if i_id in self.items:
+                self.save_text(i_id, content)
+                updated_count += 1
+        return {
+            "updated_count": updated_count,
+            "unattributed": decomp.get("unattributed", []),
+            "success": decomp.get("success", True)
+        }
 
     def get_all_descendant_ids(self, parent_id: str) -> List[str]:
         """Gets all descendants of a binder item in depth-first order."""
@@ -299,27 +360,61 @@ class MultiWriterProject:
 
     # --- Snapshots System ---
     def take_snapshot(self, item_id: str, note: str = "") -> str:
-        """Captures a snapshot version of the document."""
+        """Captures a snapshot version of the document with deduplication."""
         if item_id not in self.items:
             raise ValueError(f"Item {item_id} not found")
         item_dir = os.path.join(self.snapshots_dir, item_id)
         os.makedirs(item_dir, exist_ok=True)
 
-        snapshot_id = f"snap_{int(time.time() * 1000)}"
         content = self.get_text(item_id)
+        import hashlib
+        h = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+        # Check latest snapshot to prevent redundant duplicates
+        snaps = self.list_snapshots(item_id)
+        if snaps:
+            latest = snaps[0]
+            latest_id = latest.get("id", "")
+            latest_text = self.get_snapshot_text(item_id, latest_id)
+            if hashlib.sha256(latest_text.encode("utf-8")).hexdigest() == h:
+                return latest_id
+
+        snapshot_id = f"snap_{int(time.time() * 1000)}"
         snap_meta = {
             "id": snapshot_id,
             "timestamp": time.time(),
             "date_str": time.strftime("%Y-%m-%d %H:%M:%S"),
             "note": note,
-            "words": len(content.split())
+            "words": len(content.split()),
+            "hash": h
         }
 
         with open(os.path.join(item_dir, f"{snapshot_id}.txt"), "w", encoding="utf-8") as f:
             f.write(content)
         atomic_write(os.path.join(item_dir, f"{snapshot_id}.json"), json.dumps(snap_meta, indent=2))
+        self.prune_snapshots(item_id, max_keep=30)
 
         return snapshot_id
+
+    def prune_snapshots(self, item_id: str, max_keep: int = 30) -> int:
+        """Prunes older snapshots exceeding max_keep retention threshold."""
+        snaps = self.list_snapshots(item_id)
+        if len(snaps) <= max_keep:
+            return 0
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
+        to_delete = snaps[max_keep:]
+        removed = 0
+        for s in to_delete:
+            sid = s.get("id")
+            if sid:
+                safe_sid = PathSecurity.sanitize_filename(sid)
+                txt_p = os.path.join(item_dir, f"{safe_sid}.txt")
+                json_p = os.path.join(item_dir, f"{safe_sid}.json")
+                if os.path.exists(txt_p): os.remove(txt_p)
+                if os.path.exists(json_p): os.remove(json_p)
+                removed += 1
+        return removed
 
     def list_snapshots(self, item_id: str) -> List[Dict[str, Any]]:
         safe_id = PathSecurity.sanitize_filename(item_id)
@@ -350,9 +445,67 @@ class MultiWriterProject:
         self.take_snapshot(item_id, note="Auto-snapshot before restore")
         self.save_text(item_id, text)
 
+    def verify_and_repair_integrity(self) -> Dict[str, Any]:
+        """Scans project items and docs for anomalies and safely repairs them."""
+        repaired_cycles = 0
+        repaired_dangling = 0
+        orphans_recovered = 0
+
+        # 1. Break circular parent references
+        for i_id, item in list(self.items.items()):
+            curr = item.parent_id
+            chain = {i_id}
+            while curr and curr in self.items:
+                if curr in chain:
+                    item.parent_id = None
+                    if i_id not in self.root_item_ids:
+                        self.root_item_ids.append(i_id)
+                    repaired_cycles += 1
+                    self._dirty = True
+                    break
+                chain.add(curr)
+                curr = self.items[curr].parent_id
+
+        # 2. Repair dangling child IDs
+        for i_id, item in self.items.items():
+            valid_children = [c for c in item.children if c in self.items]
+            if len(valid_children) != len(item.children):
+                repaired_dangling += (len(item.children) - len(valid_children))
+                item.children = valid_children
+                self._dirty = True
+
+        # 3. Clean root item IDs
+        valid_roots = [r for r in self.root_item_ids if r in self.items]
+        if len(valid_roots) != len(self.root_item_ids):
+            repaired_dangling += (len(self.root_item_ids) - len(valid_roots))
+            self.root_item_ids = valid_roots
+            self._dirty = True
+
+        # 4. Check for orphaned document files on disk
+        if os.path.exists(self.docs_dir):
+            for fname in os.listdir(self.docs_dir):
+                if fname.endswith(".md"):
+                    doc_id = fname[:-3]
+                    if doc_id not in self.items:
+                        rec = self.add_item(title=f"Recovered {doc_id[:8]}", item_type="text")
+                        orphans_recovered += 1
+
+        if self._dirty:
+            self.save(force=True)
+
+        return {
+            "healthy": (repaired_cycles == 0 and repaired_dangling == 0),
+            "repaired_cycles": repaired_cycles,
+            "repaired_dangling": repaired_dangling,
+            "orphans_recovered": orphans_recovered
+        }
+
     # --- Persistence ---
-    def save(self):
+    def save(self, force: bool = False):
         """Saves project metadata and binder structure to disk atomically."""
+        if not force and not self._dirty and os.path.exists(self.meta_file):
+            return
+
         os.makedirs(self.root_dir, exist_ok=True)
         meta = {
             "title": self.title,
@@ -368,6 +521,7 @@ class MultiWriterProject:
             "items": {k: v.to_dict() for k, v in self.items.items()}
         }
         atomic_write(self.binder_file, json.dumps(binder_data, indent=2))
+        self._dirty = False
 
     def load(self):
         """Loads project from directory."""
@@ -387,3 +541,4 @@ class MultiWriterProject:
                     k: BinderItem.from_dict(v)
                     for k, v in binder_data.get("items", {}).items()
                 }
+        self._dirty = False

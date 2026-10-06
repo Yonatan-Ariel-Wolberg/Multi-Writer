@@ -117,10 +117,15 @@ class OverleafMarkdownEditor(QWidget):
         self.stats_bar.addStretch()
         layout.addLayout(self.stats_bar)
 
-        # Debounced preview timer (200ms)
+        # Debounced preview timer (250ms)
         self.preview_timer = QTimer()
         self.preview_timer.setSingleShot(True)
         self.preview_timer.timeout.connect(self._update_preview)
+
+        # Debounced heavy readability stats timer (500ms)
+        self.stats_timer = QTimer()
+        self.stats_timer.setSingleShot(True)
+        self.stats_timer.timeout.connect(self._update_full_stats)
 
     def set_references(self, refs: Dict[str, str]):
         self.references_dict = refs
@@ -131,7 +136,7 @@ class OverleafMarkdownEditor(QWidget):
         self.editor.setPlainText(text)
         self.editor.blockSignals(False)
         self._update_preview()
-        self._update_stats()
+        self._update_full_stats()
 
     def get_text(self) -> str:
         return self.editor.toPlainText()
@@ -143,14 +148,22 @@ class OverleafMarkdownEditor(QWidget):
 
     def _on_text_modified(self):
         self.preview_timer.start(250)
-        self._update_stats()
+        self.stats_timer.start(500)
+        # Fast non-blocking word & char count immediately
+        txt = self.editor.toPlainText()
+        words = len(txt.split()) if txt else 0
+        chars = len(txt)
+        self.lbl_stats.setText(f"Words: {words:,} | Chars: {chars:,} | Updating metrics...")
         self.text_changed.emit()
 
-    def _update_stats(self):
+    def _update_full_stats(self):
         stats = compute_text_statistics(self.editor.toPlainText())
         txt = (f"Words: {stats['words']:,} | Chars: {stats['characters']:,} | "
-               f"Reading: {stats['reading_time_min']} min | Readability Grade: {stats['flesch_kincaid_grade']}")
+               f"Reading: {stats['reading_time_min']} min | Grade: {stats['flesch_kincaid_grade']} | Fog: {stats['gunning_fog']}")
         self.lbl_stats.setText(txt)
+
+    def _update_stats(self):
+        self._update_full_stats()
 
     def _update_preview(self):
         md = self.editor.toPlainText()

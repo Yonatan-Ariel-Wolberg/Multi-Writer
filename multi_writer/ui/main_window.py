@@ -379,6 +379,10 @@ class MultiWriterApp(QMainWindow):
         self.project.save()
         self.ref_manager.save()
         CrashRecoveryJournal(self.project.root_dir).clear_all()
+        self.setWindowTitle(f"Multi-Writer — {self.project.title}")
+        if hasattr(self, 'status_lbl'):
+            self.status_lbl.setText("● Ready")
+            self.status_lbl.setStyleSheet("color: #10b981; font-weight: 600; padding: 0 10px;")
         QMessageBox.information(self, "Project Saved", "All manuscripts, references, and plots saved successfully!")
 
     def _open_document_by_id(self, item_id: str):
@@ -415,11 +419,21 @@ class MultiWriterApp(QMainWindow):
             self.project.save_text(self.active_doc_id, txt)
             self.inspector.update_progress()
             self.nlp_timer.start(1500)
+            self._mark_modified()
 
             words = len(txt.split()) if txt else 0
             chars = len(txt)
             if hasattr(self, 'stats_chip'):
                 self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
+
+    def _mark_modified(self):
+        if self.project:
+            self.project._dirty = True
+            title = self.project.title or "Manuscript"
+            self.setWindowTitle(f"Multi-Writer — {title}*")
+            if hasattr(self, 'status_lbl'):
+                self.status_lbl.setText("● Modified")
+                self.status_lbl.setStyleSheet("color: #f59e0b; font-weight: 600; padding: 0 10px;")
 
     def _trigger_nlp_analysis(self):
         if self.active_doc_id and self.project:
@@ -508,13 +522,13 @@ class MultiWriterApp(QMainWindow):
                 res = ManuscriptExporter.import_overleaf_package(path, ref_manager=self.ref_manager)
                 if self.project:
                     self.project.title = res["title"]
-                    if res["author"]:
+                    if res.get("author"):
                         self.project.author = res["author"]
-                    doc = self.project.get_document(self.current_doc_id)
-                    if doc:
-                        doc.title = res["title"]
-                        doc.content = res["content"]
-                        self.binder._populate_tree()
+                    if self.active_doc_id and self.active_doc_id in self.project.items:
+                        doc_item = self.project.items[self.active_doc_id]
+                        doc_item.title = res["title"]
+                        self.project.save_text(self.active_doc_id, res["content"])
+                    self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
                 self.ref_tab._refresh_table()
                 self._mark_modified()
@@ -535,13 +549,13 @@ class MultiWriterApp(QMainWindow):
                 res = ManuscriptExporter.import_latex(raw_latex)
                 if self.project:
                     self.project.title = res["title"]
-                    if res["author"]:
+                    if res.get("author"):
                         self.project.author = res["author"]
-                    doc = self.project.get_document(self.current_doc_id)
-                    if doc:
-                        doc.title = res["title"]
-                        doc.content = res["content"]
-                        self.binder._populate_tree()
+                    if self.active_doc_id and self.active_doc_id in self.project.items:
+                        doc_item = self.project.items[self.active_doc_id]
+                        doc_item.title = res["title"]
+                        self.project.save_text(self.active_doc_id, res["content"])
+                    self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
                 self._mark_modified()
                 QMessageBox.information(
@@ -670,6 +684,17 @@ class MultiWriterApp(QMainWindow):
 
     def closeEvent(self, event):
         if self.project:
+            if getattr(self.project, '_dirty', False):
+                reply = QMessageBox.question(
+                    self, "Unsaved Changes",
+                    "You have unsaved changes in your manuscript. Do you want to save before closing?",
+                    QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel
+                )
+                if reply == QMessageBox.StandardButton.Save:
+                    self.save_project()
+                elif reply == QMessageBox.StandardButton.Cancel:
+                    event.ignore()
+                    return
             journal = CrashRecoveryJournal(self.project.root_dir)
             journal.clear_all()
         super().closeEvent(event)

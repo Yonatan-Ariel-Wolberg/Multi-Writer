@@ -183,6 +183,63 @@ class TestReferences(unittest.TestCase):
         finally:
             if os.path.exists(db_path): os.remove(db_path)
 
+    def test_expanded_citation_and_bibliography_styles(self):
+        mgr = ReferenceManager()
+        mgr.add(ReferenceItem(
+            citekey="feynman1965",
+            title="Quantum Electrodynamics",
+            authors=["Richard Feynman"],
+            year="1965",
+            journal="Phys. Rev.",
+            volume="138",
+            pages="100-120",
+            doi="10.1103/PhysRev.138.B100"
+        ))
+
+        # Citations
+        self.assertEqual(mgr.format_citation("feynman1965", style="chicago"), "(Richard Feynman 1965)")
+        self.assertEqual(mgr.format_citation("feynman1965", style="harvard"), "(Richard Feynman, 1965)")
+        self.assertEqual(mgr.format_citation("feynman1965", style="nature"), "[feynman1965]")
+        self.assertEqual(mgr.format_citation("feynman1965", style="vancouver"), "[feynman1965]")
+        self.assertEqual(mgr.format_citation("feynman1965", style="mla"), "(Richard Feynman)")
+
+        # Bibliography
+        chicago_bib = mgr.format_bibliography_entry("feynman1965", style="chicago")
+        self.assertIn("1965", chicago_bib)
+        self.assertIn("Quantum Electrodynamics", chicago_bib)
+
+        harvard_bib = mgr.format_bibliography_entry("feynman1965", style="harvard")
+        self.assertIn("'Quantum Electrodynamics'", harvard_bib)
+
+        nature_bib = mgr.format_bibliography_entry("feynman1965", style="nature")
+        self.assertIn("**138**", nature_bib)
+
+        vancouver_bib = mgr.format_bibliography_entry("feynman1965", style="vancouver")
+        self.assertIn("Phys. Rev. 1965", vancouver_bib)
+
+    def test_inverted_index_fast_search(self):
+        mgr = ReferenceManager()
+        for i in range(50):
+            mgr.add(ReferenceItem(
+                citekey=f"author{i}year",
+                title=f"Novel findings on thermodynamics {i}",
+                authors=[f"Scientist {i}"],
+                year=f"{2000 + i}",
+                tags=["physics", "quantum" if i % 2 == 0 else "optics"]
+            ))
+
+        # Search by token
+        q_res = mgr.search("thermodynamics")
+        self.assertEqual(len(q_res), 50)
+
+        # Search by specific tag
+        opt_res = mgr.search("optics")
+        self.assertEqual(len(opt_res), 25)
+
+        # Prefix search
+        sci_res = mgr.search("scien")
+        self.assertEqual(len(sci_res), 50)
+
 
 if __name__ == "__main__":
     unittest.main()

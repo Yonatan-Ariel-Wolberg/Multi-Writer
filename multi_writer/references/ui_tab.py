@@ -79,7 +79,7 @@ class ReferenceLibraryTab(QWidget):
         bib_preview_header = QHBoxLayout()
         bib_preview_header.addWidget(QLabel("<b>Style Preview:</b>"))
         self.cb_style = QComboBox()
-        self.cb_style.addItems(["APA 7th", "IEEE", "Chicago"])
+        self.cb_style.addItems(["APA 7th", "IEEE", "Chicago", "Harvard", "Nature", "Vancouver", "MLA 9th"])
         self.cb_style.currentTextChanged.connect(self._update_preview)
         bib_preview_header.addWidget(self.cb_style)
         details_layout.addLayout(bib_preview_header)
@@ -149,7 +149,15 @@ class ReferenceLibraryTab(QWidget):
         row = rows[0].row()
         if 0 <= row < len(self.active_keys):
             key = self.active_keys[row]
-            style = "apa" if "APA" in self.cb_style.currentText() else "ieee"
+            txt = self.cb_style.currentText().lower()
+            if "apa" in txt: style = "apa"
+            elif "ieee" in txt: style = "ieee"
+            elif "chicago" in txt: style = "chicago"
+            elif "harvard" in txt: style = "harvard"
+            elif "nature" in txt: style = "nature"
+            elif "vancouver" in txt: style = "vancouver"
+            elif "mla" in txt: style = "mla"
+            else: style = "apa"
             preview = self.manager.format_bibliography_entry(key, style=style)
             self.txt_style_preview.setMarkdown(preview)
 

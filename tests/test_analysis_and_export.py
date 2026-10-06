@@ -177,6 +177,123 @@ class TestAnalysisAndExport(unittest.TestCase):
             if os.path.exists(tmp_zip.name):
                 os.remove(tmp_zip.name)
 
+    def test_latex_math_syntax_validator(self):
+        from multi_writer.editors.latex_math import LaTeXMathRenderer
+
+        # 1. Unclosed environment
+        bad_env_tex = r"""
+        \begin{equation}
+        E = mc^2
+        """
+        errors = LaTeXMathRenderer.validate_syntax(bad_env_tex)
+        self.assertTrue(len(errors) > 0)
+        self.assertIn("Unclosed LaTeX environment", errors[0]["message"])
+
+        # 2. Mismatched environment
+        mismatched_tex = r"""
+        \begin{equation}
+        a = b
+        \end{align}
+        """
+        errors2 = LaTeXMathRenderer.validate_syntax(mismatched_tex)
+        self.assertTrue(any("Mismatched environment" in e["message"] for e in errors2))
+
+        # 3. Missing closing brace
+        bad_brace_tex = r"""
+        \begin{equation}
+        x = \frac{a+b}{c
+        \end{equation}
+        """
+        errors3 = LaTeXMathRenderer.validate_syntax(bad_brace_tex)
+        self.assertTrue(any("Missing closing brace" in e["message"] for e in errors3))
+
+        # 4. Perfectly valid equation
+        clean_tex = r"""
+        \begin{equation}
+        x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+        \end{equation}
+        """
+        errors4 = LaTeXMathRenderer.validate_syntax(clean_tex)
+        self.assertEqual(len(errors4), 0)
+
+    def test_gunning_fog_and_ari_readability(self):
+        text = (
+            "The quintessential characteristic of academic discourse involves the continuous articulation "
+            "of multidimensional hypotheses. Comprehension demands substantial cognitive engagement."
+        )
+        stats = compute_text_statistics(text)
+        self.assertIn("gunning_fog", stats)
+        self.assertIn("automated_readability_index", stats)
+        self.assertTrue(stats["gunning_fog"] > 10.0)
+        self.assertTrue(stats["automated_readability_index"] > 5.0)
+
+    def test_latex_math_matrices_and_cases(self):
+        from multi_writer.editors.latex_math import LaTeXMathRenderer
+
+        tex = r"""
+        \begin{vmatrix}
+        a & b \\
+        c & d
+        \end{vmatrix}
+
+        \begin{cases}
+        x & \text{if } x > 0 \\
+        -x & \text{otherwise}
+        \end{cases}
+
+        $\binom{n}{k}$
+        """
+        clean_text, entries = LaTeXMathRenderer.extract_math_blocks(tex)
+        self.assertEqual(len(entries), 3)
+
+        # Check vmatrix
+        vmat_html = LaTeXMathRenderer.render_to_html(entries[0])
+        self.assertIn("|", vmat_html)
+        self.assertIn("<table", vmat_html)
+
+        # Check cases
+        cases_html = LaTeXMathRenderer.render_to_html(entries[1])
+        self.assertIn("&#123;", cases_html)
+
+        # Check binomial
+        binom_html = LaTeXMathRenderer.render_to_html(entries[2])
+        self.assertIn("mw-binom", binom_html)
+
+    def test_grammar_exact_offsets_no_drift(self):
+        checker = OfflineGrammarChecker()
+        # Text with multiple spaces and newlines between sentences
+        text = "This is a clean sentence.   \n\n  It is in the on at to for with by from of that there.   \n\nAnother short sentence."
+        issues = checker.check(text)
+        sticky_issues = [i for i in issues if i.rule_id == "STICKY_SENTENCE"]
+        self.assertTrue(len(sticky_issues) >= 1)
+        # Verify the offset points exactly to the sticky sentence text
+        sticky = sticky_issues[0]
+        extracted = text[sticky.offset:sticky.offset + sticky.length]
+        self.assertTrue(extracted.startswith("It is in the on at"))
+
+    def test_docx_styled_runs(self):
+        from multi_writer.export.docx_export import DocxEngine
+        if not DocxEngine.is_available():
+            return
+
+        import docx
+        doc = docx.Document()
+        p = doc.add_paragraph()
+        DocxEngine._add_styled_runs(p, "This is **bold text**, this is *italic text*, and `code snippet` here.")
+        
+        # Check that runs were created with appropriate styling flags
+        bold_runs = [r for r in p.runs if r.bold]
+        italic_runs = [r for r in p.runs if r.italic]
+        code_runs = [r for r in p.runs if r.font.name == "Consolas"]
+
+        self.assertEqual(len(bold_runs), 1)
+        self.assertEqual(bold_runs[0].text, "bold text")
+        self.assertEqual(len(italic_runs), 1)
+        self.assertEqual(italic_runs[0].text, "italic text")
+        self.assertEqual(len(code_runs), 1)
+        self.assertEqual(code_runs[0].text, "code snippet")
+
 
 if __name__ == "__main__":
     unittest.main()
+

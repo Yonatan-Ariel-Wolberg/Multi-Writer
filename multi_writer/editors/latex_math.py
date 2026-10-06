@@ -7,7 +7,7 @@ while retaining KaTeX/MathJax compatibility tags.
 
 import re
 import html
-from typing import Tuple, List, Dict, Optional
+from typing import Tuple, List, Dict, Optional, Any
 
 
 class LaTeXMathRenderer:
@@ -66,14 +66,15 @@ class LaTeXMathRenderer:
         """
         Extracts all LaTeX math blocks and inline formulas, replacing them with markers.
         Recognizes:
-          - Environments: equation, equation*, align, align*, gather, gather*, multline, matrix, pmatrix, bmatrix
+          - Environments: equation, equation*, align, align*, gather, gather*, multline, matrix, pmatrix, bmatrix, vmatrix, Bmatrix, Vmatrix, cases, aligned, split
           - TeX Display: $$...$$, \\[...\\]
           - TeX Inline: $...$, \\(...\\)
         """
+        text = text.replace('\r\n', '\n')
         math_entries = []
 
         # 1. LaTeX Environments: \begin{env} ... \end{env}
-        env_pattern = r'\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}(.*?)\\end\{\1\}'
+        env_pattern = r'\\begin\{(equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}(.*?)\\end\{\1\}'
         def save_env(match):
             idx = len(math_entries)
             env_name = match.group(1)
@@ -162,9 +163,11 @@ class LaTeXMathRenderer:
         env = entry.get("env", "")
         escaped_tex = html.escape(entry["full_tex"])
 
-        if env.startswith("align"):
+        if env.startswith("align") or env in ("gathered", "split"):
             inner_html = cls._render_align_env(code)
-        elif env in ("matrix", "pmatrix", "bmatrix"):
+        elif env == "cases":
+            inner_html = cls._render_cases_env(code)
+        elif env in ("matrix", "pmatrix", "bmatrix", "vmatrix", "Bmatrix", "Vmatrix"):
             inner_html = cls._render_matrix_env(code, env)
         else:
             inner_html = cls._convert_tex_math(code)
@@ -208,8 +211,25 @@ class LaTeXMathRenderer:
         return f'<table style="margin: 0 auto; border-collapse: collapse; border: none;">{"".join(html_rows)}</table>'
 
     @classmethod
+    def _render_cases_env(cls, code: str) -> str:
+        """Renders cases environment (piecewise equations)."""
+        rows = [r.strip() for r in code.split(r'\\') if r.strip()]
+        html_rows = []
+        for row in rows:
+            cols = [c.strip() for c in row.split('&')]
+            tds = []
+            for i, col in enumerate(cols):
+                rendered = cls._convert_tex_math(col)
+                pad = "padding: 2px 10px;" if i > 0 else "padding: 2px 4px;"
+                tds.append(f'<td align="left" style="{pad} border: none;">{rendered}</td>')
+            html_rows.append(f'<tr>{"".join(tds)}</tr>')
+
+        table = f'<table style="display: inline-table; vertical-align: middle; border-collapse: collapse; border: none; text-align: left;">{"".join(html_rows)}</table>'
+        return f'<span style="font-size: 1.6em; vertical-align: middle; margin-right: 4px;">&#123;</span>{table}'
+
+    @classmethod
     def _render_matrix_env(cls, code: str, env: str) -> str:
-        """Renders matrix, pmatrix, bmatrix as an HTML table with delimiters."""
+        """Renders matrix, pmatrix, bmatrix, vmatrix, Bmatrix, Vmatrix as an HTML table with delimiters."""
         rows = [r.strip() for r in code.split(r'\\') if r.strip()]
         html_rows = []
         for row in rows:
@@ -225,6 +245,12 @@ class LaTeXMathRenderer:
             return f'<span style="font-size: 1.4em; vertical-align: middle;">(</span>{table}<span style="font-size: 1.4em; vertical-align: middle;">)</span>'
         elif env == "bmatrix":
             return f'<span style="font-size: 1.4em; vertical-align: middle;">[</span>{table}<span style="font-size: 1.4em; vertical-align: middle;">]</span>'
+        elif env == "vmatrix":
+            return f'<span style="font-size: 1.4em; vertical-align: middle; padding: 0 2px;">|</span>{table}<span style="font-size: 1.4em; vertical-align: middle; padding: 0 2px;">|</span>'
+        elif env == "Bmatrix":
+            return f'<span style="font-size: 1.4em; vertical-align: middle;">&#123;</span>{table}<span style="font-size: 1.4em; vertical-align: middle;">&#125;</span>'
+        elif env == "Vmatrix":
+            return f'<span style="font-size: 1.4em; vertical-align: middle; padding: 0 2px;">&#8214;</span>{table}<span style="font-size: 1.4em; vertical-align: middle; padding: 0 2px;">&#8214;</span>'
         return table
 
     @classmethod
@@ -258,6 +284,9 @@ class LaTeXMathRenderer:
 
         # 3. Handle Fractions: \frac{num}{den} and \dfrac{num}{den}
         s = cls._parse_fractions(s)
+
+        # 3b. Handle Binomials: \binom{n}{k}
+        s = cls._parse_binomials(s)
 
         # 4. Handle Roots: \sqrt[n]{x} and \sqrt{x}
         s = cls._parse_roots(s)
@@ -346,6 +375,34 @@ class LaTeXMathRenderer:
 
             s = s[:start] + frac_html + s[b2_close:]
 
+        return s
+
+    @classmethod
+    def _parse_binomials(cls, s: str) -> str:
+        """Parses \\binom{n}{k} into HTML binomial coefficient notation."""
+        while r'\binom' in s:
+            m = re.search(r'\\binom\{', s)
+            if not m:
+                break
+            start = m.start()
+            b1_open = m.end() - 1
+            n_val, b1_close = cls._extract_brace_content(s, b1_open)
+            b2_open = s.find('{', b1_close) if (b1_close >= len(s) or s[b1_close] != '{') else b1_close
+            if b2_open == -1 or b2_open - b1_close > 2:
+                break
+            k_val, b2_close = cls._extract_brace_content(s, b2_open)
+            ren_n = cls._convert_tex_math(n_val)
+            ren_k = cls._convert_tex_math(k_val)
+            binom_html = (
+                f'<table class="mw-binom" style="display: inline-table; vertical-align: middle; '
+                f'text-align: center; border-collapse: collapse; margin: 0 3px; border: none;" border="0" cellpadding="0" cellspacing="0">'
+                f'<tr><td rowspan="2" style="font-size: 1.4em; padding: 0 1px; border: none; vertical-align: middle;">(</td>'
+                f'<td align="center" style="padding: 0 2px; font-size: 88%; border: none;">{ren_n}</td>'
+                f'<td rowspan="2" style="font-size: 1.4em; padding: 0 1px; border: none; vertical-align: middle;">)</td></tr>'
+                f'<tr><td align="center" style="padding: 0 2px; font-size: 88%; border: none;">{ren_k}</td></tr>'
+                f'</table>'
+            )
+            s = s[:start] + binom_html + s[b2_close:]
         return s
 
     @classmethod
@@ -455,3 +512,73 @@ class LaTeXMathRenderer:
                 styled = re.sub(r'\b([a-zA-Z])\b', r'<i>\1</i>', token)
                 result.append(styled)
         return "".join(result)
+
+    @classmethod
+    def validate_syntax(cls, text: str) -> List[Dict[str, Any]]:
+        """
+        Validates LaTeX math formulas, detecting unmatched braces,
+        unclosed environments, and mismatched delimiters.
+        Returns a list of diagnostic errors with hints.
+        """
+        diagnostics = []
+
+        # 1. Check for unclosed / mismatched environments
+        open_envs = []
+        for match in re.finditer(r'\\(begin|end)\{([a-zA-Z*]+)\}', text):
+            cmd, name = match.group(1), match.group(2)
+            if cmd == "begin":
+                open_envs.append((name, match.start()))
+            elif cmd == "end":
+                if open_envs and open_envs[-1][0] == name:
+                    open_envs.pop()
+                elif open_envs:
+                    expected = open_envs[-1][0]
+                    diagnostics.append({
+                        "type": "error",
+                        "message": f"Mismatched environment: found \\end{{{name}}} but expected \\end{{{expected}}}",
+                        "pos": match.start(),
+                        "hint": f"Replace with \\end{{{expected}}} or close inner environment first."
+                    })
+                else:
+                    diagnostics.append({
+                        "type": "error",
+                        "message": f"Stray \\end{{{name}}} without matching \\begin{{{name}}}",
+                        "pos": match.start(),
+                        "hint": f"Remove \\end{{{name}}} or add matching \\begin{{{name}}}."
+                    })
+
+        for name, pos in open_envs:
+            diagnostics.append({
+                "type": "error",
+                "message": f"Unclosed LaTeX environment: \\begin{{{name}}} is missing \\end{{{name}}}",
+                "pos": pos,
+                "hint": f"Add \\end{{{name}}} to close the environment."
+            })
+
+        # 2. Check for unmatched curly braces inside math blocks
+        _, entries = cls.extract_math_blocks(text)
+        for entry in entries:
+            code = entry["code"]
+            depth = 0
+            for i, ch in enumerate(code):
+                if ch == '{' and (i == 0 or code[i-1] != '\\'):
+                    depth += 1
+                elif ch == '}' and (i == 0 or code[i-1] != '\\'):
+                    depth -= 1
+                    if depth < 0:
+                        diagnostics.append({
+                            "type": "error",
+                            "message": f"Extraneous closing brace '}}' in {entry['env']}",
+                            "pos": i,
+                            "hint": "Check parameter grouping in equation."
+                        })
+                        depth = 0
+            if depth > 0:
+                diagnostics.append({
+                    "type": "error",
+                    "message": f"Missing closing brace '}}' in {entry['env']}: {depth} unclosed brace(s)",
+                    "pos": len(code),
+                    "hint": "Ensure all \\frac{...}{...} and sub/superscript braces are balanced."
+                })
+
+        return diagnostics

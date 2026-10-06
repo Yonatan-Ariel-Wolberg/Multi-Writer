@@ -3,6 +3,7 @@ Character & World-Building Dossier Studio.
 Structured character sheets, role tracking, and world bible integrated with Scrivener Binder.
 """
 
+import re
 from typing import Optional, Dict, Any, List
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, 
                              QListWidgetItem, QFormLayout, QLineEdit, QTextEdit, 
@@ -101,7 +102,30 @@ class CharacterDossierTab(QWidget):
 
         text = self.project.get_text(item_id)
         self.name_in.setText(doc_item.title)
-        self.bio_in.setPlainText(text)
+
+        # Parse structured fields if present
+        m_role = re.search(r'-\s+\*\*Role\*\*:\s*([^\n]+)', text)
+        if m_role:
+            role_txt = m_role.group(1).strip()
+            idx = self.role_in.findText(role_txt)
+            if idx >= 0:
+                self.role_in.setCurrentIndex(idx)
+
+        m_goal = re.search(r'-\s+\*\*Goal\*\*:\s*([^\n]+)', text)
+        self.goal_in.setText(m_goal.group(1).strip() if m_goal else "")
+
+        m_flaw = re.search(r'-\s+\*\*Flaw/Need\*\*:\s*([^\n]+)', text)
+        self.flaw_in.setText(m_flaw.group(1).strip() if m_flaw else "")
+
+        m_rel = re.search(r'## Relationships\s*\n\n?(.*)$', text, flags=re.DOTALL)
+        self.relations_in.setPlainText(m_rel.group(1).strip() if m_rel else "")
+
+        m_bio = re.search(r'## Description & Notes\s*\n\n?(.*?)(?=\n## Relationships|\Z)', text, flags=re.DOTALL)
+        if m_bio:
+            self.bio_in.setPlainText(m_bio.group(1).strip())
+        else:
+            cleaned_bio = re.sub(r'^#\s+[^\n]+\n\n?', '', text)
+            self.bio_in.setPlainText(cleaned_bio.strip())
 
     def _add_character(self):
         if not self.project:
@@ -136,13 +160,13 @@ class CharacterDossierTab(QWidget):
         item.title = self.name_in.text().strip() or item.title
         content = f"# {item.title}\n\n"
         content += f"- **Role**: {self.role_in.currentText()}\n"
-        if self.goal_in.text():
-            content += f"- **Goal**: {self.goal_in.text()}\n"
-        if self.flaw_in.text():
-            content += f"- **Flaw/Need**: {self.flaw_in.text()}\n"
-        content += f"\n## Description & Notes\n\n{self.bio_in.toPlainText()}\n\n"
-        if self.relations_in.toPlainText():
-            content += f"## Relationships\n\n{self.relations_in.toPlainText()}\n"
+        if self.goal_in.text().strip():
+            content += f"- **Goal**: {self.goal_in.text().strip()}\n"
+        if self.flaw_in.text().strip():
+            content += f"- **Flaw/Need**: {self.flaw_in.text().strip()}\n"
+        content += f"\n## Description & Notes\n\n{self.bio_in.toPlainText().strip()}\n\n"
+        if self.relations_in.toPlainText().strip():
+            content += f"## Relationships\n\n{self.relations_in.toPlainText().strip()}\n"
 
         self.project.save_text(self.current_char_id, content)
         self.project.save()

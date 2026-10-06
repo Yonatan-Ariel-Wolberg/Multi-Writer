@@ -11,7 +11,8 @@ class SceneCard:
     def __init__(self, card_id: Optional[str] = None, title: str = "New Scene",
                  description: str = "", color: str = "#3b82f6",
                  characters: Optional[List[str]] = None, places: Optional[List[str]] = None,
-                 binder_item_id: Optional[str] = None):
+                 binder_item_id: Optional[str] = None, tags: Optional[List[str]] = None,
+                 act: str = "Act 1", completed: bool = False, word_count_estimate: int = 1500):
         self.id = card_id or str(uuid.uuid4())
         self.title = title
         self.description = description
@@ -19,6 +20,10 @@ class SceneCard:
         self.characters = characters or []
         self.places = places or []
         self.binder_item_id = binder_item_id
+        self.tags = tags or []
+        self.act = act
+        self.completed = completed
+        self.word_count_estimate = word_count_estimate
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -29,6 +34,10 @@ class SceneCard:
             "characters": self.characters,
             "places": self.places,
             "binder_item_id": self.binder_item_id,
+            "tags": self.tags,
+            "act": self.act,
+            "completed": self.completed,
+            "word_count_estimate": self.word_count_estimate,
         }
 
     @classmethod
@@ -41,6 +50,10 @@ class SceneCard:
             characters=data.get("characters", []),
             places=data.get("places", []),
             binder_item_id=data.get("binder_item_id"),
+            tags=data.get("tags", []),
+            act=data.get("act", "Act 1"),
+            completed=data.get("completed", False),
+            word_count_estimate=data.get("word_count_estimate", 1500),
         )
 
 
@@ -125,6 +138,93 @@ class PlotTimelineData:
         key = self._cell_key(line_id, col_id)
         if key in self.cards:
             del self.cards[key]
+
+    def filter_cards(self, character: Optional[str] = None,
+                     place: Optional[str] = None,
+                     tag: Optional[str] = None,
+                     act: Optional[str] = None,
+                     completed: Optional[bool] = None) -> List[SceneCard]:
+        """Filters scene cards across the matrix by arbitrary criteria."""
+        res = []
+        for card in self.cards.values():
+            if character and character not in card.characters:
+                continue
+            if place and place not in card.places:
+                continue
+            if tag and tag not in card.tags:
+                continue
+            if act and card.act.lower() != act.lower():
+                continue
+            if completed is not None and card.completed != completed:
+                continue
+            res.append(card)
+        return res
+
+    def export_outline_markdown(self) -> str:
+        """Exports full timeline matrix into a comprehensive manuscript plot outline."""
+        lines = ["# Narrative Timeline & Plot Outline\n"]
+        plotline_map = {p.id: p for p in self.plotlines}
+
+        for col in sorted(self.columns, key=lambda c: c.position):
+            lines.append(f"## {col.title}")
+            col_has_cards = False
+            for p_id, p in plotline_map.items():
+                card = self.get_card(p_id, col.id)
+                if card:
+                    col_has_cards = True
+                    status_badge = "✓" if card.completed else "○"
+                    lines.append(f"### {status_badge} [{p.title}] {card.title} ({card.act})")
+                    if card.description:
+                        lines.append(f"{card.description}\n")
+                    meta_tags = []
+                    if card.characters:
+                        meta_tags.append(f"**POV/Characters**: {', '.join(card.characters)}")
+                    if card.places:
+                        meta_tags.append(f"**Location**: {', '.join(card.places)}")
+                    if card.tags:
+                        meta_tags.append(f"**Tags**: {', '.join(card.tags)}")
+                    if meta_tags:
+                        lines.append(" - " + " | ".join(meta_tags))
+                    lines.append("")
+            if not col_has_cards:
+                lines.append("*No scene cards plotted for this beat.*\n")
+
+        return "\n".join(lines)
+
+    def sync_to_binder(self, project) -> int:
+        """Generates or updates binder text documents corresponding to timeline scene cards."""
+        synced = 0
+        plot_folder = None
+        for i_id, item in project.items.items():
+            if item.title == "Manuscript" and item.type == "folder":
+                plot_folder = item
+                break
+        if not plot_folder:
+            plot_folder = project.add_item("Plotted Manuscript", item_type="folder")
+
+        for col in sorted(self.columns, key=lambda c: c.position):
+            ch_folder = project.add_item(col.title, item_type="folder", parent_id=plot_folder.id)
+            for p in self.plotlines:
+                card = self.get_card(p.id, col.id)
+                if card:
+                    doc = project.add_item(
+                        title=f"{card.title} ({p.title})",
+                        item_type="text",
+                        parent_id=ch_folder.id,
+                        synopsis=card.description,
+                        target_words=card.word_count_estimate
+                    )
+                    card.binder_item_id = doc.id
+                    doc_content = (
+                        f"# {card.title}\n\n"
+                        f"> **Beat**: {col.title} | **Plotline**: {p.title} | **Act**: {card.act}\n\n"
+                        f"{card.description}\n\n"
+                    )
+                    project.save_text(doc.id, doc_content)
+                    synced += 1
+
+        project.save(force=True)
+        return synced
 
     def to_dict(self) -> Dict[str, Any]:
         return {

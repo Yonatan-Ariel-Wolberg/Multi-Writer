@@ -36,7 +36,7 @@ class ManuscriptExporter:
             return f"%%MW_MATH_EXP_{idx}%%"
 
         # Protect environments, $$, \[, \(, $
-        env_pat = r'\\begin\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}.*?\\end\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}'
+        env_pat = r'\\begin\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}'
         content_safe = re.sub(env_pat, save_math, content, flags=re.DOTALL)
         content_safe = re.sub(r'\$\$.*?\$\$', save_math, content_safe, flags=re.DOTALL)
         content_safe = re.sub(r'\\\[.*?\\\]', save_math, content_safe, flags=re.DOTALL)
@@ -236,7 +236,7 @@ class ManuscriptExporter:
             math_blocks.append(match.group(0))
             return f"%%MW_LATEX_MATH_{idx}%%"
 
-        env_pat = r'\\begin\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}.*?\\end\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}'
+        env_pat = r'\\begin\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}'
         body = re.sub(env_pat, save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\$\$.*?\$\$', save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\\\[.*?\\\]', save_latex_math, body, flags=re.DOTALL)

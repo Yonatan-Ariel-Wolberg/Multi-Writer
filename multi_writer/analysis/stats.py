@@ -22,6 +22,8 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
             "flesch_reading_ease": 100.0,
             "flesch_kincaid_grade": 0.0,
             "coleman_liau_index": 0.0,
+            "gunning_fog": 0.0,
+            "automated_readability_index": 0.0,
             "avg_word_length": 0.0,
             "avg_sentence_length": 0.0,
         }
@@ -48,7 +50,9 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
         matches = re.findall(r'[aeiouy]{1,2}', w)
         return max(1, len(matches))
 
-    syllable_count = sum(count_syllables(w) for w in words) if words else 0
+    syllable_counts = [count_syllables(w) for w in words]
+    syllable_count = sum(syllable_counts) if words else 0
+    complex_word_count = sum(1 for c in syllable_counts if c >= 3)
 
     # Readability Formulas
     words_per_sentence = word_count / sentence_count
@@ -68,6 +72,15 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
     coleman_liau = 0.0588 * L - 0.296 * S - 15.8
     coleman_liau = max(0.0, round(coleman_liau, 1))
 
+    # Gunning Fog Index: 0.4 * ((words / sentences) + 100 * (complex_words / words))
+    pct_complex = (complex_word_count / max(1, word_count)) * 100
+    gunning_fog = 0.4 * (words_per_sentence + pct_complex)
+    gunning_fog = max(0.0, round(gunning_fog, 1))
+
+    # Automated Readability Index (ARI): 4.71 * (chars / words) + 0.5 * (words / sentences) - 21.43
+    ari = 4.71 * (char_no_spaces / max(1, word_count)) + 0.5 * words_per_sentence - 21.43
+    ari = max(0.0, round(ari, 1))
+
     # Timing estimates
     reading_time = round(word_count / 225.0, 1)  # ~225 wpm average adult reading
     speaking_time = round(word_count / 135.0, 1) # ~135 wpm speech speed
@@ -85,6 +98,8 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
         "flesch_reading_ease": flesch_reading_ease,
         "flesch_kincaid_grade": flesch_kincaid_grade,
         "coleman_liau_index": coleman_liau,
+        "gunning_fog": gunning_fog,
+        "automated_readability_index": ari,
         "avg_word_length": avg_word_len,
         "avg_sentence_length": round(words_per_sentence, 1),
     }

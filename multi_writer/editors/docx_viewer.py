@@ -3,6 +3,7 @@ DOCX Document Editor and Importer Tab.
 Enables opening, editing, formatting, and exporting Microsoft Word (.docx) documents.
 """
 
+import os
 from typing import Optional
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, 
                              QFileDialog, QMessageBox, QLabel, QTextEdit)
@@ -49,7 +50,7 @@ class DocxEditorTab(QWidget):
         try:
             content = DocxEngine.import_docx(path)
             self.editor.setPlainText(content)
-            self.current_filename = path.split("/")[-1]
+            self.current_filename = os.path.basename(path)
             self.lbl_title.setText(f"<b>DOCX: {self.current_filename}</b>")
             QMessageBox.information(self, "Loaded", f"Successfully extracted text and styles from {self.current_filename}!")
         except Exception as e:

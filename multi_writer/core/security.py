@@ -11,6 +11,7 @@ import io
 import json
 import base64
 import hashlib
+import hmac
 import zipfile
 from typing import Optional, Dict, Any
 
@@ -82,7 +83,8 @@ class PathSecurity:
 class VaultEncryption:
     """AES-256 / PBKDF2 Project Vault Encryption for theft prevention and offline privacy."""
 
-    ITERATIONS = 300_000
+    ITERATIONS = 600_000
+    LEGACY_ITERATIONS = 300_000
 
     @classmethod
     def is_crypto_available(cls) -> bool:
@@ -121,7 +123,7 @@ class VaultEncryption:
 
     @classmethod
     def decrypt_bytes(cls, encrypted_data: bytes, password: str) -> bytes:
-        """Decrypts AES-256-GCM vault payload."""
+        """Decrypts AES-256-GCM vault payload with automatic fallback for older iterations."""
         if len(encrypted_data) < 32:
             raise SecurityError("Corrupt vault payload: too short.")
 
@@ -136,18 +138,21 @@ class VaultEncryption:
                 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
                 from cryptography.hazmat.primitives import hashes
 
-                kdf = PBKDF2HMAC(
-                    algorithm=hashes.SHA256(),
-                    length=32,
-                    salt=salt,
-                    iterations=cls.ITERATIONS,
-                )
-                key = kdf.derive(password.encode('utf-8'))
-                aesgcm = AESGCM(key)
-                try:
-                    return aesgcm.decrypt(nonce, ciphertext, None)
-                except Exception:
-                    raise SecurityError("Incorrect vault password or data corrupted.")
+                # First try modern iterations (600,000)
+                for iters in (cls.ITERATIONS, cls.LEGACY_ITERATIONS):
+                    kdf = PBKDF2HMAC(
+                        algorithm=hashes.SHA256(),
+                        length=32,
+                        salt=salt,
+                        iterations=iters,
+                    )
+                    key = kdf.derive(password.encode('utf-8'))
+                    aesgcm = AESGCM(key)
+                    try:
+                        return aesgcm.decrypt(nonce, ciphertext, None)
+                    except Exception:
+                        continue
+                raise SecurityError("Incorrect vault password or data corrupted.")
             else:
                 return cls._fallback_decrypt(ciphertext, password, salt, nonce)
         elif magic == b"MWFB":
@@ -160,7 +165,7 @@ class VaultEncryption:
 
     @classmethod
     def _fallback_encrypt(cls, data: bytes, password: str, salt: bytes, nonce: bytes) -> bytes:
-        # PBKDF2 derivation
+        # PBKDF2 derivation with 600,000 iterations
         key = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, cls.ITERATIONS, dklen=32)
         # Keystream generation with HMAC-SHA256 in counter mode
         keystream = bytearray()
@@ -171,26 +176,26 @@ class VaultEncryption:
             block_idx += 1
 
         ciphertext = bytes(a ^ b for a, b in zip(data, keystream[:len(data)]))
-        tag = hashlib.sha256(key + ciphertext).digest()
+        tag = hmac.new(key, ciphertext, hashlib.sha256).digest()
         return b"MWFB" + salt + nonce + tag + ciphertext
 
     @classmethod
     def _fallback_decrypt(cls, raw: bytes, password: str, salt: bytes, nonce: bytes) -> bytes:
         tag = raw[:32]
         ciphertext = raw[32:]
-        key = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, cls.ITERATIONS, dklen=32)
-        computed_tag = hashlib.sha256(key + ciphertext).digest()
-        if not hashlib.compare_digest(tag, computed_tag):
-            raise SecurityError("Incorrect vault password or data tampered.")
+        for iters in (cls.ITERATIONS, cls.LEGACY_ITERATIONS):
+            key = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, iters, dklen=32)
+            computed_tag = hmac.new(key, ciphertext, hashlib.sha256).digest()
+            if hmac.compare_digest(tag, computed_tag):
+                keystream = bytearray()
+                block_idx = 0
+                while len(keystream) < len(ciphertext):
+                    block = hashlib.sha256(key + nonce + block_idx.to_bytes(4, 'big')).digest()
+                    keystream.extend(block)
+                    block_idx += 1
+                return bytes(a ^ b for a, b in zip(ciphertext, keystream[:len(ciphertext)]))
 
-        keystream = bytearray()
-        block_idx = 0
-        while len(keystream) < len(ciphertext):
-            block = hashlib.sha256(key + nonce + block_idx.to_bytes(4, 'big')).digest()
-            keystream.extend(block)
-            block_idx += 1
-
-        return bytes(a ^ b for a, b in zip(ciphertext, keystream[:len(ciphertext)]))
+        raise SecurityError("Incorrect vault password or data tampered.")
 
     @classmethod
     def export_project_to_vault(cls, project_dir: str, password: str, vault_filepath: str):

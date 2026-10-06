@@ -110,6 +110,25 @@ class TestSecurityAndRecovery(unittest.TestCase):
         journal.clear_doc("doc-1")
         self.assertFalse(journal.has_pending_recovery())
 
+    def test_vault_iterations_and_hmac_fallback(self):
+        secret = b"Manuscript under trade secret protection."
+        pwd = "SafeKey2026!Offline"
+
+        # 1. Fallback pure-python HMAC roundtrip
+        salt = os.urandom(16)
+        nonce = os.urandom(12)
+        fb_enc = VaultEncryption._fallback_encrypt(secret, pwd, salt, nonce)
+        self.assertTrue(fb_enc.startswith(b"MWFB"))
+        # Decrypt via public API
+        fb_dec = VaultEncryption.decrypt_bytes(fb_enc, pwd)
+        self.assertEqual(fb_dec, secret)
+
+        # 2. Tampered fallback payload must raise SecurityError
+        tampered = fb_enc[:-4] + b"XXXX"
+        with self.assertRaises(SecurityError):
+            VaultEncryption.decrypt_bytes(tampered, pwd)
+
 
 if __name__ == "__main__":
     unittest.main()
+

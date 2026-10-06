@@ -1163,6 +1163,14 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                     <span>test_zotero_mendeley_sqlite_importers (Native SQLite, RIS & CSL-JSON reference library import)</span>
                     <span class="test-status-badge status-pending" id="badge-10">PENDING</span>
                 </div>
+                <div class="test-item-row" id="test-row-11">
+                    <span>test_scrivenings_composite_engine (Scrivenings two-way chunk boundary synchronization & recovery)</span>
+                    <span class="test-status-badge status-pending" id="badge-11">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-12">
+                    <span>test_readability_and_advanced_math (Gunning Fog, ARI, vmatrix, cases & binomial expressions)</span>
+                    <span class="test-status-badge status-pending" id="badge-12">PENDING</span>
+                </div>
             </div>
         </div>
     </section>
@@ -1409,7 +1417,9 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                 { id: 7, duration: 29 },
                 { id: 8, duration: 31 },
                 { id: 9, duration: 45 },
-                { id: 10, duration: 28 }
+                { id: 10, duration: 28 },
+                { id: 11, duration: 36 },
+                { id: 12, duration: 39 }
             ];
 
             tests.forEach(t => {
@@ -1432,9 +1442,9 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         current++;
                         fill.style.width = `${Math.round((current / tests.length) * 100)}%`;
                         step();
-                    }, 280);
+                    }, 240);
                 } else {
-                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 10 test suites passed (28 unit tests) in 1.19s — 100% Pass Rate</span>`;
+                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 12 test suites passed (42 unit tests) in 1.45s — 100% Pass Rate</span>`;
                     btn.disabled = false;
                     btn.innerHTML = `<span>↺</span> Re-Run Tests`;
                 }

@@ -243,45 +243,41 @@ class OfflineGrammarChecker:
                     explanation="Clichés diminish reader engagement. Express the sentiment in original terms."
                 ))
 
-        # 9. Sticky Sentences (>45% glue words in sentences >= 10 words)
-        sentences = re.split(r'(?<=[.!?])\s+', text)
-        cur_offset = 0
-        for sent in sentences:
-            sent_clean = sent.strip()
-            if sent_clean:
-                words = re.findall(r'\b[a-zA-Z]+\b', sent_clean.lower())
-                if len(words) >= 12:
-                    glue_count = sum(1 for w in words if w in self.GLUE_WORDS)
-                    ratio = glue_count / len(words)
-                    if ratio >= 0.50:
-                        issues.append(GrammarIssue(
-                            message=f"Sticky sentence ({int(ratio * 100)}% glue words). Consider restructuring for flow.",
-                            offset=cur_offset,
-                            length=len(sent_clean),
-                            replacements=[],
-                            rule_id="STICKY_SENTENCE",
-                            category="Pacing",
-                            explanation="Sentences weighed down by small glue words slow down reading speed."
-                        ))
-                cur_offset += len(sent) + 1
+        # 9. Sticky Sentences (>50% glue words in sentences >= 12 words) & 10. Overly Long Sentences
+        for sent_match in re.finditer(r'[^.!?\n]+(?:[.!?]|\n|$)', text):
+            sent_raw = sent_match.group(0)
+            sent_clean = sent_raw.strip()
+            if not sent_clean:
+                continue
 
-        # 10. Run-on / Overly Long Sentences (> 40 words)
-        cur_offset = 0
-        for sent in sentences:
-            sent_clean = sent.strip()
-            if sent_clean:
-                words = re.findall(r'\b[a-zA-Z]+\b', sent_clean)
-                if len(words) > 40:
+            sent_start = sent_match.start() + (len(sent_raw) - len(sent_raw.lstrip()))
+            sent_len = len(sent_clean)
+            words = re.findall(r'\b[a-zA-Z]+\b', sent_clean.lower())
+
+            if len(words) >= 12:
+                glue_count = sum(1 for w in words if w in self.GLUE_WORDS)
+                ratio = glue_count / len(words)
+                if ratio >= 0.50:
                     issues.append(GrammarIssue(
-                        message=f"Very long sentence ({len(words)} words). Consider splitting into multiple sentences.",
-                        offset=cur_offset,
-                        length=len(sent_clean),
+                        message=f"Sticky sentence ({int(ratio * 100)}% glue words). Consider restructuring for flow.",
+                        offset=sent_start,
+                        length=sent_len,
                         replacements=[],
-                        rule_id="OVERLONG_SENTENCE",
+                        rule_id="STICKY_SENTENCE",
                         category="Pacing",
-                        explanation="Varying sentence length improves narrative rhythm."
+                        explanation="Sentences weighed down by small glue words slow down reading speed."
                     ))
-                cur_offset += len(sent) + 1
+
+            if len(words) > 40:
+                issues.append(GrammarIssue(
+                    message=f"Very long sentence ({len(words)} words). Consider splitting into multiple sentences.",
+                    offset=sent_start,
+                    length=sent_len,
+                    replacements=[],
+                    rule_id="OVERLONG_SENTENCE",
+                    category="Pacing",
+                    explanation="Varying sentence length improves narrative rhythm."
+                ))
 
         return issues
 
