@@ -1,0 +1,94 @@
+name: Build & Package Multi-Writer
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: Multi-Writer-Windows
+            build_cmd: pyinstaller --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer/ui/assets;multi_writer/ui/assets" --collect-all PyQt6 --hidden-import multi_writer --exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtMultimedia run.py
+            output_dir: dist/Multi-Writer
+            archive_ext: zip
+          - os: macos-latest
+            artifact_name: Multi-Writer-macOS
+            build_cmd: pyinstaller --windowed --noconsole --name "Multi-Writer" --icon "icon.png" --add-data "multi_writer/ui/assets:multi_writer/ui/assets" --collect-all PyQt6 --hidden-import multi_writer --osx-bundle-identifier "com.yonatanwolberg.multiwriter" --exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtMultimedia run.py
+            output_dir: dist/Multi-Writer.app
+            archive_ext: zip
+          - os: ubuntu-latest
+            artifact_name: Multi-Writer-Linux
+            build_cmd: pyinstaller --noconsole --windowed --name "Multi-Writer" --icon "icon.png" --add-data "multi_writer/ui/assets:multi_writer/ui/assets" --collect-all PyQt6 --hidden-import multi_writer --exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtMultimedia run.py
+            output_dir: dist/Multi-Writer
+            archive_ext: tar.gz
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller pillow cryptography
+
+      - name: Run Test Suite
+        run: |
+          python -m unittest discover -s tests -v
+
+      - name: Build Standalone Binary with PyInstaller
+        run: ${{ matrix.build_cmd }}
+
+      - name: Compress Artifact (Windows / macOS)
+        if: matrix.archive_ext == 'zip'
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            cd dist && zip -r ../${{ matrix.artifact_name }}.zip "Multi-Writer.app"
+          else
+            cd dist && zip -r ../${{ matrix.artifact_name }}.zip "Multi-Writer"
+          fi
+
+      - name: Compress Artifact (Linux)
+        if: matrix.archive_ext == 'tar.gz'
+        run: |
+          cd dist && tar -czvf ../${{ matrix.artifact_name }}.tar.gz "Multi-Writer"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            */*
+          generate_release_notes: true

@@ -1,0 +1,211 @@
+"""
+Overleaf / Markdown Split-Pane Live Editor.
+Synchronized editor and rendered preview with LaTeX math, citations, and Mermaid diagrams.
+"""
+
+from typing import Optional, Dict
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, 
+                             QPushButton, QSplitter, QLabel, QComboBox, 
+                             QTextBrowser, QMenu, QToolBar)
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl
+from PyQt6.QtGui import QFont, QTextCursor
+from .live_preview import PreviewRenderer
+from ..analysis.stats import compute_text_statistics
+
+# Try importing QWebEngineView for rich browser rendering
+try:
+    from PyQt6.QtWebEngineWidgets import QWebEngineView
+    WEBENGINE_AVAILABLE = True
+except ImportError:
+    WEBENGINE_AVAILABLE = False
+
+
+class OverleafMarkdownEditor(QWidget):
+    text_changed = pyqtSignal()
+    request_citation_picker = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.references_dict: Dict[str, str] = {}
+        self.view_mode = "split"  # 'split', 'editor', 'preview'
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # Toolbar
+        self.toolbar = QHBoxLayout()
+        self.toolbar.setContentsMargins(4, 4, 4, 4)
+
+        # Formatting actions
+        btn_bold = QPushButton("𝐁")
+        btn_bold.setToolTip("Bold (**text**)")
+        btn_bold.clicked.connect(lambda: self._wrap_selection("**", "**"))
+
+        btn_italic = QPushButton("𝐼")
+        btn_italic.setToolTip("Italic (*text*)")
+        btn_italic.clicked.connect(lambda: self._wrap_selection("*", "*"))
+
+        btn_math = QPushButton("∑ 𝑓(𝑥)")
+        btn_math.setToolTip("Insert LaTeX Math ($...$)")
+        btn_math.clicked.connect(self._insert_math)
+
+        btn_cite = QPushButton("📎 @Cite")
+        btn_cite.setToolTip("Insert Citation (Ctrl+Shift+C)")
+        btn_cite.clicked.connect(self.request_citation_picker.emit)
+
+        btn_diagram = QPushButton("📊 Mermaid")
+        btn_diagram.setToolTip("Insert Mermaid Diagram")
+        btn_diagram.clicked.connect(self._insert_mermaid)
+
+        btn_table = QPushButton("▦ Table")
+        btn_table.setToolTip("Insert Markdown Table")
+        btn_table.clicked.connect(self._insert_table)
+
+        self.cb_view = QComboBox()
+        self.cb_view.addItems(["Split View (Overleaf)", "Editor Only", "Preview Only"])
+        self.cb_view.currentTextChanged.connect(self._on_view_mode_changed)
+
+        self.toolbar.addWidget(btn_bold)
+        self.toolbar.addWidget(btn_italic)
+        self.toolbar.addWidget(btn_math)
+        self.toolbar.addWidget(btn_cite)
+        self.toolbar.addWidget(btn_diagram)
+        self.toolbar.addWidget(btn_table)
+        self.toolbar.addStretch()
+        self.toolbar.addWidget(self.cb_view)
+        layout.addLayout(self.toolbar)
+
+        # Splitter (Editor on left, Live Preview on right)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Editor
+        self.editor = QPlainTextEdit()
+        font = QFont("Consolas", 11)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        self.editor.setFont(font)
+        self.editor.setPlaceholderText("Write your manuscript, LaTeX math, or markdown notes here...")
+        self.editor.textChanged.connect(self._on_text_modified)
+        self.splitter.addWidget(self.editor)
+
+        # Live Preview: WebEngine if available, fallback to QTextBrowser
+        if WEBENGINE_AVAILABLE:
+            self.preview_view = QWebEngineView()
+            try:
+                from PyQt6.QtWebEngineCore import QWebEngineSettings
+                settings = self.preview_view.settings()
+                settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+                settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+            except Exception:
+                pass
+        else:
+            self.preview_view = QTextBrowser()
+            self.preview_view.setOpenExternalLinks(True)
+
+        self._last_rendered_hash = None
+        self.splitter.addWidget(self.preview_view)
+        self.splitter.setSizes([550, 550])
+        layout.addWidget(self.splitter)
+
+        # Status Bar / Metrics Bar
+        self.stats_bar = QHBoxLayout()
+        self.stats_bar.setContentsMargins(6, 3, 6, 3)
+        self.lbl_stats = QLabel("Words: 0 | Chars: 0 | Reading: 0.0 min | Grade: 0.0")
+        self.lbl_stats.setStyleSheet("color: #64748b; font-size: 11px;")
+        self.stats_bar.addWidget(self.lbl_stats)
+        self.stats_bar.addStretch()
+        layout.addLayout(self.stats_bar)
+
+        # Debounced preview timer (200ms)
+        self.preview_timer = QTimer()
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.timeout.connect(self._update_preview)
+
+    def set_references(self, refs: Dict[str, str]):
+        self.references_dict = refs
+        self._update_preview()
+
+    def set_text(self, text: str):
+        self.editor.blockSignals(True)
+        self.editor.setPlainText(text)
+        self.editor.blockSignals(False)
+        self._update_preview()
+        self._update_stats()
+
+    def get_text(self) -> str:
+        return self.editor.toPlainText()
+
+    def insert_text_at_cursor(self, text: str):
+        cursor = self.editor.textCursor()
+        cursor.insertText(text)
+        self.editor.setTextCursor(cursor)
+
+    def _on_text_modified(self):
+        self.preview_timer.start(250)
+        self._update_stats()
+        self.text_changed.emit()
+
+    def _update_stats(self):
+        stats = compute_text_statistics(self.editor.toPlainText())
+        txt = (f"Words: {stats['words']:,} | Chars: {stats['characters']:,} | "
+               f"Reading: {stats['reading_time_min']} min | Readability Grade: {stats['flesch_kincaid_grade']}")
+        self.lbl_stats.setText(txt)
+
+    def _update_preview(self):
+        md = self.editor.toPlainText()
+        import hashlib
+        content_hash = hashlib.sha256((md + str(len(self.references_dict))).encode('utf-8')).hexdigest()
+        if content_hash == getattr(self, '_last_rendered_hash', None):
+            return
+        self._last_rendered_hash = content_hash
+
+        html_content = PreviewRenderer.render(md, title="Manuscript Preview", references=self.references_dict)
+        self.preview_view.setHtml(html_content)
+
+    def _on_view_mode_changed(self, mode_str: str):
+        if "Split" in mode_str:
+            self.editor.setVisible(True)
+            self.preview_view.setVisible(True)
+            self.splitter.setSizes([500, 500])
+        elif "Editor" in mode_str:
+            self.editor.setVisible(True)
+            self.preview_view.setVisible(False)
+        elif "Preview" in mode_str:
+            self.editor.setVisible(False)
+            self.preview_view.setVisible(True)
+
+    def _wrap_selection(self, prefix: str, suffix: str):
+        cursor = self.editor.textCursor()
+        if cursor.hasSelection():
+            selected = cursor.selectedText()
+            cursor.insertText(f"{prefix}{selected}{suffix}")
+        else:
+            cursor.insertText(f"{prefix}text{suffix}")
+        self.editor.setTextCursor(cursor)
+
+    def _insert_math(self):
+        cursor = self.editor.textCursor()
+        if cursor.hasSelection():
+            selected = cursor.selectedText()
+            cursor.insertText(f"${selected}$")
+        else:
+            cursor.insertText("\n$$\\lim_{n \\to \\infty} \\sum_{i=1}^n \\frac{1}{i} = \\ln(n) + \\gamma$$\n")
+        self.editor.setTextCursor(cursor)
+
+    def _insert_mermaid(self):
+        diag = ("\n```mermaid\n"
+                "graph TD\n"
+                "    A[Hypothesis] --> B(Experiment)\n"
+                "    B --> C{Statistically Significant?}\n"
+                "    C -- Yes --> D[Publish Findings]\n"
+                "    C -- No --> E[Refine Hypothesis]\n"
+                "```\n")
+        self.insert_text_at_cursor(diag)
+
+    def _insert_table(self):
+        tbl = ("\n| Variable | Definition | Value |\n"
+               "| --- | --- | --- |\n"
+               "| $\\alpha$ | Significance Threshold | 0.05 |\n"
+               "| $\\beta$ | Power Factor | 0.80 |\n\n")
+        self.insert_text_at_cursor(tbl)

@@ -1,0 +1,500 @@
+"""
+Main Application Window for Multi-Writer.
+Harmonizes Overleaf, Scrivener, Markdown, DOCX, Zotero, Mendeley, and Plottr.
+"""
+
+import os
+import sys
+from typing import Optional
+
+from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, 
+                             QSplitter, QTabWidget, QMenuBar, QMenu, QFileDialog, 
+                             QMessageBox, QInputDialog, QApplication)
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QAction, QKeySequence, QIcon
+
+from ..core.project import MultiWriterProject
+from ..scrivener.binder import BinderTreeWidget
+from ..scrivener.corkboard import CorkboardView
+from ..scrivener.outliner import OutlinerView
+from ..scrivener.inspector import InspectorPanel
+from ..scrivener.characters import CharacterDossierTab
+from ..editors.markdown_editor import OverleafMarkdownEditor
+from ..editors.diff_viewer import ManuscriptDiffViewer
+from ..editors.docx_viewer import DocxEditorTab
+from ..references.manager import ReferenceManager
+from ..references.ui_tab import ReferenceLibraryTab
+from ..references.picker import CitationPickerDialog
+from ..plottr.timeline import PlotTimelineData
+from ..plottr.ui_tab import PlottrTimelineTab
+from ..analysis.graphs import ManuscriptAnalytics
+from ..analysis.grammar import OfflineGrammarChecker
+from ..export.exporter import ManuscriptExporter
+from ..core.security import VaultEncryption, SecurityError
+from ..core.recovery import CrashRecoveryJournal
+from .assistant_pane import LocalContextDock, AntigravityDock
+from .theme import LIGHT_THEME, DARK_THEME
+from PyQt6.QtWidgets import QLineEdit
+
+
+class MultiWriterApp(QMainWindow):
+    def __init__(self, project_path: Optional[str] = None):
+        super().__init__()
+        self.setWindowTitle("Multi-Writer — Offline Academic & Creative Studio")
+        self.resize(1400, 900)
+        self.is_dark_theme = False
+        self.is_focus_mode = False
+
+        # Core project & data managers
+        self.project: Optional[MultiWriterProject] = None
+        self.ref_manager = ReferenceManager()
+        self.active_doc_id: Optional[str] = None
+        self.grammar_checker = OfflineGrammarChecker()
+
+        # Build UI
+        self._init_ui()
+        self._create_menus()
+
+        # Load or initialize project
+        if project_path and os.path.isdir(project_path):
+            self.open_project(project_path)
+        else:
+            # Default working project in workspace or home
+            default_dir = os.path.join(os.getcwd(), "My_Manuscript")
+            self.create_new_project(default_dir, title="My New Manuscript", template="novel")
+
+        self.apply_theme(dark=False)
+
+    def _init_ui(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        root_layout = QHBoxLayout(central)
+        root_layout.setContentsMargins(4, 4, 4, 4)
+
+        # Primary Splitter: [Binder Tree] | [Tabs Workspace]
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        root_layout.addWidget(self.main_splitter)
+
+        # 1. Left Binder
+        self.binder = BinderTreeWidget()
+        self.binder.item_selected.connect(self._on_binder_item_selected)
+        self.binder.folder_selected.connect(self._on_binder_folder_selected)
+        self.main_splitter.addWidget(self.binder)
+
+        # 2. Central Workspace Tabs
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+
+        # Tab 1: Overleaf / Markdown Split Editor
+        self.editor_tab = OverleafMarkdownEditor()
+        self.editor_tab.text_changed.connect(self._on_editor_text_changed)
+        self.editor_tab.request_citation_picker.connect(self.show_citation_picker)
+        self.tabs.addTab(self.editor_tab, "✍️ Draft Editor (Overleaf)")
+
+        # Tab 2: Scrivener Corkboard
+        self.corkboard = CorkboardView()
+        self.corkboard.open_document_requested.connect(self._open_document_by_id)
+        self.tabs.addTab(self.corkboard, "📌 Corkboard")
+
+        # Tab 3: Scrivener Outliner
+        self.outliner = OutlinerView()
+        self.outliner.open_document_requested.connect(self._open_document_by_id)
+        self.tabs.addTab(self.outliner, "📋 Outliner")
+
+        # Tab 4: Plottr Narrative Matrix
+        self.plottr_tab = PlottrTimelineTab()
+        self.tabs.addTab(self.plottr_tab, "🗺️ Plottr Timeline")
+
+        # Tab 5: Zotero & Mendeley Reference Library
+        self.ref_tab = ReferenceLibraryTab(self.ref_manager)
+        self.ref_tab.insert_citation_to_editor.connect(self._insert_citation_text)
+        self.tabs.addTab(self.ref_tab, "📚 Reference Library (Zotero)")
+
+        # Tab 6: DOCX Workspace
+        self.docx_tab = DocxEditorTab()
+        self.docx_tab.import_to_binder_requested.connect(self._import_docx_to_binder)
+        self.tabs.addTab(self.docx_tab, "📄 Word (DOCX)")
+
+        # Tab 7: Legal / Version Diff Viewer
+        self.diff_tab = ManuscriptDiffViewer()
+        self.tabs.addTab(self.diff_tab, "⚖️ Diff Viewer")
+
+        # Tab 8: Character & World Bible
+        self.chars_tab = CharacterDossierTab()
+        self.tabs.addTab(self.chars_tab, "👤 Character & World Bible")
+
+        self.main_splitter.addWidget(self.tabs)
+        self.main_splitter.setSizes([260, 1140])
+
+        # 3. Right Docks: Inspector, Context Engine, Antigravity Assistant
+        self.inspector = InspectorPanel(self)
+        self.inspector.document_modified.connect(self._on_snapshot_restored)
+        self.inspector.compare_snapshot_requested.connect(self._compare_snapshot_with_current)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector)
+
+        self.context_dock = LocalContextDock(self)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.context_dock)
+
+        self.assistant_dock = AntigravityDock(self)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.assistant_dock)
+
+        # Tabify right dock widgets for compact clean layout
+        self.tabifyDockWidget(self.inspector, self.context_dock)
+        self.tabifyDockWidget(self.context_dock, self.assistant_dock)
+        self.inspector.raise_()
+
+        # Debounced context NLP trigger
+        self.nlp_timer = QTimer()
+        self.nlp_timer.setSingleShot(True)
+        self.nlp_timer.timeout.connect(self._trigger_nlp_analysis)
+
+        # Rolling auto-save recovery timer (every 25 seconds)
+        self.recovery_timer = QTimer(self)
+        self.recovery_timer.timeout.connect(self._on_auto_save_timer)
+        self.recovery_timer.start(25000)
+
+    def _create_menus(self):
+        mb = self.menuBar()
+
+        # File Menu
+        menu_file = mb.addMenu("&File")
+
+        act_new_novel = QAction("New Novel Project...", self)
+        act_new_novel.triggered.connect(lambda: self._prompt_new_project("novel"))
+        menu_file.addAction(act_new_novel)
+
+        act_new_acad = QAction("New Academic Project...", self)
+        act_new_acad.triggered.connect(lambda: self._prompt_new_project("academic"))
+        menu_file.addAction(act_new_acad)
+
+        act_open = QAction("Open Project...", self)
+        act_open.setShortcut(QKeySequence.StandardKey.Open)
+        act_open.triggered.connect(self._prompt_open_project)
+        menu_file.addAction(act_open)
+
+        act_save = QAction("Save Project", self)
+        act_save.setShortcut(QKeySequence.StandardKey.Save)
+        act_save.triggered.connect(self.save_project)
+        menu_file.addAction(act_save)
+
+        menu_file.addSeparator()
+
+        act_export_vault = QAction("🔐 Export to Encrypted Vault (.mwvault)...", self)
+        act_export_vault.triggered.connect(self._export_encrypted_vault)
+        menu_file.addAction(act_export_vault)
+
+        act_import_vault = QAction("🔓 Open Encrypted Vault (.mwvault)...", self)
+        act_import_vault.triggered.connect(self._import_encrypted_vault)
+        menu_file.addAction(act_import_vault)
+
+        menu_file.addSeparator()
+
+        act_export_docx = QAction("Export to Word (.docx)...", self)
+        act_export_docx.triggered.connect(self._export_docx)
+        menu_file.addAction(act_export_docx)
+
+        act_export_latex = QAction("Export to LaTeX (.tex)...", self)
+        act_export_latex.triggered.connect(self._export_latex)
+        menu_file.addAction(act_export_latex)
+
+        act_export_md = QAction("Export to Markdown (.md)...", self)
+        act_export_md.triggered.connect(self._export_markdown)
+        menu_file.addAction(act_export_md)
+
+        menu_file.addSeparator()
+        act_quit = QAction("Exit", self)
+        act_quit.setShortcut(QKeySequence.StandardKey.Quit)
+        act_quit.triggered.connect(self.close)
+        menu_file.addAction(act_quit)
+
+        # Edit Menu
+        menu_edit = mb.addMenu("&Edit")
+        act_cite = QAction("Insert Citation...", self)
+        act_cite.setShortcut(QKeySequence("Ctrl+Shift+C"))
+        act_cite.triggered.connect(self.show_citation_picker)
+        menu_edit.addAction(act_cite)
+
+        act_snap = QAction("Take Document Snapshot...", self)
+        act_snap.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        act_snap.triggered.connect(self._take_quick_snapshot)
+        menu_edit.addAction(act_snap)
+
+        # View Menu
+        menu_view = mb.addMenu("&View")
+        act_focus = QAction("Distraction-Free Focus Mode", self)
+        act_focus.setShortcut(QKeySequence("F11"))
+        act_focus.triggered.connect(self.toggle_focus_mode)
+        menu_view.addAction(act_focus)
+
+        act_toggle_theme = QAction("Toggle Dark / Light Theme", self)
+        act_toggle_theme.triggered.connect(self.toggle_theme)
+        menu_view.addAction(act_toggle_theme)
+
+        # Tools Menu
+        menu_tools = mb.addMenu("&Tools")
+        act_grammar = QAction("Run Offline Grammar Check", self)
+        act_grammar.triggered.connect(self._check_grammar)
+        menu_tools.addAction(act_grammar)
+
+        act_ai_review = QAction("Request AI Manuscript Review...", self)
+        act_ai_review.triggered.connect(self._request_ai_review)
+        menu_tools.addAction(act_ai_review)
+
+    def create_new_project(self, directory: str, title: str = "My Manuscript", template: str = "novel"):
+        self.project = MultiWriterProject(directory)
+        self.project.initialize_new(title=title, template=template)
+        self.ref_manager.filepath = self.project.references_file
+        self.ref_tab.manager = self.ref_manager
+        self.plottr_tab.set_project(self.project)
+        self.chars_tab.load_project(self.project)
+        self.binder.load_project(self.project)
+
+        # Select first text item
+        for item_id, item in self.project.items.items():
+            if item.type == "text":
+                self._open_document_by_id(item_id)
+                break
+
+        self.setWindowTitle(f"Multi-Writer — {self.project.title}")
+
+    def open_project(self, directory: str):
+        self.project = MultiWriterProject(directory)
+        self.project.load()
+        self.ref_manager.filepath = self.project.references_file
+        self.ref_manager.load()
+        self.ref_tab.manager = self.ref_manager
+        self.plottr_tab.set_project(self.project)
+        self.chars_tab.load_project(self.project)
+        self.binder.load_project(self.project)
+
+        for item_id, item in self.project.items.items():
+            if item.type == "text":
+                self._open_document_by_id(item_id)
+                break
+
+        self.setWindowTitle(f"Multi-Writer — {self.project.title}")
+        self._check_recovery()
+
+    def save_project(self):
+        if not self.project:
+            return
+        if self.active_doc_id:
+            self.project.save_text(self.active_doc_id, self.editor_tab.get_text())
+        self.project.save()
+        self.ref_manager.save()
+        CrashRecoveryJournal(self.project.root_dir).clear_all()
+        QMessageBox.information(self, "Project Saved", "All manuscripts, references, and plots saved successfully!")
+
+    def _open_document_by_id(self, item_id: str):
+        if not self.project or item_id not in self.project.items:
+            return
+        if self.active_doc_id and self.active_doc_id != item_id:
+            self.project.save_text(self.active_doc_id, self.editor_tab.get_text())
+
+        self.active_doc_id = item_id
+        text = self.project.get_text(item_id)
+        self.editor_tab.set_text(text)
+        self.inspector.load_item(self.project, item_id)
+        self.context_dock.analyze_text(text)
+        self.tabs.setCurrentWidget(self.editor_tab)
+
+    def _on_binder_item_selected(self, item_id: str):
+        self._open_document_by_id(item_id)
+
+    def _on_binder_folder_selected(self, folder_id: str):
+        if not self.project:
+            return
+        self.corkboard.set_folder(self.project, folder_id)
+        self.outliner.populate(self.project, folder_id)
+        self.tabs.setCurrentWidget(self.corkboard)
+
+    def _on_editor_text_changed(self):
+        if self.project and self.active_doc_id:
+            self.project.save_text(self.active_doc_id, self.editor_tab.get_text())
+            self.inspector.update_progress()
+            self.nlp_timer.start(1500)
+
+    def _trigger_nlp_analysis(self):
+        if self.active_doc_id and self.project:
+            self.context_dock.analyze_text(self.editor_tab.get_text())
+
+    def _on_snapshot_restored(self, item_id: str):
+        if item_id == self.active_doc_id:
+            self.editor_tab.set_text(self.project.get_text(item_id))
+
+    def _compare_snapshot_with_current(self, item_id: str, snap_text: str, current_text: str):
+        self.diff_tab.set_diff(snap_text, current_text, original_title="Snapshot Version", revised_title="Current Draft")
+        self.tabs.setCurrentWidget(self.diff_tab)
+
+    def show_citation_picker(self):
+        diag = CitationPickerDialog(self.ref_manager, self)
+        diag.citation_selected.connect(self._insert_citation_text)
+        diag.exec()
+
+    def _insert_citation_text(self, citation_str: str):
+        self.editor_tab.insert_text_at_cursor(citation_str)
+        self.tabs.setCurrentWidget(self.editor_tab)
+
+    def _import_docx_to_binder(self, title: str, text: str):
+        if not self.project:
+            return
+        folder_id = None
+        for i_id, item in self.project.items.items():
+            if item.title in ["Manuscript", "Paper Draft", "Draft"]:
+                folder_id = i_id
+                break
+        doc = self.project.add_item(title, item_type="text", parent_id=folder_id)
+        self.project.save_text(doc.id, text)
+        self.project.save()
+        self.binder.load_project(self.project)
+        self._open_document_by_id(doc.id)
+
+    def _take_quick_snapshot(self):
+        if not self.project or not self.active_doc_id:
+            return
+        note, ok = QInputDialog.getText(self, "Document Snapshot", "Version Note:")
+        if ok:
+            self.project.take_snapshot(self.active_doc_id, note=note)
+            self.inspector.load_item(self.project, self.active_doc_id)
+
+    def _check_grammar(self):
+        text = self.editor_tab.get_text()
+        issues = self.grammar_checker.check(text)
+        if not issues:
+            QMessageBox.information(self, "Offline Grammar Check", "✅ Clean draft! No stylistic or grammatical issues found.")
+            return
+
+        msg_lines = [f"Found {len(issues)} suggestions:\n"]
+        for i, issue in enumerate(issues[:8], 1):
+            sug = f" (Suggested: {', '.join(issue.replacements)})" if issue.replacements else ""
+            msg_lines.append(f"{i}. [{issue.rule_id}] {issue.message}{sug}")
+
+        QMessageBox.warning(self, "Grammar & Style Check", "\n".join(msg_lines))
+
+    def _request_ai_review(self):
+        self.assistant_dock.request_review(self.editor_tab.get_text())
+        self.assistant_dock.raise_()
+
+    def _prompt_new_project(self, template: str):
+        path = QFileDialog.getExistingDirectory(self, f"Select Directory for New {template.capitalize()} Project")
+        if path:
+            title, ok = QInputDialog.getText(self, "Project Title", "Manuscript Title:", text="New Manuscript")
+            if ok and title:
+                self.create_new_project(path, title=title, template=template)
+
+    def _prompt_open_project(self):
+        path = QFileDialog.getExistingDirectory(self, "Open Multi-Writer Project Directory")
+        if path:
+            self.open_project(path)
+
+    def _export_docx(self):
+        if not self.project: return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Word Document", f"{self.project.title}.docx", "Word Documents (*.docx)")
+        if path:
+            text = self.editor_tab.get_text()
+            ManuscriptExporter.export_docx(text, path, title=self.project.title, author=self.project.author)
+            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+
+    def _export_latex(self):
+        if not self.project: return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf LaTeX Document", f"{self.project.title}.tex", "LaTeX Files (*.tex)")
+        if path:
+            text = self.editor_tab.get_text()
+            ManuscriptExporter.export_latex(text, path, title=self.project.title, author=self.project.author)
+            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+
+    def _export_markdown(self):
+        if not self.project: return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Markdown Document", f"{self.project.title}.md", "Markdown (*.md)")
+        if path:
+            text = self.editor_tab.get_text()
+            ManuscriptExporter.export_markdown(text, path)
+            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+
+    def toggle_focus_mode(self):
+        self.is_focus_mode = not self.is_focus_mode
+        self.binder.setVisible(not self.is_focus_mode)
+        self.inspector.setVisible(not self.is_focus_mode)
+        self.context_dock.setVisible(not self.is_focus_mode)
+        self.assistant_dock.setVisible(not self.is_focus_mode)
+        if self.is_focus_mode:
+            self.showFullScreen()
+        else:
+            self.showNormal()
+
+    def toggle_theme(self):
+        self.is_dark_theme = not self.is_dark_theme
+        self.apply_theme(self.is_dark_theme)
+
+    def apply_theme(self, dark: bool):
+        self.is_dark_theme = dark
+        app = QApplication.instance()
+        if app:
+            app.setStyleSheet(DARK_THEME if dark else LIGHT_THEME)
+
+    def _on_auto_save_timer(self):
+        if self.project and self.active_doc_id:
+            journal = CrashRecoveryJournal(self.project.root_dir)
+            active_item = self.project.items.get(self.active_doc_id)
+            title = active_item.title if active_item else "Document"
+            journal.record_dirty_draft(self.active_doc_id, title, self.editor_tab.get_text())
+
+    def _check_recovery(self):
+        if not self.project:
+            return
+        journal = CrashRecoveryJournal(self.project.root_dir)
+        if journal.has_pending_recovery():
+            drafts = journal.get_recoverable_drafts()
+            msg = f"Multi-Writer detected {len(drafts)} unsaved document(s) from a previous session.\nWould you like to recover your unsaved drafts?"
+            resp = QMessageBox.question(self, "Crash Recovery Available", msg,
+                                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if resp == QMessageBox.StandardButton.Yes:
+                for doc_id, data in drafts.items():
+                    if doc_id in self.project.items:
+                        self.project.save_text(doc_id, data["content"])
+                journal.clear_all()
+                if self.active_doc_id in drafts:
+                    self.editor_tab.set_text(drafts[self.active_doc_id]["content"])
+                QMessageBox.information(self, "Recovered", "Drafts successfully restored!")
+            else:
+                journal.clear_all()
+
+    def _export_encrypted_vault(self):
+        if not self.project:
+            return
+        password, ok = QInputDialog.getText(self, "Encrypt Project Vault", "Enter Vault Password (AES-256):", QLineEdit.EchoMode.Password)
+        if not ok or not password:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save Encrypted Vault", f"{self.project.title}.mwvault", "Multi-Writer Vault (*.mwvault)")
+        if path:
+            try:
+                self.save_project()
+                VaultEncryption.export_project_to_vault(self.project.root_dir, password, path)
+                QMessageBox.information(self, "Vault Created", f"Project successfully encrypted and saved to:\n{path}")
+            except Exception as e:
+                QMessageBox.critical(self, "Vault Error", f"Failed to encrypt vault:\n{e}")
+
+    def _import_encrypted_vault(self):
+        vault_path, _ = QFileDialog.getOpenFileName(self, "Open Encrypted Vault", "", "Multi-Writer Vault (*.mwvault)")
+        if not vault_path:
+            return
+        password, ok = QInputDialog.getText(self, "Decrypt Project Vault", "Enter Vault Password:", QLineEdit.EchoMode.Password)
+        if not ok or not password:
+            return
+        dest_dir = QFileDialog.getExistingDirectory(self, "Select Directory to Restore Project Into")
+        if not dest_dir:
+            return
+        try:
+            VaultEncryption.import_vault_to_project(vault_path, password, dest_dir)
+            self.open_project(dest_dir)
+            QMessageBox.information(self, "Vault Decrypted", "Project successfully decrypted and opened!")
+        except SecurityError as se:
+            QMessageBox.critical(self, "Access Denied", str(se))
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to open vault:\n{e}")
+
+    def closeEvent(self, event):
+        if self.project:
+            journal = CrashRecoveryJournal(self.project.root_dir)
+            journal.clear_all()
+        super().closeEvent(event)

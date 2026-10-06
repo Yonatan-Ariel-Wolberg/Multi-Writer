@@ -1,0 +1,93 @@
+"""
+Unit tests for text analytics, grammar check, NLP fallback, DOCX engine, and HTML preview.
+"""
+
+import os
+import tempfile
+import unittest
+from multi_writer.analysis.stats import compute_text_statistics
+from multi_writer.analysis.grammar import OfflineGrammarChecker
+from multi_writer.analysis.nlp_context import LocalEntityTracker
+from multi_writer.editors.live_preview import PreviewRenderer
+from multi_writer.export.docx_export import DocxEngine
+from multi_writer.export.exporter import ManuscriptExporter
+
+
+class TestAnalysisAndExport(unittest.TestCase):
+    def test_text_statistics(self):
+        sample = ("The quick brown fox jumps over the lazy dog. "
+                  "Academic research requires careful empirical validation.")
+        stats = compute_text_statistics(sample)
+        self.assertEqual(stats["words"], 15)
+        self.assertEqual(stats["sentences"], 2)
+        self.assertTrue(stats["reading_time_min"] > 0)
+        self.assertTrue(stats["flesch_reading_ease"] >= 0)
+
+    def test_offline_grammar_rules(self):
+        checker = OfflineGrammarChecker()
+        bad_text = "This is the the problem , and it was observed by scientists. It is basically wrong."
+        issues = checker.check(bad_text)
+        rule_ids = [i.rule_id for i in issues]
+
+        self.assertIn("REPEATED_WORD", rule_ids)
+        self.assertIn("SPACE_BEFORE_PUNCT", rule_ids)
+        self.assertIn("PASSIVE_VOICE", rule_ids)
+        self.assertIn("WEASEL_WORD", rule_ids)
+
+    def test_nlp_fallback_extraction(self):
+        tracker = LocalEntityTracker()
+        text = "Alex Vance walked towards The Archive Tower in Neo City while working for Cyberdyne Corp."
+        res = tracker.analyze(text)
+
+        self.assertTrue(len(res["characters"]) > 0 or len(res["locations"]) > 0 or len(res["organizations"]) > 0)
+
+    def test_live_preview_renderer(self):
+        md = ("# Heading 1\n\n"
+              "Euler's identity is $e^{i\\pi} + 1 = 0$.\n\n"
+              "$$\\int_0^1 x^2 dx = \\frac{1}{3}$$\n\n"
+              "```mermaid\ngraph LR\nA --> B\n```\n\n"
+              "As shown in [@einstein1905].")
+
+        html_out = PreviewRenderer.render(md, title="Test", references={"einstein1905": "Relativity paper"})
+        self.assertIn("Euler's identity", html_out)
+        self.assertIn("katex-inline-math", html_out)
+        self.assertIn("katex-display-math", html_out)
+        self.assertIn("mermaid", html_out)
+        self.assertIn("citation-badge", html_out)
+
+    def test_docx_export_and_import(self):
+        tmp_docx = tempfile.NamedTemporaryFile(delete=False, suffix=".docx")
+        tmp_docx.close()
+
+        md = "# Project Alpha\n\nThis is paragraph one.\n\n- Point 1\n- Point 2\n"
+        try:
+            DocxEngine.export_docx(md, tmp_docx.name, title="Project Alpha", author="Researcher")
+            self.assertTrue(os.path.exists(tmp_docx.name))
+
+            if DocxEngine.is_available():
+                imported_md = DocxEngine.import_docx(tmp_docx.name)
+                self.assertIn("Project Alpha", imported_md)
+                self.assertIn("This is paragraph one", imported_md)
+        finally:
+            if os.path.exists(tmp_docx.name):
+                os.remove(tmp_docx.name)
+
+    def test_latex_export(self):
+        tmp_tex = tempfile.NamedTemporaryFile(delete=False, suffix=".tex")
+        tmp_tex.close()
+
+        md = "# Methodology\n\nWe define $x$ as follows.\n"
+        try:
+            ManuscriptExporter.export_latex(md, tmp_tex.name, title="Paper", author="Author")
+            with open(tmp_tex.name, "r", encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("\\documentclass", content)
+            self.assertIn("\\section{Methodology}", content)
+            self.assertIn("\\end{document}", content)
+        finally:
+            if os.path.exists(tmp_tex.name):
+                os.remove(tmp_tex.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,30 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.venv/
+env/
+venv/
+ENV/
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+*.spec
+
+# PyInstaller
+*.manifest
+
+# User / OS data
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Temporary outputs
+assets/interactive_plot.html
+temp_draft.qmd
+*.temp.qmd
