@@ -267,6 +267,24 @@ class MultiWriterApp(QMainWindow):
 
         menu_file.addSeparator()
 
+        act_import_overleaf = QAction("📥 Import Overleaf Project (.zip)...", self)
+        act_import_overleaf.triggered.connect(self._import_overleaf_zip)
+        menu_file.addAction(act_import_overleaf)
+
+        act_import_latex = QAction("📥 Import LaTeX Document (.tex)...", self)
+        act_import_latex.triggered.connect(self._import_latex_doc)
+        menu_file.addAction(act_import_latex)
+
+        act_import_refs = QAction("📥 Import Reference Library (Zotero / Mendeley)...", self)
+        act_import_refs.triggered.connect(self._import_reference_library)
+        menu_file.addAction(act_import_refs)
+
+        menu_file.addSeparator()
+
+        act_export_overleaf = QAction("📤 Export Overleaf Package (.zip)...", self)
+        act_export_overleaf.triggered.connect(self._export_overleaf_zip)
+        menu_file.addAction(act_export_overleaf)
+
         act_export_docx = QAction("Export to Word (.docx)...", self)
         act_export_docx.triggered.connect(self._export_docx)
         menu_file.addAction(act_export_docx)
@@ -483,6 +501,67 @@ class MultiWriterApp(QMainWindow):
         if path:
             self.open_project(path)
 
+    def _import_overleaf_zip(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import Overleaf Project Archive", "", "ZIP Archives (*.zip);;All Files (*)")
+        if path:
+            try:
+                res = ManuscriptExporter.import_overleaf_package(path, ref_manager=self.ref_manager)
+                if self.project:
+                    self.project.title = res["title"]
+                    if res["author"]:
+                        self.project.author = res["author"]
+                    doc = self.project.get_document(self.current_doc_id)
+                    if doc:
+                        doc.title = res["title"]
+                        doc.content = res["content"]
+                        self.binder._populate_tree()
+                self.editor_tab.set_text(res["content"])
+                self.ref_tab._refresh_table()
+                self._mark_modified()
+                QMessageBox.information(
+                    self, "Overleaf Import Complete",
+                    f"Successfully loaded '{res['title']}' from Overleaf!\n"
+                    f"Imported {res['references_imported']} references into project library."
+                )
+            except Exception as e:
+                QMessageBox.critical(self, "Import Failed", f"Could not load Overleaf package:\n{e}")
+
+    def _import_latex_doc(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import LaTeX Document", "", "LaTeX Files (*.tex);;All Files (*)")
+        if path:
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    raw_latex = f.read()
+                res = ManuscriptExporter.import_latex(raw_latex)
+                if self.project:
+                    self.project.title = res["title"]
+                    if res["author"]:
+                        self.project.author = res["author"]
+                    doc = self.project.get_document(self.current_doc_id)
+                    if doc:
+                        doc.title = res["title"]
+                        doc.content = res["content"]
+                        self.binder._populate_tree()
+                self.editor_tab.set_text(res["content"])
+                self._mark_modified()
+                QMessageBox.information(
+                    self, "LaTeX Import Complete",
+                    f"Successfully loaded manuscript from:\n{path}"
+                )
+            except Exception as e:
+                QMessageBox.critical(self, "Import Failed", f"Could not parse LaTeX file:\n{e}")
+
+    def _import_reference_library(self):
+        self.ref_tab._import_library()
+
+    def _export_overleaf_zip(self):
+        if not self.project: return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf Project Package", f"{self.project.title}_overleaf.zip", "ZIP Archives (*.zip)")
+        if path:
+            text = self.editor_tab.get_text()
+            ManuscriptExporter.export_overleaf_package(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
+            QMessageBox.information(self, "Overleaf Package Exported", f"Ready-to-upload Overleaf package created at:\n{path}")
+
     def _export_docx(self):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Word Document", f"{self.project.title}.docx", "Word Documents (*.docx)")
@@ -496,7 +575,7 @@ class MultiWriterApp(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf LaTeX Document", f"{self.project.title}.tex", "LaTeX Files (*.tex)")
         if path:
             text = self.editor_tab.get_text()
-            ManuscriptExporter.export_latex(text, path, title=self.project.title, author=self.project.author)
+            ManuscriptExporter.export_latex(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
             QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
 
     def _export_markdown(self):

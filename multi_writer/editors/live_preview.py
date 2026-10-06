@@ -16,23 +16,11 @@ class PreviewRenderer:
                references: Optional[Dict[str, str]] = None) -> str:
         md = markdown_text
 
-        # 1. Protect & extract LaTeX math blocks: $$ ... $$
-        math_blocks = []
-        def save_block_math(match):
-            idx = len(math_blocks)
-            math_blocks.append(match.group(1))
-            return f"<!--MATH_BLOCK_{idx}-->"
-        md = re.sub(r'\$\$(.*?)\$\$', save_block_math, md, flags=re.DOTALL)
+        # 1. Protect & extract LaTeX math (environments, display math, inline math)
+        from .latex_math import LaTeXMathRenderer
+        md, math_entries = LaTeXMathRenderer.extract_math_blocks(md)
 
-        # 2. Protect & extract inline LaTeX math: $ ... $
-        inline_maths = []
-        def save_inline_math(match):
-            idx = len(inline_maths)
-            inline_maths.append(match.group(1))
-            return f"<!--MATH_INLINE_{idx}-->"
-        md = re.sub(r'(?<!\$)\$([^\$\n]+?)\$(?!\$)', save_inline_math, md)
-
-        # 3. Protect & extract Mermaid diagrams: ```mermaid ... ```
+        # 2. Protect & extract Mermaid diagrams: ```mermaid ... ```
         mermaid_blocks = []
         def save_mermaid(match):
             idx = len(mermaid_blocks)
@@ -40,32 +28,26 @@ class PreviewRenderer:
             return f"<!--MERMAID_BLOCK_{idx}-->"
         md = re.sub(r'```mermaid\s*\n(.*?)\n```', save_mermaid, md, flags=re.DOTALL)
 
-        # 4. Convert Markdown to HTML
+        # 3. Convert Markdown to HTML
         html_body = cls._markdown_to_html(md)
         from ..core.security import HTMLSanitizer
         html_body = HTMLSanitizer.sanitize(html_body)
 
-        # 5. Restore Mermaid
+        # 4. Restore Mermaid
         for i, code in enumerate(mermaid_blocks):
             clean_code = html.escape(code)
             tag = f'<div class="mermaid-container"><pre class="mermaid">{clean_code}</pre></div>'
             html_body = html_body.replace(f"&lt;!--MERMAID_BLOCK_{i}--&gt;", tag)
             html_body = html_body.replace(f"<!--MERMAID_BLOCK_{i}-->", tag)
 
-        # 6. Restore Math
-        for i, m_code in enumerate(math_blocks):
-            clean_m = html.escape(m_code.strip())
-            tag = f'<div class="katex-display-math">$$\\displaystyle {clean_m}$$</div>'
-            html_body = html_body.replace(f"&lt;!--MATH_BLOCK_{i}--&gt;", tag)
-            html_body = html_body.replace(f"<!--MATH_BLOCK_{i}-->", tag)
+        # 5. Restore LaTeX Math
+        for i, entry in enumerate(math_entries):
+            rendered_tag = LaTeXMathRenderer.render_to_html(entry)
+            marker = f"MW_MATH_BLOCK_{i}" if entry["is_display"] else f"MW_MATH_INLINE_{i}"
+            html_body = html_body.replace(f"&lt;!--{marker}--&gt;", rendered_tag)
+            html_body = html_body.replace(f"<!--{marker}-->", rendered_tag)
 
-        for i, m_code in enumerate(inline_maths):
-            clean_m = html.escape(m_code.strip())
-            tag = f'<span class="katex-inline-math">${clean_m}$</span>'
-            html_body = html_body.replace(f"&lt;!--MATH_INLINE_{i}--&gt;", tag)
-            html_body = html_body.replace(f"<!--MATH_INLINE_{i}-->", tag)
-
-        # 7. Render citations: [@citekey]
+        # 6. Render citations: [@citekey]
         def cite_replace(match):
             key = match.group(1)
             ref_info = references.get(key, "") if references else ""

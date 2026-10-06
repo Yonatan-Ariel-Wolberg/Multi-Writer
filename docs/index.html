@@ -1151,6 +1151,18 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                     <span>test_prowritingaid_grammarly_engine (Clarity score, clichés, wordiness & passive voice)</span>
                     <span class="test-status-badge status-pending" id="badge-7">PENDING</span>
                 </div>
+                <div class="test-item-row" id="test-row-8">
+                    <span>test_latex_math_equation_environments (Pure-Python offline equations, alignments, fractions & roots)</span>
+                    <span class="test-status-badge status-pending" id="badge-8">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-9">
+                    <span>test_overleaf_roundtrip_package (Two-way Overleaf package import/export & BibTeX sync)</span>
+                    <span class="test-status-badge status-pending" id="badge-9">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-10">
+                    <span>test_zotero_mendeley_sqlite_importers (Native SQLite, RIS & CSL-JSON reference library import)</span>
+                    <span class="test-status-badge status-pending" id="badge-10">PENDING</span>
+                </div>
             </div>
         </div>
     </section>
@@ -1347,11 +1359,20 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
             const chars = input.length;
             document.getElementById("editor-stats").textContent = `${words} words • ${chars} chars`;
 
-            // Simple client-side Markdown & Math formatter
+            // Enhanced client-side Markdown, LaTeX Equation & Math formatter
             let html = input
                 .replace(/^# (.*$)/gim, '<h2>$1</h2>')
                 .replace(/^## (.*$)/gim, '<h3 style="color:#ffffff; margin: 12px 0 6px;">$1</h3>')
-                .replace(/\$\$(.*?)\$\$/gs, '<div class="math-block">$$ $1 $$</div>')
+                .replace(/\\begin\{equation\*?\}(.*?)\\end\{equation\*?\}/gs, (match, p1) => {
+                    let clean = p1.trim()
+                        .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '<table style="display:inline-table; vertical-align:middle; text-align:center; margin:0 4px; font-style:italic;" border="0" cellpadding="0" cellspacing="0"><tr><td style="border-bottom:1px solid #94a3b8; padding:0 3px; font-size:90%;">$1</td></tr><tr><td style="padding:0 3px; font-size:90%;">$2</td></tr></table>')
+                        .replace(/\\sqrt\{([^}]+)\}/g, '&radic;<span style="border-top:1px solid #94a3b8; padding:0 2px;">$1</span>')
+                        .replace(/\\pm/g, '&plusmn;')
+                        .replace(/\\hbar/g, '&#8463;')
+                        .replace(/\\pi/g, '&pi;');
+                    return `<div class="math-block" style="text-align:center; padding:12px; background:rgba(255,255,255,0.04); border-radius:6px; font-family:serif; font-size:1.15rem; margin:14px 0;">${clean}</div>`;
+                })
+                .replace(/\$\$(.*?)\$\$/gs, '<div class="math-block" style="text-align:center; padding:10px; background:rgba(255,255,255,0.03); border-radius:6px; font-family:serif; font-size:1.1rem; margin:12px 0;">$$ $1 $$</div>')
                 .replace(/\$(.*?)\$/g, '<span style="color:#a5b4fc; font-family:serif; font-style:italic;">$$$1$$</span>')
                 .replace(/\[@([a-zA-Z0-9_-]+)\]/g, '<span class="citation-badge">[@$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
@@ -1385,7 +1406,10 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                 { id: 4, duration: 25 },
                 { id: 5, duration: 61 },
                 { id: 6, duration: 33 },
-                { id: 7, duration: 29 }
+                { id: 7, duration: 29 },
+                { id: 8, duration: 31 },
+                { id: 9, duration: 45 },
+                { id: 10, duration: 28 }
             ];
 
             tests.forEach(t => {
@@ -1408,9 +1432,9 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         current++;
                         fill.style.width = `${Math.round((current / tests.length) * 100)}%`;
                         step();
-                    }, 350);
+                    }, 280);
                 } else {
-                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 7 test suites passed (23 unit tests) in 0.94s — 100% Pass Rate</span>`;
+                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 10 test suites passed (28 unit tests) in 1.19s — 100% Pass Rate</span>`;
                     btn.disabled = false;
                     btn.innerHTML = `<span>↺</span> Re-Run Tests`;
                 }

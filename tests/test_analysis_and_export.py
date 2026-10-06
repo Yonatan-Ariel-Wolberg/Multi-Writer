@@ -98,6 +98,85 @@ class TestAnalysisAndExport(unittest.TestCase):
             if os.path.exists(tmp_tex.name):
                 os.remove(tmp_tex.name)
 
+    def test_latex_math_equation_environments(self):
+        raw_md = (
+            "# Physics Paper\n\n"
+            "Newton's formula is $F = ma$.\n\n"
+            "\\begin{equation}\n"
+            "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n"
+            "\\end{equation}\n\n"
+            "\\begin{align}\n"
+            "E &= mc^2 \\\\\n"
+            "p &= \\hbar k\n"
+            "\\end{align}\n\n"
+            "\\[ \\int_0^\\infty e^{-x} dx = 1 \\]\n"
+        )
+        html_out = PreviewRenderer.render(raw_md, title="Physics")
+        # Ensure KaTeX classes are preserved for progressive enhancement
+        self.assertIn("katex-inline-math", html_out)
+        self.assertIn("katex-display-math", html_out)
+        # Ensure pure-HTML offline equation elements are generated
+        self.assertIn("mw-frac", html_out)  # fraction table
+        self.assertIn("&plusmn;", html_out)  # plus-minus symbol
+        self.assertIn("&radic;", html_out)  # square root
+        self.assertIn("hbar", html_out)     # hbar symbol
+        self.assertIn("&int;", html_out)    # integral
+        self.assertIn("&infin;", html_out)  # infinity
+
+    def test_overleaf_roundtrip_package(self):
+        from multi_writer.references.manager import ReferenceManager, ReferenceItem
+        
+        mgr = ReferenceManager()
+        mgr.add(ReferenceItem(
+            citekey="hawking1974",
+            title="Black hole explosions?",
+            authors=["S. W. Hawking"],
+            year="1974",
+            journal="Nature"
+        ))
+
+        original_md = (
+            "# Black Hole Thermodynamics\n\n"
+            "As demonstrated by [@hawking1974]:\n\n"
+            "\\begin{equation}\n"
+            "T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n"
+            "\\end{equation}\n\n"
+            "- First law\n"
+            "- Generalized second law\n"
+        )
+
+        tmp_zip = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
+        tmp_zip.close()
+
+        try:
+            # 1. Export Overleaf package (.zip)
+            ManuscriptExporter.export_overleaf_package(
+                original_md, tmp_zip.name,
+                title="Black Holes", author="S. Hawking",
+                ref_manager=mgr
+            )
+            self.assertTrue(os.path.exists(tmp_zip.name))
+            self.assertTrue(os.path.getsize(tmp_zip.name) > 0)
+
+            # 2. Import Overleaf package back
+            new_mgr = ReferenceManager()
+            imported = ManuscriptExporter.import_overleaf_package(tmp_zip.name, ref_manager=new_mgr)
+
+            self.assertEqual(imported["title"], "Black Holes")
+            self.assertEqual(imported["author"], "S. Hawking")
+            self.assertEqual(imported["references_imported"], 1)
+            self.assertIn("hawking1974", new_mgr.references)
+
+            # 3. Verify equations and citations preserved in markdown
+            imported_content = imported["content"]
+            self.assertIn("\\begin{equation}", imported_content)
+            self.assertIn("T = \\frac{\\hbar c^3}{8\\pi G M k_B}", imported_content)
+            self.assertIn("[@hawking1974]", imported_content)
+            self.assertIn("Black Hole Thermodynamics", imported_content)
+        finally:
+            if os.path.exists(tmp_zip.name):
+                os.remove(tmp_zip.name)
+
 
 if __name__ == "__main__":
     unittest.main()

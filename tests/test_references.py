@@ -83,6 +83,106 @@ class TestReferences(unittest.TestCase):
         self.assertIn("Literate Programming", apa_bib)
         self.assertIn("1984", apa_bib)
 
+    def test_ris_and_csl_import(self):
+        import json
+        mgr = ReferenceManager()
+        
+        # RIS
+        ris_text = ("TY  - JOUR\nTI  - The Mathematical Analysis of Logic\n"
+                    "AU  - Boole, George\nPY  - 1847\nJO  - Cambridge Math J\nER  -\n")
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".ris", mode="w", encoding="utf-8") as f:
+            f.write(ris_text)
+            f_ris = f.name
+
+        # CSL-JSON
+        csl_data = [{
+            "id": "bohr1913",
+            "type": "article-journal",
+            "title": "On the Constitution of Atoms",
+            "author": [{"family": "Bohr", "given": "Niels"}],
+            "issued": {"date-parts": [[1913]]}
+        }]
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".json", mode="w", encoding="utf-8") as f:
+            json.dump(csl_data, f)
+            f_csl = f.name
+
+        try:
+            c1 = mgr.import_auto(f_ris)
+            self.assertEqual(c1, 1)
+            self.assertTrue(any("Boole" in a for item in mgr.references.values() for a in item.authors))
+
+            c2 = mgr.import_auto(f_csl)
+            self.assertEqual(c2, 1)
+            self.assertIsNotNone(mgr.get("bohr1913"))
+        finally:
+            if os.path.exists(f_ris): os.remove(f_ris)
+            if os.path.exists(f_csl): os.remove(f_csl)
+
+    def test_zotero_sqlite_import(self):
+        import sqlite3
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite") as f:
+            db_path = f.name
+
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute('CREATE TABLE itemTypes (itemTypeID INT, typeName TEXT)')
+            c.execute('INSERT INTO itemTypes VALUES (1, "journalArticle")')
+            c.execute('CREATE TABLE items (itemID INT, itemTypeID INT, key TEXT)')
+            c.execute('INSERT INTO items VALUES (10, 1, "ABCD1234")')
+            c.execute('CREATE TABLE fields (fieldID INT, fieldName TEXT)')
+            c.execute('INSERT INTO fields VALUES (1, "title"), (2, "date"), (3, "publicationTitle")')
+            c.execute('CREATE TABLE itemDataValues (valueID INT, value TEXT)')
+            c.execute('INSERT INTO itemDataValues VALUES (1, "Quantum Theory"), (2, "1925"), (3, "Phys. Rev.")')
+            c.execute('CREATE TABLE itemData (itemID INT, fieldID INT, valueID INT)')
+            c.execute('INSERT INTO itemData VALUES (10, 1, 1), (10, 2, 2), (10, 3, 3)')
+            c.execute('CREATE TABLE itemCreators (itemID INT, creatorID INT, orderIndex INT)')
+            c.execute('INSERT INTO itemCreators VALUES (10, 5, 0)')
+            c.execute('CREATE TABLE creatorData (creatorID INT, lastName TEXT, firstName TEXT)')
+            c.execute('INSERT INTO creatorData VALUES (5, "Heisenberg", "Werner")')
+            conn.commit()
+            conn.close()
+
+            mgr = ReferenceManager()
+            count = mgr.import_zotero_sqlite(db_path)
+            self.assertEqual(count, 1)
+            item = next(iter(mgr.references.values()))
+            self.assertEqual(item.title, "Quantum Theory")
+            self.assertIn("Heisenberg", item.authors[0])
+        finally:
+            if os.path.exists(db_path): os.remove(db_path)
+
+    def test_mendeley_sqlite_import(self):
+        import sqlite3
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite") as f:
+            db_path = f.name
+
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute('''CREATE TABLE Documents (
+                id INT, title TEXT, type TEXT, publication TEXT, year INT, volume TEXT,
+                issue TEXT, pages TEXT, doi TEXT, url TEXT, abstract TEXT, citationKey TEXT,
+                deletionPending TEXT
+            )''')
+            c.execute('''INSERT INTO Documents VALUES (
+                1, "Supernova Cosmology", "article", "Astrophys. J.", 1998, "500", "1", "1-10", "10.1086/123", "", "", "perlmutter1998", "false"
+            )''')
+            c.execute('CREATE TABLE DocumentContributors (id INT, documentId INT, lastName TEXT, firstNames TEXT)')
+            c.execute('INSERT INTO DocumentContributors VALUES (1, 1, "Perlmutter", "Saul")')
+            conn.commit()
+            conn.close()
+
+            mgr = ReferenceManager()
+            count = mgr.import_mendeley_sqlite(db_path)
+            self.assertEqual(count, 1)
+            item = mgr.get("perlmutter1998")
+            self.assertIsNotNone(item)
+            self.assertEqual(item.title, "Supernova Cosmology")
+            self.assertIn("Perlmutter", item.authors[0])
+        finally:
+            if os.path.exists(db_path): os.remove(db_path)
+
 
 if __name__ == "__main__":
     unittest.main()

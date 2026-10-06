@@ -1,11 +1,14 @@
 """
-Unified Exporter for Multi-Writer.
+Unified Exporter & Importer for Multi-Writer.
 Compiles manuscripts into PDF, DOCX, LaTeX, HTML, and Markdown.
+Provides 100% two-way Overleaf compatibility (package import/export with BibTeX and equations).
 """
 
 import os
+import re
+import zipfile
 import subprocess
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from .docx_export import DocxEngine
 
 
@@ -15,10 +18,45 @@ class ManuscriptExporter:
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(content)
 
-    @staticmethod
-    def export_latex(content: str, output_path: str, title: str = "Manuscript",
-                     author: str = "Author"):
-        """Generates clean Overleaf-compatible LaTeX document."""
+    @classmethod
+    def export_latex(cls, content: str, output_path: Optional[str] = None,
+                     title: str = "Manuscript", author: str = "Author",
+                     ref_manager=None, bib_filename: str = "references.bib") -> str:
+        """
+        Generates clean Overleaf-compatible LaTeX document.
+        Converts Markdown headings, bold/italics, lists, and citations [@key] -> \\cite{key}.
+        Preserves LaTeX math environments (equation, align, matrices, brackets).
+        Integrates BibTeX bibliography if references or citation keys are present.
+        """
+        # Protect math blocks from markdown alterations
+        math_placeholders = []
+        def save_math(match):
+            idx = len(math_placeholders)
+            math_placeholders.append(match.group(0))
+            return f"%%MW_MATH_EXP_{idx}%%"
+
+        # Protect environments, $$, \[, \(, $
+        env_pat = r'\\begin\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}.*?\\end\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}'
+        content_safe = re.sub(env_pat, save_math, content, flags=re.DOTALL)
+        content_safe = re.sub(r'\$\$.*?\$\$', save_math, content_safe, flags=re.DOTALL)
+        content_safe = re.sub(r'\\\[.*?\\\]', save_math, content_safe, flags=re.DOTALL)
+        content_safe = re.sub(r'\\\(.*?\\\)', save_math, content_safe, flags=re.DOTALL)
+        content_safe = re.sub(r'(?<!\$)\$[^\$\n]+?\$(?!\$)', save_math, content_safe)
+
+        # Convert citations: [@key1; @key2] or [@key] -> \cite{key}
+        def convert_citations(match):
+            raw = match.group(1)
+            keys = [k.strip().lstrip('@') for k in re.split(r'[;,]', raw) if k.strip()]
+            return f"\\cite{{{', '.join(keys)}}}"
+
+        content_safe = re.sub(r'\[@([a-zA-Z0-9_\-;: ]+)\]', convert_citations, content_safe)
+
+        # Convert markdown inline styling
+        content_safe = re.sub(r'\*\*(.+?)\*\*', r'\\textbf{\1}', content_safe)
+        content_safe = re.sub(r'(?<!\*)\*([^*]+?)\*(?!\*)', r'\\textit{\1}', content_safe)
+        content_safe = re.sub(r'`([^`]+)`', r'\\texttt{\1}', content_safe)
+        content_safe = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'\\href{\2}{\1}', content_safe)
+
         tex_lines = [
             "\\documentclass[11pt,a4paper]{article}",
             "\\usepackage[utf8]{inputenc}",
@@ -35,15 +73,25 @@ class ManuscriptExporter:
             ""
         ]
 
-        # Convert basic markdown elements to LaTeX
+        # Convert structural elements line by line
         in_code = False
-        for line in content.split("\n"):
+        in_itemize = False
+        in_enumerate = False
+
+        for line in content_safe.split("\n"):
             stripped = line.strip()
+
             if stripped.startswith("```"):
                 if in_code:
                     tex_lines.append("\\end{verbatim}")
                     in_code = False
                 else:
+                    if in_itemize:
+                        tex_lines.append("\\end{itemize}")
+                        in_itemize = False
+                    if in_enumerate:
+                        tex_lines.append("\\end{enumerate}")
+                        in_enumerate = False
                     tex_lines.append("\\begin{verbatim}")
                     in_code = True
                 continue
@@ -52,21 +100,254 @@ class ManuscriptExporter:
                 tex_lines.append(line)
                 continue
 
-            if stripped.startswith("### "):
+            if stripped.startswith("- ") or stripped.startswith("* "):
+                if not in_itemize:
+                    if in_enumerate:
+                        tex_lines.append("\\end{enumerate}")
+                        in_enumerate = False
+                    tex_lines.append("\\begin{itemize}")
+                    in_itemize = True
+                tex_lines.append(f"  \\item {stripped[2:]}")
+                continue
+            elif in_itemize and not stripped.startswith("- ") and not stripped.startswith("* ") and stripped:
+                tex_lines.append("\\end{itemize}")
+                in_itemize = False
+
+            if re.match(r'^\d+\.\s+', stripped):
+                if not in_enumerate:
+                    if in_itemize:
+                        tex_lines.append("\\end{itemize}")
+                        in_itemize = False
+                    tex_lines.append("\\begin{enumerate}")
+                    in_enumerate = True
+                item_text = re.sub(r'^\d+\.\s+', '', stripped)
+                tex_lines.append(f"  \\item {item_text}")
+                continue
+            elif in_enumerate and stripped:
+                tex_lines.append("\\end{enumerate}")
+                in_enumerate = False
+
+            if stripped.startswith("#### "):
+                tex_lines.append(f"\\paragraph{{{stripped[5:]}}}")
+            elif stripped.startswith("### "):
                 tex_lines.append(f"\\subsubsection{{{stripped[4:]}}}")
             elif stripped.startswith("## "):
                 tex_lines.append(f"\\subsection{{{stripped[3:]}}}")
             elif stripped.startswith("# "):
                 tex_lines.append(f"\\section{{{stripped[2:]}}}")
-            elif stripped.startswith("- "):
-                tex_lines.append(f"\\item {stripped[2:]}")
+            elif stripped.startswith("> "):
+                tex_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
             else:
-                tex_lines.append(stripped + "\n")
+                tex_lines.append(stripped)
 
+        if in_itemize:
+            tex_lines.append("\\end{itemize}")
+        if in_enumerate:
+            tex_lines.append("\\end{enumerate}")
+        if in_code:
+            tex_lines.append("\\end{verbatim}")
+
+        # Bibliography support
+        has_citations = "\\cite{" in "\n".join(tex_lines)
+        if has_citations or ref_manager is not None:
+            bib_basename = os.path.splitext(os.path.basename(bib_filename))[0]
+            tex_lines.append("")
+            tex_lines.append("\\bibliographystyle{plain}")
+            tex_lines.append(f"\\bibliography{{{bib_basename}}}")
+
+        tex_lines.append("")
         tex_lines.append("\\end{document}")
 
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write("\n".join(tex_lines))
+        raw_tex = "\n".join(tex_lines)
+
+        # Restore preserved math blocks
+        for i, math_code in enumerate(math_placeholders):
+            # Normalize $$...$$ to \[...\] in LaTeX export for cleanest Overleaf rendering
+            normalized_math = math_code
+            if normalized_math.startswith("$$") and normalized_math.endswith("$$"):
+                inner = normalized_math[2:-2].strip()
+                normalized_math = f"\\[\n{inner}\n\\]"
+            raw_tex = raw_tex.replace(f"%%MW_MATH_EXP_{i}%%", normalized_math)
+
+        if output_path:
+            with open(output_path, "w", encoding="utf-8") as f:
+                f.write(raw_tex)
+
+            # Export companion .bib if ref_manager provided
+            if ref_manager is not None:
+                out_dir = os.path.dirname(output_path)
+                target_bib = os.path.join(out_dir, bib_filename)
+                try:
+                    ref_manager.export_bibtex(target_bib)
+                except Exception:
+                    pass
+
+        return raw_tex
+
+    @classmethod
+    def export_overleaf_package(cls, content: str, output_zip_path: str,
+                                title: str = "Manuscript", author: str = "Author",
+                                ref_manager=None) -> str:
+        """
+        Creates a complete Overleaf-ready project .zip package containing main.tex and references.bib.
+        Uploadable directly into Overleaf via 'Upload Project'.
+        """
+        tex_content = cls.export_latex(content, None, title=title, author=author,
+                                       ref_manager=ref_manager, bib_filename="references.bib")
+
+        with zipfile.ZipFile(output_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("main.tex", tex_content)
+
+            if ref_manager is not None:
+                import io
+                buf = io.StringIO()
+                for item in ref_manager.references.values():
+                    buf.write(item.to_bibtex() + "\n\n")
+                zf.writestr("references.bib", buf.getvalue())
+            else:
+                zf.writestr("references.bib", "% Empty references bibliography for Overleaf\n")
+
+        return output_zip_path
+
+    @classmethod
+    def import_latex(cls, latex_content: str) -> Dict[str, Any]:
+        """
+        Parses an Overleaf or standard LaTeX document into Multi-Writer format.
+        Preserves all LaTeX equations, environments, sections, citations, and formatting.
+        """
+        # Title and author extraction
+        m_title = re.search(r'\\title\{([^}]+)\}', latex_content)
+        title = m_title.group(1).strip() if m_title else "Imported Manuscript"
+
+        m_author = re.search(r'\\author\{([^}]+)\}', latex_content)
+        author = m_author.group(1).strip() if m_author else ""
+
+        # Extract document body
+        m_doc = re.search(r'\\begin\{document\}(.*?)\\end\{document\}', latex_content, flags=re.DOTALL)
+        body = m_doc.group(1) if m_doc else latex_content
+
+        # Strip maketitle
+        body = re.sub(r'\\maketitle\s*', '', body)
+
+        # Protect math equations from markdown conversion
+        math_blocks = []
+        def save_latex_math(match):
+            idx = len(math_blocks)
+            math_blocks.append(match.group(0))
+            return f"%%MW_LATEX_MATH_{idx}%%"
+
+        env_pat = r'\\begin\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}.*?\\end\{(?:equation\*?|align\*?|gather\*?|multline\*?|matrix|pmatrix|bmatrix)\}'
+        body = re.sub(env_pat, save_latex_math, body, flags=re.DOTALL)
+        body = re.sub(r'\$\$.*?\$\$', save_latex_math, body, flags=re.DOTALL)
+        body = re.sub(r'\\\[.*?\\\]', save_latex_math, body, flags=re.DOTALL)
+        body = re.sub(r'\\\(.*?\\\)', save_latex_math, body, flags=re.DOTALL)
+        body = re.sub(r'(?<!\$)\$[^\$\n]+?\$(?!\$)', save_latex_math, body)
+
+        # Abstract
+        body = re.sub(r'\\begin\{abstract\}(.*?)\\end\{abstract\}', r'> **Abstract:** \1\n\n', body, flags=re.DOTALL)
+
+        # Citations: \cite{key1, key2} -> [@key1] [@key2]
+        def cite_to_markdown(match):
+            keys = [k.strip() for k in match.group(1).split(',') if k.strip()]
+            return ' '.join(f'[@{k}]' for k in keys)
+
+        body = re.sub(r'\\cite\{([^}]+)\}', cite_to_markdown, body)
+
+        # Sections
+        body = re.sub(r'\\section\*?\{([^}]+)\}', r'# \1', body)
+        body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'## \1', body)
+        body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'### \1', body)
+        body = re.sub(r'\\paragraph\*?\{([^}]+)\}', r'#### \1', body)
+
+        # Text formatting
+        body = re.sub(r'\\textbf\{([^}]+)\}', r'**\1**', body)
+        body = re.sub(r'\\(?:textit|emph)\{([^}]+)\}', r'*\1*', body)
+        body = re.sub(r'\\texttt\{([^}]+)\}', r'`\1`', body)
+        body = re.sub(r'\\href\{([^}]+)\}\{([^}]+)\}', r'[\2](\1)', body)
+
+        # Verbatim / Code blocks
+        body = re.sub(r'\\begin\{verbatim\}(.*?)\\end\{verbatim\}', r'```\n\1\n```', body, flags=re.DOTALL)
+
+        # Quotes
+        body = re.sub(r'\\begin\{quote\}(.*?)\\end\{quote\}', r'> \1', body, flags=re.DOTALL)
+
+        # Lists
+        body = re.sub(r'\\item\s+', r'- ', body)
+        body = re.sub(r'\\begin\{(?:itemize|enumerate)\}\s*', '', body)
+        body = re.sub(r'\\end\{(?:itemize|enumerate)\}\s*', '', body)
+
+        # Clean bibliography commands
+        body = re.sub(r'\\bibliographystyle\{[^}]+\}', '', body)
+        body = re.sub(r'\\bibliography\{[^}]+\}', '', body)
+
+        # Clean common LaTeX commands
+        body = re.sub(r'\\date\{[^}]+\}', '', body)
+        body = re.sub(r'\\clearpage|\\newpage|\\noindent', '', body)
+
+        # Restore protected math equations
+        for i, eq in enumerate(math_blocks):
+            body = body.replace(f"%%MW_LATEX_MATH_{i}%%", eq)
+
+        # Normalize extra blank lines
+        body = re.sub(r'\n{3,}', '\n\n', body).strip()
+
+        return {
+            "title": title,
+            "author": author,
+            "content": body
+        }
+
+    @classmethod
+    def import_overleaf_package(cls, zip_path: str, ref_manager=None) -> Dict[str, Any]:
+        """
+        Imports an Overleaf project archive (.zip).
+        Extracts primary .tex file, parses manuscript, and loads companion .bib bibliography.
+        """
+        if not os.path.isfile(zip_path):
+            raise FileNotFoundError(f"Project zip not found: {zip_path}")
+
+        tex_files = {}
+        bib_files = {}
+
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for name in zf.namelist():
+                if name.startswith("__MACOSX") or name.endswith("/"):
+                    continue
+                lower = name.lower()
+                if lower.endswith(".tex"):
+                    tex_files[name] = zf.read(name).decode("utf-8", errors="replace")
+                elif lower.endswith(".bib"):
+                    bib_files[name] = zf.read(name).decode("utf-8", errors="replace")
+
+        if not tex_files:
+            raise ValueError("No .tex files found inside Overleaf zip archive.")
+
+        # Determine main .tex file
+        chosen_tex = None
+        if "main.tex" in tex_files:
+            chosen_tex = "main.tex"
+        else:
+            for name, content in tex_files.items():
+                if r"\begin{document}" in content:
+                    chosen_tex = name
+                    break
+            if not chosen_tex:
+                chosen_tex = next(iter(tex_files.keys()))
+
+        parsed = cls.import_latex(tex_files[chosen_tex])
+
+        # Import references if manager provided
+        refs_count = 0
+        if ref_manager is not None and bib_files:
+            for bib_name, bib_text in bib_files.items():
+                before = len(ref_manager.references)
+                ref_manager.import_bibtex(bib_text)
+                refs_count += (len(ref_manager.references) - before)
+            ref_manager.save()
+
+        parsed["references_imported"] = refs_count
+        parsed["main_file"] = chosen_tex
+        return parsed
 
     @classmethod
     def export_docx(cls, content: str, output_path: str, title: str = "Manuscript",

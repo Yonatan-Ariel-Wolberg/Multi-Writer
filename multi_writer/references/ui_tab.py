@@ -27,8 +27,14 @@ class ReferenceLibraryTab(QWidget):
         self.search_input.setPlaceholderText("Search reference library...")
         self.search_input.textChanged.connect(self._refresh_table)
 
-        self.btn_import_bib = QPushButton("📥 Import .bib")
-        self.btn_import_bib.clicked.connect(self._import_bib)
+        self.btn_import = QPushButton("📥 Import Library...")
+        self.btn_import.setToolTip("Import from Zotero, Mendeley, BibTeX (.bib), RIS (.ris), or CSL-JSON (.json)")
+        self.btn_import.clicked.connect(self._import_library)
+
+        self.btn_auto_zotero = QPushButton("⚡ Auto-Detect Zotero")
+        self.btn_auto_zotero.setToolTip("Scan local machine for Zotero SQLite library and import automatically")
+        self.btn_auto_zotero.clicked.connect(self._auto_detect_zotero)
+
         self.btn_export_bib = QPushButton("📤 Export .bib")
         self.btn_export_bib.clicked.connect(self._export_bib)
         self.btn_add_ref = QPushButton("➕ Add Entry")
@@ -37,7 +43,8 @@ class ReferenceLibraryTab(QWidget):
         self.btn_insert.clicked.connect(self._insert_active_citation)
 
         toolbar.addWidget(self.search_input)
-        toolbar.addWidget(self.btn_import_bib)
+        toolbar.addWidget(self.btn_import)
+        toolbar.addWidget(self.btn_auto_zotero)
         toolbar.addWidget(self.btn_export_bib)
         toolbar.addWidget(self.btn_add_ref)
         toolbar.addWidget(self.btn_insert)
@@ -155,13 +162,51 @@ class ReferenceLibraryTab(QWidget):
             key = self.active_keys[row]
             self.insert_citation_to_editor.emit(f" [@{key}] ")
 
-    def _import_bib(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import BibTeX File", "", "BibTeX Files (*.bib);;All Files (*)")
+    def _import_library(self):
+        filters = (
+            "All Supported Formats (*.bib *.ris *.json *.sqlite);;"
+            "BibTeX Files (*.bib);;"
+            "RIS Format - Mendeley/Zotero (*.ris);;"
+            "CSL-JSON (*.json);;"
+            "Zotero / Mendeley Database (*.sqlite);;"
+            "All Files (*)"
+        )
+        path, _ = QFileDialog.getOpenFileName(self, "Import Reference Library", "", filters)
         if path:
-            self.manager.import_bibtex(path)
+            count = self.manager.import_auto(path)
             self.manager.save()
             self._refresh_table()
-            QMessageBox.information(self, "Imported", f"BibTeX references successfully loaded from:\n{path}")
+            QMessageBox.information(
+                self, "Import Successful",
+                f"Successfully loaded {count} references into library from:\n{path}"
+            )
+
+    def _auto_detect_zotero(self):
+        zotero_path = self.manager.auto_detect_zotero_sqlite()
+        if not zotero_path:
+            QMessageBox.warning(
+                self, "Zotero Not Found",
+                "Could not automatically detect a local Zotero database.\n"
+                "Please use 'Import Library...' and select your zotero.sqlite file manually."
+            )
+            return
+
+        reply = QMessageBox.question(
+            self, "Zotero Library Detected",
+            f"Found local Zotero database at:\n{zotero_path}\n\nImport all references now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            count = self.manager.import_zotero_sqlite(zotero_path)
+            self.manager.save()
+            self._refresh_table()
+            QMessageBox.information(
+                self, "Zotero Sync Complete",
+                f"Successfully imported {count} references from your local Zotero library!"
+            )
+
+    def _import_bib(self):
+        self._import_library()
 
     def _export_bib(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export BibTeX File", "references.bib", "BibTeX Files (*.bib)")

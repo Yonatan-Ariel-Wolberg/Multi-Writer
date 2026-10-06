@@ -222,6 +222,344 @@ class ReferenceManager:
                 abstract=fields.get("abstract", "")
             ))
 
+    def import_ris(self, filepath_or_content: str) -> int:
+        """Imports RIS reference files exported by Zotero, Mendeley, or EndNote."""
+        content = filepath_or_content
+        if os.path.isfile(filepath_or_content):
+            with open(filepath_or_content, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+
+        records = content.split("ER  -")
+        count = 0
+        for rec in records:
+            if not rec.strip():
+                continue
+            fields = {}
+            authors = []
+            tags = []
+            for line in rec.splitlines():
+                line = line.strip()
+                if len(line) >= 6 and line[2:6] == "  - ":
+                    tag = line[:2]
+                    val = line[6:].strip()
+                    if tag in {"AU", "A1", "A2"}:
+                        authors.append(val)
+                    elif tag == "KW":
+                        tags.append(val)
+                    elif tag not in fields:
+                        fields[tag] = val
+
+            title = fields.get("TI") or fields.get("T1", "")
+            if not title and not authors:
+                continue
+
+            year = fields.get("PY") or fields.get("Y1", "")
+            m_year = re.search(r'\b(19\d\d|20\d\d)\b', year)
+            year_clean = m_year.group(1) if m_year else year
+
+            # Create clean citekey
+            first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "item").lower()
+            citekey = f"{first_author}{year_clean}" if year_clean else f"{first_author}_{count + 1}"
+            base_key = citekey
+            idx = 1
+            while citekey in self.references:
+                citekey = f"{base_key}{chr(96 + idx)}"
+                idx += 1
+
+            journal = fields.get("JO") or fields.get("JF") or fields.get("T2", "")
+            item = ReferenceItem(
+                citekey=citekey,
+                entry_type="article" if fields.get("TY") in {"JOUR", "ELEC"} else "book",
+                title=title,
+                authors=authors,
+                year=year_clean,
+                journal=journal,
+                volume=fields.get("VL", ""),
+                number=fields.get("IS", ""),
+                pages=f"{fields.get('SP', '')}-{fields.get('EP', '')}".strip("-"),
+                doi=fields.get("DO", ""),
+                url=fields.get("UR", ""),
+                abstract=fields.get("AB") or fields.get("N2", ""),
+                tags=tags
+            )
+            self.add(item)
+            count += 1
+        return count
+
+    def import_csl_json(self, filepath_or_content: str) -> int:
+        """Imports CSL-JSON reference files exported by Zotero or Mendeley."""
+        content = filepath_or_content
+        if os.path.isfile(filepath_or_content):
+            with open(filepath_or_content, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+
+        try:
+            data = json.loads(content)
+        except Exception:
+            return 0
+
+        if isinstance(data, dict):
+            data = [data]
+
+        count = 0
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            authors = []
+            for author in entry.get("author", []):
+                if isinstance(author, dict):
+                    given = author.get("given", "")
+                    family = author.get("family", "")
+                    if family and given:
+                        authors.append(f"{family}, {given}")
+                    elif family:
+                        authors.append(family)
+                    elif author.get("literal"):
+                        authors.append(author["literal"])
+                elif isinstance(author, str):
+                    authors.append(author)
+
+            year = ""
+            issued = entry.get("issued", {})
+            if isinstance(issued, dict):
+                date_parts = issued.get("date-parts", [[]])
+                if date_parts and date_parts[0]:
+                    year = str(date_parts[0][0])
+            elif isinstance(issued, (str, int)):
+                year = str(issued)
+
+            citekey = str(entry.get("id", "")).strip()
+            if not citekey or citekey in self.references:
+                first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "item").lower()
+                citekey = f"{first_author}{year}" if year else f"{first_author}_{count + 1}"
+
+            item = ReferenceItem(
+                citekey=citekey,
+                entry_type=str(entry.get("type", "article")),
+                title=str(entry.get("title", "")),
+                authors=authors,
+                year=year,
+                journal=str(entry.get("container-title", "")),
+                publisher=str(entry.get("publisher", "")),
+                volume=str(entry.get("volume", "")),
+                number=str(entry.get("issue", "")),
+                pages=str(entry.get("page", "")),
+                doi=str(entry.get("DOI", "")),
+                url=str(entry.get("URL", "")),
+                abstract=str(entry.get("abstract", ""))
+            )
+            self.add(item)
+            count += 1
+        return count
+
+    def import_zotero_sqlite(self, sqlite_path: str) -> int:
+        """Directly imports libraries from Zotero local sqlite database."""
+        if not os.path.isfile(sqlite_path):
+            return 0
+        import sqlite3
+        conn = sqlite3.connect(sqlite_path)
+        cursor = conn.cursor()
+        count = 0
+        try:
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = {row[0] for row in cursor.fetchall()}
+            if "items" not in tables:
+                conn.close()
+                return 0
+
+            cursor.execute("""
+                SELECT i.itemID, i.key, it.typeName 
+                FROM items i 
+                JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
+                WHERE it.typeName NOT IN ('attachment', 'note', 'annotation')
+            """)
+            items_meta = cursor.fetchall()
+
+            for item_id, item_key, type_name in items_meta:
+                fields_dict = {}
+                if "itemData" in tables and "fields" in tables and "itemDataValues" in tables:
+                    cursor.execute("""
+                        SELECT f.fieldName, v.value
+                        FROM itemData d
+                        JOIN fields f ON d.fieldID = f.fieldID
+                        JOIN itemDataValues v ON d.valueID = v.valueID
+                        WHERE d.itemID = ?
+                    """, (item_id,))
+                    for f_name, f_val in cursor.fetchall():
+                        fields_dict[f_name] = f_val
+
+                authors = []
+                if "itemCreators" in tables and "creatorData" in tables:
+                    cursor.execute("""
+                        SELECT c.lastName, c.firstName
+                        FROM itemCreators ic
+                        JOIN creatorData c ON ic.creatorID = c.creatorID
+                        WHERE ic.itemID = ?
+                        ORDER BY ic.orderIndex
+                    """, (item_id,))
+                    for last, first in cursor.fetchall():
+                        if last and first:
+                            authors.append(f"{last}, {first}")
+                        elif last:
+                            authors.append(last)
+
+                title = fields_dict.get("title", "")
+                if not title and not authors:
+                    continue
+
+                year_raw = fields_dict.get("date", "")
+                m_year = re.search(r'\b(19\d\d|20\d\d)\b', year_raw)
+                year = m_year.group(1) if m_year else year_raw
+
+                citekey = fields_dict.get("citationKey", "")
+                if not citekey:
+                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "zotero").lower()
+                    citekey = f"{first_author}{year}" if year else f"{first_author}_{item_key}"
+
+                base_key = citekey
+                idx = 1
+                while citekey in self.references:
+                    citekey = f"{base_key}{chr(96 + idx)}"
+                    idx += 1
+
+                ref_item = ReferenceItem(
+                    citekey=citekey,
+                    entry_type=type_name,
+                    title=title,
+                    authors=authors,
+                    year=year,
+                    journal=fields_dict.get("publicationTitle", ""),
+                    volume=fields_dict.get("volume", ""),
+                    number=fields_dict.get("issue", ""),
+                    pages=fields_dict.get("pages", ""),
+                    doi=fields_dict.get("DOI", ""),
+                    url=fields_dict.get("url", ""),
+                    abstract=fields_dict.get("abstractNote", "")
+                )
+                self.add(ref_item)
+                count += 1
+        except Exception:
+            pass
+        finally:
+            conn.close()
+        return count
+
+    def import_mendeley_sqlite(self, sqlite_path: str) -> int:
+        """Directly imports libraries from Mendeley Desktop sqlite database."""
+        if not os.path.isfile(sqlite_path):
+            return 0
+        import sqlite3
+        conn = sqlite3.connect(sqlite_path)
+        cursor = conn.cursor()
+        count = 0
+        try:
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = {row[0] for row in cursor.fetchall()}
+            if "Documents" not in tables:
+                conn.close()
+                return 0
+
+            cursor.execute("""
+                SELECT id, title, type, publication, year, volume, issue, pages, doi, url, abstract, citationKey
+                FROM Documents
+                WHERE deletionPending = 'false' OR deletionPending IS NULL
+            """)
+            docs = cursor.fetchall()
+
+            for doc in docs:
+                doc_id, title, dtype, pub, year, vol, iss, pgs, doi, url, abs_txt, citekey = doc
+                authors = []
+                if "DocumentContributors" in tables:
+                    cursor.execute("""
+                        SELECT lastName, firstNames
+                        FROM DocumentContributors
+                        WHERE documentId = ?
+                        ORDER BY id
+                    """, (doc_id,))
+                    for last, first in cursor.fetchall():
+                        if last and first:
+                            authors.append(f"{last}, {first}")
+                        elif last:
+                            authors.append(last)
+
+                if not title and not authors:
+                    continue
+
+                if not citekey:
+                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "mendeley").lower()
+                    citekey = f"{first_author}{year}" if year else f"{first_author}_{doc_id}"
+
+                base_key = citekey
+                idx = 1
+                while citekey in self.references:
+                    citekey = f"{base_key}{chr(96 + idx)}"
+                    idx += 1
+
+                self.add(ReferenceItem(
+                    citekey=citekey,
+                    entry_type=dtype or "article",
+                    title=title or "",
+                    authors=authors,
+                    year=str(year) if year else "",
+                    journal=pub or "",
+                    volume=str(vol) if vol else "",
+                    number=str(iss) if iss else "",
+                    pages=str(pgs) if pgs else "",
+                    doi=doi or "",
+                    url=url or "",
+                    abstract=abs_txt or ""
+                ))
+                count += 1
+        except Exception:
+            pass
+        finally:
+            conn.close()
+        return count
+
+    @classmethod
+    def auto_detect_zotero_sqlite(cls) -> Optional[str]:
+        """Auto-detects default local Zotero SQLite database path across OSes."""
+        import platform
+        import glob
+        home = os.path.expanduser("~")
+        candidates = [
+            os.path.join(home, "Zotero", "zotero.sqlite"),
+        ]
+        sys_name = platform.system()
+        if sys_name == "Windows":
+            appdata = os.environ.get("APPDATA", "")
+            if appdata:
+                candidates.extend(glob.glob(os.path.join(appdata, "Zotero", "Zotero", "Profiles", "*", "zotero", "zotero.sqlite")))
+        elif sys_name == "Darwin":
+            candidates.extend(glob.glob(os.path.join(home, "Library", "Application Support", "Zotero", "Profiles", "*", "zotero", "zotero.sqlite")))
+        else:
+            candidates.extend(glob.glob(os.path.join(home, ".zotero", "zotero", "*", "zotero.sqlite")))
+
+        for p in candidates:
+            if os.path.isfile(p):
+                return p
+        return None
+
+    def import_auto(self, filepath: str) -> int:
+        """Automatically detects format (.bib, .ris, .json, .sqlite) and imports."""
+        if not os.path.isfile(filepath):
+            return 0
+        ext = os.path.splitext(filepath)[1].lower()
+        if ext == ".bib":
+            before = len(self.references)
+            self.import_bibtex(filepath)
+            return len(self.references) - before
+        elif ext == ".ris":
+            return self.import_ris(filepath)
+        elif ext == ".json":
+            return self.import_csl_json(filepath)
+        elif ext == ".sqlite":
+            c = self.import_zotero_sqlite(filepath)
+            if c == 0:
+                c = self.import_mendeley_sqlite(filepath)
+            return c
+        return 0
+
     def export_bibtex(self, filepath: str):
         with open(filepath, "w", encoding="utf-8") as f:
             for item in self.references.values():
