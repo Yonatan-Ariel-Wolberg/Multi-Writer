@@ -25,7 +25,9 @@ class TestAnalysisAndExport(unittest.TestCase):
 
     def test_offline_grammar_rules(self):
         checker = OfflineGrammarChecker()
-        bad_text = "This is the the problem , and it was observed by scientists. It is basically wrong."
+        bad_text = ("This is the the problem , and it was observed by scientists. It is basically wrong. "
+                    "In order to achieve the end result, your going to loose the match. "
+                    "At the end of the day, we must think outside the box.")
         issues = checker.check(bad_text)
         rule_ids = [i.rule_id for i in issues]
 
@@ -33,6 +35,14 @@ class TestAnalysisAndExport(unittest.TestCase):
         self.assertIn("SPACE_BEFORE_PUNCT", rule_ids)
         self.assertIn("PASSIVE_VOICE", rule_ids)
         self.assertIn("WEASEL_WORD", rule_ids)
+        self.assertIn("WORDINESS", rule_ids)
+        self.assertIn("CONFUSED_WORD", rule_ids)
+        self.assertIn("CLICHE", rule_ids)
+
+        report = checker.generate_manuscript_report(bad_text)
+        self.assertIn("clarity_score", report)
+        self.assertIn("category_breakdown", report)
+        self.assertTrue(report["total_issues"] >= 6)
 
     def test_nlp_fallback_extraction(self):
         tracker = LocalEntityTracker()

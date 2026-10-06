@@ -448,17 +448,24 @@ class MultiWriterApp(QMainWindow):
 
     def _check_grammar(self):
         text = self.editor_tab.get_text()
+        report = self.grammar_checker.generate_manuscript_report(text)
         issues = self.grammar_checker.check(text)
         if not issues:
-            QMessageBox.information(self, "Offline Grammar Check", "✅ Clean draft! No stylistic or grammatical issues found.")
+            QMessageBox.information(self, "Manuscript Quality Report", 
+                                    "✅ Clean draft!\nClarity Score: 100/100\nNo grammatical, stylistic, or wordiness issues detected.")
             return
 
-        msg_lines = [f"Found {len(issues)} suggestions:\n"]
+        cat_str = ", ".join(f"{k}: {v}" for k, v in report.get("category_breakdown", {}).items())
+        msg_lines = [
+            f"📊 Manuscript Clarity Score: {report['clarity_score']}/100",
+            f"Breakdown: {cat_str}\n",
+            f"Top Suggestions ({len(issues)} total):"
+        ]
         for i, issue in enumerate(issues[:8], 1):
-            sug = f" (Suggested: {', '.join(issue.replacements)})" if issue.replacements else ""
-            msg_lines.append(f"{i}. [{issue.rule_id}] {issue.message}{sug}")
+            sug = f" ➔ '{', '.join(issue.replacements)}'" if issue.replacements else ""
+            msg_lines.append(f"{i}. [{issue.category}] {issue.message}{sug}")
 
-        QMessageBox.warning(self, "Grammar & Style Check", "\n".join(msg_lines))
+        QMessageBox.information(self, "ProWritingAid / Grammarly Style Report", "\n".join(msg_lines))
 
     def _request_ai_review(self):
         self.assistant_dock.request_review(self.editor_tab.get_text())
