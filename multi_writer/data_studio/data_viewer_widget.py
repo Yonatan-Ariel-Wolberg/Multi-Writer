@@ -1,0 +1,482 @@
+"""
+Data Studio GUI Widget.
+Provides an interactive Excel/TSV/CSV spreadsheet viewer and Tableau-style visual analytics builder.
+Integrates directly with Markdown and LaTeX manuscript editors.
+"""
+
+import os
+from typing import Optional, List, Dict
+from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
+from .table_exporter import TableExporter
+from .plotter import TableauPlotterEngine, PlotConfig
+
+try:
+    from PyQt6.QtWidgets import (
+        QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
+        QTableWidget, QTableWidgetItem, QComboBox, QLineEdit, 
+        QSplitter, QTabWidget, QFileDialog, QMessageBox, QCheckBox,
+        QGroupBox, QFormLayout, QTextBrowser, QHeaderView
+    )
+    from PyQt6.QtCore import Qt, pyqtSignal
+    from PyQt6.QtGui import QFont, QColor
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._signals = {}
+        def __getattr__(self, name):
+            if name.endswith("Changed") or name in ("clicked", "currentTextChanged", "returnPressed"):
+                if name not in self._signals:
+                    self._signals[name] = pyqtSignal()
+                return self._signals[name]
+            return lambda *a, **k: self
+        def setContentsMargins(self, *a, **k): pass
+        def addWidget(self, *a, **k): pass
+        def addLayout(self, *a, **k): pass
+        def addStretch(self, *a, **k): pass
+        def setStyleSheet(self, *a, **k): pass
+        def setPlaceholderText(self, *a, **k): pass
+        def clear(self): pass
+        def addItems(self, *a, **k): pass
+        def addItem(self, *a, **k): pass
+        def setCurrentText(self, *a, **k): pass
+        def currentText(self): return ""
+        def currentData(self): return None
+        def text(self): return ""
+        def setText(self, *a, **k): pass
+        def isChecked(self): return True
+        def setRowCount(self, *a): pass
+        def setColumnCount(self, *a): pass
+        def setHorizontalHeaderLabels(self, *a): pass
+        def setItem(self, *a): pass
+        def horizontalHeader(self):
+            class _H:
+                def setSectionResizeMode(self, *a, **k): pass
+            return _H()
+        def setSelectionBehavior(self, *a): pass
+        def setHtml(self, *a, **k): pass
+        def blockSignals(self, *a): pass
+    QWidget = _DummyWidget
+    QVBoxLayout = _DummyWidget
+    QHBoxLayout = _DummyWidget
+    QLabel = _DummyWidget
+    QPushButton = _DummyWidget
+    QTableWidget = _DummyWidget
+    QTableWidgetItem = _DummyWidget
+    QComboBox = _DummyWidget
+    QLineEdit = _DummyWidget
+    QSplitter = _DummyWidget
+    QTabWidget = _DummyWidget
+    QFileDialog = _DummyWidget
+    QMessageBox = _DummyWidget
+    QCheckBox = _DummyWidget
+    QGroupBox = _DummyWidget
+    QFormLayout = _DummyWidget
+    QTextBrowser = _DummyWidget
+    QHeaderView = _DummyWidget
+    class _DummyQt:
+        class AlignmentFlag:
+            AlignCenter = 0
+            AlignRight = 0
+            AlignLeft = 0
+        class SelectionBehavior:
+            SelectRows = 0
+    Qt = _DummyQt
+    def pyqtSignal(*args, **kwargs):
+        class _Signal:
+            def __init__(self): self._cbs = []
+            def connect(self, cb): self._cbs.append(cb)
+            def emit(self, *a, **k):
+                for cb in self._cbs: cb(*a, **k)
+        return _Signal()
+
+
+class DataStudioWidget(QWidget):
+    """
+    Main Data Studio component.
+    Combines Excel/CSV grid inspection with Tableau-style visual analytics plotting.
+    """
+    insert_markdown_requested = pyqtSignal(str)
+    insert_latex_requested = pyqtSignal(str)
+    dataset_loaded = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.dataset: Optional[TabularDataset] = None
+        self.current_file_path: Optional[str] = None
+        self.project_path: Optional[str] = None
+        self._init_ui()
+
+    def _init_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(6)
+
+        # Top Control Ribbon
+        ribbon = QHBoxLayout()
+        ribbon.setSpacing(8)
+
+        btn_open = QPushButton("📂 Open Dataset...")
+        btn_open.setToolTip("Open Excel (.xlsx), CSV, or TSV file")
+        btn_open.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        btn_open.clicked.connect(self._on_open_file_dialog)
+        ribbon.addWidget(btn_open)
+
+        self.lbl_sheet = QLabel("Sheet:")
+        self.cb_sheets = QComboBox()
+        self.cb_sheets.currentTextChanged.connect(self._on_sheet_changed)
+        ribbon.addWidget(self.lbl_sheet)
+        ribbon.addWidget(self.cb_sheets)
+
+        self.txt_search = QLineEdit()
+        self.txt_search.setPlaceholderText("🔍 Filter dataset rows...")
+        self.txt_search.textChanged.connect(self._on_search_filter)
+        ribbon.addWidget(self.txt_search)
+
+        ribbon.addStretch()
+
+        btn_insert_md = QPushButton("📋 Insert as Markdown")
+        btn_insert_md.setToolTip("Insert data table into active Markdown manuscript")
+        btn_insert_md.clicked.connect(self._on_insert_as_markdown)
+        ribbon.addWidget(btn_insert_md)
+
+        btn_insert_latex = QPushButton("📄 Insert as LaTeX")
+        btn_insert_latex.setToolTip("Insert publication-grade booktabs table into LaTeX editor")
+        btn_insert_latex.clicked.connect(self._on_insert_as_latex)
+        ribbon.addWidget(btn_insert_latex)
+
+        main_layout.addLayout(ribbon)
+
+        # Dataset Status Banner
+        self.lbl_status = QLabel("No dataset loaded. Click 'Open Dataset...' to load Excel, TSV, or CSV data.")
+        self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
+        main_layout.addWidget(self.lbl_status)
+
+        # Main Workspace Tabs
+        self.tabs = QTabWidget()
+
+        # Tab 1: Spreadsheet Table Viewer
+        self.tab_table = QWidget()
+        tbl_layout = QVBoxLayout(self.tab_table)
+        tbl_layout.setContentsMargins(0, 4, 0, 0)
+
+        self.grid = QTableWidget()
+        self.grid.setAlternatingRowColors(True)
+        self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.grid.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl_layout.addWidget(self.grid)
+
+        # Column stats bar
+        self.lbl_col_stats = QLabel("Select a column to inspect data type and statistical summary.")
+        self.lbl_col_stats.setStyleSheet("background: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 8px; border-radius: 4px; color: #475569; font-size: 11px;")
+        tbl_layout.addWidget(self.lbl_col_stats)
+
+        self.tabs.addTab(self.tab_table, "📋 Spreadsheet Grid")
+
+        # Tab 2: Tableau Visual Studio
+        self.tab_plot = QWidget()
+        plot_layout = QHBoxLayout(self.tab_plot)
+        plot_layout.setContentsMargins(0, 4, 0, 0)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Left: Tableau Shelf Configuration Panel
+        shelf_widget = QWidget()
+        shelf_layout = QVBoxLayout(shelf_widget)
+        shelf_layout.setContentsMargins(4, 4, 4, 4)
+
+        form_box = QGroupBox("Tableau Visual Shelves")
+        form = QFormLayout(form_box)
+
+        self.cb_chart_type = QComboBox()
+        self.cb_chart_type.addItems([
+            "Bar Chart", "Horizontal Bar", "Line Chart", "Area Chart",
+            "Scatter Plot", "Histogram", "Box Plot", "Pie Chart", "Donut Chart", "Heatmap"
+        ])
+        self.cb_chart_type.currentTextChanged.connect(self._render_current_plot)
+        form.addRow("📊 Chart Type:", self.cb_chart_type)
+
+        self.cb_x_col = QComboBox()
+        self.cb_x_col.currentTextChanged.connect(self._render_current_plot)
+        form.addRow("Columns (X-Axis):", self.cb_x_col)
+
+        self.cb_y_col = QComboBox()
+        self.cb_y_col.currentTextChanged.connect(self._render_current_plot)
+        form.addRow("Rows (Y-Measure):", self.cb_y_col)
+
+        self.cb_color_col = QComboBox()
+        self.cb_color_col.currentTextChanged.connect(self._render_current_plot)
+        form.addRow("Color / Breakdown:", self.cb_color_col)
+
+        self.cb_agg = QComboBox()
+        self.cb_agg.addItems(["Sum", "Mean", "Median", "Count", "Min", "Max"])
+        self.cb_agg.currentTextChanged.connect(self._render_current_plot)
+        form.addRow("Aggregation:", self.cb_agg)
+
+        self.cb_palette = QComboBox()
+        self.cb_palette.addItems(["Tableau10", "Viridis", "Sunset", "Emerald", "Slate"])
+        self.cb_palette.currentTextChanged.connect(self._render_current_plot)
+        form.addRow("Color Palette:", self.cb_palette)
+
+        self.txt_title = QLineEdit("Dynamic Visual Analytics")
+        self.txt_title.textChanged.connect(self._render_current_plot)
+        form.addRow("Chart Title:", self.txt_title)
+
+        self.chk_grid = QCheckBox("Show Gridlines")
+        self.chk_grid.setChecked(True)
+        self.chk_grid.stateChanged.connect(self._render_current_plot)
+        form.addRow("", self.chk_grid)
+
+        self.chk_labels = QCheckBox("Show Value Labels")
+        self.chk_labels.setChecked(False)
+        self.chk_labels.stateChanged.connect(self._render_current_plot)
+        form.addRow("", self.chk_labels)
+
+        shelf_layout.addWidget(form_box)
+
+        # Plot Action Buttons
+        btn_plot_insert = QPushButton("📊 Insert Plot into Manuscript")
+        btn_plot_insert.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        btn_plot_insert.clicked.connect(self._on_insert_plot_to_editor)
+        shelf_layout.addWidget(btn_plot_insert)
+
+        btn_save_svg = QPushButton("💾 Save Plot as SVG...")
+        btn_save_svg.clicked.connect(self._on_save_svg_dialog)
+        shelf_layout.addWidget(btn_save_svg)
+
+        shelf_layout.addStretch()
+        splitter.addWidget(shelf_widget)
+
+        # Right: Live Interactive SVG Plot View
+        self.plot_preview = QTextBrowser()
+        self.plot_preview.setOpenExternalLinks(False)
+        self.plot_preview.setStyleSheet("background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;")
+        splitter.addWidget(self.plot_preview)
+
+        splitter.setSizes([300, 600])
+        plot_layout.addWidget(splitter)
+        self.tabs.addTab(self.tab_plot, "🎨 Tableau Plot Studio")
+
+        main_layout.addWidget(self.tabs)
+
+    def load_dataset(self, dataset: TabularDataset, file_path: Optional[str] = None):
+        """Loads a TabularDataset into both the Grid viewer and Tableau visual studio."""
+        self.dataset = dataset
+        self.current_file_path = file_path
+
+        # Update status
+        self.lbl_status.setText(
+            f"<b>{dataset.name}</b>: {dataset.row_count:,} rows × {dataset.col_count} columns | "
+            f"Path: {file_path or 'In-Memory'}"
+        )
+
+        # Populate Grid
+        self._populate_grid(dataset)
+
+        # Update Tableau shelves
+        self._update_shelves(dataset)
+
+        # Render default plot
+        self._render_current_plot()
+
+        if file_path:
+            self.dataset_loaded.emit(file_path)
+
+    def load_file(self, file_path: str):
+        """Loads dataset from file path with automatic format detection."""
+        if not os.path.isfile(file_path):
+            return
+
+        ext = os.path.splitext(file_path)[1].lower()
+        if ext in (".xlsx", ".xlsm"):
+            sheets = TabularDataLoader.get_sheet_names(file_path)
+            self.cb_sheets.blockSignals(True)
+            self.cb_sheets.clear()
+            self.cb_sheets.addItems(sheets)
+            self.cb_sheets.blockSignals(False)
+            self.lbl_sheet.setVisible(True)
+            self.cb_sheets.setVisible(True)
+            dataset = TabularDataLoader.load_excel(file_path, sheet_name=sheets[0] if sheets else None)
+        else:
+            self.lbl_sheet.setVisible(False)
+            self.cb_sheets.setVisible(False)
+            dataset = TabularDataLoader.load_file(file_path)
+
+        self.load_dataset(dataset, file_path=file_path)
+
+    def _populate_grid(self, dataset: TabularDataset):
+        self.grid.blockSignals(True)
+        self.grid.clear()
+        self.grid.setRowCount(dataset.row_count)
+        self.grid.setColumnCount(dataset.col_count)
+
+        headers = []
+        for col in dataset.columns:
+            t = dataset.col_types.get(col, "text")
+            icon = "# " if t == "numeric" else ("📅 " if t == "date" else "Aa ")
+            headers.append(f"{icon}{col}")
+        self.grid.setHorizontalHeaderLabels(headers)
+
+        for r_idx, row in enumerate(dataset.rows):
+            for c_idx, col in enumerate(dataset.columns):
+                val = row[c_idx] if c_idx < len(row) and row[c_idx] is not None else ""
+                item = QTableWidgetItem(str(val))
+                if dataset.col_types.get(col) == "numeric":
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.grid.setItem(r_idx, c_idx, item)
+
+        self.grid.blockSignals(False)
+        self.grid.currentCellChanged.connect(self._on_cell_selected)
+
+    def _on_cell_selected(self, row: int, col: int):
+        if not self.dataset or col < 0 or col >= len(self.dataset.columns):
+            return
+        col_name = self.dataset.columns[col]
+        meta = self.dataset.get_stats(col_name)
+        self.lbl_col_stats.setText(f"<b>{col_name}</b>: {meta.summary_string()}")
+
+    def _update_shelves(self, dataset: TabularDataset):
+        cols = dataset.columns
+        for cb in (self.cb_x_col, self.cb_y_col, self.cb_color_col):
+            cb.blockSignals(True)
+            cb.clear()
+
+        self.cb_x_col.addItems(cols)
+        self.cb_y_col.addItems(["(None)"] + cols)
+        self.cb_color_col.addItems(["(None)"] + cols)
+
+        # Smart defaults: first categorical for X, first numeric for Y
+        num_cols = [c for c in cols if dataset.col_types.get(c) == "numeric"]
+        cat_cols = [c for c in cols if dataset.col_types.get(c) != "numeric"]
+
+        if cat_cols:
+            self.cb_x_col.setCurrentText(cat_cols[0])
+        elif cols:
+            self.cb_x_col.setCurrentText(cols[0])
+
+        if num_cols:
+            self.cb_y_col.setCurrentText(num_cols[0])
+        elif len(cols) > 1:
+            self.cb_y_col.setCurrentText(cols[1])
+
+        for cb in (self.cb_x_col, self.cb_y_col, self.cb_color_col):
+            cb.blockSignals(False)
+
+    def _render_current_plot(self):
+        if not self.dataset:
+            return
+
+        c_type_map = {
+            "Bar Chart": "bar",
+            "Horizontal Bar": "horizontal_bar",
+            "Line Chart": "line",
+            "Area Chart": "area",
+            "Scatter Plot": "scatter",
+            "Histogram": "histogram",
+            "Box Plot": "box",
+            "Pie Chart": "pie",
+            "Donut Chart": "donut",
+            "Heatmap": "heatmap"
+        }
+        chart_key = c_type_map.get(self.cb_chart_type.currentText(), "bar")
+        x_c = self.cb_x_col.currentText()
+        y_c = self.cb_y_col.currentText()
+        color_c = self.cb_color_col.currentText()
+
+        config = PlotConfig(
+            chart_type=chart_key,
+            x_col=x_c,
+            y_col=None if y_c in ("(None)", "") else y_c,
+            color_col=None if color_c in ("(None)", "") else color_c,
+            agg_func=self.cb_agg.currentText().lower(),
+            title=self.txt_title.text().strip() or "Visual Analytics",
+            palette=self.cb_palette.currentText().lower(),
+            show_grid=self.chk_grid.isChecked(),
+            show_labels=self.chk_labels.isChecked(),
+            width=680,
+            height=400
+        )
+
+        svg = TableauPlotterEngine.render_svg(self.dataset, config)
+        html_wrapper = f"""
+        <html>
+        <body style="margin:0; padding:10px; background:#f8fafc; display:flex; align-items:center; justify-content:center;">
+            <div style="background:#ffffff; border-radius:8px; box-shadow:0 4px 6px -1px rgba(0,0,0,0.1); padding:10px;">
+                {svg}
+            </div>
+        </body>
+        </html>
+        """
+        self.plot_preview.setHtml(html_wrapper)
+        self._last_rendered_svg = svg
+
+    def _on_search_filter(self, query: str):
+        if not self.dataset:
+            return
+        q = query.strip().lower()
+        if not q:
+            self._populate_grid(self.dataset)
+            return
+
+        filtered = self.dataset.filter_rows(
+            lambda r: any(q in str(v).lower() for v in r.values() if v is not None)
+        )
+        self._populate_grid(filtered)
+
+    def _on_sheet_changed(self, sheet_name: str):
+        if self.current_file_path and sheet_name:
+            ds = TabularDataLoader.load_excel(self.current_file_path, sheet_name=sheet_name)
+            self.load_dataset(ds, self.current_file_path)
+
+    def _on_open_file_dialog(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Dataset File",
+            "",
+            "Spreadsheets & Data (*.csv *.tsv *.xlsx *.xls *.txt);;CSV Files (*.csv);;Excel Files (*.xlsx *.xls);;All Files (*)"
+        )
+        if file_path:
+            self.load_file(file_path)
+
+    def _on_insert_as_markdown(self):
+        if not self.dataset:
+            return
+        md_table = TableExporter.to_markdown(self.dataset, max_rows=25)
+        self.insert_markdown_requested.emit(md_table)
+
+    def _on_insert_as_latex(self):
+        if not self.dataset:
+            return
+        caption = f"{self.dataset.name} Summary"
+        label = f"tab:{self.dataset.name.lower().replace(' ', '_')}"
+        latex_table = TableExporter.to_latex(self.dataset, max_rows=25, caption=caption, label=label)
+        self.insert_latex_requested.emit(latex_table)
+
+    def _on_insert_plot_to_editor(self):
+        if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
+            return
+
+        # Determine target assets directory
+        assets_dir = os.path.join(self.project_path or ".", "figures")
+        os.makedirs(assets_dir, exist_ok=True)
+        filename = f"plot_{self.cb_chart_type.currentText().lower().replace(' ', '_')}.svg"
+        full_path = os.path.join(assets_dir, filename)
+
+        TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
+
+        caption = self.txt_title.text().strip() or "Visual Analytics Plot"
+        label = f"fig:{filename.replace('.svg', '')}"
+
+        md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{filename}", caption, label)
+        latex_fig = TableauPlotterEngine.to_latex_figure(f"figures/{filename}", caption, label)
+
+        self.insert_markdown_requested.emit(md_fig)
+        self.insert_latex_requested.emit(latex_fig)
+
+    def _on_save_svg_dialog(self):
+        if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
+            return
+        file_path, _ = QFileDialog.getSaveFileName(self, "Save Plot as SVG", "plot.svg", "SVG Files (*.svg)")
+        if file_path:
+            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, file_path)

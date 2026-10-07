@@ -25,6 +25,7 @@ from ..editors.latex_editor import OverleafLaTeXEditor
 from ..editors.diff_viewer import ManuscriptDiffViewer
 from ..editors.docx_viewer import DocxEditorTab
 from ..references.manager import ReferenceManager
+from ..data_studio.data_viewer_widget import DataStudioWidget
 from ..references.ui_tab import ReferenceLibraryTab
 from ..references.picker import CitationPickerDialog
 from ..plottr.timeline import PlotTimelineData
@@ -134,6 +135,12 @@ class MultiWriterApp(QMainWindow):
         # Tab 8: Character & World Bible
         self.chars_tab = CharacterDossierTab()
         self.tabs.addTab(self.chars_tab, "👤 Character & World Bible")
+
+        # Tab 9: Data Studio & Tableau Visual Analytics (Excel, TSV, CSV)
+        self.data_studio_tab = DataStudioWidget()
+        self.data_studio_tab.insert_markdown_requested.connect(self._insert_data_to_markdown_editor)
+        self.data_studio_tab.insert_latex_requested.connect(self._insert_data_to_latex_editor)
+        self.tabs.addTab(self.data_studio_tab, "📊 Data Studio (Tableau)")
 
         self.main_splitter.addWidget(self.tabs)
         self.main_splitter.setSizes([260, 1140])
@@ -291,6 +298,10 @@ class MultiWriterApp(QMainWindow):
         act_import_refs.triggered.connect(self._import_reference_library)
         menu_file.addAction(act_import_refs)
 
+        act_open_dataset = QAction("📊 Open Dataset (Excel, CSV, TSV)...", self)
+        act_open_dataset.triggered.connect(self._open_dataset_file)
+        menu_file.addAction(act_open_dataset)
+
         menu_file.addSeparator()
 
         act_export_overleaf = QAction("📤 Export Overleaf Package (.zip)...", self)
@@ -377,6 +388,7 @@ class MultiWriterApp(QMainWindow):
         refs_dict = {k: f"{v.authors_display()} ({v.year}) {v.title}" for k, v in self.ref_manager.references.items()}
         self.editor_tab.set_references(refs_dict)
         self.latex_editor_tab.set_references(refs_dict)
+        self.data_studio_tab.project_path = directory
 
         for item_id, item in self.project.items.items():
             if item.type == "text":
@@ -532,6 +544,27 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, 'status_lbl'):
             self.status_lbl.setText("● Converted to Markdown")
             self.status_lbl.setStyleSheet("color: #38bdf8; font-weight: 600; padding: 0 10px;")
+
+    def _insert_data_to_markdown_editor(self, text: str):
+        if hasattr(self, 'editor_tab') and self.editor_tab:
+            self.editor_tab.insert_text_at_cursor(text)
+            self.tabs.setCurrentWidget(self.editor_tab)
+
+    def _insert_data_to_latex_editor(self, text: str):
+        if hasattr(self, 'latex_editor_tab') and self.latex_editor_tab:
+            self.latex_editor_tab.insert_text_at_cursor(text)
+            self.tabs.setCurrentWidget(self.latex_editor_tab)
+
+    def _open_dataset_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Spreadsheet / Dataset",
+            "",
+            "Spreadsheets & Data (*.csv *.tsv *.xlsx *.xls *.txt);;All Files (*)"
+        )
+        if file_path:
+            self.data_studio_tab.load_file(file_path)
+            self.tabs.setCurrentWidget(self.data_studio_tab)
 
 
     def _import_docx_to_binder(self, title: str, text: str):
