@@ -11,7 +11,13 @@ import unittest
 from multi_writer.editors.latex_editor import (
     LaTeXPreambleManager,
     TableCorrectionEngine,
-    FigureGenerator
+    FigureGenerator,
+    LaTeXLibraryCatalog,
+    LaTeXDiagnosticsEngine,
+    LaTeXTemplateLibrary,
+    OfflinePDFCompiler,
+    DiagnosticIssue,
+    CompileResult
 )
 from multi_writer.export.exporter import ManuscriptExporter
 
@@ -259,6 +265,252 @@ class TestLaTeXEditorModule(unittest.TestCase):
         self.assertIn("loss_curve.png", content_back)
         self.assertIn("8\\pi G M k_B", content_back)
 
+    def test_library_catalog_coverage_and_categories(self):
+        """Verifies that LaTeXLibraryCatalog indexes 40+ packages across standard categories."""
+        all_pkgs = LaTeXLibraryCatalog.get_all_libraries()
+        self.assertGreaterEqual(len(all_pkgs), 40)
+
+        categories = LaTeXLibraryCatalog.get_categories()
+        expected_cats = [
+            "Math & Science", "Tables & Alignment", "Figures & Graphics",
+            "Layout & Typography", "Citations & Bibliography", "Code & Algorithms",
+            "Theorems & Callouts", "Colors & Utilities"
+        ]
+        for ec in expected_cats:
+            self.assertIn(ec, categories)
+
+        math_pkgs = LaTeXLibraryCatalog.get_libraries_by_category("Math & Science")
+        math_names = [p["name"] for p in math_pkgs]
+        self.assertIn("amsmath", math_names)
+        self.assertIn("siunitx", math_names)
+        self.assertIn("physics", math_names)
+
+    def test_library_catalog_search(self):
+        """Verifies searching packages by query string."""
+        results = LaTeXLibraryCatalog.search_libraries("vector")
+        names = [r["name"] for r in results]
+        self.assertTrue("physics" in names or "tikz" in names)
+
+        results_tab = LaTeXLibraryCatalog.search_libraries("tabular")
+        tab_names = [r["name"] for r in results_tab]
+        self.assertTrue("tabularx" in tab_names or "makecell" in tab_names)
+
+    def test_library_catalog_injection_and_removal(self):
+        """Tests safe preamble package injection with options, duplicate avoidance, and removal."""
+        doc = (
+            "\\documentclass{article}\n"
+            "\\usepackage{amsmath}\n"
+            "\\begin{document}\n"
+            "Body\n"
+            "\\end{document}"
+        )
+        self.assertFalse(LaTeXLibraryCatalog.has_package(doc, "tikz"))
+        self.assertTrue(LaTeXLibraryCatalog.has_package(doc, "amsmath"))
+
+        # Inject without options
+        injected = LaTeXLibraryCatalog.inject_package(doc, "tikz")
+        self.assertTrue(LaTeXLibraryCatalog.has_package(injected, "tikz"))
+        self.assertIn(r"\usepackage{tikz}", injected)
+
+        # Inject with options
+        injected_opt = LaTeXLibraryCatalog.inject_package(injected, "geometry", options="margin=1in")
+        self.assertTrue(LaTeXLibraryCatalog.has_package(injected_opt, "geometry"))
+        self.assertIn(r"\usepackage[margin=1in]{geometry}", injected_opt)
+
+        # Re-inject should not duplicate
+        dedup = LaTeXLibraryCatalog.inject_package(injected_opt, "tikz")
+        self.assertEqual(dedup.count(r"\usepackage{tikz}"), 1)
+
+        # Clean removal
+        removed = LaTeXLibraryCatalog.remove_package(dedup, "tikz")
+        self.assertFalse(LaTeXLibraryCatalog.has_package(removed, "tikz"))
+        self.assertNotIn(r"\usepackage{tikz}", removed)
+
+    def test_diagnostics_unbalanced_braces_and_comments(self):
+        """Verifies diagnostics for unclosed or unmatched curly braces while respecting comments."""
+        # Unclosed brace at line 2
+        bad_tex = (
+            "\\documentclass{article}\n"
+            "\\section{Unclosed Heading\n"
+            "\\begin{document}\n"
+            "Text\n"
+            "\\end{document}"
+        )
+        issues = LaTeXDiagnosticsEngine.diagnose(bad_tex)
+        unclosed = [i for i in issues if i.rule == "unclosed_brace"]
+        self.assertGreaterEqual(len(unclosed), 1)
+        self.assertEqual(unclosed[0].line, 2)
+
+        # Unmatched closing brace
+        bad_close = "\\documentclass{article}\n\\begin{document}\nText}\n\\end{document}"
+        issues_close = LaTeXDiagnosticsEngine.diagnose(bad_close)
+        unmatched = [i for i in issues_close if i.rule == "unmatched_brace"]
+        self.assertGreaterEqual(len(unmatched), 1)
+        self.assertEqual(unmatched[0].line, 3)
+
+        # Escaped braces and comments should not trigger false positives
+        clean_tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "Escaped \\{ and \\} braces % { ignore comment\n"
+            "\\end{document}"
+        )
+        issues_clean = LaTeXDiagnosticsEngine.diagnose(clean_tex)
+        brace_issues = [i for i in issues_clean if "brace" in i.rule]
+        self.assertEqual(len(brace_issues), 0)
+
+    def test_diagnostics_mismatched_and_unclosed_environments(self):
+        """Verifies diagnostics for mismatched and unclosed \\begin/\\end environments."""
+        mismatched_tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "\\begin{equation}\n"
+            "E = mc^2\n"
+            "\\end{align}\n"
+            "\\end{document}"
+        )
+        issues = LaTeXDiagnosticsEngine.diagnose(mismatched_tex)
+        mismatches = [i for i in issues if i.rule == "mismatched_env"]
+        self.assertGreaterEqual(len(mismatches), 1)
+        self.assertEqual(mismatches[0].line, 5)
+
+        unclosed_tex = (
+            "\\begin{itemize}\n"
+            "\\item Point 1\n"
+        )
+        issues_unclosed = LaTeXDiagnosticsEngine.diagnose(unclosed_tex)
+        unclosed = [i for i in issues_unclosed if i.rule == "unclosed_env"]
+        self.assertGreaterEqual(len(unclosed), 1)
+        self.assertEqual(unclosed[0].line, 1)
+        self.assertIn("itemize", unclosed[0].message)
+
+    def test_diagnostics_math_delimiters(self):
+        """Verifies display math balancing diagnostics."""
+        bad_disp = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "\\[\n"
+            "E = mc^2\n"
+            "\\end{document}"
+        )
+        issues = LaTeXDiagnosticsEngine.diagnose(bad_disp)
+        math_issues = [i for i in issues if i.rule == "unclosed_math"]
+        self.assertGreaterEqual(len(math_issues), 1)
+
+    def test_diagnostics_citations_and_references(self):
+        """Verifies diagnostics for undefined citations, duplicate labels, and undefined cross-refs."""
+        tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "\\section{Intro}\\label{sec:intro}\n"
+            "Cite \\cite{einstein1905, unknown2024}.\n"
+            "Ref to \\ref{sec:intro} and \\ref{missing:fig}.\n"
+            "\\label{sec:intro}\n"
+            "\\end{document}"
+        )
+        issues = LaTeXDiagnosticsEngine.diagnose(tex, bib_keys=["einstein1905"])
+        cite_issues = [i for i in issues if i.rule == "undefined_citation"]
+        self.assertEqual(len(cite_issues), 1)
+        self.assertIn("unknown2024", cite_issues[0].message)
+
+        ref_issues = [i for i in issues if i.rule == "undefined_ref"]
+        self.assertEqual(len(ref_issues), 1)
+        self.assertIn("missing:fig", ref_issues[0].message)
+
+        dup_issues = [i for i in issues if i.rule == "duplicate_label"]
+        self.assertEqual(len(dup_issues), 1)
+        self.assertIn("sec:intro", dup_issues[0].message)
+
+    def test_diagnostics_missing_packages(self):
+        """Verifies warnings when commands or environments are used without declaring their package."""
+        tex_missing = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "\\toprule\n"
+            "\\includegraphics{image.png}\n"
+            "\\begin{tikzpicture}\n"
+            "\\draw (0,0) -- (1,1);\n"
+            "\\end{tikzpicture}\n"
+            "\\end{document}"
+        )
+        issues = LaTeXDiagnosticsEngine.diagnose(tex_missing)
+        missing_pkgs = {i.message for i in issues if i.rule == "missing_package"}
+        self.assertTrue(any("booktabs" in m for m in missing_pkgs))
+        self.assertTrue(any("graphicx" in m for m in missing_pkgs))
+        self.assertTrue(any("tikz" in m for m in missing_pkgs))
+
+        # Adding packages clears missing package warnings
+        tex_fixed = (
+            "\\documentclass{article}\n"
+            "\\usepackage{booktabs,graphicx,tikz}\n"
+            "\\begin{document}\n"
+            "\\toprule\n"
+            "\\includegraphics{image.png}\n"
+            "\\begin{tikzpicture}\n"
+            "\\draw (0,0) -- (1,1);\n"
+            "\\end{tikzpicture}\n"
+            "\\end{document}"
+        )
+        issues_fixed = LaTeXDiagnosticsEngine.diagnose(tex_fixed)
+        missing_after = [i for i in issues_fixed if i.rule == "missing_package"]
+        self.assertEqual(len(missing_after), 0)
+
+    def test_template_library_coverage_and_clean_diagnostics(self):
+        """Validates that all 7 publication templates exist and pass diagnostics with 0 errors."""
+        templates = LaTeXTemplateLibrary.get_templates()
+        self.assertEqual(len(templates), 7)
+        expected_ids = {"article", "ieee", "acm", "nature", "lncs", "beamer", "thesis"}
+        actual_ids = {t["id"] for t in templates}
+        self.assertEqual(expected_ids, actual_ids)
+
+        for t in templates:
+            code = t["code"]
+            self.assertIn(r"\documentclass", code)
+            self.assertIn(r"\begin{document}", code)
+            self.assertIn(r"\end{document}", code)
+
+            # Every template must have 0 syntax errors
+            issues = LaTeXDiagnosticsEngine.diagnose(code)
+            errors = [i for i in issues if i.severity == "error"]
+            self.assertEqual(len(errors), 0, f"Template {t['id']} has diagnostic errors: {errors}")
+
+    def test_offline_pdf_compiler_detection_and_fallback(self):
+        """Verifies compiler engine detection and graceful offline guidance fallback."""
+        engines = OfflinePDFCompiler.detect_available_engines()
+        self.assertIsInstance(engines, list)
+
+        # Test simulated run with engine="none"
+        res = OfflinePDFCompiler.compile(
+            latex_text="\\documentclass{article}\\begin{document}Hello\\end{document}",
+            engine="none"
+        )
+        self.assertFalse(res.success)
+        self.assertEqual(res.engine, "none")
+        self.assertIn("Multi-Writer's offline KaTeX HTML preview renderer is running", res.log)
+
+    def test_offline_pdf_compiler_log_parsing(self):
+        """Verifies parsing of standard TeX error logs into structured DiagnosticIssue items."""
+        sample_log = (
+            "This is pdfTeX, Version 3.141592653-2.6-1.40.24\n"
+            "entering extended mode\n"
+            "(./manuscript.tex\n"
+            "LaTeX2e <2022-11-01> patch level 1\n"
+            "! LaTeX Error: File 'nonexistent.sty' not found.\n"
+            "Type X to quit or <RETURN> to proceed\n"
+            "l.42 \\usepackage{nonexistent}\n"
+            "LaTeX Warning: Reference `sec:intro' on page 1 undefined on input line 55.\n"
+        )
+        issues = OfflinePDFCompiler.parse_tex_log(sample_log)
+        self.assertGreaterEqual(len(issues), 2)
+        err = [i for i in issues if i.rule == "compiler_error"][0]
+        self.assertEqual(err.line, 42)
+        self.assertIn("File 'nonexistent.sty' not found", err.message)
+
+        warn = [i for i in issues if i.rule == "compiler_warning"][0]
+        self.assertEqual(warn.line, 55)
+        self.assertIn("Reference `sec:intro'", warn.message)
+
 
 if __name__ == '__main__':
     unittest.main()
+

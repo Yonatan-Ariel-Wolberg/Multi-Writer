@@ -40,12 +40,14 @@ class OutlinerView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.itemDoubleClicked.connect(self._on_double_click)
+        self.table.itemChanged.connect(self._on_item_changed)
 
         layout.addWidget(self.table)
 
     def populate(self, project: MultiWriterProject, root_folder_id: Optional[str] = None):
         self.project = project
         self.item_id_map.clear()
+        self.table.blockSignals(True)
         self.table.setRowCount(0)
 
         if root_folder_id and root_folder_id in project.items:
@@ -94,6 +96,29 @@ class OutlinerView(QWidget):
                 self.table.setItem(row, 5, p_item)
 
             row += 1
+
+        self.table.blockSignals(False)
+
+    def _on_item_changed(self, table_item: QTableWidgetItem):
+        row = table_item.row()
+        col = table_item.column()
+        if not self.project or row < 0 or row >= len(self.item_id_map):
+            return
+        item_id = self.item_id_map[row]
+        if item_id not in self.project.items:
+            return
+        binder_item = self.project.items[item_id]
+        val = table_item.text().strip()
+        if col == 1:
+            binder_item.synopsis = val
+        elif col == 2:
+            binder_item.status = val
+        elif col == 3:
+            binder_item.label = val
+        else:
+            return
+        self.project._dirty = True
+        self.project.save()
 
     def _on_double_click(self, table_item):
         row = table_item.row()

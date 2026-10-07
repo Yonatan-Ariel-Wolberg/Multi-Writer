@@ -160,17 +160,7 @@ class PreviewRenderer:
 <head>
     <meta charset="utf-8">
     <title>{html.escape(title)}</title>
-    <!-- MathJax offline CDN fallback / local embed -->
-    <script>
-    window.MathJax = {{
-      tex: {{
-        inlineMath: [['$', '$']],
-        displayMath: [['$$', '$$']]
-      }},
-      svg: {{ fontCache: 'global' }}
-    }};
-    </script>
-    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <!-- 100% Offline Pure Math Typography (No external network calls) -->
     <style>
         :root {{
             --bg-color: #ffffff;

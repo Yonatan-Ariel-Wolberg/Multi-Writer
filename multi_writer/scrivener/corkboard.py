@@ -99,6 +99,7 @@ class IndexCardWidget(QFrame):
 class CorkboardView(QWidget):
     """Grid container for displaying index cards."""
     open_document_requested = pyqtSignal(str)
+    synopsis_changed = pyqtSignal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -150,6 +151,14 @@ class CorkboardView(QWidget):
                 words = project.get_word_count(child.id)
                 card = IndexCardWidget(child, words)
                 card.card_clicked.connect(self.open_document_requested.emit)
+                card.synopsis_changed.connect(self._on_card_synopsis_changed)
                 row = idx // cols
                 col = idx % cols
                 self.grid.addWidget(card, row, col)
+
+    def _on_card_synopsis_changed(self, item_id: str, new_text: str):
+        if self.project and item_id in self.project.items:
+            self.project.items[item_id].synopsis = new_text
+            self.project._dirty = True
+            self.project.save()
+        self.synopsis_changed.emit(item_id, new_text)
