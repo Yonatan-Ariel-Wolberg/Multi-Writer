@@ -3,6 +3,7 @@ Offline Markdown, LaTeX Math, and Mermaid Live Preview Renderer.
 Generates self-contained HTML with offline KaTeX math and Mermaid diagrams.
 """
 
+import os
 import re
 import html
 from typing import Optional, Dict
@@ -155,12 +156,22 @@ class PreviewRenderer:
 
     @classmethod
     def _wrap_html(cls, body: str, title: str) -> str:
+        mermaid_script = ""
+        assets_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "ui", "assets")
+        mermaid_path = os.path.join(assets_dir, "mermaid.min.js")
+        if os.path.isfile(mermaid_path):
+            try:
+                with open(mermaid_path, "r", encoding="utf-8") as f:
+                    mermaid_script = f"<script>\n{f.read()}\n</script>"
+            except Exception:
+                pass
+
         return f"""<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
     <title>{html.escape(title)}</title>
-    <!-- 100% Offline Pure Math Typography (No external network calls) -->
+    <!-- 100% Offline Pure Math Typography & Vector Mermaid (No external network calls) -->
     <style>
         :root {{
             --bg-color: #ffffff;
@@ -276,6 +287,7 @@ class PreviewRenderer:
             margin: 2em 0;
         }}
     </style>
+    {mermaid_script}
 </head>
 <body>
 {body}

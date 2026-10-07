@@ -3,15 +3,75 @@ Scrivener-style Outliner View.
 Multi-column tabular overview of document hierarchy, word targets, progress bars, and metadata.
 """
 
-from typing import Optional, List
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QTableWidget, QTableWidgetItem, 
-                             QHeaderView, QProgressBar, QLabel, QHBoxLayout)
-from PyQt6.QtCore import Qt, pyqtSignal
+from typing import Optional, List, Dict, Any
+
+try:
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QTableWidget, QTableWidgetItem, 
+                                 QHeaderView, QProgressBar, QLabel, QHBoxLayout)
+    from PyQt6.QtCore import Qt, pyqtSignal
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+    class QWidget:
+        def __init__(self, *args, **kwargs): pass
+        def setContentsMargins(self, *a, **k): pass
+        def addWidget(self, *a, **k): pass
+        def addLayout(self, *a, **k): pass
+        def addStretch(self, *a, **k): pass
+    class QVBoxLayout(QWidget): pass
+    class QHBoxLayout(QWidget): pass
+    class QLabel(QWidget): pass
+    class QProgressBar(QWidget):
+        def setValue(self, v): pass
+        def setFormat(self, f): pass
+    class _DummyHeader:
+        def setSectionResizeMode(self, *a, **k): pass
+    class QHeaderView:
+        class ResizeMode:
+            ResizeToContents = 0
+            Stretch = 0
+    class QTableWidget(QWidget):
+        class SelectionBehavior:
+            SelectRows = 0
+        def __init__(self, *args, **kwargs):
+            self.itemDoubleClicked = pyqtSignal()
+            self.itemChanged = pyqtSignal()
+        def setColumnCount(self, *a): pass
+        def setHorizontalHeaderLabels(self, *a): pass
+        def horizontalHeader(self): return _DummyHeader()
+        def setSelectionBehavior(self, *a): pass
+        def blockSignals(self, *a): pass
+        def setRowCount(self, *a): pass
+        def insertRow(self, *a): pass
+        def setItem(self, *a): pass
+        def setCellWidget(self, *a): pass
+    class QTableWidgetItem:
+        def __init__(self, text=""): self._text = str(text)
+        def text(self): return self._text
+        def row(self): return 0
+        def column(self): return 0
+        def flags(self): return 0
+        def setFlags(self, *a): pass
+        def setTextAlignment(self, *a): pass
+    class Qt:
+        class ItemFlag:
+            ItemIsEditable = 1
+        class AlignmentFlag:
+            AlignCenter = 0
+    def pyqtSignal(*args, **kwargs):
+        class _Signal:
+            def __init__(self): self._cbs = []
+            def connect(self, cb): self._cbs.append(cb)
+            def emit(self, *a, **k):
+                for cb in self._cbs: cb(*a, **k)
+        return _Signal()
+
 from ..core.project import MultiWriterProject, BinderItem
 
 
 class OutlinerView(QWidget):
     open_document_requested = pyqtSignal(str)
+    item_changed = pyqtSignal(str, str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -109,12 +169,21 @@ class OutlinerView(QWidget):
             return
         binder_item = self.project.items[item_id]
         val = table_item.text().strip()
-        if col == 1:
+        if col == 0:
+            if val:
+                binder_item.title = val
+                self.item_changed.emit(item_id, "title", val)
+            else:
+                return
+        elif col == 1:
             binder_item.synopsis = val
+            self.item_changed.emit(item_id, "synopsis", val)
         elif col == 2:
             binder_item.status = val
+            self.item_changed.emit(item_id, "status", val)
         elif col == 3:
             binder_item.label = val
+            self.item_changed.emit(item_id, "label", val)
         else:
             return
         self.project._dirty = True

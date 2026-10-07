@@ -104,11 +104,13 @@ class MultiWriterApp(QMainWindow):
         # Tab 2: Scrivener Corkboard
         self.corkboard = CorkboardView()
         self.corkboard.open_document_requested.connect(self._open_document_by_id)
+        self.corkboard.synopsis_changed.connect(self._on_corkboard_synopsis_changed)
         self.tabs.addTab(self.corkboard, "📌 Corkboard")
 
         # Tab 3: Scrivener Outliner
         self.outliner = OutlinerView()
         self.outliner.open_document_requested.connect(self._open_document_by_id)
+        self.outliner.item_changed.connect(self._on_outliner_item_changed)
         self.tabs.addTab(self.outliner, "📋 Outliner")
 
         # Tab 4: Plottr Narrative Matrix
@@ -436,6 +438,19 @@ class MultiWriterApp(QMainWindow):
         self.corkboard.set_folder(self.project, folder_id)
         self.outliner.populate(self.project, folder_id)
         self.tabs.setCurrentWidget(self.corkboard)
+
+    def _on_corkboard_synopsis_changed(self, item_id: str, new_synopsis: str):
+        if self.project and self.active_doc_id == item_id:
+            self.inspector.load_item(self.project.items[item_id])
+
+    def _on_outliner_item_changed(self, item_id: str, field: str, new_val: str):
+        if not self.project or item_id not in self.project.items:
+            return
+        item = self.project.items[item_id]
+        if self.active_doc_id == item_id:
+            self.inspector.load_item(item)
+        if field == "title":
+            self.binder.populate(self.project)
 
     def _on_editor_text_changed(self):
         if self.project and self.active_doc_id:

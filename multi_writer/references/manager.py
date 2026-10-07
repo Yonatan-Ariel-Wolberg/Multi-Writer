@@ -397,12 +397,22 @@ class ReferenceManager:
             count += 1
         return count
 
+    @staticmethod
+    def _connect_sqlite_ro(sqlite_path: str):
+        """Opens SQLite database with mode=ro URI to prevent locks when desktop app is open."""
+        import sqlite3
+        import pathlib
+        try:
+            uri = pathlib.Path(os.path.abspath(sqlite_path)).as_uri() + "?mode=ro"
+            return sqlite3.connect(uri, uri=True)
+        except Exception:
+            return sqlite3.connect(sqlite_path)
+
     def import_zotero_sqlite(self, sqlite_path: str) -> int:
-        """Directly imports libraries from Zotero local sqlite database."""
+        """Directly imports libraries from Zotero local sqlite database in read-only mode."""
         if not os.path.isfile(sqlite_path):
             return 0
-        import sqlite3
-        conn = sqlite3.connect(sqlite_path)
+        conn = self._connect_sqlite_ro(sqlite_path)
         cursor = conn.cursor()
         count = 0
         try:
@@ -490,11 +500,10 @@ class ReferenceManager:
         return count
 
     def import_mendeley_sqlite(self, sqlite_path: str) -> int:
-        """Directly imports libraries from Mendeley Desktop sqlite database."""
+        """Directly imports libraries from Mendeley Desktop sqlite database in read-only mode."""
         if not os.path.isfile(sqlite_path):
             return 0
-        import sqlite3
-        conn = sqlite3.connect(sqlite_path)
+        conn = self._connect_sqlite_ro(sqlite_path)
         cursor = conn.cursor()
         count = 0
         try:

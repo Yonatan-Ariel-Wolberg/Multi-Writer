@@ -2903,7 +2903,10 @@ if PYQT_AVAILABLE:
                     title=parsed.get("title", "Manuscript Preview"),
                     references=self.references_dict
                 )
+                vbar = self.preview_view.verticalScrollBar()
+                old_scroll = vbar.value()
                 self.preview_view.setHtml(rendered_html)
+                vbar.setValue(old_scroll)
             except Exception:
                 pass
 

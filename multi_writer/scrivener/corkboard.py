@@ -4,10 +4,83 @@ Renders child documents as visual index cards with synopses, status pins, and wo
 """
 
 from typing import List, Callable, Optional
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QScrollArea, QFrame, QTextEdit, QGridLayout,
-                             QPushButton, QComboBox)
-from PyQt6.QtCore import Qt, pyqtSignal
+try:
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+                                 QScrollArea, QFrame, QTextEdit, QGridLayout,
+                                 QPushButton, QComboBox)
+    from PyQt6.QtCore import Qt, pyqtSignal, QTimer
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self.textChanged = self._sig()
+        def _sig(self):
+            class _Sig:
+                def connect(self, *a, **k): pass
+                def emit(self, *a, **k): pass
+            return _Sig()
+        def setContentsMargins(self, *a, **k): pass
+        def addWidget(self, *a, **k): pass
+        def addLayout(self, *a, **k): pass
+        def addStretch(self, *a, **k): pass
+        def setStyleSheet(self, *a, **k): pass
+        def setFixedSize(self, *a, **k): pass
+        def setCursor(self, *a, **k): pass
+        def setFrameShape(self, *a, **k): pass
+        def setWordWrap(self, *a, **k): pass
+        def setText(self, *a, **k): pass
+        def setWidgetResizable(self, *a, **k): pass
+        def setAlignment(self, *a, **k): pass
+        def setSpacing(self, *a, **k): pass
+        def setWidget(self, *a, **k): pass
+        def setPlaceholderText(self, *a, **k): pass
+        def setPlainText(self, *a, **k): pass
+        def toPlainText(self): return ""
+        def count(self): return 0
+        def takeAt(self, *a, **k): return None
+        def deleteLater(self): pass
+    QWidget = _DummyWidget
+    QVBoxLayout = _DummyWidget
+    QHBoxLayout = _DummyWidget
+    QLabel = _DummyWidget
+    QScrollArea = _DummyWidget
+    QFrame = _DummyWidget
+    QTextEdit = _DummyWidget
+    QGridLayout = _DummyWidget
+    QPushButton = _DummyWidget
+    QComboBox = _DummyWidget
+    class _DummyQt:
+        class CursorShape:
+            PointingHandCursor = None
+        class AlignmentFlag:
+            AlignTop = 0
+            AlignLeft = 0
+    Qt = _DummyQt
+    class _DummyFrameShape:
+        StyledPanel = None
+    QFrame.Shape = _DummyFrameShape
+    class _DummyTimer:
+        def __init__(self, *args, **kwargs):
+            self._cbs = []
+            self._active = False
+            class _TimeoutSig:
+                def __init__(self, timer): self._timer = timer
+                def connect(self, cb): self._timer._cbs.append(cb)
+            self.timeout = _TimeoutSig(self)
+        def setSingleShot(self, *a): pass
+        def setInterval(self, *a): pass
+        def start(self, *a): self._active = True
+        def stop(self): self._active = False
+        def isActive(self): return self._active
+    QTimer = _DummyTimer
+    def pyqtSignal(*args, **kwargs):
+        class _Signal:
+            def __init__(self): self._cbs = []
+            def connect(self, cb): self._cbs.append(cb)
+            def emit(self, *a, **k):
+                for cb in self._cbs: cb(*a, **k)
+        return _Signal()
 from ..core.project import MultiWriterProject, BinderItem
 
 
@@ -125,9 +198,18 @@ class CorkboardView(QWidget):
         self.grid.setSpacing(16)
         self.scroll.setWidget(self.container)
 
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.setInterval(400)
+        self.save_timer.timeout.connect(self._save_project)
+
         main_layout.addWidget(self.scroll)
 
     def set_folder(self, project: MultiWriterProject, folder_id: str):
+        if hasattr(self, 'save_timer') and self.save_timer.isActive():
+            self.save_timer.stop()
+            self._save_project()
+
         self.project = project
         self.current_parent_id = folder_id
 
@@ -160,5 +242,9 @@ class CorkboardView(QWidget):
         if self.project and item_id in self.project.items:
             self.project.items[item_id].synopsis = new_text
             self.project._dirty = True
-            self.project.save()
+            self.save_timer.start(400)
         self.synopsis_changed.emit(item_id, new_text)
+
+    def _save_project(self):
+        if self.project:
+            self.project.save()

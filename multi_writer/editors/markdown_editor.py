@@ -4,11 +4,103 @@ Synchronized editor and rendered preview with LaTeX math, citations, and Mermaid
 """
 
 from typing import Optional, Dict
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, 
-                             QPushButton, QSplitter, QLabel, QComboBox, 
-                             QTextBrowser, QMenu, QToolBar, QFileDialog)
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl
-from PyQt6.QtGui import QFont, QTextCursor
+try:
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit, 
+                                 QPushButton, QSplitter, QLabel, QComboBox, 
+                                 QTextBrowser, QMenu, QToolBar, QFileDialog)
+    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl
+    from PyQt6.QtGui import QFont, QTextCursor
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._signals = {}
+            self._text = ""
+        def __getattr__(self, name):
+            if name.endswith("Changed") or name in ("clicked", "timeout", "request_citation_picker", "send_to_latex", "text_changed"):
+                if name not in self._signals:
+                    self._signals[name] = pyqtSignal()
+                return self._signals[name]
+            return lambda *a, **k: self
+        def setContentsMargins(self, *a, **k): pass
+        def setSpacing(self, *a, **k): pass
+        def addWidget(self, *a, **k): pass
+        def addLayout(self, *a, **k): pass
+        def addStretch(self, *a, **k): pass
+        def setStyleSheet(self, *a, **k): pass
+        def setToolTip(self, *a, **k): pass
+        def addItems(self, *a, **k): pass
+        def setSizes(self, *a, **k): pass
+        def setFont(self, *a, **k): pass
+        def setPlaceholderText(self, *a, **k): pass
+        def blockSignals(self, *a, **k): pass
+        def setPlainText(self, t): self._text = str(t)
+        def toPlainText(self): return self._text
+        def setHtml(self, *a, **k): pass
+        def setOpenExternalLinks(self, *a, **k): pass
+        def setText(self, *a, **k): pass
+        def setVisible(self, *a, **k): pass
+        def verticalScrollBar(self):
+            class _VBar:
+                def value(self): return 0
+                def setValue(self, *a): pass
+            return _VBar()
+        def textCursor(self):
+            class _Cursor:
+                def hasSelection(self): return False
+                def selectedText(self): return ""
+                def insertText(self, *a): pass
+                def movePosition(self, *a, **k): pass
+            return _Cursor()
+        def setTextCursor(self, *a): pass
+    QWidget = _DummyWidget
+    QVBoxLayout = _DummyWidget
+    QHBoxLayout = _DummyWidget
+    QPlainTextEdit = _DummyWidget
+    QPushButton = _DummyWidget
+    QSplitter = _DummyWidget
+    QLabel = _DummyWidget
+    QComboBox = _DummyWidget
+    QTextBrowser = _DummyWidget
+    QMenu = _DummyWidget
+    QToolBar = _DummyWidget
+    QFileDialog = _DummyWidget
+    class _DummyQt:
+        class Orientation:
+            Horizontal = 0
+            Vertical = 1
+    Qt = _DummyQt
+    class _DummyFont:
+        def __init__(self, *a, **k): pass
+        class StyleHint:
+            Monospace = 0
+        def setStyleHint(self, *a): pass
+    QFont = _DummyFont
+    class _DummyCursor:
+        class MoveOperation:
+            Left = 0
+        class MoveMode:
+            MoveAnchor = 0
+    QTextCursor = _DummyCursor
+    class _DummyTimer:
+        def __init__(self, *args, **kwargs):
+            self.timeout = pyqtSignal()
+        def setSingleShot(self, *a): pass
+        def setInterval(self, *a): pass
+        def start(self, *a): pass
+        def stop(self): pass
+    QTimer = _DummyTimer
+    class QUrl:
+        def __init__(self, *a): pass
+    def pyqtSignal(*args, **kwargs):
+        class _Signal:
+            def __init__(self): self._cbs = []
+            def connect(self, cb): self._cbs.append(cb)
+            def emit(self, *a, **k):
+                for cb in self._cbs: cb(*a, **k)
+        return _Signal()
+
 from .live_preview import PreviewRenderer
 from ..analysis.stats import compute_text_statistics
 
@@ -146,6 +238,7 @@ class OverleafMarkdownEditor(QWidget):
         self.editor.blockSignals(True)
         self.editor.setPlainText(text)
         self.editor.blockSignals(False)
+        self._web_page_loaded = False
         self._update_preview()
         self._update_full_stats()
 
@@ -179,13 +272,38 @@ class OverleafMarkdownEditor(QWidget):
     def _update_preview(self):
         md = self.editor.toPlainText()
         import hashlib
+        import json
+        import re
         content_hash = hashlib.sha256((md + str(len(self.references_dict))).encode('utf-8')).hexdigest()
         if content_hash == getattr(self, '_last_rendered_hash', None):
             return
         self._last_rendered_hash = content_hash
 
         html_content = PreviewRenderer.render(md, title="Manuscript Preview", references=self.references_dict)
-        self.preview_view.setHtml(html_content)
+
+        if WEBENGINE_AVAILABLE and isinstance(self.preview_view, QWebEngineView):
+            if not getattr(self, '_web_page_loaded', False):
+                self.preview_view.setHtml(html_content)
+                self._web_page_loaded = True
+            else:
+                m = re.search(r'<body>(.*?)</body>', html_content, flags=re.DOTALL)
+                body_content = m.group(1) if m else html_content
+                js_patch = f"""
+                (function() {{
+                    var scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+                    document.body.innerHTML = {json.dumps(body_content)};
+                    window.scrollTo(0, scrollY);
+                    if (window.mermaid && typeof window.mermaid.run === 'function') {{
+                        window.mermaid.run();
+                    }}
+                }})();
+                """
+                self.preview_view.page().runJavaScript(js_patch)
+        else:
+            vbar = self.preview_view.verticalScrollBar()
+            old_scroll = vbar.value()
+            self.preview_view.setHtml(html_content)
+            vbar.setValue(old_scroll)
 
     def _on_view_mode_changed(self, mode_str: str):
         if "Split" in mode_str:
@@ -263,4 +381,5 @@ class OverleafMarkdownEditor(QWidget):
 
 
 MarkdownEditorTab = OverleafMarkdownEditor
+MarkdownEditor = OverleafMarkdownEditor
 
