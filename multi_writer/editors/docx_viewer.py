@@ -76,7 +76,7 @@ class DocxEditorTab(QWidget):
             return
 
         try:
-            DocxEngine.export_docx(text, path, title=self.current_filename.replace(".docx", ""))
-            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+            saved = DocxEngine.export_docx(text, path, title=self.current_filename.replace(".docx", ""))
+            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{saved}")
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to export DOCX:\n{e}")

@@ -64,12 +64,13 @@ class DocxEngine:
 
     @classmethod
     def export_docx(cls, markdown_text: str, output_path: str, title: str = "Manuscript",
-                    author: str = "Author", bibliography: Optional[str] = None):
-        """Exports Markdown text to a professional DOCX document."""
+                    author: str = "Author", bibliography: Optional[str] = None) -> str:
+        """Exports Markdown text to a professional DOCX document (or companion RTF if python-docx is absent). Returns saved path."""
         if cls.is_available():
             cls._export_via_docx(markdown_text, output_path, title, author, bibliography)
+            return output_path
         else:
-            cls._export_via_rtf(markdown_text, output_path, title, author, bibliography)
+            return cls._export_via_rtf(markdown_text, output_path, title, author, bibliography)
 
     @classmethod
     def _export_via_docx(cls, markdown_text: str, output_path: str, title: str,
@@ -216,9 +217,15 @@ class DocxEngine:
 
     @classmethod
     def _export_via_rtf(cls, markdown_text: str, output_path: str, title: str,
-                        author: str, bibliography: Optional[str]):
+                        author: str, bibliography: Optional[str]) -> str:
         """Fallback RTF export if python-docx is not installed, opened directly by Word."""
-        rtf_path = output_path if output_path.endswith(".rtf") else output_path + ".rtf"
+        if output_path.lower().endswith(".docx"):
+            rtf_path = output_path[:-5] + ".rtf"
+        elif output_path.lower().endswith(".rtf"):
+            rtf_path = output_path
+        else:
+            rtf_path = output_path + ".rtf"
+
         header_rtf = "{\\rtf1\\ansi\\deff0\n{\\fonttbl{\\f0\\fnil\\fcharset0 Georgia;}}\n"
         content = header_rtf
         esc_title = cls._rtf_escape(title)
@@ -246,3 +253,4 @@ class DocxEngine:
         content += "}"
         with open(rtf_path, "w", encoding="utf-8") as f:
             f.write(content)
+        return rtf_path

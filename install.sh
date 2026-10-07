@@ -44,10 +44,24 @@ if [ "$OS" = "Darwin" ]; then
         echo -e "${GREEN}✓ Successfully installed Multi-Writer to ~/Applications/Multi-Writer.app${NC}"
     else
         echo -e "${RED}Online release asset not yet available or network unreachable.${NC}"
-        echo "Cloning and configuring Python launcher..."
-        git clone "https://github.com/${REPO}.git" "$DEST_DIR"
-        pip3 install -r "$DEST_DIR/requirements.txt" || true
-        echo -e "${GREEN}✓ Ready! Run using: python3 $DEST_DIR/run.py${NC}"
+        echo "Cloning repository and configuring isolated virtual environment..."
+        if [ ! -d "$DEST_DIR/.git" ]; then
+            git clone "https://github.com/${REPO}.git" "$DEST_DIR"
+        else
+            (cd "$DEST_DIR" && git pull)
+        fi
+        python3 -m venv "$DEST_DIR/.venv"
+        "$DEST_DIR/.venv/bin/pip" install --upgrade pip
+        "$DEST_DIR/.venv/bin/pip" install -r "$DEST_DIR/requirements.txt"
+        
+        # Create launcher script in ~/Applications or ~/bin
+        cat << 'EOF' > "$DEST_DIR/launch.sh"
+#!/usr/bin/env bash
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$DIR/.venv/bin/python" "$DIR/run.py" "$@"
+EOF
+        chmod +x "$DEST_DIR/launch.sh"
+        echo -e "${GREEN}✓ Ready! Launch using: $DEST_DIR/launch.sh${NC}"
     fi
 
 elif [ "$OS" = "Linux" ]; then
@@ -68,10 +82,30 @@ elif [ "$OS" = "Linux" ]; then
         chmod +x "$INSTALL_DIR/Multi-Writer" 2>/dev/null || true
     else
         echo -e "${RED}Online binary package not yet available or network unreachable.${NC}"
-        echo "Configuring source workspace..."
-        git clone "https://github.com/${REPO}.git" "$INSTALL_DIR" || (cd "$INSTALL_DIR" && git pull)
-        pip3 install -r "$INSTALL_DIR/requirements.txt" || true
+        echo "Configuring source workspace in isolated virtual environment..."
+        if [ ! -d "$INSTALL_DIR/.git" ]; then
+            git clone "https://github.com/${REPO}.git" "$INSTALL_DIR"
+        else
+            (cd "$INSTALL_DIR" && git pull)
+        fi
+        python3 -m venv "$INSTALL_DIR/.venv"
+        "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
+        "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
     fi
+
+    # Create robust wrapper in BIN_DIR
+    cat << 'EOF' > "$BIN_DIR/multi-writer"
+#!/usr/bin/env bash
+APP_DIR="$HOME/.local/share/multi-writer"
+if [ -f "$APP_DIR/Multi-Writer" ] && [ -x "$APP_DIR/Multi-Writer" ]; then
+    exec "$APP_DIR/Multi-Writer" "$@"
+elif [ -f "$APP_DIR/.venv/bin/python" ]; then
+    exec "$APP_DIR/.venv/bin/python" "$APP_DIR/run.py" "$@"
+else
+    exec python3 "$APP_DIR/run.py" "$@"
+fi
+EOF
+    chmod +x "$BIN_DIR/multi-writer"
 
     # Create Desktop Entry
     DESKTOP_DIR="$HOME/.local/share/applications"
@@ -85,7 +119,7 @@ Type=Application
 Name=Multi-Writer
 GenericName=Writing Studio
 Comment=Offline Academic & Creative Writing Studio
-Exec=$INSTALL_DIR/Multi-Writer %F
+Exec=$BIN_DIR/multi-writer %F
 Icon=$ICON_PATH
 Terminal=false
 Categories=Office;WordProcessor;TextEditor;
@@ -100,7 +134,7 @@ EOF
     fi
 
     echo -e "${GREEN}✓ Multi-Writer has been successfully installed on your system!${NC}"
-    echo -e "You can launch it from your Applications menu or run: ${CYAN}multi-writer${NC}\n"
+    echo -e "You can launch it from your Applications menu or run: ${CYAN}$BIN_DIR/multi-writer${NC}\n"
 
 else
     echo -e "${RED}Unsupported OS: $OS. Please visit https://yonatan-ariel-wolberg.github.io/Multi-Writer/ to download for Windows.${NC}"

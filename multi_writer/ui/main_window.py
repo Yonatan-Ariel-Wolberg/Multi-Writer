@@ -646,8 +646,8 @@ class MultiWriterApp(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "Export Word Document", f"{self.project.title}.docx", "Word Documents (*.docx)")
         if path:
             text = self.editor_tab.get_text()
-            ManuscriptExporter.export_docx(text, path, title=self.project.title, author=self.project.author)
-            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+            saved_path = ManuscriptExporter.export_docx(text, path, title=self.project.title, author=self.project.author)
+            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{saved_path}")
 
     def _export_latex(self):
         if not self.project: return

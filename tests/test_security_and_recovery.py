@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from multi_writer.core.security import (
     HTMLSanitizer, PathSecurity, VaultEncryption, SecurityError, IntegrityAuditor
 )
@@ -127,6 +128,14 @@ class TestSecurityAndRecovery(unittest.TestCase):
         tampered = fb_enc[:-4] + b"XXXX"
         with self.assertRaises(SecurityError):
             VaultEncryption.decrypt_bytes(tampered, pwd)
+
+    def test_vault_mwv1_missing_crypto_raises_clear_error(self):
+        # Construct fake MWV1 payload
+        fake_mwv1 = b"MWV1" + os.urandom(16) + os.urandom(12) + b"ciphertext_bytes"
+        with mock.patch.object(VaultEncryption, "is_crypto_available", return_value=False):
+            with self.assertRaises(SecurityError) as ctx:
+                VaultEncryption.decrypt_bytes(fake_mwv1, "password")
+            self.assertIn("The 'cryptography' library is required", str(ctx.exception))
 
 
 if __name__ == "__main__":

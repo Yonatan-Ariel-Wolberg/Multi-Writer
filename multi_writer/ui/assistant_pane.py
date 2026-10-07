@@ -10,6 +10,22 @@ from PyQt6.QtCore import Qt, QSettings, QThread, pyqtSignal
 from ..analysis.nlp_context import LocalEntityTracker
 
 
+class EntityAnalysisWorker(QThread):
+    finished = pyqtSignal(dict)
+
+    def __init__(self, tracker: LocalEntityTracker, text: str):
+        super().__init__()
+        self.tracker = tracker
+        self.text = text
+
+    def run(self):
+        try:
+            res = self.tracker.analyze(self.text)
+            self.finished.emit(res)
+        except Exception:
+            self.finished.emit({"characters": [], "locations": [], "organizations": []})
+
+
 class LocalContextDock(QDockWidget):
     """Local offline entity tracker identifying characters, places, and organizations."""
 
@@ -18,6 +34,7 @@ class LocalContextDock(QDockWidget):
         self.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
 
         self.tracker = LocalEntityTracker()
+        self._worker = None
 
         widget = QWidget()
         layout = QVBoxLayout(widget)
@@ -38,7 +55,19 @@ class LocalContextDock(QDockWidget):
         self.setWidget(widget)
 
     def analyze_text(self, text: str):
-        entities = self.tracker.analyze(text)
+        if not text.strip():
+            self._update_ui({"characters": [], "locations": [], "organizations": []})
+            return
+
+        if self._worker and self._worker.isRunning():
+            self._worker.terminate()
+            self._worker.wait(50)
+
+        self._worker = EntityAnalysisWorker(self.tracker, text)
+        self._worker.finished.connect(self._update_ui)
+        self._worker.start()
+
+    def _update_ui(self, entities: dict):
         self.list_chars.clear()
         self.list_chars.addItems(entities.get("characters", []))
 
@@ -127,12 +156,12 @@ class AntigravityDock(QDockWidget):
         curr = self.settings.value("api_key", "")
         key, ok = QInputDialog.getText(
             self, "Google Antigravity Key",
-            "Enter your Google Gemini API Key:\n(Saved securely in your local user settings)",
+            "Enter your Google Gemini API Key:\n(Stored locally in your user profile for optional AI reviews)",
             QLineEdit.EchoMode.Password, curr
         )
         if ok:
             self.settings.setValue("api_key", key.strip())
-            QMessageBox.information(self, "Saved", "API Key saved securely.")
+            QMessageBox.information(self, "Saved", "API Key stored locally.")
 
     def request_review(self, text: str):
         if not text.strip():
@@ -140,6 +169,16 @@ class AntigravityDock(QDockWidget):
         api_key = self.settings.value("api_key", "")
         if not api_key:
             QMessageBox.warning(self, "API Key Required", "Click 'Set API Key' to provide your credentials.")
+            return
+
+        confirm = QMessageBox.question(
+            self, "External Cloud Transmission",
+            "Antigravity AI transmits your selected manuscript draft externally to Google Gemini Cloud servers over HTTPS.\n\n"
+            "Proceed with transmitting this draft?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
             return
 
         self.btn_analyze.setText("Agent analyzing...")

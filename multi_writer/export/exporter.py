@@ -405,8 +405,8 @@ class ManuscriptExporter:
 
     @classmethod
     def export_docx(cls, content: str, output_path: str, title: str = "Manuscript",
-                    author: str = "Author", bibliography: Optional[str] = None):
-        DocxEngine.export_docx(content, output_path, title, author, bibliography)
+                    author: str = "Author", bibliography: Optional[str] = None) -> str:
+        return DocxEngine.export_docx(content, output_path, title, author, bibliography)
 
     @classmethod
     def export_quarto(cls, content: str, output_path: str) -> bool:

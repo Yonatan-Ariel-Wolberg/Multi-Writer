@@ -154,7 +154,10 @@ class VaultEncryption:
                         continue
                 raise SecurityError("Incorrect vault password or data corrupted.")
             else:
-                return cls._fallback_decrypt(ciphertext, password, salt, nonce)
+                raise SecurityError(
+                    "The 'cryptography' library is required to decrypt standard AES-256-GCM vaults (MWV1). "
+                    "Please install via 'pip install cryptography'."
+                )
         elif magic == b"MWFB":
             salt = encrypted_data[4:20]
             nonce = encrypted_data[20:32]
