@@ -7,6 +7,7 @@ from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
 from .story_analytics import StoryAnalyticsExtractor
+from .asset_shelf import ShelfAsset, ShelfAssetManager, FigureTableAssetShelfDock
 
 __all__ = [
     "TabularDataset",
@@ -16,4 +17,7 @@ __all__ = [
     "TableauPlotterEngine",
     "PlotConfig",
     "StoryAnalyticsExtractor",
+    "ShelfAsset",
+    "ShelfAssetManager",
+    "FigureTableAssetShelfDock",
 ]

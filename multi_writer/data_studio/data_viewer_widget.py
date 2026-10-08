@@ -5,6 +5,8 @@ Integrates directly with Markdown and LaTeX manuscript editors.
 """
 
 import os
+import time
+import uuid
 from typing import Optional, List, Dict, Any
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
 from .table_exporter import TableExporter
@@ -139,6 +141,7 @@ class DataStudioWidget(QWidget):
     """
     insert_markdown_requested = pyqtSignal(str)
     insert_latex_requested = pyqtSignal(str)
+    pin_to_shelf_requested = pyqtSignal(object)
     dataset_loaded = pyqtSignal(str)
 
     def __init__(self, parent=None):
@@ -188,6 +191,12 @@ class DataStudioWidget(QWidget):
         ribbon.addWidget(self.txt_search)
 
         ribbon.addStretch()
+
+        btn_pin_table = QPushButton("📌 Pin Table to Shelf")
+        btn_pin_table.setToolTip("Save this table to the Figures & Tables Shelf")
+        btn_pin_table.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        btn_pin_table.clicked.connect(self._on_pin_table_to_shelf)
+        ribbon.addWidget(btn_pin_table)
 
         btn_insert_md = QPushButton("📋 Insert as Markdown")
         btn_insert_md.setToolTip("Insert data table into active Markdown manuscript")
@@ -332,6 +341,12 @@ class DataStudioWidget(QWidget):
         btn_plot_insert.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
         btn_plot_insert.clicked.connect(self._on_insert_plot_to_editor)
         shelf_layout.addWidget(btn_plot_insert)
+
+        btn_pin_plot = QPushButton("📌 Pin Plot to Asset Shelf")
+        btn_pin_plot.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        btn_pin_plot.setToolTip("Save this visualization to the Figures & Tables Shelf for easy 1-click insertion anytime")
+        btn_pin_plot.clicked.connect(self._on_pin_plot_to_shelf)
+        shelf_layout.addWidget(btn_pin_plot)
 
         btn_save_svg = QPushButton("💾 Save Plot as SVG...")
         btn_save_svg.clicked.connect(self._on_save_svg_dialog)
@@ -717,3 +732,55 @@ class DataStudioWidget(QWidget):
         file_path, _ = QFileDialog.getSaveFileName(self, "Save Plot as SVG", "plot.svg", "SVG Files (*.svg)")
         if file_path:
             TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, file_path)
+
+    def _on_pin_plot_to_shelf(self):
+        if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
+            return
+        from .asset_shelf import ShelfAsset
+        title = self.txt_title.text().strip() or "Visual Analytics Plot"
+        chart_slug = self.cb_chart_type.currentText().lower().replace(' ', '_')
+        asset_id = f"plot_{chart_slug}_{str(uuid.uuid4())[:6]}"
+        filename = f"{asset_id}.svg"
+
+        if self.project_path:
+            assets_dir = os.path.join(self.project_path, "figures")
+            os.makedirs(assets_dir, exist_ok=True)
+            full_path = os.path.join(assets_dir, filename)
+            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
+            rel_path = f"figures/{filename}"
+        else:
+            rel_path = f"figures/{filename}"
+
+        asset = ShelfAsset(
+            id=asset_id,
+            title=title,
+            caption=f"{title} ({self.cb_chart_type.currentText()})",
+            label=f"fig:{chart_slug}",
+            asset_type="figure_svg",
+            file_path=rel_path,
+            content=self._last_rendered_svg,
+            created_at=time.time()
+        )
+        self.pin_to_shelf_requested.emit(asset)
+        QMessageBox.information(self, "Asset Shelf", f"Pinned '{title}' to Figures & Tables Shelf!")
+
+    def _on_pin_table_to_shelf(self):
+        if not self.dataset:
+            return
+        from .asset_shelf import ShelfAsset
+        name = self.dataset.name or "Dataset"
+        table_slug = name.lower().replace(' ', '_').replace('-', '_')
+        asset_id = f"tab_{table_slug}_{str(uuid.uuid4())[:6]}"
+        latex_code = TableExporter.to_latex(self.dataset, max_rows=30, caption=f"{name} Summary", label=f"tab:{table_slug}")
+        asset = ShelfAsset(
+            id=asset_id,
+            title=f"Table: {name}",
+            caption=f"Tabular summary for {name}",
+            label=f"tab:{table_slug}",
+            asset_type="table_latex",
+            file_path="",
+            content=latex_code,
+            created_at=time.time()
+        )
+        self.pin_to_shelf_requested.emit(asset)
+        QMessageBox.information(self, "Asset Shelf", f"Pinned '{name}' table to Figures & Tables Shelf!")

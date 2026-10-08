@@ -27,6 +27,7 @@ from ..editors.diff_viewer import ManuscriptDiffViewer
 from ..editors.docx_viewer import DocxEditorTab
 from ..references.manager import ReferenceManager
 from ..data_studio.data_viewer_widget import DataStudioWidget
+from ..data_studio.asset_shelf import FigureTableAssetShelfDock
 from ..references.ui_tab import ReferenceLibraryTab
 from ..references.picker import CitationPickerDialog
 from ..plottr.timeline import PlotTimelineData
@@ -146,7 +147,7 @@ class MultiWriterApp(QMainWindow):
         self.main_splitter.addWidget(self.tabs)
         self.main_splitter.setSizes([260, 1140])
 
-        # 3. Right Docks: Inspector, Context Engine, Antigravity Assistant
+        # 3. Right Docks: Inspector, Context Engine, Assistant, Figures & Tables Shelf
         self.inspector = InspectorPanel(self)
         self.inspector.document_modified.connect(self._on_snapshot_restored)
         self.inspector.compare_snapshot_requested.connect(self._compare_snapshot_with_current)
@@ -158,9 +159,18 @@ class MultiWriterApp(QMainWindow):
         self.assistant_dock = AntigravityDock(self)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.assistant_dock)
 
+        self.asset_shelf = FigureTableAssetShelfDock(self)
+        self.asset_shelf.insert_latex_requested.connect(self._insert_data_to_latex_editor)
+        self.asset_shelf.insert_markdown_requested.connect(self._insert_data_to_markdown_editor)
+        self.asset_shelf.insert_docx_requested.connect(self._insert_data_to_docx_editor)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.asset_shelf)
+
+        self.data_studio_tab.pin_to_shelf_requested.connect(self.asset_shelf.add_asset)
+
         # Tabify right dock widgets for compact clean layout
         self.tabifyDockWidget(self.inspector, self.context_dock)
         self.tabifyDockWidget(self.context_dock, self.assistant_dock)
+        self.tabifyDockWidget(self.assistant_dock, self.asset_shelf)
         self.inspector.raise_()
 
         # Debounced context NLP trigger
@@ -358,6 +368,9 @@ class MultiWriterApp(QMainWindow):
         act_toggle_theme.triggered.connect(self.toggle_theme)
         menu_view.addAction(act_toggle_theme)
 
+        menu_view.addSeparator()
+        menu_view.addAction(self.asset_shelf.toggleViewAction())
+
         # Tools Menu
         menu_tools = mb.addMenu("&Tools")
         act_grammar = QAction("Run Offline Grammar Check", self)
@@ -377,6 +390,7 @@ class MultiWriterApp(QMainWindow):
         self.chars_tab.load_project(self.project)
         self.binder.load_project(self.project)
         self.data_studio_tab.set_project(self.project)
+        self.asset_shelf.load_project(self.project)
 
         # Select first text item
         for item_id, item in self.project.items.items():
@@ -399,6 +413,7 @@ class MultiWriterApp(QMainWindow):
         self.editor_tab.set_references(refs_dict)
         self.latex_editor_tab.set_references(refs_dict)
         self.data_studio_tab.set_project(self.project)
+        self.asset_shelf.load_project(self.project)
 
         for item_id, item in self.project.items.items():
             if item.type == "text":
@@ -564,6 +579,12 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, 'latex_editor_tab') and self.latex_editor_tab:
             self.latex_editor_tab.insert_text_at_cursor(text)
             self.tabs.setCurrentWidget(self.latex_editor_tab)
+
+    def _insert_data_to_docx_editor(self, text: str):
+        if hasattr(self, 'docx_editor_tab') and self.docx_editor_tab:
+            if hasattr(self.docx_editor_tab, 'editor') and hasattr(self.docx_editor_tab.editor, 'textCursor'):
+                self.docx_editor_tab.editor.textCursor().insertText(text)
+            self.tabs.setCurrentWidget(self.docx_editor_tab)
 
     def _open_dataset_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
