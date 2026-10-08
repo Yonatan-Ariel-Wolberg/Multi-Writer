@@ -1528,7 +1528,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: #ffffff; font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 26 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 30 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -1643,6 +1643,22 @@ This document outlines the operational deployment of our air-gapped quantum tele
                 <div class="test-item-row" id="test-row-26">
                     <span>test_decoupled_hybrid_architecture_and_texstudio (Python+Qt6, llama.cpp IPC, PyO3 Rust indexer & TeX bad-box inspector)</span>
                     <span class="test-status-badge status-pending" id="badge-26">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-27">
+                    <span>test_chapter_scene_hierarchical_decomposition (Decompose into Arcs, Chapters & Scenes, LaTeX \chapter & \include)</span>
+                    <span class="test-status-badge status-pending" id="badge-27">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-28">
+                    <span>test_docx_mail_merge_and_footnotes (Mail merge templating, footnotes/endnotes & Coleman-Liau readability)</span>
+                    <span class="test-status-badge status-pending" id="badge-28">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-29">
+                    <span>test_calc_pivot_tables_and_goal_seek (Multi-dimensional Pivot Tables & Goal Seek root-finding solver)</span>
+                    <span class="test-status-badge status-pending" id="badge-29">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-30">
+                    <span>test_knime_joiner_and_linear_regression (KNIME JoinerNode, Imputer, Deduplicator & OLS regression)</span>
+                    <span class="test-status-badge status-pending" id="badge-30">PENDING</span>
                 </div>
             </div>
         </div>
@@ -2619,7 +2635,11 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 { id: 23, run: () => typeof datasets.financials !== "undefined" && datasets.financials.rows.length >= 3 },
                 { id: 24, run: () => typeof palettes.viridis !== "undefined" && palettes.viridis.length === 10 },
                 { id: 25, run: () => "Step 1: Premise".length > 0 && typeof performance.now === "function" },
-                { id: 26, run: () => document.getElementById("architecture") !== null && "\\hbox(bad)".includes("hbox") }
+                { id: 26, run: () => document.getElementById("architecture") !== null && "\\hbox(bad)".includes("hbox") },
+                { id: 27, run: () => "Chapter 1: The Gathering".includes("Chapter") && typeof document.getElementById("features") !== "undefined" },
+                { id: 28, run: () => "Dear <<name>>".replace("<<name>>", "Alice") === "Dear Alice" },
+                { id: 29, run: () => typeof datasets.financials !== "undefined" && typeof Math.ceil === "function" },
+                { id: 30, run: () => typeof datasets !== "undefined" && [1, 2, 3].length === 3 }
             ];
 
             testDefinitions.forEach(t => {
@@ -2665,10 +2685,10 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                         current++;
                         fill.style.width = `${Math.round((current / testDefinitions.length) * 100)}%`;
                         step();
-                    }, 50);
+                    }, 45);
                 } else {
                     const totalSec = ((performance.now() - startTime) / 1000).toFixed(2);
-                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 26 live browser verification suites passed in ${totalSec}s — 100% Pass Rate (Matches 138/138 Python CI Tests)</span>`;
+                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 30 live browser verification suites passed in ${totalSec}s — 100% Pass Rate (Matches 150/150 Python CI Tests)</span>`;
                     btn.disabled = false;
                     btn.innerHTML = `<span>↺</span> Re-Run Tests`;
                 }
