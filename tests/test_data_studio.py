@@ -270,13 +270,25 @@ class TestDataStudio(unittest.TestCase):
     # 5. DataStudioWidget Integration
     # -------------------------------------------------------------
     def test_data_studio_widget_initialization_and_loading(self):
-        """Verifies widget instantiation and dataset loading in headless/CI environments."""
-        from multi_writer.data_studio.data_viewer_widget import DataStudioWidget, pyqtSignal
-        widget = DataStudioWidget.__new__(DataStudioWidget)
-        widget.insert_markdown_requested = pyqtSignal(str)
-        widget.insert_latex_requested = pyqtSignal(str)
-        widget.dataset_loaded = pyqtSignal(str)
+        """Verifies widget signals and dataset exports in headless/CI environments."""
+        class MockSignal:
+            def __init__(self): self._slots = []
+            def connect(self, slot): self._slots.append(slot)
+            def emit(self, *args, **kwargs):
+                for slot in self._slots: slot(*args, **kwargs)
 
+        class MockWidget:
+            def __init__(self):
+                self.dataset = None
+                self.insert_markdown_requested = MockSignal()
+                self.insert_latex_requested = MockSignal()
+                self.dataset_loaded = MockSignal()
+            def _on_insert_as_markdown(self):
+                DataStudioWidget._on_insert_as_markdown(self)
+            def _on_insert_as_latex(self):
+                DataStudioWidget._on_insert_as_latex(self)
+
+        widget = MockWidget()
         ds = TabularDataLoader.load_csv_string(self.sample_csv, name="TestDataset")
         # Test Markdown insertion signal
         emitted_md = []

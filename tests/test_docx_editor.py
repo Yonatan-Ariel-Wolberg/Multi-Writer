@@ -64,35 +64,23 @@ class TestDocxEditor(unittest.TestCase):
 
     def test_docx_editor_stats_and_page_estimation(self):
         """Verifies word count, character count, and Word page estimation (~250 words/page)."""
-        editor = DocxEditorTab.__new__(DocxEditorTab)
-        from multi_writer.editors.docx_editor import pyqtSignal
-        editor.import_to_binder_requested = pyqtSignal(str, str)
-        editor.current_filename = "Proposal.docx"
-
-        # Mock editor widget
         class MockTextEdit:
             def __init__(self): self._t = ""
             def toPlainText(self): return self._t
             def setPlainText(self, t): self._t = t
-            def blockSignals(self, *a): pass
 
         class MockLabel:
             def __init__(self): self.text = ""
             def setText(self, t): self.text = t
 
-        class MockScrollBar:
-            def value(self): return 0
-            def setValue(self, *a): pass
+        class MockEditor:
+            def __init__(self):
+                self.editor = MockTextEdit()
+                self.lbl_stats = MockLabel()
+            def _update_stats(self):
+                DocxEditorTab._update_stats(self)
 
-        class MockPreview:
-            def __init__(self): self.html = ""
-            def setHtml(self, h): self.html = h
-            def verticalScrollBar(self): return MockScrollBar()
-
-        editor.editor = MockTextEdit()
-        editor.preview = MockPreview()
-        editor.lbl_stats = MockLabel()
-
+        editor = MockEditor()
         # 500 words = exactly 2.0 Word pages
         text_500 = "word " * 500
         editor.editor.setPlainText(text_500)
@@ -103,15 +91,24 @@ class TestDocxEditor(unittest.TestCase):
 
     def test_docx_import_to_binder_signal(self):
         """Verifies importing DOCX content into the manuscript Binder tree."""
-        editor = DocxEditorTab.__new__(DocxEditorTab)
-        from multi_writer.editors.docx_editor import pyqtSignal
-        editor.import_to_binder_requested = pyqtSignal(str, str)
-        editor.current_filename = "Chapter_One.docx"
+        class MockSignal:
+            def __init__(self): self._slots = []
+            def connect(self, slot): self._slots.append(slot)
+            def emit(self, *args, **kwargs):
+                for slot in self._slots: slot(*args, **kwargs)
 
         class MockTextEdit:
             def toPlainText(self): return "# Chapter One\n\nIt was a dark and stormy night."
-        editor.editor = MockTextEdit()
 
+        class MockEditor:
+            def __init__(self):
+                self.import_to_binder_requested = MockSignal()
+                self.current_filename = "Chapter_One.docx"
+                self.editor = MockTextEdit()
+            def get_text(self):
+                return DocxEditorTab.get_text(self)
+
+        editor = MockEditor()
         events = []
         editor.import_to_binder_requested.connect(lambda title, content: events.append((title, content)))
 

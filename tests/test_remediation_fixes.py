@@ -31,11 +31,22 @@ class TestRemediationFixes(unittest.TestCase):
             self.assertEqual(doc.synopsis, "")
 
             # Test Outliner direct edits and persistence
-            from multi_writer.scrivener.outliner import OutlinerView, pyqtSignal as outliner_signal
-            outliner = OutlinerView.__new__(OutlinerView)
-            outliner.item_changed = outliner_signal(str, str, str)
-            outliner.project = project
-            outliner.item_id_map = [doc_id]
+            class MockSignal:
+                def __init__(self): self._slots = []
+                def connect(self, slot): self._slots.append(slot)
+                def emit(self, *args, **kwargs):
+                    for slot in self._slots: slot(*args, **kwargs)
+
+            class MockOutliner:
+                def __init__(self, p, d_id):
+                    self.project = p
+                    self.item_id_map = [d_id]
+                    self.item_changed = MockSignal()
+                def _on_item_changed(self, table_item):
+                    from multi_writer.scrivener.outliner import OutlinerView
+                    OutlinerView._on_item_changed(self, table_item)
+
+            outliner = MockOutliner(project, doc_id)
 
             # Simulate editing Title (col 0)
             class MockTableItem:
@@ -76,14 +87,21 @@ class TestRemediationFixes(unittest.TestCase):
             self.assertEqual(rel_doc.label, "Plot Point")
 
             # Test Corkboard direct synopsis edits and persistence
-            from multi_writer.scrivener.corkboard import CorkboardView, pyqtSignal as cork_signal
-            corkboard = CorkboardView.__new__(CorkboardView)
-            corkboard.synopsis_changed = cork_signal(str, str)
-            class _MockTimer:
-                def start(self, *a): pass
-            corkboard.save_timer = _MockTimer()
+            class MockCorkboard:
+                def __init__(self, p):
+                    self.project = p
+                    self.synopsis_changed = MockSignal()
+                    class _MockTimer:
+                        def start(self, *a): pass
+                    self.save_timer = _MockTimer()
+                def _on_card_synopsis_changed(self, item_id, new_text):
+                    from multi_writer.scrivener.corkboard import CorkboardView
+                    CorkboardView._on_card_synopsis_changed(self, item_id, new_text)
+                def _save_project(self):
+                    from multi_writer.scrivener.corkboard import CorkboardView
+                    CorkboardView._save_project(self)
 
-            corkboard.project = reloaded
+            corkboard = MockCorkboard(reloaded)
             corkboard._on_card_synopsis_changed(doc_id, "Updated synopsis via index card")
             corkboard._save_project()
 
