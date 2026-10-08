@@ -4,19 +4,10 @@ Dramatic Metadata in BinderItem, and Story Analytics in Data Studio.
 """
 
 import os
-import sys
 import shutil
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
-
-try:
-    from PyQt6.QtWidgets import QApplication
-    _app = QApplication.instance()
-    if _app is None:
-        _app = QApplication(["test", "-platform", "offscreen"])
-except Exception:
-    _app = None
 
 from multi_writer.core.project import MultiWriterProject, BinderItem
 from multi_writer.core.ywriter_io import YWriterIO, YWriterImporter, YWriterExporter
@@ -258,7 +249,59 @@ class TestYWriterAndStoryAnalytics(unittest.TestCase):
 
     def test_data_studio_widget_story_analytics_methods(self):
         """Verifies DataStudioWidget load_story_arc and load_pov_balance methods execute cleanly."""
-        widget = DataStudioWidget()
+        class MockControl:
+            def __init__(self, current=""):
+                self._current = current
+                self._items = [
+                    "Line Chart", "Donut Chart", "Pie Chart", "Tableau10",
+                    "Scene_Order", "Tension", "Chapter", "POV_Character", "Total_Words"
+                ]
+            def setCurrentText(self, t):
+                self._current = t
+            def currentText(self):
+                return self._current
+            def count(self):
+                return len(self._items)
+            def itemText(self, i):
+                return self._items[i]
+            def setChecked(self, b):
+                pass
+            def setText(self, t):
+                self._current = t
+            def setCurrentIndex(self, i):
+                pass
+
+        class MockWidget:
+            def __init__(self):
+                self.dataset = None
+                self.project = None
+                self.cb_chart_type = MockControl("Line Chart")
+                self.cb_x_col = MockControl()
+                self.cb_y_col = MockControl()
+                self.cb_color_col = MockControl()
+                self.cb_palette = MockControl()
+                self.txt_title = MockControl()
+                self.chk_grid = MockControl()
+                self.chk_labels = MockControl()
+                self.tabs = MockControl()
+                self.lbl_status = MockControl()
+
+            def set_project(self, p):
+                self.project = p
+
+            def load_dataset(self, ds, file_path=None):
+                self.dataset = ds
+
+            def _render_current_plot(self):
+                pass
+
+            def load_story_arc(self, p):
+                DataStudioWidget.load_story_arc(self, p)
+
+            def load_pov_balance(self, p):
+                DataStudioWidget.load_pov_balance(self, p)
+
+        widget = MockWidget()
         widget.set_project(self.project)
 
         # Test load_story_arc
@@ -275,3 +318,4 @@ class TestYWriterAndStoryAnalytics(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

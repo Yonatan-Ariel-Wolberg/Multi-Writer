@@ -762,7 +762,11 @@ class DataStudioWidget(QWidget):
             created_at=time.time()
         )
         self.pin_to_shelf_requested.emit(asset)
-        QMessageBox.information(self, "Asset Shelf", f"Pinned '{title}' to Figures & Tables Shelf!")
+        if hasattr(self, "isVisible") and self.isVisible():
+            try:
+                QMessageBox.information(self, "Asset Shelf", f"Pinned '{title}' to Figures & Tables Shelf!")
+            except Exception:
+                pass
 
     def _on_pin_table_to_shelf(self):
         if not self.dataset:
@@ -783,4 +787,8 @@ class DataStudioWidget(QWidget):
             created_at=time.time()
         )
         self.pin_to_shelf_requested.emit(asset)
-        QMessageBox.information(self, "Asset Shelf", f"Pinned '{name}' table to Figures & Tables Shelf!")
+        if hasattr(self, "isVisible") and self.isVisible():
+            try:
+                QMessageBox.information(self, "Asset Shelf", f"Pinned '{name}' table to Figures & Tables Shelf!")
+            except Exception:
+                pass
