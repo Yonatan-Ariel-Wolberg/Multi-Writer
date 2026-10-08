@@ -6,6 +6,7 @@ Offline Excel/TSV/CSV dataset viewer, editor integration, and Tableau-style visu
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
+from .story_analytics import StoryAnalyticsExtractor
 
 __all__ = [
     "TabularDataset",
@@ -14,4 +15,5 @@ __all__ = [
     "TableExporter",
     "TableauPlotterEngine",
     "PlotConfig",
+    "StoryAnalyticsExtractor",
 ]

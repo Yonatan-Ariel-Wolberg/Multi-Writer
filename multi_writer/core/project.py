@@ -17,7 +17,18 @@ class BinderItem:
     def __init__(self, item_id: str, title: str, item_type: str = "text",
                  parent_id: Optional[str] = None, children: Optional[List[str]] = None,
                  synopsis: str = "", notes: str = "", status: str = "To Do",
-                 label: str = "None", target_words: int = 0):
+                 label: str = "None", target_words: int = 0,
+                 # Fiction & Dramatic Metadata (yWriter 7/8 parity)
+                 goal: str = "", conflict: str = "", outcome: str = "",
+                 pov_character: str = "",
+                 characters_present: Optional[List[str]] = None,
+                 location: str = "",
+                 items: Optional[List[str]] = None,
+                 in_universe_day: int = 1,
+                 in_universe_time: str = "",
+                 duration_minutes: int = 0,
+                 tension_rating: int = 5,
+                 is_unused: bool = False):
         self.id = item_id
         self.title = title
         self.type = item_type  # 'folder', 'text', 'character', 'location', 'research', 'trash'
@@ -28,6 +39,19 @@ class BinderItem:
         self.status = status  # 'To Do', 'In Progress', 'First Draft', 'Revised', 'Final'
         self.label = label    # 'Idea', 'Chapter', 'Scene', 'Important', 'Note'
         self.target_words = target_words
+        # Dramatic & Chronological Metadata
+        self.goal = goal
+        self.conflict = conflict
+        self.outcome = outcome
+        self.pov_character = pov_character
+        self.characters_present = list(characters_present) if characters_present is not None else []
+        self.location = location
+        self.items = list(items) if items is not None else []
+        self.in_universe_day = in_universe_day
+        self.in_universe_time = in_universe_time
+        self.duration_minutes = duration_minutes
+        self.tension_rating = max(1, min(10, int(tension_rating))) if isinstance(tension_rating, (int, float, str)) and str(tension_rating).isdigit() else 5
+        self.is_unused = bool(is_unused)
         self.created_at = time.time()
         self.updated_at = time.time()
 
@@ -43,6 +67,18 @@ class BinderItem:
             "status": self.status,
             "label": self.label,
             "target_words": self.target_words,
+            "goal": self.goal,
+            "conflict": self.conflict,
+            "outcome": self.outcome,
+            "pov_character": self.pov_character,
+            "characters_present": self.characters_present,
+            "location": self.location,
+            "items": self.items,
+            "in_universe_day": self.in_universe_day,
+            "in_universe_time": self.in_universe_time,
+            "duration_minutes": self.duration_minutes,
+            "tension_rating": self.tension_rating,
+            "is_unused": self.is_unused,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -60,6 +96,18 @@ class BinderItem:
             status=data.get("status", "To Do"),
             label=data.get("label", "None"),
             target_words=data.get("target_words", 0),
+            goal=data.get("goal", ""),
+            conflict=data.get("conflict", ""),
+            outcome=data.get("outcome", ""),
+            pov_character=data.get("pov_character", ""),
+            characters_present=data.get("characters_present", []),
+            location=data.get("location", ""),
+            items=data.get("items", []),
+            in_universe_day=data.get("in_universe_day", 1),
+            in_universe_time=data.get("in_universe_time", ""),
+            duration_minutes=data.get("duration_minutes", 0),
+            tension_rating=data.get("tension_rating", 5),
+            is_unused=data.get("is_unused", False),
         )
         item.created_at = data.get("created_at", time.time())
         item.updated_at = data.get("updated_at", time.time())
@@ -104,6 +152,8 @@ class MultiWriterProject:
             self._setup_novel_template()
         elif template == "academic":
             self._setup_academic_template()
+        elif template in ("empty", "none"):
+            pass
         else:
             self._setup_blank_template()
 
@@ -167,7 +217,13 @@ class MultiWriterProject:
         self.add_item("Trash", item_type="trash")
 
     def add_item(self, title: str, item_type: str = "text", parent_id: Optional[str] = None,
-                 synopsis: str = "", target_words: int = 0) -> BinderItem:
+                 synopsis: str = "", target_words: int = 0,
+                 goal: str = "", conflict: str = "", outcome: str = "",
+                 pov_character: str = "", characters_present: Optional[List[str]] = None,
+                 location: str = "", items: Optional[List[str]] = None,
+                 in_universe_day: int = 1, in_universe_time: str = "",
+                 duration_minutes: int = 0, tension_rating: int = 5,
+                 is_unused: bool = False) -> BinderItem:
         item_id = str(uuid.uuid4())
         item = BinderItem(
             item_id=item_id,
@@ -175,7 +231,19 @@ class MultiWriterProject:
             item_type=item_type,
             parent_id=parent_id,
             synopsis=synopsis,
-            target_words=target_words
+            target_words=target_words,
+            goal=goal,
+            conflict=conflict,
+            outcome=outcome,
+            pov_character=pov_character,
+            characters_present=characters_present,
+            location=location,
+            items=items,
+            in_universe_day=in_universe_day,
+            in_universe_time=in_universe_time,
+            duration_minutes=duration_minutes,
+            tension_rating=tension_rating,
+            is_unused=is_unused
         )
         self.items[item_id] = item
 
@@ -305,22 +373,26 @@ class MultiWriterProject:
         text = self.get_text(item_id)
         return len(text.split())
 
-    def get_composite_text(self, item_ids: List[str]) -> str:
+    def get_composite_text(self, item_ids: List[str], include_unused: bool = False) -> str:
         """Concatenates texts of multiple binder items (Scrivenings composite view)."""
         chunks = []
         for i_id in item_ids:
             if i_id in self.items and self.items[i_id].type != "folder":
+                if not include_unused and getattr(self.items[i_id], "is_unused", False):
+                    continue
                 text = self.get_text(i_id).strip()
                 if text:
                     chunks.append(text)
         return "\n\n---\n\n".join(chunks)
 
-    def get_scrivenings_composite(self, item_ids: List[str]) -> str:
+    def get_scrivenings_composite(self, item_ids: List[str], include_unused: bool = False) -> str:
         """Generates a composite text buffer with resilient boundary markers."""
         from ..scrivener.scrivenings import ScriveningsEngine
         items_data = []
         for i_id in item_ids:
             if i_id in self.items and self.items[i_id].type != "folder":
+                if not include_unused and getattr(self.items[i_id], "is_unused", False):
+                    continue
                 title = self.items[i_id].title
                 content = self.get_text(i_id)
                 items_data.append((i_id, title, content))
@@ -351,10 +423,12 @@ class MultiWriterProject:
             res.extend(self.get_all_descendant_ids(child_id))
         return res
 
-    def get_manuscript_total_words(self) -> int:
+    def get_manuscript_total_words(self, include_unused: bool = False) -> int:
         total = 0
         for item_id, item in self.items.items():
             if item.type not in ["folder", "trash"]:
+                if not include_unused and getattr(item, "is_unused", False):
+                    continue
                 total += self.get_word_count(item_id)
         return total
 

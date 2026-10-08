@@ -15,6 +15,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QAction, QKeySequence, QIcon
 
 from ..core.project import MultiWriterProject
+from ..core.ywriter_io import YWriterIO
 from ..scrivener.binder import BinderTreeWidget
 from ..scrivener.corkboard import CorkboardView
 from ..scrivener.outliner import OutlinerView
@@ -298,6 +299,10 @@ class MultiWriterApp(QMainWindow):
         act_import_refs.triggered.connect(self._import_reference_library)
         menu_file.addAction(act_import_refs)
 
+        act_import_ywriter = QAction("📥 Import yWriter Project (.yw7, .yw8)...", self)
+        act_import_ywriter.triggered.connect(self._import_ywriter_project)
+        menu_file.addAction(act_import_ywriter)
+
         act_open_dataset = QAction("📊 Open Dataset (Excel, CSV, TSV)...", self)
         act_open_dataset.triggered.connect(self._open_dataset_file)
         menu_file.addAction(act_open_dataset)
@@ -319,6 +324,10 @@ class MultiWriterApp(QMainWindow):
         act_export_md = QAction("Export to Markdown (.md)...", self)
         act_export_md.triggered.connect(self._export_markdown)
         menu_file.addAction(act_export_md)
+
+        act_export_ywriter = QAction("📤 Export to yWriter (.yw7)...", self)
+        act_export_ywriter.triggered.connect(self._export_ywriter_project)
+        menu_file.addAction(act_export_ywriter)
 
         menu_file.addSeparator()
         act_quit = QAction("Exit", self)
@@ -367,6 +376,7 @@ class MultiWriterApp(QMainWindow):
         self.plottr_tab.set_project(self.project)
         self.chars_tab.load_project(self.project)
         self.binder.load_project(self.project)
+        self.data_studio_tab.set_project(self.project)
 
         # Select first text item
         for item_id, item in self.project.items.items():
@@ -388,7 +398,7 @@ class MultiWriterApp(QMainWindow):
         refs_dict = {k: f"{v.authors_display()} ({v.year}) {v.title}" for k, v in self.ref_manager.references.items()}
         self.editor_tab.set_references(refs_dict)
         self.latex_editor_tab.set_references(refs_dict)
-        self.data_studio_tab.project_path = directory
+        self.data_studio_tab.set_project(self.project)
 
         for item_id, item in self.project.items.items():
             if item.type == "text":
@@ -566,6 +576,43 @@ class MultiWriterApp(QMainWindow):
             self.data_studio_tab.load_file(file_path)
             self.tabs.setCurrentWidget(self.data_studio_tab)
 
+    def _import_ywriter_project(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import yWriter Project",
+            "",
+            "yWriter Projects (*.yw7 *.yw8);;XML Files (*.xml);;All Files (*)"
+        )
+        if not file_path:
+            return
+        target_dir = QFileDialog.getExistingDirectory(self, "Select Directory for Imported Project")
+        if not target_dir:
+            return
+        try:
+            proj = YWriterIO.import_from_xml(file_path, target_dir)
+            self.open_project(target_dir)
+            QMessageBox.information(self, "yWriter Import", f"Successfully imported '{proj.title}' from yWriter!")
+        except Exception as e:
+            QMessageBox.critical(self, "Import Error", f"Failed to import yWriter project: {str(e)}")
+
+    def _export_ywriter_project(self):
+        if not self.project:
+            QMessageBox.warning(self, "yWriter Export", "No active manuscript project loaded to export.")
+            return
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export to yWriter 7/8",
+            f"{self.project.title.lower().replace(' ', '_')}.yw7",
+            "yWriter 7 Project (*.yw7);;yWriter 8 Project (*.yw8)"
+        )
+        if not file_path:
+            return
+        try:
+            version = "yw8" if file_path.endswith(".yw8") else "yw7"
+            YWriterIO.export_to_file(self.project, file_path, version=version)
+            QMessageBox.information(self, "yWriter Export", f"Successfully exported project to {os.path.basename(file_path)}!")
+        except Exception as e:
+            QMessageBox.critical(self, "Export Error", f"Failed to export yWriter project: {str(e)}")
 
     def _import_docx_to_binder(self, title: str, text: str):
         if not self.project:

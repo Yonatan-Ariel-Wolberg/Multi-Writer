@@ -5,10 +5,11 @@ Integrates directly with Markdown and LaTeX manuscript editors.
 """
 
 import os
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
+from .story_analytics import StoryAnalyticsExtractor
 
 try:
     from PyQt6.QtWidgets import (
@@ -28,7 +29,11 @@ except ImportError:
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
+            self._current_text = ""
+            self._items = []
         def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
             if name.endswith("Changed") or name in ("clicked", "currentTextChanged", "returnPressed"):
                 if name not in self._signals:
                     self._signals[name] = pyqtSignal()
@@ -40,14 +45,27 @@ except ImportError:
         def addStretch(self, *a, **k): pass
         def setStyleSheet(self, *a, **k): pass
         def setPlaceholderText(self, *a, **k): pass
-        def clear(self): pass
-        def addItems(self, *a, **k): pass
-        def addItem(self, *a, **k): pass
-        def setCurrentText(self, *a, **k): pass
-        def currentText(self): return ""
+        def clear(self):
+            self._items.clear()
+            self._current_text = ""
+        def addItems(self, items, *a, **k):
+            for it in items:
+                self.addItem(it)
+        def addItem(self, item, *a, **k):
+            self._items.append(str(item))
+            if not self._current_text:
+                self._current_text = str(item)
+        def setCurrentText(self, text):
+            self._current_text = str(text)
+        def currentText(self):
+            return self._current_text
+        def count(self):
+            return len(self._items)
+        def itemText(self, idx):
+            return self._items[idx] if 0 <= idx < len(self._items) else ""
         def currentData(self): return None
-        def text(self): return ""
-        def setText(self, *a, **k): pass
+        def text(self): return getattr(self, "_current_text", "")
+        def setText(self, text, *a, **k): self._current_text = str(text)
         def isChecked(self): return True
         def setRowCount(self, *a): pass
         def setColumnCount(self, *a): pass
@@ -65,26 +83,45 @@ except ImportError:
     QHBoxLayout = _DummyWidget
     QLabel = _DummyWidget
     QPushButton = _DummyWidget
-    QTableWidget = _DummyWidget
+    class QTableWidget(_DummyWidget):
+        class SelectionBehavior:
+            SelectRows = 0
+            SelectColumns = 1
+            SelectItems = 2
     QTableWidgetItem = _DummyWidget
     QComboBox = _DummyWidget
     QLineEdit = _DummyWidget
     QSplitter = _DummyWidget
     QTabWidget = _DummyWidget
     QFileDialog = _DummyWidget
-    QMessageBox = _DummyWidget
+    class QMessageBox(_DummyWidget):
+        @staticmethod
+        def information(*a, **k): pass
+        @staticmethod
+        def warning(*a, **k): pass
+        @staticmethod
+        def critical(*a, **k): pass
     QCheckBox = _DummyWidget
     QGroupBox = _DummyWidget
     QFormLayout = _DummyWidget
     QTextBrowser = _DummyWidget
-    QHeaderView = _DummyWidget
+    class QHeaderView(_DummyWidget):
+        class ResizeMode:
+            Interactive = 0
+            Stretch = 1
+            Fixed = 2
+            ResizeToContents = 3
     class _DummyQt:
         class AlignmentFlag:
             AlignCenter = 0
             AlignRight = 0
             AlignLeft = 0
+            AlignVCenter = 0
         class SelectionBehavior:
             SelectRows = 0
+        class Orientation:
+            Horizontal = 1
+            Vertical = 2
     Qt = _DummyQt
     def pyqtSignal(*args, **kwargs):
         class _Signal:
@@ -109,6 +146,7 @@ class DataStudioWidget(QWidget):
         self.dataset: Optional[TabularDataset] = None
         self.current_file_path: Optional[str] = None
         self.project_path: Optional[str] = None
+        self.project: Optional[Any] = None
         self._init_ui()
 
     def _init_ui(self):
@@ -125,6 +163,18 @@ class DataStudioWidget(QWidget):
         btn_open.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
         btn_open.clicked.connect(self._on_open_file_dialog)
         ribbon.addWidget(btn_open)
+
+        btn_arc = QPushButton("🎭 Story Arc")
+        btn_arc.setToolTip("Extract and plot dramatic tension pacing arc across all manuscript scenes")
+        btn_arc.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 5px 11px; border-radius: 4px;")
+        btn_arc.clicked.connect(self._on_load_story_arc)
+        ribbon.addWidget(btn_arc)
+
+        btn_pov = QPushButton("👥 POV Balance")
+        btn_pov.setToolTip("Extract and plot Point-of-View word distribution across characters")
+        btn_pov.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 5px 11px; border-radius: 4px;")
+        btn_pov.clicked.connect(self._on_load_pov_balance)
+        ribbon.addWidget(btn_pov)
 
         self.lbl_sheet = QLabel("Sheet:")
         self.cb_sheets = QComboBox()
@@ -301,6 +351,53 @@ class DataStudioWidget(QWidget):
         self.tabs.addTab(self.tab_plot, "🎨 Tableau Plot Studio")
 
         main_layout.addWidget(self.tabs)
+
+    def set_project(self, project: Any):
+        """Binds the active project for story arc and dramatic analytics extraction."""
+        self.project = project
+        if hasattr(project, "root_dir"):
+            self.project_path = project.root_dir
+
+    def _on_load_story_arc(self):
+        if not getattr(self, "project", None):
+            QMessageBox.information(self, "Story Arc", "No active manuscript project loaded. Open a project first.")
+            return
+        self.load_story_arc(self.project)
+
+    def _on_load_pov_balance(self):
+        if not getattr(self, "project", None):
+            QMessageBox.information(self, "POV Balance", "No active manuscript project loaded. Open a project first.")
+            return
+        self.load_pov_balance(self.project)
+
+    def load_story_arc(self, project: Any):
+        """Extracts and renders the dramatic pacing curve across all manuscript scenes."""
+        ds = StoryAnalyticsExtractor.extract_scene_arc_dataset(project)
+        self.load_dataset(ds, file_path=None)
+        self.cb_chart_type.setCurrentText("Line Chart")
+        self.cb_x_col.setCurrentText("Scene_Order")
+        self.cb_y_col.setCurrentText("Tension")
+        if "Chapter" in ds.columns:
+            self.cb_color_col.setCurrentText("Chapter")
+        self.cb_palette.setCurrentText("Tableau10")
+        self.txt_title.setText(f"{getattr(project, 'title', 'Manuscript')} — Dramatic Pacing Arc")
+        self.chk_grid.setChecked(True)
+        self.chk_labels.setChecked(True)
+        self.tabs.setCurrentIndex(1)
+        self._render_current_plot()
+
+    def load_pov_balance(self, project: Any):
+        """Extracts and renders the POV word distribution across characters."""
+        ds = StoryAnalyticsExtractor.extract_pov_balance_dataset(project)
+        self.load_dataset(ds, file_path=None)
+        items_in_cb = [self.cb_chart_type.itemText(i) for i in range(self.cb_chart_type.count())]
+        self.cb_chart_type.setCurrentText("Donut Chart" if "Donut Chart" in items_in_cb else "Pie Chart")
+        self.cb_x_col.setCurrentText("POV_Character")
+        self.cb_y_col.setCurrentText("Total_Words")
+        self.cb_palette.setCurrentText("Tableau10")
+        self.txt_title.setText(f"{getattr(project, 'title', 'Manuscript')} — POV Word Balance")
+        self.tabs.setCurrentIndex(1)
+        self._render_current_plot()
 
     def load_dataset(self, dataset: TabularDataset, file_path: Optional[str] = None):
         """Loads a TabularDataset into both the Grid viewer and Tableau visual studio."""
