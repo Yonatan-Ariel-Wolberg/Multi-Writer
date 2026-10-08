@@ -8,7 +8,7 @@ import json
 import uuid
 import time
 import shutil
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from .recovery import atomic_write
 from .security import PathSecurity, IntegrityAuditor
 
@@ -341,6 +341,78 @@ class MultiWriterProject:
             if item.type == "trash":
                 return item_id
         return None
+
+    def split_item(self, item_id: str, split_index: int, new_title: str = "New Scene") -> Tuple[BinderItem, BinderItem]:
+        """
+        Splits text item at split_index into two consecutive sibling items.
+        Part 1 remains in the original item; Part 2 is saved into a new item.
+        """
+        if item_id not in self.items:
+            raise KeyError(f"Item not found: {item_id}")
+        orig_item = self.items[item_id]
+        full_text = self.get_text(item_id)
+
+        part1 = full_text[:split_index].rstrip()
+        part2 = full_text[split_index:].lstrip()
+
+        self.save_text(item_id, part1)
+        orig_item.updated_at = time.time()
+
+        parent_id = orig_item.parent_id
+        sibling_idx = None
+        if parent_id and parent_id in self.items:
+            children = self.items[parent_id].children
+            if item_id in children:
+                sibling_idx = children.index(item_id) + 1
+        elif item_id in self.root_item_ids:
+            sibling_idx = self.root_item_ids.index(item_id) + 1
+
+        new_item = self.add_item(
+            title=new_title,
+            item_type=orig_item.type,
+            parent_id=parent_id
+        )
+        if sibling_idx is not None:
+            self.move_item(new_item.id, parent_id, index=sibling_idx)
+
+        new_item.pov_character = orig_item.pov_character
+        new_item.location = orig_item.location
+        new_item.in_universe_day = orig_item.in_universe_day
+        new_item.status = orig_item.status
+        self.save_text(new_item.id, part2)
+
+        self._dirty = True
+        return orig_item, new_item
+
+    def merge_items(self, item_ids: List[str], merged_title: Optional[str] = None,
+                    divider: str = "\n\n***\n\n") -> BinderItem:
+        """
+        Merges multiple sibling items into a single combined item.
+        The first item is retained and updated with concatenated text.
+        Subsequent items are removed.
+        """
+        if not item_ids or len(item_ids) < 2:
+            raise ValueError("Merging requires at least two item IDs")
+
+        valid_items = [self.items[iid] for iid in item_ids if iid in self.items]
+        if len(valid_items) < 2:
+            raise ValueError("Not enough valid items to merge")
+
+        primary_item = valid_items[0]
+        texts = [self.get_text(it.id).strip() for it in valid_items]
+        merged_text = divider.join(texts)
+
+        if merged_title:
+            primary_item.title = merged_title
+
+        self.save_text(primary_item.id, merged_text)
+        primary_item.updated_at = time.time()
+
+        for other in valid_items[1:]:
+            self.delete_item(other.id, permanent=True)
+
+        self._dirty = True
+        return primary_item
 
     def get_text(self, item_id: str) -> str:
         safe_id = PathSecurity.sanitize_filename(item_id)

@@ -17,7 +17,7 @@ try:
         QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, 
         QTextEdit, QSplitter, QComboBox, QFileDialog, QMessageBox,
         QToolBar, QFontComboBox, QSpinBox, QMenu, QTabWidget, QDialog,
-        QGridLayout, QGroupBox
+        QGridLayout, QGroupBox, QLineEdit, QCheckBox
     )
     from PyQt6.QtCore import Qt, pyqtSignal, QTimer
     from PyQt6.QtGui import QFont, QTextCursor
@@ -78,6 +78,8 @@ except ImportError:
     QFileDialog = _DummyWidget
     QMessageBox = _DummyWidget
     QToolBar = _DummyWidget
+    QLineEdit = _DummyWidget
+    QCheckBox = _DummyWidget
     class _DummyQt:
         class Orientation:
             Horizontal = 0
@@ -272,6 +274,16 @@ class WordPreviewRenderer:
                 out.append(cls._render_html_table(table_rows))
                 table_rows = []
 
+            # Multi-column block
+            if s.startswith("::: columns"):
+                m_c = re.search(r'\d+', s)
+                num_cols = int(m_c.group(0)) if m_c else 2
+                out.append(f'<div style="column-count: {num_cols}; column-gap: 28px; margin: 16px 0;">')
+                continue
+            elif s == ":::":
+                out.append('</div>')
+                continue
+
             # Page Break
             if s in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
                 out.append('<div class="page-break"></div>')
@@ -356,6 +368,14 @@ class WordPreviewRenderer:
         s = re.sub(r'\^([a-zA-Z0-9]+)\^', r'<sup>\1</sup>', s)
         # Footnotes [^1]
         s = re.sub(r'\[\^([0-9]+)\]', r'<sup style="color: #2563eb; font-weight: bold;">[\1]</sup>', s)
+        # Track changes additions {++text++}
+        s = re.sub(r'\{\+\+(.*?)\+\+\}', r'<ins style="background-color: #dcfce7; color: #166534; text-decoration: underline; padding: 1px 3px; border-radius: 2px;">\1</ins>', s)
+        # Track changes deletions {--text--}
+        s = re.sub(r'\{--(.*?)--\}', r'<del style="background-color: #fee2e2; color: #991b1b; text-decoration: line-through; padding: 1px 3px; border-radius: 2px;">\1</del>', s)
+        # Review comments [^comment: text]
+        s = re.sub(r'\[\^comment:\s*(.*?)\]', r'<span style="background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 4px; font-size: 8.5pt;">💬 \1</span>', s)
+        # Bookmarks {#anchor}
+        s = re.sub(r'\{#([a-zA-Z0-9_-]+)\}', r'<span id="\1" style="color: #6366f1; font-weight: bold; font-size: 8.5pt;">🔖 \1</span>', s)
         # Inline code `code`
         s = re.sub(r'`(.*?)`', r'<code>\1</code>', s)
         return s
@@ -409,6 +429,16 @@ class DocxEditorTab(QWidget):
         btn_save_as = QPushButton("💾 Save As...")
         btn_save_as.clicked.connect(self._save_as_docx)
         file_ribbon.addWidget(btn_save_as)
+
+        btn_odt = QPushButton("📄 Export .odt")
+        btn_odt.setToolTip("Export as LibreOffice Writer OpenDocument Text")
+        btn_odt.clicked.connect(self._export_odt)
+        file_ribbon.addWidget(btn_odt)
+
+        btn_rtf = QPushButton("📄 Export .rtf")
+        btn_rtf.setToolTip("Export as Rich Text Format")
+        btn_rtf.clicked.connect(self._export_rtf)
+        file_ribbon.addWidget(btn_rtf)
 
         btn_binder = QPushButton("📥 Import into Binder")
         btn_binder.setToolTip("Import document directly into manuscript Binder tree")
@@ -518,6 +548,11 @@ class DocxEditorTab(QWidget):
         self.cb_style.currentTextChanged.connect(self._apply_style)
         home_layout.addWidget(self.cb_style)
 
+        btn_find_toggle = QPushButton("🔍 Find/Replace")
+        btn_find_toggle.setToolTip("Toggle Find & Replace Bar")
+        btn_find_toggle.clicked.connect(self._toggle_find_replace)
+        home_layout.addWidget(btn_find_toggle)
+
         home_layout.addStretch()
         self.ribbon_tabs.addTab(tab_home, "🏠 Home")
 
@@ -556,6 +591,21 @@ class DocxEditorTab(QWidget):
         btn_citation.setToolTip("Insert Citation Reference")
         btn_citation.clicked.connect(self._insert_citation)
         insert_layout.addWidget(btn_citation)
+
+        btn_toc = QPushButton("📑 TOC")
+        btn_toc.setToolTip("Insert Table of Contents with dot leaders")
+        btn_toc.clicked.connect(self._insert_toc)
+        insert_layout.addWidget(btn_toc)
+
+        btn_bm = QPushButton("🔖 Bookmark")
+        btn_bm.setToolTip("Insert Bookmark {#id}")
+        btn_bm.clicked.connect(self._insert_bookmark)
+        insert_layout.addWidget(btn_bm)
+
+        btn_xref = QPushButton("🔗 Cross-Ref")
+        btn_xref.setToolTip("Insert Cross-Reference [See](#id)")
+        btn_xref.clicked.connect(self._insert_crossref)
+        insert_layout.addWidget(btn_xref)
 
         btn_symbols_dlg = QPushButton("Ω Symbols...")
         btn_symbols_dlg.setToolTip("Open Microsoft Word Special Characters Dialog")
@@ -597,6 +647,13 @@ class DocxEditorTab(QWidget):
         layout_ribbon.addWidget(lbl_size)
         layout_ribbon.addWidget(self.cb_page_size)
 
+        lbl_cols = QLabel("Columns:")
+        self.cb_columns = QComboBox()
+        self.cb_columns.addItems(["1 Column", "2 Columns", "3 Columns"])
+        self.cb_columns.currentTextChanged.connect(self._on_columns_changed)
+        layout_ribbon.addWidget(lbl_cols)
+        layout_ribbon.addWidget(self.cb_columns)
+
         layout_ribbon.addStretch()
         self.ribbon_tabs.addTab(tab_layout, "📐 Layout")
 
@@ -615,7 +672,32 @@ class DocxEditorTab(QWidget):
         review_layout.addWidget(lbl_lang)
         review_layout.addWidget(self.cb_languages)
 
-        btn_word_count = QPushButton("📊 Word Count & Stats")
+        btn_track = QPushButton("⚡ Track Changes")
+        btn_track.setToolTip("Toggle Track Changes Mode")
+        btn_track.clicked.connect(self._toggle_track_changes)
+        review_layout.addWidget(btn_track)
+
+        btn_accept = QPushButton("✓ Accept")
+        btn_accept.setToolTip("Accept all tracked changes")
+        btn_accept.clicked.connect(self._accept_track_changes)
+        review_layout.addWidget(btn_accept)
+
+        btn_reject = QPushButton("✗ Reject")
+        btn_reject.setToolTip("Reject all tracked changes")
+        btn_reject.clicked.connect(self._reject_track_changes)
+        review_layout.addWidget(btn_reject)
+
+        btn_comment = QPushButton("💬 Comment")
+        btn_comment.setToolTip("Insert Reviewer Comment")
+        btn_comment.clicked.connect(self._insert_comment)
+        review_layout.addWidget(btn_comment)
+
+        btn_readability = QPushButton("📖 Readability")
+        btn_readability.setToolTip("Open Document Readability & Formula Inspector")
+        btn_readability.clicked.connect(self._show_readability_dialog)
+        review_layout.addWidget(btn_readability)
+
+        btn_word_count = QPushButton("📊 Stats")
         btn_word_count.clicked.connect(self._show_word_count_dialog)
         review_layout.addWidget(btn_word_count)
 
@@ -623,6 +705,42 @@ class DocxEditorTab(QWidget):
         self.ribbon_tabs.addTab(tab_review, "🔍 Review & Language")
 
         main_layout.addWidget(self.ribbon_tabs)
+
+        # Find & Replace Bar
+        self.find_bar = QWidget()
+        find_layout = QHBoxLayout(self.find_bar)
+        find_layout.setContentsMargins(8, 3, 8, 3)
+        find_layout.setSpacing(6)
+        self.find_input = QLineEdit()
+        self.find_input.setPlaceholderText("Find...")
+        self.replace_input = QLineEdit()
+        self.replace_input.setPlaceholderText("Replace with...")
+        btn_find_next = QPushButton("Find Next")
+        btn_find_next.clicked.connect(self._find_next)
+        btn_rep = QPushButton("Replace")
+        btn_rep.clicked.connect(self._do_replace)
+        btn_rep_all = QPushButton("Replace All")
+        btn_rep_all.clicked.connect(self._do_replace_all)
+        self.cb_case = QCheckBox("Case")
+        self.cb_whole = QCheckBox("Word")
+        self.cb_regex = QCheckBox("Regex")
+        self.lbl_find_status = QLabel("")
+        self.lbl_find_status.setStyleSheet("color: #64748b; font-size: 11px;")
+
+        find_layout.addWidget(QLabel("Find:"))
+        find_layout.addWidget(self.find_input)
+        find_layout.addWidget(QLabel("Replace:"))
+        find_layout.addWidget(self.replace_input)
+        find_layout.addWidget(btn_find_next)
+        find_layout.addWidget(btn_rep)
+        find_layout.addWidget(btn_rep_all)
+        find_layout.addWidget(self.cb_case)
+        find_layout.addWidget(self.cb_whole)
+        find_layout.addWidget(self.cb_regex)
+        find_layout.addWidget(self.lbl_find_status)
+        find_layout.addStretch()
+        self.find_bar.setVisible(False)
+        main_layout.addWidget(self.find_bar)
 
         # 3. Main Workspace Splitter
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -875,3 +993,145 @@ class DocxEditorTab(QWidget):
         )
         if hasattr(self, "isVisible") and self.isVisible():
             QMessageBox.information(self, "Word Count & Proofing", msg)
+
+    def _export_odt(self):
+        default_name = self.current_filename.rsplit(".", 1)[0] + ".odt"
+        path, _ = QFileDialog.getSaveFileName(self, "Export LibreOffice Document", default_name, "ODF Text (*.odt)")
+        if not path:
+            return
+        if not path.endswith(".odt"):
+            path += ".odt"
+        try:
+            saved = DocxEngine.export_odt(self.get_text(), path, title=self.current_filename.replace(".docx", ""))
+            QMessageBox.information(self, "Exported", f"Successfully exported LibreOffice Writer document to:\n{saved}")
+        except Exception as e:
+            QMessageBox.critical(self, "Export Error", f"Failed to export .odt:\n{e}")
+
+    def _export_rtf(self):
+        default_name = self.current_filename.rsplit(".", 1)[0] + ".rtf"
+        path, _ = QFileDialog.getSaveFileName(self, "Export Rich Text Document", default_name, "Rich Text Format (*.rtf)")
+        if not path:
+            return
+        if not path.endswith(".rtf"):
+            path += ".rtf"
+        try:
+            saved = DocxEngine.export_rtf(self.get_text(), path, title=self.current_filename.replace(".docx", ""))
+            QMessageBox.information(self, "Exported", f"Successfully exported RTF document to:\n{saved}")
+        except Exception as e:
+            QMessageBox.critical(self, "Export Error", f"Failed to export .rtf:\n{e}")
+
+    def _insert_toc(self):
+        toc = DocxEngine.generate_toc(self.get_text(), max_depth=3, dot_leader=True)
+        cursor = self.editor.textCursor()
+        cursor.insertText(toc + "\n")
+
+    def _insert_bookmark(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText("{#section-bookmark}")
+
+    def _insert_crossref(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText("[See Section](#section-bookmark)")
+
+    def _on_columns_changed(self, col_text: str):
+        if "2" in col_text:
+            self._wrap_selection("\n::: columns 2\n", "\n:::\n")
+        elif "3" in col_text:
+            self._wrap_selection("\n::: columns 3\n", "\n:::\n")
+
+    def _toggle_find_replace(self):
+        vis = not self.find_bar.isVisible()
+        self.find_bar.setVisible(vis)
+        if vis and hasattr(self.find_input, "setFocus"):
+            self.find_input.setFocus()
+
+    def _find_next(self):
+        query = self.find_input.text() if hasattr(self.find_input, "text") else ""
+        if not query:
+            return
+        txt = self.get_text()
+        flags = 0 if self.cb_case.isChecked() else re.IGNORECASE
+        pat = query if self.cb_regex.isChecked() else re.escape(query)
+        if self.cb_whole.isChecked():
+            pat = rf"\b{pat}\b"
+        matches = list(re.finditer(pat, txt, flags=flags))
+        count = len(matches)
+        self.lbl_find_status.setText(f"{count} match{'es' if count != 1 else ''} found")
+
+    def _do_replace(self):
+        query = self.find_input.text() if hasattr(self.find_input, "text") else ""
+        rep = self.replace_input.text() if hasattr(self.replace_input, "text") else ""
+        if not query:
+            return
+        txt = self.get_text()
+        flags = 0 if self.cb_case.isChecked() else re.IGNORECASE
+        pat = query if self.cb_regex.isChecked() else re.escape(query)
+        if self.cb_whole.isChecked():
+            pat = rf"\b{pat}\b"
+        new_txt, count = re.subn(pat, rep, txt, count=1, flags=flags)
+        if count > 0:
+            self.set_text(new_txt)
+            self.lbl_find_status.setText("1 match replaced")
+
+    def _do_replace_all(self):
+        query = self.find_input.text() if hasattr(self.find_input, "text") else ""
+        rep = self.replace_input.text() if hasattr(self.replace_input, "text") else ""
+        if not query:
+            return
+        txt = self.get_text()
+        case = self.cb_case.isChecked() if hasattr(self.cb_case, "isChecked") else False
+        word = self.cb_whole.isChecked() if hasattr(self.cb_whole, "isChecked") else False
+        regex = self.cb_regex.isChecked() if hasattr(self.cb_regex, "isChecked") else False
+        new_txt, count = DocxEngine.find_and_replace(txt, query, rep, match_case=case, whole_word=word, is_regex=regex)
+        self.set_text(new_txt)
+        self.lbl_find_status.setText(f"Replaced {count} occurrence{'s' if count != 1 else ''}")
+
+    def _toggle_track_changes(self):
+        cursor = self.editor.textCursor()
+        sel = cursor.selectedText()
+        if sel:
+            cursor.insertText(f"{{++{sel}++}}")
+        else:
+            cursor.insertText("{++added text++}")
+
+    def _accept_track_changes(self):
+        txt = self.get_text()
+        cleaned = DocxEngine.apply_track_changes(txt, mode="accept_all")
+        self.set_text(cleaned)
+        QMessageBox.information(self, "Track Changes", "All tracked insertions accepted and deletions removed.")
+
+    def _reject_track_changes(self):
+        txt = self.get_text()
+        cleaned = DocxEngine.apply_track_changes(txt, mode="reject_all")
+        self.set_text(cleaned)
+        QMessageBox.information(self, "Track Changes", "All tracked changes reverted.")
+
+    def _insert_comment(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText(" [^comment: Reviewer feedback here] ")
+
+    def _show_readability_dialog(self):
+        stats = DocxEngine.calculate_readability(self.get_text())
+        ease = stats["flesch_reading_ease"]
+        grade = stats["flesch_kincaid_grade"]
+        fog = stats["gunning_fog"]
+        r_time = stats["reading_time_min"]
+        s_time = stats["speaking_time_min"]
+
+        ease_desc = "Very Easy" if ease >= 80 else ("Standard" if ease >= 60 else ("Difficult" if ease >= 30 else "Very Difficult"))
+        msg = (
+            f"<b>Document Readability & Diagnostics</b><br><br>"
+            f"• <b>Flesch Reading Ease:</b> {ease} ({ease_desc})<br>"
+            f"• <b>Flesch-Kincaid Grade:</b> Grade {grade}<br>"
+            f"• <b>Gunning Fog Index:</b> {fog}<br>"
+            f"• <b>Estimated Reading Time:</b> ~{r_time} min (@ 200 wpm)<br>"
+            f"• <b>Estimated Speaking Time:</b> ~{s_time} min (@ 130 wpm)<br><br>"
+            f"<b>Metrics:</b><br>"
+            f"• Words: {stats['words']:,} | Sentences: {stats['sentences']:,}<br>"
+            f"• Avg Words/Sentence: {stats['avg_words_per_sentence']}<br>"
+            f"• Syllables: {stats['syllables']:,} | Complex Words: {stats['complex_words']:,}<br>"
+            f"• Characters: {stats['characters']:,} (without spaces: {stats['characters_no_spaces']:,})"
+        )
+        if hasattr(self, "isVisible") and self.isVisible():
+            QMessageBox.information(self, "Readability Inspector", msg)
+

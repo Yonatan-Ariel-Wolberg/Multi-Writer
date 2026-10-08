@@ -1663,6 +1663,255 @@ class FigureGenerator:
 
 
 # ==============================================================================
+# 7. Document Structure Tree, TeX Log Inspector, Wizards & Auto-Complete
+# ==============================================================================
+
+@dataclass
+class LaTeXStructureItem:
+    title: str
+    level: int
+    line: int
+    item_type: str  # 'part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph', 'figure', 'table', 'equation', 'label'
+
+
+class LaTeXStructureParser:
+    """Parses LaTeX text to extract document structure hierarchy and elements with line numbers."""
+
+    LEVEL_MAP = {
+        "part": 0,
+        "chapter": 1,
+        "section": 2,
+        "subsection": 3,
+        "subsubsection": 4,
+        "paragraph": 5,
+        "figure": 3,
+        "table": 3,
+        "equation": 3,
+        "label": 4,
+    }
+
+    @classmethod
+    def parse_structure(cls, text: str) -> List[LaTeXStructureItem]:
+        items = []
+        lines = text.split("\n")
+        in_fig = False
+        in_tbl = False
+        fig_cap = ""
+        tbl_cap = ""
+        fig_start = 0
+        tbl_start = 0
+
+        for idx, line in enumerate(lines, 1):
+            s = line.strip()
+
+            if s.startswith("%"):
+                continue
+
+            # Headings
+            m_sec = re.search(r'\\(part|chapter|section|subsection|subsubsection|paragraph)\*?\{([^}]+)\}', s)
+            if m_sec:
+                sec_type = m_sec.group(1)
+                sec_title = m_sec.group(2).strip()
+                lvl = cls.LEVEL_MAP.get(sec_type, 2)
+                items.append(LaTeXStructureItem(title=sec_title, level=lvl, line=idx, item_type=sec_type))
+                continue
+
+            # Figure environment
+            if r"\begin{figure}" in s:
+                in_fig = True
+                fig_start = idx
+                fig_cap = ""
+            elif in_fig:
+                m_cap = re.search(r'\\caption\{([^}]+)\}', s)
+                if m_cap:
+                    fig_cap = m_cap.group(1).strip()
+                if r"\end{figure}" in s:
+                    items.append(LaTeXStructureItem(
+                        title=f"Figure: {fig_cap or 'Untitled'}",
+                        level=cls.LEVEL_MAP["figure"],
+                        line=fig_start,
+                        item_type="figure"
+                    ))
+                    in_fig = False
+
+            # Table environment
+            if r"\begin{table}" in s:
+                in_tbl = True
+                tbl_start = idx
+                tbl_cap = ""
+            elif in_tbl:
+                m_cap = re.search(r'\\caption\{([^}]+)\}', s)
+                if m_cap:
+                    tbl_cap = m_cap.group(1).strip()
+                if r"\end{table}" in s:
+                    items.append(LaTeXStructureItem(
+                        title=f"Table: {tbl_cap or 'Untitled'}",
+                        level=cls.LEVEL_MAP["table"],
+                        line=tbl_start,
+                        item_type="table"
+                    ))
+                    in_tbl = False
+
+            # Equations
+            if r"\begin{equation}" in s or r"\begin{align}" in s:
+                items.append(LaTeXStructureItem(title="Equation", level=cls.LEVEL_MAP["equation"], line=idx, item_type="equation"))
+
+            # Standalone Labels
+            m_lbl = re.search(r'\\label\{([^}]+)\}', s)
+            if m_lbl and not in_fig and not in_tbl:
+                items.append(LaTeXStructureItem(title=f"Label: {m_lbl.group(1)}", level=cls.LEVEL_MAP["label"], line=idx, item_type="label"))
+
+        return items
+
+
+class TeXLogInspector:
+    """Parses raw TeX compiler logs into categorized Errors, Warnings, and Bad Boxes."""
+
+    @classmethod
+    def parse_log(cls, log_text: str) -> Dict[str, List[Dict[str, Any]]]:
+        errors = []
+        warnings = []
+        bad_boxes = []
+
+        lines = log_text.splitlines()
+        for idx, line in enumerate(lines):
+            # 1. Fatal Errors
+            if line.startswith("!"):
+                msg = line[1:].strip()
+                line_no = None
+                for next_l in lines[idx:idx+4]:
+                    m_l = re.search(r'l\.(\d+)', next_l)
+                    if m_l:
+                        line_no = int(m_l.group(1))
+                        break
+                errors.append({"line": line_no, "message": msg, "raw": line})
+
+            # 2. LaTeX Warnings
+            elif "LaTeX Warning:" in line:
+                msg = line.split("LaTeX Warning:", 1)[1].strip()
+                m_l = re.search(r'line (\d+)', line)
+                line_no = int(m_l.group(1)) if m_l else None
+                warnings.append({"line": line_no, "message": msg, "raw": line})
+
+            # 3. Bad Boxes (Overfull & Underfull)
+            elif "Overfull \\hbox" in line or "Underfull \\hbox" in line or "Overfull \\vbox" in line or "Underfull \\vbox" in line:
+                box_type = "Overfull \\hbox" if "Overfull \\hbox" in line else ("Underfull \\hbox" if "Underfull \\hbox" in line else "Bad Box")
+                m_pt = re.search(r'\(([\d.]+)pt too wide\)', line)
+                pt_val = float(m_pt.group(1)) if m_pt else 0.0
+                m_lines = re.search(r'lines? (\d+)(?:--(\d+))?', line)
+                line_no = int(m_lines.group(1)) if m_lines else None
+                bad_boxes.append({
+                    "type": box_type,
+                    "line": line_no,
+                    "pt_overflow": pt_val,
+                    "message": line.strip()
+                })
+
+        return {
+            "errors": errors,
+            "warnings": warnings,
+            "bad_boxes": bad_boxes,
+        }
+
+
+class LaTeXWizards:
+    """Generates production-grade LaTeX snippets for matrices, tables, and Beamer slides."""
+
+    @classmethod
+    def generate_matrix(cls, rows: int = 3, cols: int = 3, style: str = "pmatrix",
+                        entries: Optional[List[List[str]]] = None) -> str:
+        row_lines = []
+        for r in range(rows):
+            row_vals = []
+            for c in range(cols):
+                val = entries[r][c] if entries and r < len(entries) and c < len(entries[r]) else f"a_{{{r+1},{c+1}}}"
+                row_vals.append(val)
+            row_lines.append("  " + " & ".join(row_vals) + r" \\")
+        return f"\\begin{{{style}}}\n" + "\n".join(row_lines) + f"\n\\end{{{style}}}"
+
+    @classmethod
+    def generate_table(cls, rows: int = 3, cols: int = 3, alignments: Optional[List[str]] = None,
+                       booktabs: bool = True, caption: str = "Experimental Results",
+                       label: str = "tab:results") -> str:
+        align_str = "".join(alignments) if alignments else "l" + "c" * (cols - 1)
+        lines = [
+            r"\begin{table}[htbp]",
+            r"  \centering",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            f"  \\begin{{tabular}}{{{align_str}}}",
+        ]
+        if booktabs:
+            lines.append(r"    \toprule")
+            headers = [f"Header {c+1}" for c in range(cols)]
+            lines.append("    " + " & ".join(headers) + r" \\")
+            lines.append(r"    \midrule")
+            for r in range(rows - 1):
+                row_vals = [f"Data {r+1},{c+1}" for c in range(cols)]
+                lines.append("    " + " & ".join(row_vals) + r" \\")
+            lines.append(r"    \bottomrule")
+        else:
+            lines.append(r"    \hline")
+            headers = [f"Header {c+1}" for c in range(cols)]
+            lines.append("    " + " & ".join(headers) + r" \\ \hline")
+            for r in range(rows - 1):
+                row_vals = [f"Data {r+1},{c+1}" for c in range(cols)]
+                lines.append("    " + " & ".join(row_vals) + r" \\ \hline")
+
+        lines.extend([
+            r"  \end{tabular}",
+            r"\end{table}"
+        ])
+        return "\n".join(lines)
+
+    @classmethod
+    def generate_beamer_frame(cls, title: str = "Slide Title", subtitle: str = "",
+                              bullets: Optional[List[str]] = None, pause: bool = True) -> str:
+        bullets = bullets or ["Key discovery in the experiment", "Secondary observation", "Implications for theory"]
+        lines = [
+            f"\\begin{{frame}}{{{title}}}{{{subtitle}}}",
+            r"  \begin{itemize}"
+        ]
+        pause_tag = r" \pause" if pause else ""
+        for b in bullets:
+            lines.append(f"    \\item {b}{pause_tag}")
+        lines.extend([
+            r"  \end{itemize}",
+            r"\end{frame}"
+        ])
+        return "\n".join(lines)
+
+
+class LaTeXAutoCompleteEngine:
+    """Provides BibTeX citation keys and label completions."""
+
+    @classmethod
+    def extract_bib_keys(cls, bib_text: str) -> List[Dict[str, str]]:
+        pattern = r'@([a-zA-Z]+)\s*\{\s*([^,]+),([^@]*?)(?=\n@|\Z)'
+        matches = re.finditer(pattern, bib_text, re.DOTALL)
+        results = []
+        for m in matches:
+            entry_type = m.group(1)
+            key = m.group(2).strip()
+            fields_block = m.group(3)
+            title_m = re.search(r'title\s*=\s*[\{"]([^"\}]+)[\}"]', fields_block, re.IGNORECASE)
+            author_m = re.search(r'author\s*=\s*[\{"]([^"\}]+)[\}"]', fields_block, re.IGNORECASE)
+            year_m = re.search(r'year\s*=\s*[\{"]?(\d+)[\}"]?', fields_block, re.IGNORECASE)
+            results.append({
+                "key": key,
+                "type": entry_type,
+                "title": title_m.group(1).strip() if title_m else "",
+                "author": author_m.group(1).strip() if author_m else "",
+                "year": year_m.group(1).strip() if year_m else ""
+            })
+        return results
+
+    @classmethod
+    def extract_labels(cls, latex_text: str) -> List[str]:
+        return list(set(re.findall(r'\\label\{([^}]+)\}', latex_text)))
+
+
+# ==============================================================================
 # 8. GUI Components (PyQt6-dependent)
 # ==============================================================================
 

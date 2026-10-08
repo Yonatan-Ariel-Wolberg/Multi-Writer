@@ -12,6 +12,14 @@ from .asset_shelf import ShelfAsset, ShelfAssetManager, FigureTableAssetShelfDoc
 from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
 from .stat_engine import RLibrary, StataEngine, StatisticaEngine, ExcelEngine, StatDistributions
 
+from .calc_workbook import CalcWorkbook, CalcSheet, CalcCell
+from .dashboard_engine import ReactiveDashboard, KpiCard, ControlSlice
+from .plotly_engine import PlotlyEngine
+from .knime_pipeline import (
+    KnimePipeline, PipelineNode, CSVReaderNode, RowFilterNode,
+    ColumnFilterNode, MathFormulaNode, NormalizerNode, GroupByAggregatorNode
+)
+
 __all__ = [
     "TabularDataset",
     "TabularDataLoader",
@@ -31,4 +39,19 @@ __all__ = [
     "StatisticaEngine",
     "ExcelEngine",
     "StatDistributions",
+    "CalcWorkbook",
+    "CalcSheet",
+    "CalcCell",
+    "ReactiveDashboard",
+    "KpiCard",
+    "ControlSlice",
+    "PlotlyEngine",
+    "KnimePipeline",
+    "PipelineNode",
+    "CSVReaderNode",
+    "RowFilterNode",
+    "ColumnFilterNode",
+    "MathFormulaNode",
+    "NormalizerNode",
+    "GroupByAggregatorNode",
 ]
