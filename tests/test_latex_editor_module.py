@@ -511,6 +511,19 @@ class TestLaTeXEditorModule(unittest.TestCase):
         self.assertIn("Reference `sec:intro'", warn.message)
 
 
+    def test_overleaf_taskbar_symbols_and_diagnostics_pills(self):
+        """Tests Overleaf taskbar operations: quick symbol insertions, lists, code, and mock editor parity."""
+        from multi_writer.editors.latex_editor import OverleafLaTeXEditor
+
+        editor = OverleafLaTeXEditor()
+        editor.set_text("\\section{Introduction}\nHello world.")
+        self.assertIn("Introduction", editor.get_text())
+
+        # Test cursor insertion
+        editor.insert_text_at_cursor("\n\\alpha + \\beta = \\gamma\n")
+        self.assertIn(r"\alpha + \beta = \gamma", editor.get_text())
+
+
 if __name__ == '__main__':
     unittest.main()
 

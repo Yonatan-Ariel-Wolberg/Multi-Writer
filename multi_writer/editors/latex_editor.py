@@ -1673,7 +1673,7 @@ try:
                                  QFileDialog, QMessageBox, QCheckBox, QSpinBox,
                                  QTabWidget, QListWidget, QListWidgetItem,
                                  QTableWidget, QTableWidgetItem, QHeaderView,
-                                 QGridLayout, QScrollArea, QToolButton)
+                                 QGridLayout, QScrollArea, QToolButton, QMenu, QFrame)
     from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QRegularExpression
     from PyQt6.QtGui import (QFont, QTextCursor, QSyntaxHighlighter,
                              QTextCharFormat, QColor, QKeySequence, QShortcut)
@@ -2481,30 +2481,155 @@ if PYQT_AVAILABLE:
             self.view_mode = "split"
             self.references_dict: Dict[str, str] = {}
 
+            self.auto_compile_enabled = True
+
             layout = QVBoxLayout(self)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(0)
 
-            # ---------------------------------------------------------
-            # Top Overleaf Action Toolbar
-            # ---------------------------------------------------------
-            self.toolbar = QHBoxLayout()
-            self.toolbar.setContentsMargins(4, 4, 4, 4)
+            # =========================================================
+            # Tier 1: Overleaf Project Header & Compiler Bar
+            # =========================================================
+            self.header_bar = QWidget()
+            self.header_bar.setStyleSheet(
+                "background-color: #1e293b; color: #f8fafc; border-bottom: 1px solid #334155;"
+            )
+            h_layout = QHBoxLayout(self.header_bar)
+            h_layout.setContentsMargins(8, 4, 8, 4)
+            h_layout.setSpacing(6)
 
-            # Recompile Button (Prominent Green)
+            # Overleaf Menu Button
+            self.btn_menu = QToolButton()
+            self.btn_menu.setText("☰ Menu")
+            self.btn_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            self.btn_menu.setStyleSheet(
+                "QToolButton { background-color: #334155; color: white; font-weight: bold; "
+                "border-radius: 4px; padding: 4px 10px; font-size: 11px; } "
+                "QToolButton:hover { background-color: #475569; }"
+            )
+            menu = QMenu(self.btn_menu)
+            act_settings = menu.addAction("⚙️ Document Settings & Preamble")
+            act_settings.triggered.connect(self._show_document_settings)
+            act_pkgs = menu.addAction("📦 Manage Overleaf Packages (40+)")
+            act_pkgs.triggered.connect(self._show_library_catalog)
+            act_tmpls = menu.addAction("📄 Academic Templates Gallery")
+            act_tmpls.triggered.connect(self._show_template_picker)
+            menu.addSeparator()
+            act_pdf = menu.addAction("📥 Export Standalone PDF...")
+            act_pdf.triggered.connect(self._export_pdf_dialog)
+            act_md = menu.addAction("📝 Convert & Send to Markdown")
+            act_md.triggered.connect(self._emit_send_to_markdown)
+            menu.addSeparator()
+            act_stats = menu.addAction("📊 Document Statistics")
+            act_stats.triggered.connect(self._show_word_count_dialog)
+            self.btn_menu.setMenu(menu)
+            h_layout.addWidget(self.btn_menu)
+
+            lbl_title = QLabel("Overleaf LaTeX")
+            lbl_title.setStyleSheet("font-weight: bold; color: #38bdf8; font-size: 12px; margin-left: 4px;")
+            h_layout.addWidget(lbl_title)
+
+            # Compiler Engine Selector
+            lbl_eng = QLabel("Engine:")
+            lbl_eng.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            h_layout.addWidget(lbl_eng)
+            self.cb_engine = QComboBox()
+            self.cb_engine.addItems(["pdfLaTeX", "XeLaTeX", "LuaLaTeX", "Tectonic"])
+            self.cb_engine.setStyleSheet(
+                "background-color: #334155; color: white; border: 1px solid #475569; "
+                "border-radius: 3px; padding: 2px 6px; font-size: 11px;"
+            )
+            h_layout.addWidget(self.cb_engine)
+
+            # Prominent Green Recompile Button
             self.btn_recompile = QPushButton("▶ Recompile")
             self.btn_recompile.setToolTip("Recompile Manuscript & Run Diagnostics (Ctrl+Return or F5)")
             self.btn_recompile.setStyleSheet(
-                "background-color: #10b981; color: white; font-weight: bold; "
-                "border-radius: 4px; padding: 4px 12px; font-size: 12px;"
+                "QPushButton { background-color: #10b981; color: white; font-weight: bold; "
+                "border-radius: 4px; padding: 4px 14px; font-size: 12px; } "
+                "QPushButton:hover { background-color: #059669; }"
             )
             self.btn_recompile.clicked.connect(self.recompile)
+            h_layout.addWidget(self.btn_recompile)
 
             # Recompile shortcuts (Ctrl+Return and F5)
             self.sc_recompile_return = QShortcut(QKeySequence("Ctrl+Return"), self)
             self.sc_recompile_return.activated.connect(self.recompile)
             self.sc_recompile_f5 = QShortcut(QKeySequence("F5"), self)
             self.sc_recompile_f5.activated.connect(self.recompile)
+
+            # Auto-compile toggle button
+            self.btn_autocompile = QPushButton("⚡ Auto-Compile")
+            self.btn_autocompile.setCheckable(True)
+            self.btn_autocompile.setChecked(True)
+            self.btn_autocompile.setToolTip("Toggle automatic compilation on text edits (300ms debounce)")
+            self.btn_autocompile.setStyleSheet(
+                "QPushButton { background-color: #0d9488; color: white; font-size: 11px; "
+                "font-weight: bold; border-radius: 4px; padding: 3px 8px; } "
+                "QPushButton:hover { background-color: #0f766e; }"
+            )
+            self.btn_autocompile.toggled.connect(self._toggle_autocompile)
+            h_layout.addWidget(self.btn_autocompile)
+
+            # Diagnostic Status Badges (Pills)
+            self.btn_err_pill = QPushButton("❌ 0 Errors")
+            self.btn_err_pill.setToolTip("Click to expand/collapse diagnostics drawer")
+            self.btn_err_pill.setStyleSheet(
+                "background-color: #334155; color: #94a3b8; border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+            )
+            self.btn_err_pill.clicked.connect(self._toggle_diagnostics_drawer)
+            h_layout.addWidget(self.btn_err_pill)
+
+            self.btn_warn_pill = QPushButton("⚠️ 0 Warnings")
+            self.btn_warn_pill.setToolTip("Click to expand/collapse diagnostics drawer")
+            self.btn_warn_pill.setStyleSheet(
+                "background-color: #334155; color: #94a3b8; border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+            )
+            self.btn_warn_pill.clicked.connect(self._toggle_diagnostics_drawer)
+            h_layout.addWidget(self.btn_warn_pill)
+
+            h_layout.addStretch()
+
+            # Sync Button
+            self.btn_sync = QPushButton("↕ Sync")
+            self.btn_sync.setToolTip("Synchronize source cursor and live KaTeX preview")
+            self.btn_sync.setStyleSheet(
+                "background-color: #334155; color: #f8fafc; border-radius: 4px; padding: 3px 8px; font-size: 11px;"
+            )
+            self.btn_sync.clicked.connect(self.recompile)
+            h_layout.addWidget(self.btn_sync)
+
+            # Download PDF Button
+            self.btn_download_pdf = QPushButton("📥 PDF")
+            self.btn_download_pdf.setToolTip("Compile & Download Standalone PDF with Local Engine")
+            self.btn_download_pdf.setStyleSheet(
+                "background-color: #334155; color: #38bdf8; font-weight: bold; border-radius: 4px; padding: 3px 8px; font-size: 11px;"
+            )
+            self.btn_download_pdf.clicked.connect(self._export_pdf_dialog)
+            h_layout.addWidget(self.btn_download_pdf)
+
+            # View Mode Selector
+            self.cb_view = QComboBox()
+            self.cb_view.addItems(["Split View (Overleaf)", "LaTeX Code Only", "Preview Only"])
+            self.cb_view.setStyleSheet(
+                "background-color: #334155; color: white; border: 1px solid #475569; "
+                "border-radius: 3px; padding: 2px 6px; font-size: 11px;"
+            )
+            self.cb_view.currentTextChanged.connect(self._on_view_changed)
+            h_layout.addWidget(self.cb_view)
+
+            layout.addWidget(self.header_bar)
+
+            # =========================================================
+            # Tier 2: Overleaf Source & Math Editing Ribbon
+            # =========================================================
+            self.ribbon_bar = QWidget()
+            self.ribbon_bar.setStyleSheet(
+                "background-color: #f8fafc; border-bottom: 1px solid #e2e8f0; color: #1e293b;"
+            )
+            r_layout = QHBoxLayout(self.ribbon_bar)
+            r_layout.setContentsMargins(6, 3, 6, 3)
+            r_layout.setSpacing(4)
 
             # Structure dropdown
             self.cb_structure = QComboBox()
@@ -2518,36 +2643,64 @@ if PYQT_AVAILABLE:
                 "Appendix (\\appendix)"
             ])
             self.cb_structure.activated.connect(self._insert_structure)
+            r_layout.addWidget(self.cb_structure)
 
             # Text styling buttons
             btn_bold = QPushButton("𝐁")
-            btn_bold.setToolTip("Bold (\\textbf{...})")
+            btn_bold.setToolTip("Bold (\\textbf{...}) - Ctrl+B")
+            btn_bold.setFixedWidth(28)
             btn_bold.clicked.connect(lambda: self._wrap_selection(r"\textbf{", "}"))
+            r_layout.addWidget(btn_bold)
 
             btn_italic = QPushButton("𝐼")
-            btn_italic.setToolTip("Italic (\\textit{...})")
+            btn_italic.setToolTip("Italic (\\textit{...}) - Ctrl+I")
+            btn_italic.setFixedWidth(28)
             btn_italic.clicked.connect(lambda: self._wrap_selection(r"\textit{", "}"))
+            r_layout.addWidget(btn_italic)
 
             btn_underline = QPushButton("U̲")
             btn_underline.setToolTip("Underline (\\underline{...})")
+            btn_underline.setFixedWidth(28)
             btn_underline.clicked.connect(lambda: self._wrap_selection(r"\underline{", "}"))
+            r_layout.addWidget(btn_underline)
+
+            btn_sout = QPushButton("S̶")
+            btn_sout.setToolTip("Strikethrough (\\sout{...})")
+            btn_sout.setFixedWidth(28)
+            btn_sout.clicked.connect(lambda: self._wrap_selection(r"\sout{", "}"))
+            r_layout.addWidget(btn_sout)
 
             btn_code = QPushButton("texttt")
             btn_code.setToolTip("Monospace (\\texttt{...})")
             btn_code.clicked.connect(lambda: self._wrap_selection(r"\texttt{", "}"))
+            r_layout.addWidget(btn_code)
+
+            # Lists
+            btn_item = QPushButton("• List")
+            btn_item.setToolTip("Bulleted List (\\begin{itemize})")
+            btn_item.clicked.connect(lambda: self._insert_list("itemize"))
+            r_layout.addWidget(btn_item)
+
+            btn_enum = QPushButton("1. List")
+            btn_enum.setToolTip("Numbered List (\\begin{enumerate})")
+            btn_enum.clicked.connect(lambda: self._insert_list("enumerate"))
+            r_layout.addWidget(btn_enum)
 
             # Math buttons
             btn_inline_math = QPushButton("$...$")
             btn_inline_math.setToolTip("Inline Math ($...$)")
             btn_inline_math.clicked.connect(lambda: self._wrap_selection("$", "$"))
+            r_layout.addWidget(btn_inline_math)
 
             btn_disp_math = QPushButton("\\[ \\]")
             btn_disp_math.setToolTip("Display Math (\\[...\\])")
             btn_disp_math.clicked.connect(self._insert_display_math)
+            r_layout.addWidget(btn_disp_math)
 
             btn_eq_env = QPushButton("∑ Eq")
             btn_eq_env.setToolTip("Equation Environment (\\begin{equation})")
             btn_eq_env.clicked.connect(self._insert_equation_env)
+            r_layout.addWidget(btn_eq_env)
 
             # Math tools dropdown
             self.cb_math = QComboBox()
@@ -2557,77 +2710,72 @@ if PYQT_AVAILABLE:
                 "Square Root (\\sqrt{x})",
                 "Integral (\\int_a^b)",
                 "Summation (\\sum_i^n)",
+                "Limit (\\lim_{x \\to 0})",
+                "Vector (\\vec{v})",
                 "Matrix (pmatrix)",
                 "Matrix (bmatrix)",
                 "Cases (\\begin{cases})",
                 "Align (\\begin{align})"
             ])
             self.cb_math.activated.connect(self._insert_math_tool)
+            r_layout.addWidget(self.cb_math)
 
-            # Palette & Libraries buttons
+            # Quick Greek & Math Symbols combo
+            self.cb_quick_symbols = QComboBox()
+            self._init_quick_symbols_dropdown()
+            self.cb_quick_symbols.activated.connect(self._insert_quick_symbol)
+            r_layout.addWidget(self.cb_quick_symbols)
+
+            # Palette button
             btn_symbols = QPushButton("Ω Symbols")
             btn_symbols.setToolTip("Open Math & Greek Symbol Palette")
             btn_symbols.clicked.connect(self._show_symbol_palette)
+            r_layout.addWidget(btn_symbols)
 
-            btn_packages = QPushButton("📦 Packages")
-            btn_packages.setToolTip("Browse & Manage 40+ Standard Overleaf Libraries")
-            btn_packages.clicked.connect(self._show_library_catalog)
+            # Insert Academic Items
+            btn_cite = QPushButton("📎 \\cite")
+            btn_cite.setToolTip("Insert Citation (\\cite{key})")
+            btn_cite.clicked.connect(self.request_citation_picker.emit)
+            r_layout.addWidget(btn_cite)
 
-            btn_templates = QPushButton("📄 Templates")
-            btn_templates.setToolTip("Choose Publication Template (IEEE, ACM, Nature, LNCS, Beamer, Thesis)")
-            btn_templates.clicked.connect(self._show_template_picker)
+            btn_ref = QPushButton("🏷️ \\ref")
+            btn_ref.setToolTip("Insert Cross-Reference (\\ref{...})")
+            btn_ref.clicked.connect(self._insert_ref)
+            r_layout.addWidget(btn_ref)
 
-            # Figures & Tables
             btn_fig = QPushButton("🖼️ Figure")
             btn_fig.setToolTip("Insert Overleaf Figure / Subfigures")
             btn_fig.clicked.connect(self._show_figure_dialog)
+            r_layout.addWidget(btn_fig)
 
             btn_table = QPushButton("▦ Table")
             btn_table.setToolTip("Create or Correct LaTeX Table")
             btn_table.clicked.connect(self._show_table_dialog)
+            r_layout.addWidget(btn_table)
 
-            btn_cite = QPushButton("📎 \\cite")
-            btn_cite.setToolTip("Insert Citation (\\cite{key})")
-            btn_cite.clicked.connect(self.request_citation_picker.emit)
+            btn_lst = QPushButton("💻 Code")
+            btn_lst.setToolTip("Insert Code Block (\\begin{lstlisting})")
+            btn_lst.clicked.connect(self._insert_code_listing)
+            r_layout.addWidget(btn_lst)
 
-            btn_settings = QPushButton("⚙️ Setup")
-            btn_settings.setToolTip("Configure Overleaf Document Class, Packages & Margins")
-            btn_settings.clicked.connect(self._show_document_settings)
+            btn_fn = QPushButton("🦶 Note")
+            btn_fn.setToolTip("Insert Footnote (\\footnote{...})")
+            btn_fn.clicked.connect(self._insert_footnote)
+            r_layout.addWidget(btn_fn)
 
-            btn_to_md = QPushButton("📝 To Markdown")
-            btn_to_md.setToolTip("Convert this LaTeX document to Markdown and open in Markdown Editor")
-            btn_to_md.clicked.connect(self._emit_send_to_markdown)
+            r_layout.addStretch()
 
-            btn_pdf = QPushButton("📥 Export PDF")
-            btn_pdf.setToolTip("Compile Standalone PDF with Local TeX Engine")
-            btn_pdf.clicked.connect(self._export_pdf_dialog)
+            btn_pkgs = QPushButton("📦 Packages")
+            btn_pkgs.setToolTip("Browse & Manage 40+ Standard Overleaf Libraries")
+            btn_pkgs.clicked.connect(self._show_library_catalog)
+            r_layout.addWidget(btn_pkgs)
 
-            self.cb_view = QComboBox()
-            self.cb_view.addItems(["Split View (Overleaf)", "LaTeX Code Only", "Preview Only"])
-            self.cb_view.currentTextChanged.connect(self._on_view_changed)
+            btn_tmpls = QPushButton("📄 Templates")
+            btn_tmpls.setToolTip("Choose Publication Template (IEEE, ACM, Nature, LNCS, Beamer, Thesis)")
+            btn_tmpls.clicked.connect(self._show_template_picker)
+            r_layout.addWidget(btn_tmpls)
 
-            self.toolbar.addWidget(self.btn_recompile)
-            self.toolbar.addWidget(self.cb_structure)
-            self.toolbar.addWidget(btn_bold)
-            self.toolbar.addWidget(btn_italic)
-            self.toolbar.addWidget(btn_underline)
-            self.toolbar.addWidget(btn_code)
-            self.toolbar.addWidget(btn_inline_math)
-            self.toolbar.addWidget(btn_disp_math)
-            self.toolbar.addWidget(btn_eq_env)
-            self.toolbar.addWidget(self.cb_math)
-            self.toolbar.addWidget(btn_symbols)
-            self.toolbar.addWidget(btn_packages)
-            self.toolbar.addWidget(btn_templates)
-            self.toolbar.addWidget(btn_fig)
-            self.toolbar.addWidget(btn_table)
-            self.toolbar.addWidget(btn_cite)
-            self.toolbar.addWidget(btn_settings)
-            self.toolbar.addWidget(btn_to_md)
-            self.toolbar.addWidget(btn_pdf)
-            self.toolbar.addStretch()
-            self.toolbar.addWidget(self.cb_view)
-            layout.addLayout(self.toolbar)
+            layout.addWidget(self.ribbon_bar)
 
             # ---------------------------------------------------------
             # Central Splitter: Editor on Left, Live Rendered Preview on Right
@@ -2860,8 +3008,128 @@ if PYQT_AVAILABLE:
             else:
                 QMessageBox.warning(self, "Compilation Failed", f"TeX compilation failed via {res.engine}:\n\n{res.log[:1000]}")
 
+        def _init_quick_symbols_dropdown(self):
+            items = [
+                ("Special / Greek...", ""),
+                # Greek Lowercase
+                ("α (alpha)", r"\alpha "),
+                ("β (beta)", r"\beta "),
+                ("γ (gamma)", r"\gamma "),
+                ("δ (delta)", r"\delta "),
+                ("ε (epsilon)", r"\epsilon "),
+                ("θ (theta)", r"\theta "),
+                ("λ (lambda)", r"\lambda "),
+                ("μ (mu)", r"\mu "),
+                ("π (pi)", r"\pi "),
+                ("σ (sigma)", r"\sigma "),
+                ("τ (tau)", r"\tau "),
+                ("φ (phi)", r"\phi "),
+                ("ψ (psi)", r"\psi "),
+                ("ω (omega)", r"\omega "),
+                # Greek Uppercase
+                ("Γ (Gamma)", r"\Gamma "),
+                ("Δ (Delta)", r"\Delta "),
+                ("Θ (Theta)", r"\Theta "),
+                ("Λ (Lambda)", r"\Lambda "),
+                ("Σ (Sigma)", r"\Sigma "),
+                ("Φ (Phi)", r"\Phi "),
+                ("Ω (Omega)", r"\Omega "),
+                # Math Relations & Operators
+                ("≤ (le)", r"\le "),
+                ("≥ (ge)", r"\ge "),
+                ("≠ (neq)", r"\neq "),
+                ("≈ (approx)", r"\approx "),
+                ("± (pm)", r"\pm "),
+                ("× (times)", r"\times "),
+                ("÷ (div)", r"\div "),
+                ("· (cdot)", r"\cdot "),
+                ("∈ (in)", r"\in "),
+                ("∉ (notin)", r"\notin "),
+                ("⊂ (subset)", r"\subset "),
+                ("∪ (cup)", r"\cup "),
+                ("∩ (cap)", r"\cap "),
+                ("→ (to)", r"\to "),
+                ("⇒ (implies)", r"\implies "),
+                ("⇔ (iff)", r"\iff "),
+                ("∞ (infty)", r"\infty "),
+                ("∂ (partial)", r"\partial "),
+                ("∇ (nabla)", r"\nabla "),
+                # Escapes & Special chars
+                ("% (percent)", r"\%"),
+                ("& (ampersand)", r"\&"),
+                ("_ (underscore)", r"\_"),
+                ("# (hash)", r"\#"),
+                ("$ (dollar)", r"\$"),
+                ("{ } (braces)", r"\{ \} "),
+                ("~ (tilde)", r"\~{}"),
+                ("^ (caret)", r"\^{}"),
+                (r"\ (backslash)", r"\textbackslash ")
+            ]
+            self.cb_quick_symbols.clear()
+            for label, code in items:
+                self.cb_quick_symbols.addItem(label, code)
+
+        def _insert_quick_symbol(self, idx: int):
+            if idx == 0:
+                return
+            sym = self.cb_quick_symbols.itemData(idx)
+            if sym:
+                self.insert_text_at_cursor(sym)
+            self.cb_quick_symbols.setCurrentIndex(0)
+
+        def _insert_list(self, list_type: str):
+            if list_type == "itemize":
+                self.insert_text_at_cursor("\n\\begin{itemize}\n  \\item \n\\end{itemize}\n")
+            elif list_type == "enumerate":
+                self.insert_text_at_cursor("\n\\begin{enumerate}\n  \\item \n\\end{enumerate}\n")
+
+        def _insert_ref(self):
+            self._wrap_selection(r"\ref{", "}")
+
+        def _insert_code_listing(self):
+            code_env = "\\begin{lstlisting}[language=Python]\n# Code snippet\ndef solve():\n    return 42\n\\end{lstlisting}\n"
+            self.insert_text_at_cursor(f"\n{code_env}\n")
+
+        def _insert_footnote(self):
+            self._wrap_selection(r"\footnote{", "}")
+
+        def _toggle_autocompile(self, checked: bool):
+            self.auto_compile_enabled = checked
+            if checked:
+                self.btn_autocompile.setStyleSheet("QPushButton { background-color: #0d9488; color: white; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: bold; } QPushButton:hover { background-color: #0f766e; }")
+                self.recompile()
+            else:
+                self.btn_autocompile.setStyleSheet("QPushButton { background-color: #475569; color: #cbd5e1; border-radius: 4px; padding: 3px 8px; font-size: 11px; } QPushButton:hover { background-color: #334155; }")
+
+        def _toggle_diagnostics_drawer(self):
+            self.diagnostics_drawer.btn_toggle.setChecked(not self.diagnostics_drawer.btn_toggle.isChecked())
+            self.diagnostics_drawer._toggle_collapse()
+
+        def _show_word_count_dialog(self):
+            text = self.editor.toPlainText()
+            lines = len(text.splitlines()) if text else 0
+            words = len(re.findall(r'\b[a-zA-Z]+\b', text))
+            chars = len(text)
+            eq_count = len(re.findall(r'\\begin\{(?:equation|align)', text)) + len(re.findall(r'\$\$|\\\[', text))
+            fig_count = len(re.findall(r'\\begin\{figure\}', text))
+            tab_count = len(re.findall(r'\\begin\{tabular\}', text))
+            cite_count = len(re.findall(r'\\cite\{[^}]+\}', text))
+
+            msg = (
+                f"<b>Manuscript Statistics:</b><br><br>"
+                f"• <b>Words:</b> {words:,}<br>"
+                f"• <b>Characters:</b> {chars:,}<br>"
+                f"• <b>Lines:</b> {lines:,}<br>"
+                f"• <b>Equations:</b> {eq_count:,}<br>"
+                f"• <b>Figures:</b> {fig_count:,}<br>"
+                f"• <b>Tables:</b> {tab_count:,}<br>"
+                f"• <b>Citations:</b> {cite_count:,}"
+            )
+            QMessageBox.information(self, "Overleaf Document Statistics", msg)
+
         def _on_text_modified(self):
-            self.render_timer.start(300)
+            if self.auto_compile_enabled:
+                self.render_timer.start(300)
             self._update_metrics()
             self.text_changed.emit()
 
@@ -2886,6 +3154,35 @@ if PYQT_AVAILABLE:
             bib_keys = list(self.references_dict.keys()) if self.references_dict else None
             issues = LaTeXDiagnosticsEngine.diagnose(text, bib_keys=bib_keys)
             self.diagnostics_drawer.set_issues(issues)
+
+            errors = sum(1 for i in issues if i.severity == "error")
+            warnings = sum(1 for i in issues if i.severity == "warning")
+
+            if hasattr(self, "btn_err_pill"):
+                self.btn_err_pill.setText(f"❌ {errors} Errors")
+                if errors > 0:
+                    self.btn_err_pill.setStyleSheet(
+                        "background-color: #ef4444; color: white; font-weight: bold; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+                else:
+                    self.btn_err_pill.setStyleSheet(
+                        "background-color: #334155; color: #94a3b8; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+
+            if hasattr(self, "btn_warn_pill"):
+                self.btn_warn_pill.setText(f"⚠️ {warnings} Warnings")
+                if warnings > 0:
+                    self.btn_warn_pill.setStyleSheet(
+                        "background-color: #f59e0b; color: #0f172a; font-weight: bold; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+                else:
+                    self.btn_warn_pill.setStyleSheet(
+                        "background-color: #334155; color: #94a3b8; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
 
         def _update_preview(self):
             from ..export.exporter import ManuscriptExporter
@@ -2924,7 +3221,30 @@ if PYQT_AVAILABLE:
                 self._update_preview()
 else:
     class OverleafLaTeXEditor:
-        pass
+        """Headless mock for CI environments without PyQt6/PyQt5."""
+        def __init__(self, parent=None):
+            self._text = ""
+            self.references_dict = {}
+            self.view_mode = "split"
+            self.auto_compile_enabled = True
+
+        def set_text(self, text: str):
+            self._text = text
+
+        def get_text(self) -> str:
+            return self._text
+
+        def insert_text_at_cursor(self, text: str):
+            self._text += text
+
+        def recompile(self):
+            pass
+
+        def set_references(self, refs):
+            self.references_dict = refs
+
+        def jump_to_line(self, line_number: int):
+            pass
 
 
 LaTeXEditorTab = OverleafLaTeXEditor

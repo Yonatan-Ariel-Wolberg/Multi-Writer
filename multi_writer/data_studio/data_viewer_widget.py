@@ -12,13 +12,15 @@ from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
 from .story_analytics import StoryAnalyticsExtractor
+from .stat_engine import RLibrary, StataEngine, StatisticaEngine, ExcelEngine, StatDistributions
+from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
 
 try:
     from PyQt6.QtWidgets import (
         QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
         QTableWidget, QTableWidgetItem, QComboBox, QLineEdit, 
         QSplitter, QTabWidget, QFileDialog, QMessageBox, QCheckBox,
-        QGroupBox, QFormLayout, QTextBrowser, QHeaderView, QInputDialog
+        QGroupBox, QFormLayout, QTextBrowser, QTextEdit, QHeaderView, QInputDialog
     )
     from PyQt6.QtCore import Qt, pyqtSignal
     from PyQt6.QtGui import QFont, QColor
@@ -141,6 +143,7 @@ class DataStudioWidget(QWidget):
     """
     insert_markdown_requested = pyqtSignal(str)
     insert_latex_requested = pyqtSignal(str)
+    insert_docx_requested = pyqtSignal(str)
     pin_to_shelf_requested = pyqtSignal(object)
     dataset_loaded = pyqtSignal(str)
 
@@ -150,6 +153,7 @@ class DataStudioWidget(QWidget):
         self.current_file_path: Optional[str] = None
         self.project_path: Optional[str] = None
         self.project: Optional[Any] = None
+        self._last_math_report: str = ""
         self._init_ui()
 
     def _init_ui(self):
@@ -364,6 +368,99 @@ class DataStudioWidget(QWidget):
         splitter.setSizes([300, 600])
         plot_layout.addWidget(splitter)
         self.tabs.addTab(self.tab_plot, "🎨 Tableau Plot Studio")
+
+        # Tab 3: Advanced Mathematical Programming & Statistical Studio (R, Stata, Statistica, Excel, LP)
+        self.tab_math = QWidget()
+        math_layout = QVBoxLayout(self.tab_math)
+        math_layout.setContentsMargins(4, 4, 4, 4)
+        math_layout.setSpacing(6)
+
+        # Top Control Ribbon for Math & Stats Studio
+        math_ribbon = QHBoxLayout()
+        math_ribbon.setSpacing(8)
+
+        lbl_mode = QLabel("<b>Analytics Engine:</b>")
+        math_ribbon.addWidget(lbl_mode)
+
+        self.cb_math_preset = QComboBox()
+        self.cb_math_preset.addItems([
+            "R Linear Regression (lm: y ~ x1 + x2)",
+            "Stata Robust OLS (regress y x, robust)",
+            "Stata Summary Statistics (summarize, detail)",
+            "R Welch Two-Sample t-test (t.test)",
+            "R One-Way ANOVA (anova: group, measure)",
+            "Statistica Six Sigma Process Capability (Cp, Cpk)",
+            "Statistica Shewhart X-bar & R Control Chart",
+            "Statistica Principal Component Analysis (PCA)",
+            "Excel Financial Analysis (PMT & NPV)",
+            "Linear Programming Simplex (Min c^T x s.t. Ax <= b)",
+            "Matrix Equation Linear Solver (A x = b)",
+            "Custom Mathematical Script (Python REPL)"
+        ])
+        self.cb_math_preset.currentTextChanged.connect(self._on_math_preset_changed)
+        math_ribbon.addWidget(self.cb_math_preset)
+
+        btn_run_math = QPushButton("▶ Run Model / Analytics")
+        btn_run_math.setToolTip("Execute statistical analysis or mathematical model")
+        btn_run_math.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        btn_run_math.clicked.connect(self._on_run_math_analytics)
+        math_ribbon.addWidget(btn_run_math)
+
+        math_ribbon.addStretch()
+
+        btn_pin_math = QPushButton("📌 Pin Report to Shelf")
+        btn_pin_math.setToolTip("Save this statistical summary report to the Figures & Tables Shelf")
+        btn_pin_math.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        btn_pin_math.clicked.connect(self._on_pin_math_report_to_shelf)
+        math_ribbon.addWidget(btn_pin_math)
+
+        btn_insert_math_latex = QPushButton("📄 Insert to LaTeX")
+        btn_insert_math_latex.clicked.connect(self._on_insert_math_latex)
+        math_ribbon.addWidget(btn_insert_math_latex)
+
+        btn_insert_math_md = QPushButton("📋 Insert to MD")
+        btn_insert_math_md.clicked.connect(self._on_insert_math_md)
+        math_ribbon.addWidget(btn_insert_math_md)
+
+        btn_insert_math_docx = QPushButton("📝 Insert to Word")
+        btn_insert_math_docx.clicked.connect(self._on_insert_math_docx)
+        math_ribbon.addWidget(btn_insert_math_docx)
+
+        math_layout.addLayout(math_ribbon)
+
+        # Splitter: Left Formula/Script Input, Right Formatted Statistical Output
+        math_splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Left Container: Script & Parameters
+        left_box = QWidget()
+        left_layout = QVBoxLayout(left_box)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        lbl_params = QLabel("<b>Model Formula & Parameters:</b>")
+        left_layout.addWidget(lbl_params)
+
+        self.txt_math_input = QTextEdit()
+        self.txt_math_input.setFont(QFont("Consolas", 10))
+        self.txt_math_input.setPlaceholderText("Enter formula or parameters (e.g., y ~ x1 + x2)...")
+        left_layout.addWidget(self.txt_math_input)
+        math_splitter.addWidget(left_box)
+
+        # Right Container: Results Output
+        right_box = QWidget()
+        right_layout = QVBoxLayout(right_box)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        lbl_res = QLabel("<b>Statistical & Mathematical Output:</b>")
+        right_layout.addWidget(lbl_res)
+
+        self.txt_math_output = QTextEdit()
+        self.txt_math_output.setReadOnly(True)
+        self.txt_math_output.setFont(QFont("Consolas", 10))
+        self.txt_math_output.setStyleSheet("background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;")
+        right_layout.addWidget(self.txt_math_output)
+        math_splitter.addWidget(right_box)
+
+        math_splitter.setSizes([350, 650])
+        math_layout.addWidget(math_splitter)
+        self.tabs.addTab(self.tab_math, "🧮 Math & Stats Studio")
 
         main_layout.addWidget(self.tabs)
 
@@ -792,3 +889,326 @@ class DataStudioWidget(QWidget):
                 QMessageBox.information(self, "Asset Shelf", f"Pinned '{name}' table to Figures & Tables Shelf!")
             except Exception:
                 pass
+
+    def _on_math_preset_changed(self):
+        preset = self.cb_math_preset.currentText()
+        cols = self.dataset.columns if self.dataset else ["Y", "X1", "X2"]
+        num_cols = [c for c in cols if self.dataset and self.dataset.col_types.get(c) == "numeric"] or cols
+        y_col = num_cols[-1] if num_cols else "Y"
+        x_cols = num_cols[:-1] if len(num_cols) > 1 else num_cols
+
+        if "R Linear Regression" in preset:
+            self.txt_math_input.setText(f"{y_col} ~ {' + '.join(x_cols[:3])}")
+        elif "Stata Robust OLS" in preset:
+            self.txt_math_input.setText(f"{y_col} ~ {' + '.join(x_cols[:3])}")
+        elif "Stata Summary Statistics" in preset:
+            self.txt_math_input.setText(y_col)
+        elif "R Welch Two-Sample t-test" in preset:
+            self.txt_math_input.setText(f"x = {num_cols[0] if num_cols else 'X1'}\ny = {num_cols[1] if len(num_cols) > 1 else 'X2'}")
+        elif "R One-Way ANOVA" in preset:
+            self.txt_math_input.setText(f"group = {cols[0]}\nmeasure = {y_col}")
+        elif "Statistica Six Sigma Process Capability" in preset:
+            vals = self.dataset.get_numeric_values(y_col) if self.dataset else [10]
+            m = sum(vals) / len(vals) if vals else 10.0
+            self.txt_math_input.setText(f"variable = {y_col}\nUSL = {m + 3:.1f}\nLSL = {m - 3:.1f}")
+        elif "Statistica Shewhart X-bar & R" in preset:
+            self.txt_math_input.setText(f"variable = {y_col}\nsubgroup_size = 5")
+        elif "Statistica Principal Component Analysis" in preset:
+            self.txt_math_input.setText(f"variables = {', '.join(num_cols[:5])}")
+        elif "Excel Financial Analysis" in preset:
+            self.txt_math_input.setText("rate = 0.05 / 12\nnper = 360\npv = 250000\ncash_flows = [-250000, 15000, 20000, 30000, 45000, 60000]")
+        elif "Linear Programming Simplex" in preset:
+            self.txt_math_input.setText(
+                "# Minimize: c^T x  subject to: A_ub x <= b_ub, x >= 0\n"
+                "c = [-3.0, -2.0]\n"
+                "A_ub = [[1.0, 1.0], [2.0, 1.0]]\n"
+                "b_ub = [4.0, 5.0]"
+            )
+        elif "Matrix Equation Linear Solver" in preset:
+            self.txt_math_input.setText(
+                "# Solve A x = b\n"
+                "A = [[4.0, 7.0], [2.0, 6.0]]\n"
+                "b = [19.0, 14.0]"
+            )
+        elif "Custom Mathematical Script" in preset:
+            self.txt_math_input.setText(
+                "# Python Mathematical Studio\n"
+                "# Available objects: dataset, RLibrary, StataEngine, StatisticaEngine, ExcelEngine, MatrixEngine, SimplexLPSolver, OptimizeEngine\n"
+                "print('Dataset rows:', dataset.row_count if dataset else 0)"
+            )
+
+    def _on_run_math_analytics(self):
+        preset = self.cb_math_preset.currentText()
+        raw_input = self.txt_math_input.toPlainText().strip()
+        report = ""
+
+        try:
+            if "R Linear Regression" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                formula = raw_input or f"{self.dataset.columns[1]} ~ {self.dataset.columns[0]}"
+                res = RLibrary.lm(formula, self.dataset)
+                report = res.summary()
+
+            elif "Stata Robust OLS" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                formula = raw_input or f"{self.dataset.columns[1]} ~ {self.dataset.columns[0]}"
+                res = StataEngine.regress_robust(formula, self.dataset)
+                report = res.summary()
+
+            elif "Stata Summary Statistics" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                var_name = raw_input.strip() or self.dataset.columns[0]
+                vals = self.dataset.get_numeric_values(var_name)
+                s = StataEngine.summarize(vals, detail=True)
+                report = (
+                    f"================================================================================\n"
+                    f"Stata Summary Statistics for: {var_name}\n"
+                    f"================================================================================\n"
+                    f"Obs: {s['obs']:,} | Mean: {s['mean']:.4f} | Std. Dev: {s['std_dev']:.4f} | Variance: {s['variance']:.4f}\n"
+                    f"Skewness: {s['skewness']:.4f} | Kurtosis: {s['kurtosis']:.4f}\n"
+                    f"--------------------------------------------------------------------------------\n"
+                    f"Percentiles:  1%: {s['p1']:.2f}   5%: {s['p5']:.2f}  10%: {s['p10']:.2f}  25%: {s['p25']:.2f}\n"
+                    f"             50% (Median): {s['p50']:.2f}   75%: {s['p75']:.2f}  90%: {s['p90']:.2f}  99%: {s['p99']:.2f}\n"
+                    f"Smallest 4: {s['smallest']}\n"
+                    f"Largest 4:  {s['largest']}\n"
+                    f"================================================================================"
+                )
+
+            elif "R Welch Two-Sample t-test" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
+                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
+                col_x = params.get("x", self.dataset.columns[0])
+                col_y = params.get("y", self.dataset.columns[1] if len(self.dataset.columns) > 1 else self.dataset.columns[0])
+                vx = self.dataset.get_numeric_values(col_x)
+                vy = self.dataset.get_numeric_values(col_y)
+                tt = RLibrary.t_test(vx, vy)
+                report = (
+                    f"================================================================================\n"
+                    f"R Welch Two-Sample t-test: '{col_x}' vs '{col_y}'\n"
+                    f"================================================================================\n"
+                    f"t = {tt['t_statistic']:.4f}, df = {tt['df']:.2f}, p-value = {tt['p_value']:.4e}\n"
+                    f"Mean of x ({col_x}): {tt['mean_x']:.4f}\n"
+                    f"Mean of y ({col_y}): {tt['mean_y']:.4f}\n"
+                    f"Mean difference:    {tt['mean_difference']:.4f}\n"
+                    f"Conclusion: {'Statistically significant (p < 0.05)' if tt['p_value'] < 0.05 else 'Not statistically significant (p >= 0.05)'}\n"
+                    f"================================================================================"
+                )
+
+            elif "Statistica Six Sigma Process Capability" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
+                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
+                var_name = params.get("variable", self.dataset.columns[0])
+                usl = float(params.get("USL", 100))
+                lsl = float(params.get("LSL", 0))
+                vals = self.dataset.get_numeric_values(var_name)
+                cap = StatisticaEngine.process_capability(vals, usl=usl, lsl=lsl)
+                report = (
+                    f"================================================================================\n"
+                    f"Statistica Six Sigma Process Capability: {var_name}\n"
+                    f"================================================================================\n"
+                    f"Specifications: LSL = {cap['LSL']:.2f}, USL = {cap['USL']:.2f}\n"
+                    f"Process Mean:   {cap['mean']:.4f}, Process Sigma: {cap['sigma']:.4f} (n = {cap['n']})\n"
+                    f"--------------------------------------------------------------------------------\n"
+                    f"Cp:   {cap['Cp']:.4f}  (Potential capability)\n"
+                    f"Cpk:  {cap['Cpk']:.4f}  (Actual capability)\n"
+                    f"Cpu:  {cap['Cpu']:.4f}, Cpl: {cap['Cpl']:.4f}\n"
+                    f"Expected Non-Conformance: {cap['PPM_defective']:.1f} PPM (Parts Per Million)\n"
+                    f"Quality Status: {'World Class (Cpk >= 1.67)' if cap['Cpk'] >= 1.67 else 'Acceptable (Cpk >= 1.33)' if cap['Cpk'] >= 1.33 else 'Marginal / Inadequate (Cpk < 1.33)'}\n"
+                    f"================================================================================"
+                )
+
+            elif "Statistica Shewhart X-bar & R" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
+                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
+                var_name = params.get("variable", self.dataset.columns[0])
+                sz = int(params.get("subgroup_size", 5))
+                vals = self.dataset.get_numeric_values(var_name)
+                spc = StatisticaEngine.xbar_r_chart(vals, subgroup_size=sz)
+                report = (
+                    f"================================================================================\n"
+                    f"Statistica Statistical Quality Control (SQC): X-bar & R Chart for {var_name}\n"
+                    f"================================================================================\n"
+                    f"Subgroups: {spc['num_subgroups']} (size = {spc['subgroup_size']})\n"
+                    f"X-bar Chart Limits:  UCL = {spc['xbar_ucl']:.4f} | Center Line (X̄̄) = {spc['x_double_bar']:.4f} | LCL = {spc['xbar_lcl']:.4f}\n"
+                    f"R Chart Limits:      UCL = {spc['r_ucl']:.4f} | Center Line (R̄) = {spc['r_bar']:.4f} | LCL = {spc['r_lcl']:.4f}\n"
+                    f"Out of Control (X-bar): {len(spc['out_of_control_xbar'])} points {spc['out_of_control_xbar']}\n"
+                    f"Out of Control (R):     {len(spc['out_of_control_r'])} points {spc['out_of_control_r']}\n"
+                    f"Process State: {'In Statistical Control' if not spc['out_of_control_xbar'] and not spc['out_of_control_r'] else 'Out of Statistical Control (Special Causes Detected)'}\n"
+                    f"================================================================================"
+                )
+
+            elif "Statistica Principal Component Analysis" in preset:
+                if not self.dataset:
+                    raise ValueError("No dataset loaded.")
+                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
+                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
+                vars_str = params.get("variables", ", ".join(self.dataset.columns[:4]))
+                chosen = [v.strip() for v in vars_str.split(",") if v.strip() in self.dataset.columns]
+                matrix = [[float(r[self.dataset.columns.index(c)]) for c in chosen] for r in self.dataset.rows]
+                pca_res = StatisticaEngine.pca(matrix, var_names=chosen)
+                report_lines = [
+                    "================================================================================",
+                    f"Statistica Principal Component Analysis (PCA): {len(chosen)} Variables",
+                    "================================================================================",
+                    f"{'Component':<12} {'Eigenvalue':>12} {'% Variance':>14} {'Cumulative %':>14}",
+                    "--------------------------------------------------------------------------------"
+                ]
+                for idx, ev in enumerate(pca_res['eigenvalues']):
+                    report_lines.append(
+                        f"PC{idx+1:<10} {ev:>12.4f} {pca_res['variance_explained'][idx]*100:>13.2f}% {pca_res['cumulative_variance'][idx]*100:>13.2f}%"
+                    )
+                report_lines.append("--------------------------------------------------------------------------------")
+                report_lines.append("Factor Loadings:")
+                for r_idx, v_name in enumerate(chosen):
+                    loads = "  ".join(f"{pca_res['loadings'][r_idx][c]:>8.4f}" for c in range(min(4, len(chosen))))
+                    report_lines.append(f"{v_name:<16} {loads}")
+                report_lines.append("================================================================================")
+                report = "\n".join(report_lines)
+
+            elif "Excel Financial Analysis" in preset:
+                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
+                params = {}
+                for l in lines:
+                    k, v = l.split("=", 1)
+                    params[k.strip()] = eval(v.strip())
+                rate = float(params.get("rate", 0.05 / 12))
+                nper = int(params.get("nper", 360))
+                pv = float(params.get("pv", 250000))
+                cfs = params.get("cash_flows", [-250000, 15000, 20000, 30000, 45000, 60000])
+                pmt = ExcelEngine.PMT(rate, nper, pv)
+                npv = ExcelEngine.NPV(0.08, *cfs[1:]) + cfs[0]
+                irr = ExcelEngine.IRR(cfs)
+                report = (
+                    f"================================================================================\n"
+                    f"Excel Financial Modeling & Valuation Analysis\n"
+                    f"================================================================================\n"
+                    f"Loan Payment (PMT):        ${abs(pmt):,.2f} per period (Rate={rate*100:.2f}%, nper={nper})\n"
+                    f"Total Loan Cost:           ${abs(pmt)*nper:,.2f} (Total Interest = ${abs(pmt)*nper - pv:,.2f})\n"
+                    f"--------------------------------------------------------------------------------\n"
+                    f"Cash Flows:                {cfs}\n"
+                    f"Net Present Value (NPV):   ${npv:,.2f} (Discount Rate = 8.0%)\n"
+                    f"Internal Rate of Return:   {irr*100:.2f}%\n"
+                    f"Decision Rule:             {'Accept Project (NPV > 0 and IRR > Discount Rate)' if npv > 0 else 'Reject Project (NPV <= 0)'}\n"
+                    f"================================================================================"
+                )
+
+            elif "Linear Programming Simplex" in preset:
+                loc = {}
+                exec(raw_input, {"MatrixEngine": MatrixEngine, "SimplexLPSolver": SimplexLPSolver}, loc)
+                c = loc.get("c", [-3.0, -2.0])
+                a_ub = loc.get("A_ub", [[1.0, 1.0], [2.0, 1.0]])
+                b_ub = loc.get("b_ub", [4.0, 5.0])
+                sol = SimplexLPSolver.solve(c=c, a_ub=a_ub, b_ub=b_ub)
+                report = (
+                    f"================================================================================\n"
+                    f"Linear Programming Solution (Primal Two-Phase Simplex)\n"
+                    f"================================================================================\n"
+                    f"Optimization Status:  {sol.status}\n"
+                    f"Iterations:           {sol.iterations}\n"
+                    f"Optimal Objective:    {sol.fun:.6f}\n"
+                    f"Optimal Variables:    {', '.join(f'x_{i+1} = {val:.6f}' for i, val in enumerate(sol.x))}\n"
+                    f"Slack Variables:      {', '.join(f's_{i+1} = {val:.6f}' for i, val in enumerate(sol.slack))}\n"
+                    f"Shadow Prices (Dual): {', '.join(f'y_{i+1} = {val:.6f}' for i, val in enumerate(sol.shadow_prices))}\n"
+                    f"================================================================================"
+                )
+
+            elif "Matrix Equation Linear Solver" in preset:
+                loc = {}
+                exec(raw_input, {"MatrixEngine": MatrixEngine}, loc)
+                A = loc.get("A", [[4.0, 7.0], [2.0, 6.0]])
+                b = loc.get("b", [19.0, 14.0])
+                x = MatrixEngine.solve_linear_system(A, b)
+                det = MatrixEngine.determinant(A)
+                inv = MatrixEngine.inverse(A)
+                report = (
+                    f"================================================================================\n"
+                    f"Linear System Solution (A x = b)\n"
+                    f"================================================================================\n"
+                    f"Solution Vector x:   {', '.join(f'x_{i+1} = {val:.6f}' for i, val in enumerate(x))}\n"
+                    f"Determinant det(A):  {det:.6f}\n"
+                    f"Matrix Inverse A^-1: {inv}\n"
+                    f"================================================================================"
+                )
+
+            else:
+                loc = {
+                    "dataset": self.dataset,
+                    "RLibrary": RLibrary,
+                    "StataEngine": StataEngine,
+                    "StatisticaEngine": StatisticaEngine,
+                    "ExcelEngine": ExcelEngine,
+                    "MatrixEngine": MatrixEngine,
+                    "SimplexLPSolver": SimplexLPSolver,
+                    "OptimizeEngine": OptimizeEngine,
+                    "StatDistributions": StatDistributions
+                }
+                import io, sys
+                out_buf = io.StringIO()
+                old_stdout = sys.stdout
+                sys.stdout = out_buf
+                try:
+                    exec(raw_input, loc)
+                finally:
+                    sys.stdout = old_stdout
+                report = out_buf.getvalue() or "Script executed successfully with no printed output."
+
+        except Exception as e:
+            report = f"❌ Execution Error: {str(e)}"
+
+        self._last_math_report = report
+        self.txt_math_output.setPlainText(report)
+
+    def _on_pin_math_report_to_shelf(self):
+        if not self._last_math_report:
+            return
+        from .asset_shelf import ShelfAsset
+        preset = self.cb_math_preset.currentText().split("(")[0].strip()
+        asset_id = f"stat_report_{str(uuid.uuid4())[:6]}"
+        latex_verbatim = (
+            f"\\begin{{table}}[htbp]\n  \\centering\n  \\caption{{{preset} Statistical Report}}\n"
+            f"  \\label{{tab:{asset_id}}}\n"
+            f"\\begin{{verbatim}}\n{self._last_math_report}\n\\end{{verbatim}}\n\\end{{table}}"
+        )
+        asset = ShelfAsset(
+            id=asset_id,
+            title=f"Statistical Report: {preset}",
+            caption=f"Analysis report ({preset})",
+            label=f"tab:{asset_id}",
+            asset_type="table_latex",
+            file_path="",
+            content=latex_verbatim,
+            created_at=time.time()
+        )
+        self.pin_to_shelf_requested.emit(asset)
+        if hasattr(self, "isVisible") and self.isVisible():
+            try:
+                QMessageBox.information(self, "Asset Shelf", f"Pinned '{preset}' statistical report to Figures & Tables Shelf!")
+            except Exception:
+                pass
+
+    def _on_insert_math_latex(self):
+        if not self._last_math_report:
+            return
+        code = f"\n\\begin{{verbatim}}\n{self._last_math_report}\n\\end{{verbatim}}\n"
+        self.insert_latex_requested.emit(code)
+
+    def _on_insert_math_md(self):
+        if not self._last_math_report:
+            return
+        code = f"\n```text\n{self._last_math_report}\n```\n"
+        self.insert_markdown_requested.emit(code)
+
+    def _on_insert_math_docx(self):
+        if not self._last_math_report:
+            return
+        code = f"\n```text\n{self._last_math_report}\n```\n"
+        self.insert_docx_requested.emit(code)

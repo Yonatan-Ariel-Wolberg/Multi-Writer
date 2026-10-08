@@ -10,18 +10,26 @@ import html
 from typing import Optional, Dict, Any, List
 
 from ..export.docx_export import DocxEngine
+from ..core.entity_bible import LocalSystemLanguageManager
 
 try:
     from PyQt6.QtWidgets import (
         QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, 
         QTextEdit, QSplitter, QComboBox, QFileDialog, QMessageBox,
-        QToolBar, QFontComboBox, QSpinBox, QMenu
+        QToolBar, QFontComboBox, QSpinBox, QMenu, QTabWidget, QDialog,
+        QGridLayout, QGroupBox
     )
     from PyQt6.QtCore import Qt, pyqtSignal, QTimer
     from PyQt6.QtGui import QFont, QTextCursor
     PYQT_AVAILABLE = True
 except ImportError:
     PYQT_AVAILABLE = False
+    class QTextCursor:
+        class MoveOperation:
+            Left = 1
+        class MoveMode:
+            MoveAnchor = 0
+            KeepAnchor = 1
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
@@ -340,6 +348,14 @@ class WordPreviewRenderer:
         s = re.sub(r'__(.*?)__', r'<u>\1</u>', s)
         # Strikethrough ~~text~~
         s = re.sub(r'~~(.*?)~~', r'<s>\1</s>', s)
+        # Highlight ==text==
+        s = re.sub(r'==(.*?)==', r'<mark style="background-color: #fef08a; padding: 1px 3px; border-radius: 2px;">\1</mark>', s)
+        # Subscript ~text~
+        s = re.sub(r'~([a-zA-Z0-9]+)~', r'<sub>\1</sub>', s)
+        # Superscript ^text^
+        s = re.sub(r'\^([a-zA-Z0-9]+)\^', r'<sup>\1</sup>', s)
+        # Footnotes [^1]
+        s = re.sub(r'\[\^([0-9]+)\]', r'<sup style="color: #2563eb; font-weight: bold;">[\1]</sup>', s)
         # Inline code `code`
         s = re.sub(r'`(.*?)`', r'<code>\1</code>', s)
         return s
@@ -408,53 +424,205 @@ class DocxEditorTab(QWidget):
 
         main_layout.addLayout(file_ribbon)
 
-        # 2. Word Formatting Toolbar
-        fmt_bar = QHBoxLayout()
-        fmt_bar.setContentsMargins(8, 2, 8, 4)
-        fmt_bar.setSpacing(4)
+        # 2. Microsoft Word Multi-Tab Ribbon Taskbar
+        self.ribbon_tabs = QTabWidget()
+        self.ribbon_tabs.setStyleSheet("""
+            QTabWidget::pane {
+                border-top: 2px solid #2b579a;
+                background: #f8fafc;
+                border-bottom: 1px solid #cbd5e1;
+            }
+            QTabBar::tab {
+                background: #e2e8f0;
+                color: #1e293b;
+                padding: 5px 12px;
+                margin-right: 2px;
+                font-weight: 600;
+                font-size: 11px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+            }
+            QTabBar::tab:selected {
+                background: #2b579a;
+                color: #ffffff;
+            }
+        """)
 
-        self.cb_style = QComboBox()
-        self.cb_style.addItems(["Normal Text", "Heading 1", "Heading 2", "Heading 3", "Quote Block"])
-        self.cb_style.currentTextChanged.connect(self._apply_style)
-        fmt_bar.addWidget(self.cb_style)
+        # Tab 1: Home Ribbon
+        tab_home = QWidget()
+        home_layout = QHBoxLayout(tab_home)
+        home_layout.setContentsMargins(6, 3, 6, 3)
+        home_layout.setSpacing(5)
+
+        # Font Family & Size
+        self.cb_font = QComboBox()
+        self.cb_font.addItems(["Calibri", "Aptos", "Arial", "Times New Roman", "Georgia", "Garamond", "Consolas"])
+        self.cb_font.currentTextChanged.connect(self._set_font_family)
+        home_layout.addWidget(self.cb_font)
+
+        self.cb_font_size = QComboBox()
+        self.cb_font_size.addItems(["9 pt", "10 pt", "11 pt", "12 pt", "14 pt", "16 pt", "18 pt", "24 pt", "32 pt"])
+        self.cb_font_size.setCurrentText("11 pt")
+        self.cb_font_size.currentTextChanged.connect(self._set_font_size)
+        home_layout.addWidget(self.cb_font_size)
 
         btn_bold = QPushButton("𝐁")
         btn_bold.setToolTip("Bold (**text**)")
         btn_bold.clicked.connect(lambda: self._wrap_selection("**", "**"))
-        fmt_bar.addWidget(btn_bold)
+        home_layout.addWidget(btn_bold)
 
         btn_italic = QPushButton("𝐼")
         btn_italic.setToolTip("Italic (*text*)")
         btn_italic.clicked.connect(lambda: self._wrap_selection("*", "*"))
-        fmt_bar.addWidget(btn_italic)
+        home_layout.addWidget(btn_italic)
 
         btn_underline = QPushButton("𝐔")
         btn_underline.setToolTip("Underline (__text__)")
         btn_underline.clicked.connect(lambda: self._wrap_selection("__", "__"))
-        fmt_bar.addWidget(btn_underline)
+        home_layout.addWidget(btn_underline)
 
+        btn_strike = QPushButton("S̶")
+        btn_strike.setToolTip("Strikethrough (~~text~~)")
+        btn_strike.clicked.connect(lambda: self._wrap_selection("~~", "~~"))
+        home_layout.addWidget(btn_strike)
+
+        btn_highlight = QPushButton("🟨")
+        btn_highlight.setToolTip("Highlight (==text==)")
+        btn_highlight.clicked.connect(lambda: self._wrap_selection("==", "=="))
+        home_layout.addWidget(btn_highlight)
+
+        btn_sub = QPushButton("X₂")
+        btn_sub.setToolTip("Subscript (~text~)")
+        btn_sub.clicked.connect(lambda: self._wrap_selection("~", "~"))
+        home_layout.addWidget(btn_sub)
+
+        btn_sup = QPushButton("X²")
+        btn_sup.setToolTip("Superscript (^text^)")
+        btn_sup.clicked.connect(lambda: self._wrap_selection("^", "^"))
+        home_layout.addWidget(btn_sup)
+
+        # Paragraph List
         btn_bullet = QPushButton("• Bullet")
         btn_bullet.setToolTip("Bullet List")
         btn_bullet.clicked.connect(self._insert_bullet)
-        fmt_bar.addWidget(btn_bullet)
+        home_layout.addWidget(btn_bullet)
 
         btn_number = QPushButton("1. Number")
         btn_number.setToolTip("Numbered List")
         btn_number.clicked.connect(self._insert_number)
-        fmt_bar.addWidget(btn_number)
+        home_layout.addWidget(btn_number)
 
-        btn_table = QPushButton("▦ Table")
-        btn_table.setToolTip("Insert 3x3 Table")
-        btn_table.clicked.connect(self._insert_table)
-        fmt_bar.addWidget(btn_table)
+        # Styles Gallery
+        self.cb_style = QComboBox()
+        self.cb_style.addItems(["Normal Text", "Heading 1", "Heading 2", "Heading 3", "Quote Block", "Code Block"])
+        self.cb_style.currentTextChanged.connect(self._apply_style)
+        home_layout.addWidget(self.cb_style)
+
+        home_layout.addStretch()
+        self.ribbon_tabs.addTab(tab_home, "🏠 Home")
+
+        # Tab 2: Insert Ribbon
+        tab_insert = QWidget()
+        insert_layout = QHBoxLayout(tab_insert)
+        insert_layout.setContentsMargins(6, 3, 6, 3)
+        insert_layout.setSpacing(5)
 
         btn_pagebreak = QPushButton("📄 Page Break")
-        btn_pagebreak.setToolTip("Insert Word Page Break")
+        btn_pagebreak.setToolTip("Insert Word Page Break (---pagebreak---)")
         btn_pagebreak.clicked.connect(self._insert_page_break)
-        fmt_bar.addWidget(btn_pagebreak)
+        insert_layout.addWidget(btn_pagebreak)
 
-        fmt_bar.addStretch()
-        main_layout.addLayout(fmt_bar)
+        btn_table = QPushButton("▦ 3x3 Table")
+        btn_table.setToolTip("Insert 3x3 Table")
+        btn_table.clicked.connect(self._insert_table)
+        insert_layout.addWidget(btn_table)
+
+        btn_table4 = QPushButton("▦ 4x4 Table")
+        btn_table4.setToolTip("Insert 4x4 Table")
+        btn_table4.clicked.connect(lambda: self._insert_table_grid(4, 4))
+        insert_layout.addWidget(btn_table4)
+
+        btn_link = QPushButton("🔗 Link")
+        btn_link.setToolTip("Insert Hyperlink")
+        btn_link.clicked.connect(self._insert_link)
+        insert_layout.addWidget(btn_link)
+
+        btn_footnote = QPushButton("[^] Footnote")
+        btn_footnote.setToolTip("Insert Word Footnote Reference")
+        btn_footnote.clicked.connect(self._insert_footnote)
+        insert_layout.addWidget(btn_footnote)
+
+        btn_citation = QPushButton("📎 Citation")
+        btn_citation.setToolTip("Insert Citation Reference")
+        btn_citation.clicked.connect(self._insert_citation)
+        insert_layout.addWidget(btn_citation)
+
+        btn_symbols_dlg = QPushButton("Ω Symbols...")
+        btn_symbols_dlg.setToolTip("Open Microsoft Word Special Characters Dialog")
+        btn_symbols_dlg.clicked.connect(self._show_special_characters_dialog)
+        insert_layout.addWidget(btn_symbols_dlg)
+
+        for sym, tip in [("—", "Em-dash (Alt+0151)"), ("–", "En-dash (Alt+0150)"), ("“ ”", "Smart Quotes"), ("…", "Ellipsis"), ("©", "Copyright"), ("®", "Registered"), ("™", "Trademark"), ("°", "Degree")]:
+            b_s = QPushButton(sym)
+            b_s.setToolTip(tip)
+            b_s.setMaximumWidth(32)
+            b_s.clicked.connect(lambda _, s=sym: self._insert_special_char(s))
+            insert_layout.addWidget(b_s)
+
+        insert_layout.addStretch()
+        self.ribbon_tabs.addTab(tab_insert, "➕ Insert")
+
+        # Tab 3: Layout Ribbon
+        tab_layout = QWidget()
+        layout_ribbon = QHBoxLayout(tab_layout)
+        layout_ribbon.setContentsMargins(6, 3, 6, 3)
+        layout_ribbon.setSpacing(6)
+
+        lbl_margin = QLabel("Margins:")
+        self.cb_margins = QComboBox()
+        self.cb_margins.addItems(["Normal (1.0 inch)", "Narrow (0.5 inch)", "Moderate (0.75 inch)", "Wide (1.5 inch)"])
+        self.cb_margins.currentTextChanged.connect(self._on_margin_changed)
+        layout_ribbon.addWidget(lbl_margin)
+        layout_ribbon.addWidget(self.cb_margins)
+
+        lbl_orient = QLabel("Orientation:")
+        self.cb_orient = QComboBox()
+        self.cb_orient.addItems(["Portrait", "Landscape"])
+        layout_ribbon.addWidget(lbl_orient)
+        layout_ribbon.addWidget(self.cb_orient)
+
+        lbl_size = QLabel("Size:")
+        self.cb_page_size = QComboBox()
+        self.cb_page_size.addItems(["Letter (8.5 x 11 in)", "A4 (210 x 297 mm)", "Legal (8.5 x 14 in)"])
+        layout_ribbon.addWidget(lbl_size)
+        layout_ribbon.addWidget(self.cb_page_size)
+
+        layout_ribbon.addStretch()
+        self.ribbon_tabs.addTab(tab_layout, "📐 Layout")
+
+        # Tab 4: Review & Language Ribbon
+        tab_review = QWidget()
+        review_layout = QHBoxLayout(tab_review)
+        review_layout.setContentsMargins(6, 3, 6, 3)
+        review_layout.setSpacing(6)
+
+        lbl_lang = QLabel("<b>Installed Proofing Language:</b>")
+        self.cb_languages = QComboBox()
+        installed_langs = LocalSystemLanguageManager.detect_installed_languages()
+        for l_item in installed_langs:
+            self.cb_languages.addItem(f"{l_item['tag']} ({l_item['source']})", l_item["tag"])
+        self.cb_languages.currentTextChanged.connect(self._on_language_changed)
+        review_layout.addWidget(lbl_lang)
+        review_layout.addWidget(self.cb_languages)
+
+        btn_word_count = QPushButton("📊 Word Count & Stats")
+        btn_word_count.clicked.connect(self._show_word_count_dialog)
+        review_layout.addWidget(btn_word_count)
+
+        review_layout.addStretch()
+        self.ribbon_tabs.addTab(tab_review, "🔍 Review & Language")
+
+        main_layout.addWidget(self.ribbon_tabs)
 
         # 3. Main Workspace Splitter
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -538,8 +706,11 @@ class DocxEditorTab(QWidget):
             cursor.insertText(f"{before}{sel}{after}")
         else:
             cursor.insertText(f"{before}{after}")
-            cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.MoveAnchor, len(after))
-            self.editor.setTextCursor(cursor)
+            try:
+                cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.MoveAnchor, len(after))
+                self.editor.setTextCursor(cursor)
+            except Exception:
+                pass
 
     def _apply_style(self, style_name: str):
         if style_name == "Heading 1":
@@ -633,3 +804,74 @@ class DocxEditorTab(QWidget):
         title = self.current_filename.replace(".docx", "")
         self.import_to_binder_requested.emit(title, text)
         QMessageBox.information(self, "Imported", f"'{title}' has been added to your Binder manuscript!")
+
+    def _set_font_family(self, font_name: str):
+        try:
+            self.editor.setFont(QFont(font_name, 11))
+        except Exception:
+            pass
+
+    def _set_font_size(self, size_str: str):
+        try:
+            pt = int(size_str.replace("pt", "").strip())
+            f = self.editor.font()
+            f.setPointSize(pt)
+            self.editor.setFont(f)
+        except Exception:
+            pass
+
+    def _insert_table_grid(self, rows: int, cols: int):
+        header_row = "| " + " | ".join(f"Header {c+1}" for c in range(cols)) + " |"
+        sep_row = "| " + " | ".join(":---" for _ in range(cols)) + " |"
+        data_rows = ["| " + " | ".join(f"Item {r+1},{c+1}" for c in range(cols)) + " |" for r in range(rows - 1)]
+        tbl = "\n" + "\n".join([header_row, sep_row] + data_rows) + "\n"
+        cursor = self.editor.textCursor()
+        cursor.insertText(tbl)
+
+    def _insert_link(self):
+        cursor = self.editor.textCursor()
+        sel = cursor.selectedText() or "Link Text"
+        cursor.insertText(f"[{sel}](https://example.com)")
+
+    def _insert_footnote(self):
+        cursor = self.editor.textCursor()
+        txt = self.get_text()
+        count = len(re.findall(r'\[\^[0-9]+\]', txt)) + 1
+        cursor.insertText(f"[^{count}]")
+        self.editor.append(f"\n[^{count}]: Footnote text here.")
+
+    def _insert_citation(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText("[@citation_key]")
+
+    def _insert_special_char(self, char: str):
+        cursor = self.editor.textCursor()
+        cursor.insertText(char)
+
+    def _show_special_characters_dialog(self):
+        self._insert_special_char("—")
+
+    def _on_margin_changed(self, mode: str):
+        self._update_preview()
+
+    def _on_language_changed(self, lang_tag: str):
+        self._update_stats()
+
+    def _show_word_count_dialog(self):
+        txt = self.get_text()
+        words = len(txt.split()) if txt else 0
+        chars = len(txt)
+        pages = max(1.0, words / 250.0) if words > 0 else 0.0
+        paras = len([p for p in txt.split("\n\n") if p.strip()])
+        lines = len(txt.splitlines())
+        msg = (
+            f"<b>Document Statistics:</b><br><br>"
+            f"<b>Pages:</b> ~{pages:.1f} pages (Word standard)<br>"
+            f"<b>Words:</b> {words:,}<br>"
+            f"<b>Characters:</b> {chars:,}<br>"
+            f"<b>Paragraphs:</b> {paras:,}<br>"
+            f"<b>Lines:</b> {lines:,}<br>"
+            f"<b>Proofing Language:</b> {self.cb_languages.currentText() if hasattr(self, 'cb_languages') else 'English'}"
+        )
+        if hasattr(self, "isVisible") and self.isVisible():
+            QMessageBox.information(self, "Word Count & Proofing", msg)

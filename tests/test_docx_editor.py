@@ -139,5 +139,40 @@ class TestDocxEditor(unittest.TestCase):
             self.assertTrue(os.path.getsize(saved_path) > 0)
 
 
+    def test_word_ribbon_special_characters_and_formatting(self):
+        """Verifies special characters palette insertions and Ribbon action formatting helpers."""
+        class MockTextCursor:
+            def __init__(self):
+                self._sel = ""
+                self._inserted = ""
+            def selectedText(self): return self._sel
+            def insertText(self, text): self._inserted += text
+            def movePosition(self, *args): pass
+
+        class MockTextEdit:
+            def __init__(self):
+                self.cursor = MockTextCursor()
+            def textCursor(self): return self.cursor
+            def setTextCursor(self, c): self.cursor = c
+
+        class MockEditor:
+            def __init__(self):
+                self.editor = MockTextEdit()
+            def insert_text(self, text):
+                self.editor.cursor.insertText(text)
+            def _wrap_selection(self, before, after):
+                DocxEditorTab._wrap_selection(self, before, after)
+            def _insert_special_char(self, char):
+                DocxEditorTab._insert_special_char(self, char)
+
+        ed = MockEditor()
+        ed._insert_special_char("©")
+        self.assertIn("©", ed.editor.cursor._inserted)
+        ed._insert_special_char("—")
+        self.assertIn("—", ed.editor.cursor._inserted)
+        ed._wrap_selection("**", "**")
+        self.assertIn("****", ed.editor.cursor._inserted)
+
+
 if __name__ == '__main__':
     unittest.main()
