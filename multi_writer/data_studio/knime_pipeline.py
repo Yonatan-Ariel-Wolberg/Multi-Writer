@@ -250,3 +250,245 @@ class KnimePipeline:
                 raise e
 
         return outputs
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes KNIME workflow DAG to portable JSON dict."""
+        nodes_data = {}
+        for nid, n in self.nodes.items():
+            nodes_data[nid] = {
+                "name": n.name,
+                "type": n.node_type,
+                "config": {k: v for k, v in n.config.items() if not callable(v)},
+                "status": n.status,
+            }
+        return {
+            "name": self.name,
+            "nodes": nodes_data,
+            "connections": self.connections
+        }
+
+
+# ==============================================================================
+# Additional Production-Grade KNIME Pipeline Nodes
+# ==============================================================================
+
+class JoinerNode(PipelineNode):
+    """Joins two input tables on specified key columns (Inner, Left, Right, Full Outer)."""
+    def __init__(self, node_id: str, name: str = "Joiner", config: Optional[Dict[str, Any]] = None):
+        super().__init__(node_id, name, "Joiner", config)
+
+    def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
+        if len(inputs) < 2:
+            raise ValueError("JoinerNode requires 2 input datasets")
+        left_ds, right_ds = inputs[0], inputs[1]
+
+        left_key = self.config.get("left_key", left_ds.columns[0] if left_ds.columns else None)
+        right_key = self.config.get("right_key", right_ds.columns[0] if right_ds.columns else None)
+        join_type = self.config.get("join_type", "inner").lower()
+
+        lk_idx = left_ds.columns.index(left_key)
+        rk_idx = right_ds.columns.index(right_key)
+
+        # Right columns excluding duplicate key column
+        right_cols_to_add = [c for i, c in enumerate(right_ds.columns) if i != rk_idx]
+        out_cols = list(left_ds.columns) + [f"right_{c}" if c in left_ds.columns else c for c in right_cols_to_add]
+
+        # Index right rows by key
+        right_map: Dict[Any, List[List[Any]]] = {}
+        for r in right_ds.rows:
+            if rk_idx < len(r):
+                k = str(r[rk_idx]).strip()
+                right_map.setdefault(k, []).append(r)
+
+        matched_right_keys: Set[str] = set()
+        out_rows = []
+
+        for l_row in left_ds.rows:
+            if lk_idx >= len(l_row):
+                continue
+            l_key = str(l_row[lk_idx]).strip()
+            if l_key in right_map:
+                matched_right_keys.add(l_key)
+                for r_match in right_map[l_key]:
+                    r_part = [r_match[i] for i in range(len(right_ds.columns)) if i != rk_idx]
+                    out_rows.append(list(l_row) + r_part)
+            elif join_type in ("left", "full", "outer"):
+                empty_r = [None] * len(right_cols_to_add)
+                out_rows.append(list(l_row) + empty_r)
+
+        if join_type in ("right", "full", "outer"):
+            empty_l = [None] * len(left_ds.columns)
+            for r_key, r_rows in right_map.items():
+                if r_key not in matched_right_keys:
+                    for r_unmatched in r_rows:
+                        r_part = [r_unmatched[i] for i in range(len(right_ds.columns)) if i != rk_idx]
+                        out_rows.append(list(empty_l) + r_part)
+
+        self.cached_output = TabularDataset(name=f"{left_ds.name}_joined", columns=out_cols, rows=out_rows)
+        self.status = "EXECUTED"
+        return self.cached_output
+
+
+class MissingValueHandlerNode(PipelineNode):
+    """Handles missing or None values via dropping or imputation (Mean, Median, Constant)."""
+    def __init__(self, node_id: str, name: str = "Missing Value Handler", config: Optional[Dict[str, Any]] = None):
+        super().__init__(node_id, name, "MissingValueHandler", config)
+
+    def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
+        ds = inputs[0]
+        strategy = self.config.get("strategy", "drop").lower()  # 'drop', 'mean', 'constant'
+        fill_val = self.config.get("fill_value", 0)
+
+        if strategy == "drop":
+            cleaned = [r for r in ds.rows if not any(c is None or str(c).strip() in ("", "None", "NaN", "null") for c in r)]
+            self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=cleaned)
+        elif strategy == "mean":
+            # Compute column means
+            col_means: Dict[int, float] = {}
+            for c_i in range(len(ds.columns)):
+                nums = []
+                for r in ds.rows:
+                    if c_i < len(r) and r[c_i] is not None:
+                        try: nums.append(float(r[c_i]))
+                        except (ValueError, TypeError): pass
+                col_means[c_i] = round(sum(nums) / len(nums), 2) if nums else 0.0
+
+            imputed = []
+            for r in ds.rows:
+                new_r = []
+                for c_i in range(len(ds.columns)):
+                    val = r[c_i] if c_i < len(r) else None
+                    if val is None or str(val).strip() in ("", "None", "NaN", "null"):
+                        new_r.append(col_means.get(c_i, 0.0))
+                    else:
+                        new_r.append(val)
+                imputed.append(new_r)
+            self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=imputed)
+        else:
+            # Constant fill
+            filled = []
+            for r in ds.rows:
+                filled.append([fill_val if (c is None or str(c).strip() in ("", "None", "NaN", "null")) else c for c in r])
+            self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=filled)
+
+        self.status = "EXECUTED"
+        return self.cached_output
+
+
+class DuplicateRemoverNode(PipelineNode):
+    """Deduplicates rows based on entire row or subset of key columns."""
+    def __init__(self, node_id: str, name: str = "Duplicate Remover", config: Optional[Dict[str, Any]] = None):
+        super().__init__(node_id, name, "DuplicateRemover", config)
+
+    def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
+        ds = inputs[0]
+        subset_cols = self.config.get("subset_columns", ds.columns)
+        sub_indices = [ds.columns.index(c) for c in subset_cols if c in ds.columns]
+
+        seen = set()
+        deduped = []
+        for r in ds.rows:
+            key = tuple(r[i] if i < len(r) else None for i in sub_indices)
+            if key not in seen:
+                seen.add(key)
+                deduped.append(r)
+
+        self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=deduped)
+        self.status = "EXECUTED"
+        return self.cached_output
+
+
+class StringManipulatorNode(PipelineNode):
+    """Performs regex substitution, case conversion, and trimming on string columns."""
+    def __init__(self, node_id: str, name: str = "String Manipulator", config: Optional[Dict[str, Any]] = None):
+        super().__init__(node_id, name, "StringManipulator", config)
+
+    def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
+        ds = inputs[0]
+        target_col = self.config.get("column")
+        operation = self.config.get("operation", "upper").lower()  # 'upper', 'lower', 'title', 'trim', 'replace'
+        search_pat = self.config.get("search_pattern", "")
+        replace_pat = self.config.get("replace_pattern", "")
+
+        if not target_col or target_col not in ds.columns:
+            self.cached_output = ds
+            return ds
+
+        c_idx = ds.columns.index(target_col)
+        new_rows = []
+        for r in ds.rows:
+            new_r = list(r)
+            if c_idx < len(new_r):
+                val_str = str(new_r[c_idx])
+                if operation == "upper": new_r[c_idx] = val_str.upper()
+                elif operation == "lower": new_r[c_idx] = val_str.lower()
+                elif operation == "title": new_r[c_idx] = val_str.title()
+                elif operation == "trim": new_r[c_idx] = val_str.strip()
+                elif operation == "replace":
+                    import re
+                    new_r[c_idx] = re.sub(search_pat, replace_pat, val_str)
+            new_rows.append(new_r)
+
+        self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=new_rows)
+        self.status = "EXECUTED"
+        return self.cached_output
+
+
+class LinearRegressionNode(PipelineNode):
+    """Fits Ordinary Least Squares (OLS) regression and outputs predictions with R-squared."""
+    def __init__(self, node_id: str, name: str = "Linear Regression", config: Optional[Dict[str, Any]] = None):
+        super().__init__(node_id, name, "LinearRegression", config)
+        self.r_squared: float = 0.0
+        self.intercept: float = 0.0
+        self.coefficients: List[float] = []
+
+    def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
+        ds = inputs[0]
+        x_col = self.config.get("feature_column")
+        y_col = self.config.get("target_column")
+
+        if not x_col or not y_col or x_col not in ds.columns or y_col not in ds.columns:
+            self.cached_output = ds
+            return ds
+
+        x_idx = ds.columns.index(x_col)
+        y_idx = ds.columns.index(y_col)
+
+        xs, ys = [], []
+        for r in ds.rows:
+            try:
+                xs.append(float(r[x_idx]))
+                ys.append(float(r[y_idx]))
+            except (ValueError, TypeError): pass
+
+        n = len(xs)
+        if n < 2:
+            self.cached_output = ds
+            return ds
+
+        mean_x, mean_y = sum(xs) / n, sum(ys) / n
+        ss_xx = sum((x - mean_x)**2 for x in xs)
+        ss_xy = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
+        ss_yy = sum((y - mean_y)**2 for y in ys)
+
+        slope = ss_xy / ss_xx if ss_xx != 0 else 0.0
+        intercept = mean_y - slope * mean_x
+        self.intercept = round(intercept, 4)
+        self.coefficients = [round(slope, 4)]
+        self.r_squared = round((ss_xy**2) / (ss_xx * ss_yy), 4) if (ss_xx * ss_yy) != 0 else 0.0
+
+        pred_col_name = f"Pred_{y_col}"
+        out_cols = list(ds.columns) + [pred_col_name]
+        out_rows = []
+        for r in ds.rows:
+            try:
+                val_x = float(r[x_idx])
+                pred = round(intercept + slope * val_x, 4)
+            except (ValueError, TypeError):
+                pred = 0.0
+            out_rows.append(list(r) + [pred])
+
+        self.cached_output = TabularDataset(name=f"{ds.name}_predicted", columns=out_cols, rows=out_rows)
+        self.status = "EXECUTED"
+        return self.cached_output
+

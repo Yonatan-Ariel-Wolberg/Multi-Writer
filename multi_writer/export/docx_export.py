@@ -739,6 +739,20 @@ class DocxEngine:
         pct_complex = (complex_words / num_words) * 100.0
         gunning_fog = round(0.4 * (asl + pct_complex), 1)
 
+        # Coleman-Liau Index: 0.0588 * L - 0.296 * S - 15.8 (L = letters/100 words, S = sentences/100 words)
+        l_val = (num_chars_without_spaces / num_words) * 100.0
+        s_val = (num_sentences / num_words) * 100.0
+        coleman_liau = round((0.0588 * l_val) - (0.296 * s_val) - 15.8, 1)
+        coleman_liau = max(0.0, coleman_liau)
+
+        # Automated Readability Index (ARI): 4.71 * (chars/words) + 0.5 * (words/sentences) - 21.43
+        ari = round(4.71 * (num_chars_without_spaces / num_words) + 0.5 * asl - 21.43, 1)
+        ari = max(0.0, ari)
+
+        # SMOG Index: 1.0430 * sqrt(complex_words * (30 / sentences)) + 3.1291
+        import math
+        smog_val = round(1.0430 * math.sqrt(complex_words * (30.0 / num_sentences)) + 3.1291, 1) if num_sentences >= 3 and complex_words > 0 else fk_grade
+
         # Reading & speaking time (200 wpm reading, 130 wpm speaking)
         reading_time_min = round(num_words / 200.0, 1)
         speaking_time_min = round(num_words / 130.0, 1)
@@ -754,6 +768,9 @@ class DocxEngine:
             "flesch_reading_ease": reading_ease,
             "flesch_kincaid_grade": fk_grade,
             "gunning_fog": gunning_fog,
+            "coleman_liau": coleman_liau,
+            "automated_readability_index": ari,
+            "smog_index": smog_val,
             "reading_time_min": reading_time_min,
             "speaking_time_min": speaking_time_min,
         }
@@ -836,3 +853,101 @@ class DocxEngine:
         res = res.replace("{AUTHOR}", author)
         res = res.replace("{DATE}", today_str)
         return res
+
+    # -------------------------------------------------------------------------
+    # Footnotes & Endnotes Management
+    # -------------------------------------------------------------------------
+    @classmethod
+    def extract_footnotes_and_endnotes(cls, text: str) -> Tuple[str, Dict[str, str], Dict[str, str]]:
+        """
+        Extracts footnotes ([^1]: note text) and endnotes ([^endnote-1]: note text).
+        Returns (cleaned_body_text, footnotes_dict, endnotes_dict).
+        """
+        footnotes: Dict[str, str] = {}
+        endnotes: Dict[str, str] = {}
+
+        # Match multiline or single-line note definitions: [^label]: text
+        note_def_pattern = re.compile(r"^\[\^([a-zA-Z0-9_\-]+)\]:\s*(.*)$", re.MULTILINE)
+        cleaned_lines = []
+        for line in text.splitlines():
+            m = note_def_pattern.match(line)
+            if m:
+                label = m.group(1).strip()
+                content = m.group(2).strip()
+                if label.lower().startswith("end") or "endnote" in label.lower():
+                    endnotes[label] = content
+                else:
+                    footnotes[label] = content
+            else:
+                cleaned_lines.append(line)
+
+        cleaned_body = "\n".join(cleaned_lines)
+        return cleaned_body, footnotes, endnotes
+
+    # -------------------------------------------------------------------------
+    # Mail Merge & Templating Engine (LibreOffice & Word Parity)
+    # -------------------------------------------------------------------------
+    @classmethod
+    def mail_merge(cls, template_text: str, data_records: List[Dict[str, Any]]) -> List[str]:
+        """
+        Performs mail merge on template_text across multiple records.
+        Supports <<Field>>, {{Field}}, and {Field} placeholder tokens.
+        Also supports conditional logic: {{#if Field}}...{{/if}}.
+        """
+        merged_documents: List[str] = []
+
+        for record in data_records:
+            doc = template_text
+
+            # 1. Process conditionals: {{#if Field}}content{{/if}}
+            cond_pattern = re.compile(r"\{\{#if\s+([a-zA-Z0-9_]+)\}\}(.*?)\{\{/if\}\}", re.DOTALL)
+            def replace_cond(match):
+                var = match.group(1)
+                body = match.group(2)
+                val = record.get(var)
+                if val and str(val).strip() and str(val).lower() not in ("false", "0", "no"):
+                    return body
+                return ""
+            doc = cond_pattern.sub(replace_cond, doc)
+
+            # 2. Process field tokens
+            for key, val in record.items():
+                val_str = str(val) if val is not None else ""
+                # Replace <<Key>>
+                doc = doc.replace(f"<<{key}>>", val_str)
+                # Replace {{Key}}
+                doc = doc.replace(f"{{{{{key}}}}}", val_str)
+                # Replace {Key} if standalone
+                doc = re.sub(rf"\{{{key}\}}", val_str, doc)
+
+            merged_documents.append(doc)
+
+        return merged_documents
+
+    @classmethod
+    def mail_merge_to_files(
+        cls,
+        template_text: str,
+        data_records: List[Dict[str, Any]],
+        output_dir: str,
+        filename_pattern: str = "merged_{i}.docx",
+        format_type: str = "docx"
+    ) -> List[str]:
+        """
+        Executes mail merge and exports each merged document to disk as .docx or .odt.
+        """
+        os.makedirs(output_dir, exist_ok=True)
+        merged_texts = cls.mail_merge(template_text, data_records)
+        created_files = []
+
+        for idx, (m_text, rec) in enumerate(zip(merged_texts, data_records), 1):
+            fname = filename_pattern.format(i=idx, **rec)
+            fpath = os.path.join(output_dir, fname)
+            if format_type.lower() == "odt":
+                cls.export_odt(m_text, fpath)
+            else:
+                cls.export_docx(m_text, fpath)
+            created_files.append(fpath)
+
+        return created_files
+

@@ -122,6 +122,19 @@ class CalcSheet:
             matrix.append(row_vals)
         return matrix
 
+    def to_dataset(self, has_header: bool = True) -> TabularDataset:
+        """Converts sheet grid into a TabularDataset."""
+        matrix = self.to_matrix()
+        if not matrix:
+            return TabularDataset(name=self.name, columns=[], rows=[])
+        if has_header and len(matrix) >= 1:
+            cols = [str(c) if c is not None else f"Col_{i+1}" for i, c in enumerate(matrix[0])]
+            rows = matrix[1:]
+        else:
+            cols = [f"Col_{i+1}" for i in range(self.max_col)]
+            rows = matrix
+        return TabularDataset(name=self.name, columns=cols, rows=rows)
+
     def sort_rows(self, col_idx: int, ascending: bool = True, has_header: bool = True):
         """Sorts sheet rows by column index."""
         matrix = self.to_matrix()
@@ -224,21 +237,40 @@ class CalcWorkbook:
         s = formula_str.strip()
         if s.startswith("="):
             s = s[1:].strip()
+        if s.startswith("@"):
+            s = s[1:].strip()
 
         # Check for function call: FUNC_NAME(args...)
         fn_match = re.match(r'^([A-Za-z0-9_.]+)\((.*)\)$', s, re.DOTALL)
         if fn_match:
             fn_name = fn_match.group(1).upper()
+            if fn_name.startswith("@"):
+                fn_name = fn_name[1:]
             args_str = fn_match.group(2)
             args = self._split_arguments(args_str)
             return self._call_function(fn_name, args, current_sheet)
 
-        # Single cell reference
+        # Single cell reference e.g., 'A1'
         cell_match = re.match(r'^([A-Za-z]+)(\d+)$', s)
         if cell_match:
             c_idx = col_to_index(cell_match.group(1))
             r_idx = int(cell_match.group(2)) - 1
             return current_sheet.get_value(r_idx, c_idx)
+
+        # Arithmetic expression containing operators +, -, *, /
+        if any(op in s for op in ("+", "-", "*", "/")):
+            def repl_cell(m):
+                c_i = col_to_index(m.group(1))
+                r_i = int(m.group(2)) - 1
+                v = current_sheet.get_value(r_i, c_i)
+                try: return str(float(v) if v is not None else 0.0)
+                except (ValueError, TypeError): return "0.0"
+            expr = re.sub(r'\b([A-Za-z]+)(\d+)\b', repl_cell, s)
+            if re.match(r'^[0-9\.\s\+\-\*\/\(\)]+$', expr):
+                try:
+                    return eval(expr, {"__builtins__": {}}, {})
+                except Exception:
+                    pass
 
         # Numeric literal
         try:
@@ -522,6 +554,114 @@ class CalcWorkbook:
                 rate = new_rate
             return rate
 
+        # 6. Date & Time Functions
+        import datetime
+        if fn == "TODAY":
+            return datetime.date.today().strftime("%Y-%m-%d")
+        if fn == "NOW":
+            return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        if fn == "DATE":
+            y = int(float(self.evaluate_formula(args[0], sheet)))
+            m = int(float(self.evaluate_formula(args[1], sheet)))
+            d = int(float(self.evaluate_formula(args[2], sheet)))
+            return datetime.date(y, m, d).strftime("%Y-%m-%d")
+        if fn in ("YEAR", "MONTH", "DAY"):
+            d_val = str(self.evaluate_formula(args[0], sheet)).strip()
+            try:
+                dt = datetime.datetime.fromisoformat(d_val)
+                if fn == "YEAR": return dt.year
+                if fn == "MONTH": return dt.month
+                if fn == "DAY": return dt.day
+            except Exception:
+                return 0
+        if fn == "DATEDIF":
+            d1_val = str(self.evaluate_formula(args[0], sheet)).strip()
+            d2_val = str(self.evaluate_formula(args[1], sheet)).strip()
+            unit = str(self.evaluate_formula(args[2], sheet)).strip().upper() if len(args) > 2 else "D"
+            try:
+                dt1 = datetime.date.fromisoformat(d1_val[:10])
+                dt2 = datetime.date.fromisoformat(d2_val[:10])
+                diff_days = (dt2 - dt1).days
+                if unit == "D": return diff_days
+                if unit == "M": return (dt2.year - dt1.year) * 12 + (dt2.month - dt1.month)
+                if unit == "Y": return dt2.year - dt1.year
+            except Exception:
+                return 0
+
+        # 7. Additional Math & Statistics
+        if fn == "SUMPRODUCT":
+            r1 = self._resolve_range(args[0], sheet) if ":" in args[0] else [self.evaluate_formula(args[0], sheet)]
+            r2 = self._resolve_range(args[1], sheet) if ":" in args[1] else [self.evaluate_formula(args[1], sheet)]
+            total = 0.0
+            for v1, v2 in zip(r1, r2):
+                try: total += float(v1) * float(v2)
+                except (ValueError, TypeError): pass
+            return total
+
+        if fn == "CORREL":
+            r1 = [float(x) for x in (self._resolve_range(args[0], sheet) if ":" in args[0] else [self.evaluate_formula(args[0], sheet)]) if isinstance(x, (int, float, str)) and str(x).replace('.','',1).isdigit()]
+            r2 = [float(x) for x in (self._resolve_range(args[1], sheet) if ":" in args[1] else [self.evaluate_formula(args[1], sheet)]) if isinstance(x, (int, float, str)) and str(x).replace('.','',1).isdigit()]
+            n = min(len(r1), len(r2))
+            if n < 2: return 0.0
+            mean1, mean2 = sum(r1[:n]) / n, sum(r2[:n]) / n
+            num = sum((r1[i] - mean1) * (r2[i] - mean2) for i in range(n))
+            den = math.sqrt(sum((r1[i] - mean1)**2 for i in range(n)) * sum((r2[i] - mean2)**2 for i in range(n)))
+            return round(num / den, 4) if den != 0 else 0.0
+
+        if fn == "CEILING":
+            v = float(self.evaluate_formula(args[0], sheet))
+            sig = float(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1.0
+            return math.ceil(v / sig) * sig
+
+        if fn == "FLOOR":
+            v = float(self.evaluate_formula(args[0], sheet))
+            sig = float(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1.0
+            return math.floor(v / sig) * sig
+
+        # 8. Additional Text & Logic
+        if fn == "SUBSTITUTE":
+            text = str(self.evaluate_formula(args[0], sheet))
+            old_s = str(self.evaluate_formula(args[1], sheet))
+            new_s = str(self.evaluate_formula(args[2], sheet))
+            return text.replace(old_s, new_s)
+
+        if fn == "REPLACE":
+            text = str(self.evaluate_formula(args[0], sheet))
+            start = int(float(self.evaluate_formula(args[1], sheet))) - 1
+            num_chars = int(float(self.evaluate_formula(args[2], sheet)))
+            new_s = str(self.evaluate_formula(args[3], sheet))
+            return text[:start] + new_s + text[start + num_chars:]
+
+        if fn == "PROPER":
+            text = str(self.evaluate_formula(args[0], sheet))
+            return text.title()
+
+        if fn == "CHOOSE":
+            idx = int(float(self.evaluate_formula(args[0], sheet)))
+            if 1 <= idx < len(args):
+                return self.evaluate_formula(args[idx], sheet)
+            return None
+
+        if fn == "IFS":
+            # IFS(cond1, val1, cond2, val2, ...)
+            for i in range(0, len(args) - 1, 2):
+                cond = self._eval_condition(args[i], sheet)
+                if cond:
+                    return self.evaluate_formula(args[i + 1], sheet)
+            return None
+
+        if fn == "SWITCH":
+            # SWITCH(expression, val1, res1, val2, res2, ..., default)
+            target = self.evaluate_formula(args[0], sheet)
+            pairs_end = len(args) - 1 if len(args) % 2 == 0 else len(args)
+            for i in range(1, pairs_end, 2):
+                val_match = self.evaluate_formula(args[i], sheet)
+                if str(target).strip() == str(val_match).strip():
+                    return self.evaluate_formula(args[i + 1], sheet)
+            if len(args) % 2 == 0:
+                return self.evaluate_formula(args[-1], sheet)
+            return None
+
         return None
 
     def _eval_condition(self, expr: str, sheet: CalcSheet) -> bool:
@@ -706,3 +846,183 @@ class CalcWorkbook:
         except ImportError:
             # Fallback to pure-Python ODS which Excel natively opens
             return self.export_ods(filepath.replace(".xlsx", ".ods"))
+
+    # -------------------------------------------------------------------------
+    # Pivot Table Engine (LibreOffice Calc & Excel Parity)
+    # -------------------------------------------------------------------------
+    def create_pivot_table(
+        self,
+        source_sheet_name: str,
+        row_field: str,
+        value_field: str,
+        col_field: Optional[str] = None,
+        agg_func: str = "SUM",
+        pivot_sheet_name: Optional[str] = None
+    ) -> CalcSheet:
+        """
+        Generates a multi-dimensional Pivot Table summarizing raw spreadsheet data.
+        Creates a new CalcSheet with row categories, column slices, and Grand Totals.
+        """
+        if source_sheet_name not in self.sheets:
+            raise KeyError(f"Source sheet not found: {source_sheet_name}")
+
+        src = self.sheets[source_sheet_name]
+        ds = src.to_dataset()
+
+        if row_field not in ds.columns:
+            raise ValueError(f"Row field '{row_field}' not in sheet columns: {ds.columns}")
+        if value_field not in ds.columns:
+            raise ValueError(f"Value field '{value_field}' not in sheet columns: {ds.columns}")
+        if col_field and col_field not in ds.columns:
+            raise ValueError(f"Column field '{col_field}' not in sheet columns: {ds.columns}")
+
+        r_idx = ds.columns.index(row_field)
+        v_idx = ds.columns.index(value_field)
+        c_idx = ds.columns.index(col_field) if col_field else None
+
+        # Aggregate data into multi-key map: {row_key: {col_key: [numbers]}}
+        pivot_data: Dict[Any, Dict[Any, List[float]]] = {}
+        all_col_keys: Set[Any] = set()
+
+        for row in ds.rows:
+            if r_idx >= len(row) or v_idx >= len(row):
+                continue
+            r_key = row[r_idx]
+            c_key = row[c_idx] if c_idx is not None and c_idx < len(row) else "Total"
+            all_col_keys.add(c_key)
+
+            try:
+                num = float(row[v_idx])
+            except (ValueError, TypeError):
+                num = 0.0
+
+            pivot_data.setdefault(r_key, {}).setdefault(c_key, []).append(num)
+
+        sorted_rows = sorted(pivot_data.keys(), key=lambda k: str(k))
+        sorted_cols = sorted(list(all_col_keys), key=lambda k: str(k))
+
+        p_name = pivot_sheet_name or f"Pivot_{source_sheet_name}"
+        pivot_sheet = self.add_sheet(p_name)
+
+        # Setup header row
+        headers = [row_field] + [str(c) for c in sorted_cols]
+        if col_field:
+            headers.append("Grand Total")
+
+        for col_i, h in enumerate(headers):
+            cell = pivot_sheet.set_cell(0, col_i, h)
+            cell.bold = True
+            cell.bg_color = "#1e293b"
+
+        def aggregate(vals: List[float]) -> float:
+            if not vals: return 0.0
+            af = agg_func.upper()
+            if af == "SUM": return sum(vals)
+            if af in ("AVERAGE", "MEAN"): return sum(vals) / len(vals)
+            if af == "COUNT": return len(vals)
+            if af == "MAX": return max(vals)
+            if af == "MIN": return min(vals)
+            return sum(vals)
+
+        col_totals: Dict[Any, List[float]] = {c: [] for c in sorted_cols}
+
+        # Populate data rows
+        for cur_r, r_key in enumerate(sorted_rows, 1):
+            pivot_sheet.set_cell(cur_r, 0, str(r_key))
+            row_all_vals: List[float] = []
+
+            for cur_c, c_key in enumerate(sorted_cols, 1):
+                vals = pivot_data[r_key].get(c_key, [])
+                agg_val = aggregate(vals)
+                pivot_sheet.set_cell(cur_r, cur_c, round(agg_val, 2))
+                row_all_vals.extend(vals)
+                col_totals[c_key].extend(vals)
+
+            if col_field:
+                pivot_sheet.set_cell(cur_r, len(sorted_cols) + 1, round(aggregate(row_all_vals), 2))
+
+        # Grand Total summary row
+        total_row_idx = len(sorted_rows) + 1
+        gt_cell = pivot_sheet.set_cell(total_row_idx, 0, "Grand Total")
+        gt_cell.bold = True
+
+        all_grand_vals: List[float] = []
+        for cur_c, c_key in enumerate(sorted_cols, 1):
+            c_vals = col_totals[c_key]
+            val = round(aggregate(c_vals), 2)
+            c_cell = pivot_sheet.set_cell(total_row_idx, cur_c, val)
+            c_cell.bold = True
+            all_grand_vals.extend(c_vals)
+
+        if col_field:
+            final_cell = pivot_sheet.set_cell(total_row_idx, len(sorted_cols) + 1, round(aggregate(all_grand_vals), 2))
+            final_cell.bold = True
+
+        return pivot_sheet
+
+    # -------------------------------------------------------------------------
+    # Goal Seek Solver (LibreOffice Calc & Excel Parity)
+    # -------------------------------------------------------------------------
+    def goal_seek(
+        self,
+        sheet_name: str,
+        target_cell_ref: str,
+        target_value: float,
+        changing_cell_ref: str,
+        max_iterations: int = 100,
+        tolerance: float = 1e-4
+    ) -> float:
+        """
+        Pure-Python Goal Seek Solver (Secant / Bisection method).
+        Iteratively adjusts changing_cell_ref until formula in target_cell_ref equals target_value.
+        Returns the solved changing cell value.
+        """
+        if sheet_name not in self.sheets:
+            raise KeyError(f"Sheet '{sheet_name}' not found")
+        sheet = self.sheets[sheet_name]
+
+        def evaluate_at(val: float) -> float:
+            sheet.set_cell_by_ref(changing_cell_ref, val)
+            res = sheet.get_cell_by_ref(target_cell_ref)
+            if res and res.formula:
+                computed = self.evaluate_formula(f"={res.formula}", sheet)
+            elif res:
+                computed = res.value
+            else:
+                computed = 0.0
+            try:
+                return float(computed)
+            except (ValueError, TypeError):
+                return 0.0
+
+        # Secant method initialization
+        x0 = 0.0
+        x1 = 1.0
+
+        orig_cell = sheet.get_cell_by_ref(changing_cell_ref)
+        if orig_cell and isinstance(orig_cell.value, (int, float)):
+            x0 = float(orig_cell.value)
+            x1 = x0 + 1.0 if x0 != 0 else 1.0
+
+        f0 = evaluate_at(x0) - target_value
+        if abs(f0) <= tolerance:
+            return x0
+
+        f1 = evaluate_at(x1) - target_value
+        if abs(f1) <= tolerance:
+            return x1
+
+        for _ in range(max_iterations):
+            if abs(f1 - f0) < 1e-12:
+                break
+            x2 = x1 - f1 * (x1 - x0) / (f1 - f0)
+            f2 = evaluate_at(x2) - target_value
+            if abs(f2) <= tolerance:
+                sheet.set_cell_by_ref(changing_cell_ref, round(x2, 6))
+                return round(x2, 6)
+            x0, f0 = x1, f1
+            x1, f1 = x2, f2
+
+        sheet.set_cell_by_ref(changing_cell_ref, round(x1, 6))
+        return round(x1, 6)
+

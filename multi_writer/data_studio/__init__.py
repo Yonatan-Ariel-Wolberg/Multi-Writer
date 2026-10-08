@@ -17,7 +17,8 @@ from .dashboard_engine import ReactiveDashboard, KpiCard, ControlSlice
 from .plotly_engine import PlotlyEngine
 from .knime_pipeline import (
     KnimePipeline, PipelineNode, CSVReaderNode, RowFilterNode,
-    ColumnFilterNode, MathFormulaNode, NormalizerNode, GroupByAggregatorNode
+    ColumnFilterNode, MathFormulaNode, NormalizerNode, GroupByAggregatorNode,
+    JoinerNode, MissingValueHandlerNode, DuplicateRemoverNode, StringManipulatorNode, LinearRegressionNode
 )
 
 __all__ = [
@@ -54,4 +55,9 @@ __all__ = [
     "MathFormulaNode",
     "NormalizerNode",
     "GroupByAggregatorNode",
+    "JoinerNode",
+    "MissingValueHandlerNode",
+    "DuplicateRemoverNode",
+    "StringManipulatorNode",
+    "LinearRegressionNode",
 ]
