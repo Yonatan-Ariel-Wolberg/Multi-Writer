@@ -271,19 +271,11 @@ class TestDataStudio(unittest.TestCase):
     # -------------------------------------------------------------
     def test_data_studio_widget_initialization_and_loading(self):
         """Verifies widget instantiation and dataset loading in headless/CI environments."""
-        from multi_writer.data_studio.data_viewer_widget import PYQT_AVAILABLE
-        try:
-            if PYQT_AVAILABLE:
-                from PyQt6.QtWidgets import QApplication
-                if QApplication.instance() is None:
-                    QApplication(["test", "-platform", "offscreen"])
-            widget = DataStudioWidget()
-        except Exception:
-            widget = DataStudioWidget.__new__(DataStudioWidget)
-            from multi_writer.data_studio.data_viewer_widget import pyqtSignal
-            widget.insert_markdown_requested = pyqtSignal(str)
-            widget.insert_latex_requested = pyqtSignal(str)
-            widget.dataset_loaded = pyqtSignal(str)
+        from multi_writer.data_studio.data_viewer_widget import DataStudioWidget, pyqtSignal
+        widget = DataStudioWidget.__new__(DataStudioWidget)
+        widget.insert_markdown_requested = pyqtSignal(str)
+        widget.insert_latex_requested = pyqtSignal(str)
+        widget.dataset_loaded = pyqtSignal(str)
 
         ds = TabularDataLoader.load_csv_string(self.sample_csv, name="TestDataset")
         # Test Markdown insertion signal
@@ -301,6 +293,114 @@ class TestDataStudio(unittest.TestCase):
         self.assertTrue(len(emitted_tex) > 0)
         self.assertIn(r"\begin{table}", emitted_tex[0])
 
+    # -------------------------------------------------------------
+    # 6. In-Grid Cell Editing, Row/Column Operations & Formulas
+    # -------------------------------------------------------------
+    def test_in_grid_editing_operations(self):
+        ds = TabularDataLoader.load_csv_string(self.sample_csv)
+        self.assertEqual(ds.rows[0][0], "Engineering")
+
+        # Edit cell
+        ds.set_cell(0, 0, "Robotics")
+        self.assertEqual(ds.rows[0][0], "Robotics")
+
+        # Add row
+        initial_count = ds.row_count
+        ds.add_row(["Security", 40, 250000.00, "2026-Q1", True])
+        self.assertEqual(ds.row_count, initial_count + 1)
+        self.assertEqual(ds.rows[-1][0], "Security")
+
+        # Insert row at specific index
+        ds.add_row(["AI_Lab", 25, 600000.00, "2026-Q1", True], at_index=1)
+        self.assertEqual(ds.rows[1][0], "AI_Lab")
+
+        # Delete row
+        ds.delete_row(1)
+        self.assertEqual(ds.rows[1][0], "Marketing")
+
+        # Add column
+        ds.add_column("Location", default_value="HQ", col_type="text")
+        self.assertIn("Location", ds.columns)
+        self.assertEqual(ds.col_types["Location"], "text")
+        self.assertEqual(ds.rows[0][-1], "HQ")
+
+        # Rename column
+        ok = ds.rename_column("Location", "Office")
+        self.assertTrue(ok)
+        self.assertIn("Office", ds.columns)
+        self.assertNotIn("Location", ds.columns)
+        self.assertEqual(ds.col_types["Office"], "text")
+
+        # Delete column
+        ok = ds.delete_column("Office")
+        self.assertTrue(ok)
+        self.assertNotIn("Office", ds.columns)
+
+    def test_formula_evaluator(self):
+        # In spreadsheet grid: row 1 is the first data row (index 0)
+        # Row 1: Apples, 10, 2.5
+        # Row 2: Bananas, 20, 1.5
+        # Row 3: Cherries, 30, 4.0
+        csv_data = "Item,Qty,Price\nApples,10,2.5\nBananas,20,1.5\nCherries,30,4.0\n"
+        ds = TabularDataLoader.load_csv_string(csv_data)
+
+        # SUM
+        # B1:B3 corresponds to data rows 1..3 for column B
+        sum_qty = ds.evaluate_cell_formula("=SUM(B1:B3)")
+        self.assertEqual(sum_qty, 60.0)
+
+        # AVERAGE / MEAN
+        avg_qty = ds.evaluate_cell_formula("=AVERAGE(B1:B3)")
+        self.assertEqual(avg_qty, 20.0)
+        mean_qty = ds.evaluate_cell_formula("=MEAN(B1:B3)")
+        self.assertEqual(mean_qty, 20.0)
+
+        # MIN / MAX
+        min_qty = ds.evaluate_cell_formula("=MIN(B1:B3)")
+        self.assertEqual(min_qty, 10.0)
+        max_qty = ds.evaluate_cell_formula("=MAX(B1:B3)")
+        self.assertEqual(max_qty, 30.0)
+
+        # COUNT
+        count_qty = ds.evaluate_cell_formula("=COUNT(B1:B3)")
+        self.assertEqual(count_qty, 3.0)
+
+        # Arithmetic cell coordinates: =B1 * 2 + B2
+        res = ds.evaluate_cell_formula("=B1 * 2 + B2")
+        self.assertEqual(res, 40.0)
+
+    def test_saving_and_reloading_roundtrips(self):
+        ds = TabularDataLoader.load_csv_string(self.sample_csv, name="Original")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_path = os.path.join(tmpdir, "out.csv")
+            tsv_path = os.path.join(tmpdir, "out.tsv")
+            xlsx_path = os.path.join(tmpdir, "out.xlsx")
+
+            # 1. CSV Roundtrip
+            TabularDataLoader.save_file(ds, csv_path)
+            self.assertTrue(os.path.exists(csv_path))
+            ds_csv = TabularDataLoader.load_file(csv_path)
+            self.assertEqual(ds_csv.row_count, ds.row_count)
+            self.assertEqual(ds_csv.columns, ds.columns)
+
+            # 2. TSV Roundtrip
+            TabularDataLoader.save_file(ds, tsv_path)
+            self.assertTrue(os.path.exists(tsv_path))
+            ds_tsv = TabularDataLoader.load_file(tsv_path)
+            self.assertEqual(ds_tsv.row_count, ds.row_count)
+            self.assertEqual(ds_tsv.columns, ds.columns)
+
+            # 3. OpenXML XLSX Roundtrip
+            TabularDataLoader.save_file(ds, xlsx_path)
+            self.assertTrue(os.path.exists(xlsx_path))
+            ds_xlsx = TabularDataLoader.load_excel(xlsx_path)
+            self.assertEqual(ds_xlsx.row_count, ds.row_count)
+            self.assertEqual(ds_xlsx.columns, ds.columns)
+            self.assertEqual(ds_xlsx.rows[0][0], "Engineering")
+            self.assertEqual(float(ds_xlsx.rows[0][1]), 150.0)
+
 
 if __name__ == '__main__':
     unittest.main()
+

@@ -15,13 +15,16 @@ try:
         QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
         QTableWidget, QTableWidgetItem, QComboBox, QLineEdit, 
         QSplitter, QTabWidget, QFileDialog, QMessageBox, QCheckBox,
-        QGroupBox, QFormLayout, QTextBrowser, QHeaderView
+        QGroupBox, QFormLayout, QTextBrowser, QHeaderView, QInputDialog
     )
     from PyQt6.QtCore import Qt, pyqtSignal
     from PyQt6.QtGui import QFont, QColor
     PYQT_AVAILABLE = True
 except ImportError:
     PYQT_AVAILABLE = False
+    class QInputDialog:
+        @staticmethod
+        def getText(*a, **k): return ("", False)
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
@@ -161,10 +164,49 @@ class DataStudioWidget(QWidget):
         tbl_layout = QVBoxLayout(self.tab_table)
         tbl_layout.setContentsMargins(0, 4, 0, 0)
 
+        # Grid Edit Toolbar
+        edit_bar = QHBoxLayout()
+        edit_bar.setSpacing(6)
+
+        btn_add_row = QPushButton("➕ Add Row")
+        btn_add_row.setToolTip("Add new row to table")
+        btn_add_row.clicked.connect(self._on_add_row)
+        edit_bar.addWidget(btn_add_row)
+
+        btn_del_row = QPushButton("➖ Delete Row")
+        btn_del_row.setToolTip("Delete currently selected row")
+        btn_del_row.clicked.connect(self._on_delete_row)
+        edit_bar.addWidget(btn_del_row)
+
+        btn_add_col = QPushButton("➕ Add Column")
+        btn_add_col.setToolTip("Add new column to table")
+        btn_add_col.clicked.connect(self._on_add_column)
+        edit_bar.addWidget(btn_add_col)
+
+        btn_del_col = QPushButton("➖ Delete Column")
+        btn_del_col.setToolTip("Delete currently selected column")
+        btn_del_col.clicked.connect(self._on_delete_column)
+        edit_bar.addWidget(btn_del_col)
+
+        edit_bar.addStretch()
+
+        btn_save = QPushButton("💾 Save Dataset")
+        btn_save.setToolTip("Save changes to disk (.csv, .tsv, .xlsx)")
+        btn_save.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
+        btn_save.clicked.connect(self._on_save_dataset)
+        edit_bar.addWidget(btn_save)
+
+        btn_save_as = QPushButton("💾 Save As...")
+        btn_save_as.clicked.connect(self._on_save_dataset_as)
+        edit_bar.addWidget(btn_save_as)
+
+        tbl_layout.addLayout(edit_bar)
+
         self.grid = QTableWidget()
         self.grid.setAlternatingRowColors(True)
         self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.grid.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.grid.itemChanged.connect(self._on_cell_changed)
         tbl_layout.addWidget(self.grid)
 
         # Column stats bar
@@ -306,6 +348,7 @@ class DataStudioWidget(QWidget):
         self.load_dataset(dataset, file_path=file_path)
 
     def _populate_grid(self, dataset: TabularDataset):
+        self._is_populating = True
         self.grid.blockSignals(True)
         self.grid.clear()
         self.grid.setRowCount(dataset.row_count)
@@ -327,7 +370,104 @@ class DataStudioWidget(QWidget):
                 self.grid.setItem(r_idx, c_idx, item)
 
         self.grid.blockSignals(False)
+        self._is_populating = False
         self.grid.currentCellChanged.connect(self._on_cell_selected)
+
+    def _on_cell_changed(self, item):
+        if getattr(self, '_is_populating', False) or not self.dataset:
+            return
+        row = item.row()
+        col = item.column()
+        raw_text = item.text().strip()
+
+        if raw_text.startswith("="):
+            res = self.dataset.evaluate_cell_formula(raw_text)
+            self.dataset.set_cell(row, col, res)
+            self._is_populating = True
+            item.setText(str(res))
+            self._is_populating = False
+        else:
+            self.dataset.set_cell(row, col, raw_text)
+
+        self._is_dirty = True
+        self.lbl_status.setText(
+            f"<b>{self.dataset.name}* (Unsaved Changes)</b>: {self.dataset.row_count:,} rows × {self.dataset.col_count} columns"
+        )
+        self._render_current_plot()
+
+    def _on_add_row(self):
+        if not self.dataset:
+            return
+        curr = self.grid.currentRow()
+        insert_idx = curr + 1 if curr >= 0 else self.dataset.row_count
+        self.dataset.add_row(at_index=insert_idx)
+        self._populate_grid(self.dataset)
+        self._is_dirty = True
+
+    def _on_delete_row(self):
+        if not self.dataset or self.dataset.row_count == 0:
+            return
+        curr = self.grid.currentRow()
+        if curr >= 0:
+            self.dataset.delete_row(curr)
+            self._populate_grid(self.dataset)
+            self._is_dirty = True
+
+    def _on_add_column(self):
+        if not self.dataset:
+            return
+        col_name, ok = QInputDialog.getText(self, "Add Column", "Enter column name:")
+        if ok and col_name.strip():
+            self.dataset.add_column(col_name.strip())
+            self._populate_grid(self.dataset)
+            self._update_shelves(self.dataset)
+            self._is_dirty = True
+
+    def _on_delete_column(self):
+        if not self.dataset or self.dataset.col_count <= 1:
+            return
+        curr = self.grid.currentColumn()
+        if 0 <= curr < len(self.dataset.columns):
+            col_name = self.dataset.columns[curr]
+            reply = QMessageBox.question(
+                self, "Delete Column", f"Delete column '{col_name}'?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self.dataset.delete_column(col_name)
+                self._populate_grid(self.dataset)
+                self._update_shelves(self.dataset)
+                self._is_dirty = True
+
+    def _on_save_dataset(self):
+        if not self.dataset:
+            return
+        if self.current_file_path:
+            self._save_to_path(self.current_file_path)
+        else:
+            self._on_save_dataset_as()
+
+    def _on_save_dataset_as(self):
+        if not self.dataset:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Dataset", f"{self.dataset.name}.csv",
+            "CSV Files (*.csv);;Excel Files (*.xlsx);;TSV Files (*.tsv);;All Files (*)"
+        )
+        if path:
+            self._save_to_path(path)
+
+    def _save_to_path(self, target_path: str):
+        try:
+            TabularDataLoader.save_file(self.dataset, target_path)
+            self.current_file_path = target_path
+            self._is_dirty = False
+            self.lbl_status.setText(
+                f"<b>{self.dataset.name}</b>: Saved successfully to {os.path.basename(target_path)}!"
+            )
+            QMessageBox.information(self, "Saved", f"Dataset saved successfully to:\n{target_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Save Error", f"Failed to save dataset:\n{e}")
 
     def _on_cell_selected(self, row: int, col: int):
         if not self.dataset or col < 0 or col >= len(self.dataset.columns):

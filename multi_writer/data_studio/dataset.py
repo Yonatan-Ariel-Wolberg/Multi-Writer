@@ -9,6 +9,7 @@ import csv
 import io
 import math
 import re
+import html
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple, Callable
@@ -310,6 +311,148 @@ class TabularDataset:
     def head(self, n: int = 10) -> 'TabularDataset':
         return TabularDataset(f"{self.name} (Top {n})", self.columns, self.rows[:n])
 
+    def set_cell(self, row_idx: int, col_idx: int, value: Any):
+        """Sets a cell's value and invalidates cached column stats."""
+        if 0 <= row_idx < len(self.rows) and 0 <= col_idx < len(self.columns):
+            self.rows[row_idx][col_idx] = value
+            self._stats_cache.clear()
+
+    def add_row(self, row_values: Optional[List[Any]] = None, at_index: Optional[int] = None):
+        """Appends or inserts a new row in the dataset."""
+        if row_values is None:
+            new_r = ["" for _ in range(len(self.columns))]
+        else:
+            new_r = list(row_values)
+            while len(new_r) < len(self.columns):
+                new_r.append("")
+            new_r = new_r[:len(self.columns)]
+
+        if at_index is not None and 0 <= at_index <= len(self.rows):
+            self.rows.insert(at_index, new_r)
+        else:
+            self.rows.append(new_r)
+        self._stats_cache.clear()
+
+    def delete_row(self, row_idx: int) -> bool:
+        """Deletes a row by index."""
+        if 0 <= row_idx < len(self.rows):
+            self.rows.pop(row_idx)
+            self._stats_cache.clear()
+            return True
+        return False
+
+    def add_column(self, col_name: str, default_value: Any = "", col_type: str = "text"):
+        """Adds a new column to the dataset."""
+        name = col_name.strip() or f"Col_{len(self.columns)+1}"
+        if name in self.columns:
+            name = f"{name}_{len(self.columns)+1}"
+        self.columns.append(name)
+        self.col_types[name] = col_type
+        for r in self.rows:
+            r.append(default_value)
+        self._stats_cache.clear()
+
+    def delete_column(self, col_name: str) -> bool:
+        """Removes a column from the dataset."""
+        if col_name in self.columns and len(self.columns) > 1:
+            idx = self.columns.index(col_name)
+            self.columns.pop(idx)
+            self.col_types.pop(col_name, None)
+            for r in self.rows:
+                if idx < len(r):
+                    r.pop(idx)
+            self._stats_cache.clear()
+            return True
+        return False
+
+    def rename_column(self, old_name: str, new_name: str) -> bool:
+        """Renames an existing column."""
+        if old_name in self.columns and new_name.strip() and new_name not in self.columns:
+            idx = self.columns.index(old_name)
+            self.columns[idx] = new_name.strip()
+            if old_name in self.col_types:
+                self.col_types[new_name.strip()] = self.col_types.pop(old_name)
+            self._stats_cache.clear()
+            return True
+        return False
+
+    def evaluate_cell_formula(self, formula: str) -> Any:
+        """Evaluates spreadsheet formulas like =SUM(A1:A5) or =AVERAGE(B1:B10)."""
+        if not str(formula).startswith("="):
+            return formula
+
+        f = str(formula)[1:].strip()
+        # Handle functions: SUM, AVERAGE, MEAN, MIN, MAX, COUNT
+        m = re.match(r'^(SUM|AVERAGE|MEAN|MIN|MAX|COUNT)\(([A-Za-z0-9:]+)\)$', f, re.IGNORECASE)
+        if m:
+            func_name = m.group(1).upper()
+            range_str = m.group(2)
+            vals = self._get_cell_range_values(range_str)
+            nums = [float(v) for v in vals if isinstance(v, (int, float)) or (isinstance(v, str) and TabularDataset._is_numeric_str(v))]
+            if not nums:
+                return 0.0 if func_name in ("SUM", "COUNT") else "N/A"
+            if func_name == "SUM":
+                return sum(nums)
+            elif func_name in ("AVERAGE", "MEAN"):
+                return sum(nums) / len(nums)
+            elif func_name == "MIN":
+                return min(nums)
+            elif func_name == "MAX":
+                return max(nums)
+            elif func_name == "COUNT":
+                return float(len(nums))
+
+        # Handle arithmetic formulas e.g. =A1 + B1
+        try:
+            def repl_ref(match):
+                coord = match.group(0)
+                val = self._get_cell_by_coord(coord)
+                try:
+                    return str(float(val))
+                except (ValueError, TypeError):
+                    return "0.0"
+            eval_expr = re.sub(r'[A-Za-z]+[0-9]+', repl_ref, f)
+            if re.match(r'^[0-9\.\s\+\-\*\/\(\)]+$', eval_expr):
+                return eval(eval_expr, {"__builtins__": None}, {})
+        except Exception:
+            pass
+
+        return formula
+
+    def _get_cell_by_coord(self, coord: str) -> Any:
+        m = re.match(r'^([A-Za-z]+)([0-9]+)$', coord)
+        if not m:
+            return None
+        col_letters = m.group(1).upper()
+        row_num = int(m.group(2)) - 1
+        col_idx = TabularDataLoader._col_letters_to_index(col_letters)
+        if 0 <= row_num < len(self.rows) and 0 <= col_idx < len(self.columns):
+            return self.rows[row_num][col_idx]
+        return None
+
+    def _get_cell_range_values(self, range_str: str) -> List[Any]:
+        if ":" in range_str:
+            start_c, end_c = range_str.split(":", 1)
+            m1 = re.match(r'^([A-Za-z]+)([0-9]+)$', start_c.strip())
+            m2 = re.match(r'^([A-Za-z]+)([0-9]+)$', end_c.strip())
+            if m1 and m2:
+                c1 = TabularDataLoader._col_letters_to_index(m1.group(1).upper())
+                r1 = int(m1.group(2)) - 1
+                c2 = TabularDataLoader._col_letters_to_index(m2.group(1).upper())
+                r2 = int(m2.group(2)) - 1
+                r_start, r_end = min(r1, r2), max(r1, r2)
+                c_start, c_end = min(c1, c2), max(c1, c2)
+                vals = []
+                for r in range(r_start, r_end + 1):
+                    for c in range(c_start, c_end + 1):
+                        if 0 <= r < len(self.rows) and 0 <= c < len(self.columns):
+                            vals.append(self.rows[r][c])
+                return vals
+        else:
+            val = self._get_cell_by_coord(range_str.strip())
+            return [val] if val is not None else []
+        return []
+
 
 class TabularDataLoader:
     """Universal reader for CSV, TSV, and Excel spreadsheets with zero external dependencies."""
@@ -514,3 +657,146 @@ class TabularDataLoader:
         for char in letters.upper():
             idx = idx * 26 + (ord(char) - ord('A') + 1)
         return max(0, idx - 1)
+
+    @staticmethod
+    def _col_index_to_letters(idx: int) -> str:
+        res = ""
+        idx += 1
+        while idx > 0:
+            idx, rem = divmod(idx - 1, 26)
+            res = chr(65 + rem) + res
+        return res
+
+    @classmethod
+    def save_csv(cls, dataset: TabularDataset, file_path: str, delimiter: str = ","):
+        """Saves dataset to CSV or TSV file."""
+        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
+        with open(file_path, "w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f, delimiter=delimiter)
+            writer.writerow(dataset.columns)
+            for r in dataset.rows:
+                writer.writerow(r)
+
+    @classmethod
+    def save_tsv(cls, dataset: TabularDataset, file_path: str):
+        """Saves dataset to TSV file."""
+        cls.save_csv(dataset, file_path, delimiter="\t")
+
+    @classmethod
+    def save_excel(cls, dataset: TabularDataset, file_path: str, sheet_name: str = "Sheet1"):
+        """
+        Pure Python OpenXML Excel (.xlsx) generator with zero external dependencies.
+        Produces compliant, fully functional Microsoft Excel workbook.
+        """
+        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
+        with zipfile.ZipFile(file_path, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+            # [Content_Types].xml
+            ct_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+                '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+                '  <Default Extension="xml" ContentType="application/xml"/>\n'
+                '  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>\n'
+                '  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>\n'
+                '  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>\n'
+                '</Types>'
+            )
+            z.writestr('[Content_Types].xml', ct_xml)
+
+            # _rels/.rels
+            rels_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+                '  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>\n'
+                '</Relationships>'
+            )
+            z.writestr('_rels/.rels', rels_xml)
+
+            # xl/workbook.xml
+            wb_xml = (
+                f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
+                f'  <sheets>\n'
+                f'    <sheet name="{html.escape(sheet_name)}" sheetId="1" r:id="rId1"/>\n'
+                f'  </sheets>\n'
+                f'</workbook>'
+            )
+            z.writestr('xl/workbook.xml', wb_xml)
+
+            # xl/_rels/workbook.xml.rels
+            wb_rels = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+                '  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>\n'
+                '  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>\n'
+                '</Relationships>'
+            )
+            z.writestr('xl/_rels/workbook.xml.rels', wb_rels)
+
+            # Shared strings & Worksheet data
+            shared_strings = []
+            string_index = {}
+
+            def get_str_id(s):
+                if s not in string_index:
+                    string_index[s] = len(shared_strings)
+                    shared_strings.append(s)
+                return string_index[s]
+
+            sheet_rows = []
+            # Header row
+            h_cells = []
+            for c_i, col in enumerate(dataset.columns):
+                c_ref = f"{cls._col_index_to_letters(c_i)}1"
+                s_id = get_str_id(str(col))
+                h_cells.append(f'<c r="{c_ref}" t="s"><v>{s_id}</v></c>')
+            sheet_rows.append(f'<row r="1">{"".join(h_cells)}</row>')
+
+            # Data rows
+            for r_i, r in enumerate(dataset.rows):
+                row_num = r_i + 2
+                cells = []
+                for c_i, val in enumerate(r):
+                    if val is None or val == "":
+                        continue
+                    c_ref = f"{cls._col_index_to_letters(c_i)}{row_num}"
+                    if isinstance(val, (int, float)):
+                        cells.append(f'<c r="{c_ref}"><v>{val}</v></c>')
+                    elif isinstance(val, str) and TabularDataset._is_numeric_str(val):
+                        cells.append(f'<c r="{c_ref}"><v>{val.replace(",", "").strip()}</v></c>')
+                    elif isinstance(val, bool):
+                        cells.append(f'<c r="{c_ref}" t="b"><v>{1 if val else 0}</v></c>')
+                    else:
+                        s_id = get_str_id(str(val))
+                        cells.append(f'<c r="{c_ref}" t="s"><v>{s_id}</v></c>')
+                sheet_rows.append(f'<row r="{row_num}">{"".join(cells)}</row>')
+
+            ws_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">\n'
+                f'  <sheetData>{"".join(sheet_rows)}</sheetData>\n'
+                '</worksheet>'
+            )
+            z.writestr('xl/worksheets/sheet1.xml', ws_xml)
+
+            # xl/sharedStrings.xml
+            si_nodes = [f'<si><t>{html.escape(s)}</t></si>' for s in shared_strings]
+            ss_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{len(shared_strings)}" uniqueCount="{len(shared_strings)}">\n'
+                f'  {"".join(si_nodes)}\n'
+                '</sst>'
+            )
+            z.writestr('xl/sharedStrings.xml', ss_xml)
+
+    @classmethod
+    def save_file(cls, dataset: TabularDataset, file_path: str):
+        """Dispatches save based on file extension."""
+        ext = os.path.splitext(file_path)[1].lower()
+        if ext in (".xlsx", ".xlsm"):
+            cls.save_excel(dataset, file_path)
+        elif ext in (".tsv", ".tab"):
+            cls.save_tsv(dataset, file_path)
+        else:
+            cls.save_csv(dataset, file_path)

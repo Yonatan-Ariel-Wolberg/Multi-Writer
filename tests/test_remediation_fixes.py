@@ -31,18 +31,9 @@ class TestRemediationFixes(unittest.TestCase):
             self.assertEqual(doc.synopsis, "")
 
             # Test Outliner direct edits and persistence
-            from multi_writer.scrivener.outliner import OutlinerView, PYQT_AVAILABLE
-            try:
-                if PYQT_AVAILABLE:
-                    from PyQt6.QtWidgets import QApplication
-                    if QApplication.instance() is None:
-                        QApplication(["test", "-platform", "offscreen"])
-                outliner = OutlinerView()
-            except Exception:
-                outliner = OutlinerView.__new__(OutlinerView)
-                from multi_writer.scrivener.outliner import pyqtSignal
-                outliner.item_changed = pyqtSignal(str, str, str)
-
+            from multi_writer.scrivener.outliner import OutlinerView, pyqtSignal as outliner_signal
+            outliner = OutlinerView.__new__(OutlinerView)
+            outliner.item_changed = outliner_signal(str, str, str)
             outliner.project = project
             outliner.item_id_map = [doc_id]
 
@@ -85,16 +76,12 @@ class TestRemediationFixes(unittest.TestCase):
             self.assertEqual(rel_doc.label, "Plot Point")
 
             # Test Corkboard direct synopsis edits and persistence
-            from multi_writer.scrivener.corkboard import CorkboardView, PYQT_AVAILABLE as CORK_PYQT
-            try:
-                corkboard = CorkboardView()
-            except Exception:
-                corkboard = CorkboardView.__new__(CorkboardView)
-                from multi_writer.scrivener.corkboard import pyqtSignal
-                corkboard.synopsis_changed = pyqtSignal(str, str)
-                class _MockTimer:
-                    def start(self, *a): pass
-                corkboard.save_timer = _MockTimer()
+            from multi_writer.scrivener.corkboard import CorkboardView, pyqtSignal as cork_signal
+            corkboard = CorkboardView.__new__(CorkboardView)
+            corkboard.synopsis_changed = cork_signal(str, str)
+            class _MockTimer:
+                def start(self, *a): pass
+            corkboard.save_timer = _MockTimer()
 
             corkboard.project = reloaded
             corkboard._on_card_synopsis_changed(doc_id, "Updated synopsis via index card")

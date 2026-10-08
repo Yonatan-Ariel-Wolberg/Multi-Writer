@@ -1,0 +1,635 @@
+"""
+Full-Featured Microsoft Word (.docx) Editor and Paginated Live Preview.
+Provides side-by-side editing, formatting ribbon, Word document layout preview,
+and direct bidirectional saving to .docx.
+"""
+
+import os
+import re
+import html
+from typing import Optional, Dict, Any, List
+
+from ..export.docx_export import DocxEngine
+
+try:
+    from PyQt6.QtWidgets import (
+        QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, 
+        QTextEdit, QSplitter, QComboBox, QFileDialog, QMessageBox,
+        QToolBar, QFontComboBox, QSpinBox, QMenu
+    )
+    from PyQt6.QtCore import Qt, pyqtSignal, QTimer
+    from PyQt6.QtGui import QFont, QTextCursor
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._signals = {}
+            self._text = ""
+        def __getattr__(self, name):
+            if name.endswith("Changed") or name in ("clicked", "timeout"):
+                if name not in self._signals:
+                    self._signals[name] = pyqtSignal()
+                return self._signals[name]
+            return lambda *a, **k: self
+        def setContentsMargins(self, *a, **k): pass
+        def addWidget(self, *a, **k): pass
+        def addLayout(self, *a, **k): pass
+        def addStretch(self, *a, **k): pass
+        def setStyleSheet(self, *a, **k): pass
+        def setToolTip(self, *a, **k): pass
+        def addItems(self, *a, **k): pass
+        def setSizes(self, *a, **k): pass
+        def setPlainText(self, t): self._text = str(t)
+        def toPlainText(self): return self._text
+        def setHtml(self, *a, **k): pass
+        def setVisible(self, *a, **k): pass
+        def setText(self, *a, **k): pass
+        def blockSignals(self, *a): pass
+        def verticalScrollBar(self):
+            class _V:
+                def value(self): return 0
+                def setValue(self, *a): pass
+            return _V()
+        def textCursor(self):
+            class _C:
+                def hasSelection(self): return False
+                def selectedText(self): return ""
+                def insertText(self, *a): pass
+                def movePosition(self, *a, **k): pass
+            return _C()
+        def setTextCursor(self, *a): pass
+    QWidget = _DummyWidget
+    QVBoxLayout = _DummyWidget
+    QHBoxLayout = _DummyWidget
+    QPushButton = _DummyWidget
+    QLabel = _DummyWidget
+    QTextEdit = _DummyWidget
+    QSplitter = _DummyWidget
+    QComboBox = _DummyWidget
+    QFileDialog = _DummyWidget
+    QMessageBox = _DummyWidget
+    QToolBar = _DummyWidget
+    class _DummyQt:
+        class Orientation:
+            Horizontal = 0
+            Vertical = 1
+    Qt = _DummyQt
+    def pyqtSignal(*args, **kwargs):
+        class _Signal:
+            def __init__(self): self._cbs = []
+            def connect(self, cb): self._cbs.append(cb)
+            def emit(self, *a, **k):
+                for cb in self._cbs: cb(*a, **k)
+        return _Signal()
+
+
+class WordPreviewRenderer:
+    """Renders document content into a realistic Microsoft Word page preview."""
+
+    @classmethod
+    def render(cls, markdown_text: str, title: str = "Document") -> str:
+        # Convert markdown text to clean HTML
+        html_body = cls._markdown_to_word_html(markdown_text)
+
+        return f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{html.escape(title)} - Word Preview</title>
+    <style>
+        body {{
+            background-color: #f1f5f9;
+            margin: 0;
+            padding: 24px 12px;
+            font-family: "Calibri", "Aptos", "Segoe UI", Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+        }}
+        .word-page {{
+            background: #ffffff;
+            width: 100%;
+            max-width: 750px;
+            min-height: 1000px;
+            padding: 72px 72px 72px 72px; /* 1-inch Word margins */
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
+            border: 1px solid #cbd5e1;
+            box-sizing: border-box;
+            color: #1e293b;
+            line-height: 1.5;
+            font-size: 11pt;
+        }}
+        h1 {{
+            font-family: "Georgia", "Calibri", serif;
+            font-size: 22pt;
+            color: #1e3a8a; /* Word Primary Blue */
+            margin-top: 0;
+            margin-bottom: 12px;
+            font-weight: 600;
+        }}
+        h2 {{
+            font-family: "Georgia", "Calibri", serif;
+            font-size: 16pt;
+            color: #1e40af;
+            border-bottom: 1px solid #e2e8f0;
+            padding-bottom: 4px;
+            margin-top: 24px;
+            margin-bottom: 10px;
+            font-weight: 600;
+        }}
+        h3 {{
+            font-family: "Georgia", "Calibri", serif;
+            font-size: 13pt;
+            color: #3b82f6;
+            margin-top: 18px;
+            margin-bottom: 8px;
+            font-weight: 600;
+        }}
+        p {{
+            margin-top: 0;
+            margin-bottom: 10pt;
+            text-align: justify;
+        }}
+        blockquote {{
+            margin: 14px 0 14px 28px;
+            padding-left: 14px;
+            border-left: 3px solid #3b82f6;
+            color: #475569;
+            font-style: italic;
+        }}
+        ul, ol {{
+            margin-top: 0;
+            margin-bottom: 10pt;
+            padding-left: 28px;
+        }}
+        li {{
+            margin-bottom: 4pt;
+        }}
+        table {{
+            width: 100%;
+            border-collapse: collapse;
+            margin: 16px 0;
+            font-size: 10pt;
+        }}
+        th, td {{
+            border: 1px solid #cbd5e1;
+            padding: 7px 10px;
+            text-align: left;
+        }}
+        th {{
+            background-color: #f8fafc;
+            color: #1e293b;
+            font-weight: 600;
+        }}
+        tr:nth-child(even) {{
+            background-color: #f8fafc;
+        }}
+        code {{
+            font-family: "Consolas", monospace;
+            background: #f1f5f9;
+            padding: 2px 4px;
+            border-radius: 3px;
+            font-size: 9.5pt;
+        }}
+        pre {{
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: "Consolas", monospace;
+            font-size: 9.5pt;
+            overflow-x: auto;
+        }}
+        .page-break {{
+            border-top: 1px dashed #94a3b8;
+            margin: 30px 0;
+            text-align: center;
+        }}
+        .page-break::after {{
+            content: "Page Break";
+            background: #f1f5f9;
+            color: #64748b;
+            padding: 0 8px;
+            font-size: 9pt;
+            position: relative;
+            top: -9px;
+        }}
+    </style>
+</head>
+<body>
+    <div class="word-page">
+        {html_body}
+    </div>
+</body>
+</html>
+"""
+
+    @classmethod
+    def _markdown_to_word_html(cls, md: str) -> str:
+        lines = md.split("\n")
+        out = []
+        in_table = False
+        table_rows = []
+        in_ul = False
+        in_ol = False
+        in_code = False
+        code_buf = []
+
+        for line in lines:
+            s = line.strip()
+
+            # Code block
+            if s.startswith("```"):
+                if in_code:
+                    in_code = False
+                    out.append(f"<pre><code>{html.escape(chr(10).join(code_buf))}</code></pre>")
+                    code_buf = []
+                else:
+                    in_code = True
+                    code_buf = []
+                continue
+            if in_code:
+                code_buf.append(line)
+                continue
+
+            # Table handling
+            if s.startswith("|") and s.endswith("|"):
+                if not in_table:
+                    in_table = True
+                    table_rows = []
+                table_rows.append(s)
+                continue
+            elif in_table:
+                in_table = False
+                out.append(cls._render_html_table(table_rows))
+                table_rows = []
+
+            # Page Break
+            if s in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
+                out.append('<div class="page-break"></div>')
+                continue
+
+            # Lists
+            if s.startswith("- ") or s.startswith("* "):
+                if not in_ul:
+                    in_ul = True
+                    out.append("<ul>")
+                out.append(f"<li>{cls._format_inline(s[2:])}</li>")
+                continue
+            elif in_ul:
+                in_ul = False
+                out.append("</ul>")
+
+            if re.match(r'^\d+\.\s', s):
+                if not in_ol:
+                    in_ol = True
+                    out.append("<ol>")
+                item_txt = re.sub(r'^\d+\.\s', '', s)
+                out.append(f"<li>{cls._format_inline(item_txt)}</li>")
+                continue
+            elif in_ol:
+                in_ol = False
+                out.append("</ol>")
+
+            # Headings
+            if s.startswith("### "):
+                out.append(f"<h3>{cls._format_inline(s[4:])}</h3>")
+            elif s.startswith("## "):
+                out.append(f"<h2>{cls._format_inline(s[3:])}</h2>")
+            elif s.startswith("# "):
+                out.append(f"<h1>{cls._format_inline(s[2:])}</h1>")
+            elif s.startswith("> "):
+                out.append(f"<blockquote>{cls._format_inline(s[2:])}</blockquote>")
+            elif s:
+                out.append(f"<p>{cls._format_inline(s)}</p>")
+
+        if in_table and table_rows:
+            out.append(cls._render_html_table(table_rows))
+        if in_ul:
+            out.append("</ul>")
+        if in_ol:
+            out.append("</ol>")
+
+        return "\n".join(out)
+
+    @classmethod
+    def _render_html_table(cls, rows: List[str]) -> str:
+        if not rows:
+            return ""
+        html_tbl = ["<table>"]
+        is_first = True
+        for r in rows:
+            cells = [c.strip() for c in r.split("|")[1:-1]]
+            if all(set(c).issubset({'-', ':', ' '}) for c in cells):
+                continue  # Divider line
+            tag = "th" if is_first else "td"
+            row_html = "".join(f"<{tag}>{cls._format_inline(c)}</{tag}>" for c in cells)
+            html_tbl.append(f"<tr>{row_html}</tr>")
+            is_first = False
+        html_tbl.append("</table>")
+        return "\n".join(html_tbl)
+
+    @classmethod
+    def _format_inline(cls, text: str) -> str:
+        s = html.escape(text)
+        # Bold **text**
+        s = re.sub(r'\*\*(.*?)\*\*', r'<b>\1</b>', s)
+        # Italic *text*
+        s = re.sub(r'\*(.*?)\*', r'<i>\1</i>', s)
+        # Underline <u>text</u> or __text__
+        s = re.sub(r'__(.*?)__', r'<u>\1</u>', s)
+        # Strikethrough ~~text~~
+        s = re.sub(r'~~(.*?)~~', r'<s>\1</s>', s)
+        # Inline code `code`
+        s = re.sub(r'`(.*?)`', r'<code>\1</code>', s)
+        return s
+
+
+class DocxEditorTab(QWidget):
+    """
+    Full-featured Microsoft Word (.docx) Editor.
+    Features:
+    - Split-pane Word editor and realistic paginated Word document preview
+    - Formatting ribbon (Headings, Bold, Italic, Lists, Tables, Page Breaks)
+    - Direct import and bidirectional saving to .docx
+    - Import to Binder manuscript
+    - Word count & page estimates
+    """
+    import_to_binder_requested = pyqtSignal(str, str)
+    send_to_latex = pyqtSignal(str)
+    send_to_markdown = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.current_filepath: Optional[str] = None
+        self.current_filename: str = "Document.docx"
+        self._is_dirty: bool = False
+
+        self._init_ui()
+
+    def _init_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # 1. Top File & Action Ribbon
+        file_ribbon = QHBoxLayout()
+        file_ribbon.setContentsMargins(8, 6, 8, 6)
+        file_ribbon.setSpacing(8)
+
+        self.lbl_title = QLabel("<b>DOCX: Untitled.docx</b>")
+        self.lbl_title.setStyleSheet("font-size: 13px; color: #1e3a8a;")
+        file_ribbon.addWidget(self.lbl_title)
+
+        btn_open = QPushButton("📂 Open .docx")
+        btn_open.clicked.connect(self._open_docx)
+        file_ribbon.addWidget(btn_open)
+
+        btn_save = QPushButton("💾 Save .docx")
+        btn_save.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold;")
+        btn_save.clicked.connect(self._save_docx)
+        file_ribbon.addWidget(btn_save)
+
+        btn_save_as = QPushButton("💾 Save As...")
+        btn_save_as.clicked.connect(self._save_as_docx)
+        file_ribbon.addWidget(btn_save_as)
+
+        btn_binder = QPushButton("📥 Import into Binder")
+        btn_binder.setToolTip("Import document directly into manuscript Binder tree")
+        btn_binder.clicked.connect(self._import_binder)
+        file_ribbon.addWidget(btn_binder)
+
+        file_ribbon.addStretch()
+
+        self.cb_view = QComboBox()
+        self.cb_view.addItems(["Split View (Editor + Word Preview)", "Editor Only", "Word Preview Only"])
+        self.cb_view.currentTextChanged.connect(self._on_view_changed)
+        file_ribbon.addWidget(self.cb_view)
+
+        main_layout.addLayout(file_ribbon)
+
+        # 2. Word Formatting Toolbar
+        fmt_bar = QHBoxLayout()
+        fmt_bar.setContentsMargins(8, 2, 8, 4)
+        fmt_bar.setSpacing(4)
+
+        self.cb_style = QComboBox()
+        self.cb_style.addItems(["Normal Text", "Heading 1", "Heading 2", "Heading 3", "Quote Block"])
+        self.cb_style.currentTextChanged.connect(self._apply_style)
+        fmt_bar.addWidget(self.cb_style)
+
+        btn_bold = QPushButton("𝐁")
+        btn_bold.setToolTip("Bold (**text**)")
+        btn_bold.clicked.connect(lambda: self._wrap_selection("**", "**"))
+        fmt_bar.addWidget(btn_bold)
+
+        btn_italic = QPushButton("𝐼")
+        btn_italic.setToolTip("Italic (*text*)")
+        btn_italic.clicked.connect(lambda: self._wrap_selection("*", "*"))
+        fmt_bar.addWidget(btn_italic)
+
+        btn_underline = QPushButton("𝐔")
+        btn_underline.setToolTip("Underline (__text__)")
+        btn_underline.clicked.connect(lambda: self._wrap_selection("__", "__"))
+        fmt_bar.addWidget(btn_underline)
+
+        btn_bullet = QPushButton("• Bullet")
+        btn_bullet.setToolTip("Bullet List")
+        btn_bullet.clicked.connect(self._insert_bullet)
+        fmt_bar.addWidget(btn_bullet)
+
+        btn_number = QPushButton("1. Number")
+        btn_number.setToolTip("Numbered List")
+        btn_number.clicked.connect(self._insert_number)
+        fmt_bar.addWidget(btn_number)
+
+        btn_table = QPushButton("▦ Table")
+        btn_table.setToolTip("Insert 3x3 Table")
+        btn_table.clicked.connect(self._insert_table)
+        fmt_bar.addWidget(btn_table)
+
+        btn_pagebreak = QPushButton("📄 Page Break")
+        btn_pagebreak.setToolTip("Insert Word Page Break")
+        btn_pagebreak.clicked.connect(self._insert_page_break)
+        fmt_bar.addWidget(btn_pagebreak)
+
+        fmt_bar.addStretch()
+        main_layout.addLayout(fmt_bar)
+
+        # 3. Main Workspace Splitter
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Left: Document Editor
+        self.editor = QTextEdit()
+        self.editor.setFont(QFont("Calibri", 11))
+        self.editor.setPlaceholderText("Write your Word manuscript here or open a .docx file...")
+        self.editor.textChanged.connect(self._on_text_modified)
+        self.splitter.addWidget(self.editor)
+
+        # Right: Live Paginated Word Preview
+        self.preview = QTextEdit()
+        self.preview.setReadOnly(True)
+        self.splitter.addWidget(self.preview)
+
+        self.splitter.setSizes([600, 600])
+        main_layout.addWidget(self.splitter)
+
+        # 4. Status & Word Metrics Bar
+        self.status_bar = QHBoxLayout()
+        self.status_bar.setContentsMargins(8, 3, 8, 3)
+        self.lbl_stats = QLabel("Words: 0 | Chars: 0 | Pages: 0.0 (est.)")
+        self.lbl_stats.setStyleSheet("color: #64748b; font-size: 11px;")
+        self.status_bar.addWidget(self.lbl_stats)
+        self.status_bar.addStretch()
+        main_layout.addLayout(self.status_bar)
+
+        # Debounced preview timer
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setInterval(250)
+        self.preview_timer.timeout.connect(self._update_preview)
+
+    def set_text(self, text: str):
+        self.editor.blockSignals(True)
+        self.editor.setPlainText(text)
+        self.editor.blockSignals(False)
+        self._update_preview()
+        self._update_stats()
+
+    def get_text(self) -> str:
+        return self.editor.toPlainText()
+
+    def _on_text_modified(self):
+        self._is_dirty = True
+        self.preview_timer.start(250)
+        self._update_stats()
+
+    def _update_stats(self):
+        txt = self.editor.toPlainText()
+        words = len(txt.split()) if txt else 0
+        chars = len(txt)
+        pages = max(1.0, words / 250.0) if words > 0 else 0.0
+        self.lbl_stats.setText(f"Words: {words:,} | Chars: {chars:,} | Pages: ~{pages:.1f} pages (Word standard)")
+
+    def _update_preview(self):
+        txt = self.editor.toPlainText()
+        html_preview = WordPreviewRenderer.render(txt, title=self.current_filename)
+        vbar = self.preview.verticalScrollBar()
+        old_val = vbar.value()
+        self.preview.setHtml(html_preview)
+        vbar.setValue(old_val)
+
+    def _on_view_changed(self, mode: str):
+        if "Split" in mode:
+            self.editor.setVisible(True)
+            self.preview.setVisible(True)
+            self.splitter.setSizes([600, 600])
+        elif "Editor" in mode:
+            self.editor.setVisible(True)
+            self.preview.setVisible(False)
+        elif "Preview" in mode:
+            self.editor.setVisible(False)
+            self.preview.setVisible(True)
+
+    def _wrap_selection(self, before: str, after: str):
+        cursor = self.editor.textCursor()
+        sel = cursor.selectedText()
+        if sel:
+            cursor.insertText(f"{before}{sel}{after}")
+        else:
+            cursor.insertText(f"{before}{after}")
+            cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.MoveAnchor, len(after))
+            self.editor.setTextCursor(cursor)
+
+    def _apply_style(self, style_name: str):
+        if style_name == "Heading 1":
+            self._insert_prefix("# ")
+        elif style_name == "Heading 2":
+            self._insert_prefix("## ")
+        elif style_name == "Heading 3":
+            self._insert_prefix("### ")
+        elif style_name == "Quote Block":
+            self._insert_prefix("> ")
+
+    def _insert_prefix(self, prefix: str):
+        cursor = self.editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+        cursor.insertText(prefix)
+
+    def _insert_bullet(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText("\n- Bullet item\n")
+
+    def _insert_number(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText("\n1. Numbered item\n")
+
+    def _insert_table(self):
+        tbl = (
+            "\n| Header 1 | Header 2 | Header 3 |\n"
+            "| :--- | :--- | :--- |\n"
+            "| Item A | Value 1 | Details |\n"
+            "| Item B | Value 2 | Details |\n"
+        )
+        cursor = self.editor.textCursor()
+        cursor.insertText(tbl)
+
+    def _insert_page_break(self):
+        cursor = self.editor.textCursor()
+        cursor.insertText("\n---pagebreak---\n")
+
+    def _open_docx(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Word Document", "", "Word Documents (*.docx *.doc);;All Files (*)"
+        )
+        if not path:
+            return
+
+        try:
+            content = DocxEngine.import_docx(path)
+            self.set_text(content)
+            self.current_filepath = path
+            self.current_filename = os.path.basename(path)
+            self.lbl_title.setText(f"<b>DOCX: {self.current_filename}</b>")
+            self._is_dirty = False
+            QMessageBox.information(self, "Loaded", f"Loaded {self.current_filename} with full formatting!")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to open DOCX:\n{e}")
+
+    def _save_docx(self):
+        if self.current_filepath:
+            self._write_docx(self.current_filepath)
+        else:
+            self._save_as_docx()
+
+    def _save_as_docx(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Word Document", self.current_filename, "Word Documents (*.docx)"
+        )
+        if not path:
+            return
+        if not path.endswith(".docx"):
+            path += ".docx"
+        self._write_docx(path)
+
+    def _write_docx(self, target_path: str):
+        text = self.get_text()
+        try:
+            title = os.path.splitext(os.path.basename(target_path))[0]
+            saved = DocxEngine.export_docx(text, target_path, title=title)
+            self.current_filepath = saved
+            self.current_filename = os.path.basename(saved)
+            self.lbl_title.setText(f"<b>DOCX: {self.current_filename}</b>")
+            self._is_dirty = False
+            QMessageBox.information(self, "Saved", f"Document saved successfully to:\n{saved}")
+        except Exception as e:
+            QMessageBox.critical(self, "Save Error", f"Failed to save DOCX:\n{e}")
+
+    def _import_binder(self):
+        text = self.get_text().strip()
+        if not text:
+            QMessageBox.warning(self, "Empty", "No text in editor to import.")
+            return
+        title = self.current_filename.replace(".docx", "")
+        self.import_to_binder_requested.emit(title, text)
+        QMessageBox.information(self, "Imported", f"'{title}' has been added to your Binder manuscript!")
