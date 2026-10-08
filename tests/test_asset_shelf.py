@@ -5,9 +5,18 @@ and 1-click code generation for LaTeX, Markdown, and Word.
 """
 
 import os
+import sys
 import shutil
 import tempfile
 import unittest
+
+try:
+    from PyQt6.QtWidgets import QApplication
+    _app = QApplication.instance()
+    if _app is None:
+        _app = QApplication(["test", "-platform", "offscreen"])
+except Exception:
+    _app = None
 
 from multi_writer.core.project import MultiWriterProject
 from multi_writer.data_studio.asset_shelf import ShelfAsset, ShelfAssetManager, FigureTableAssetShelfDock

@@ -4,10 +4,19 @@ Dramatic Metadata in BinderItem, and Story Analytics in Data Studio.
 """
 
 import os
+import sys
 import shutil
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+
+try:
+    from PyQt6.QtWidgets import QApplication
+    _app = QApplication.instance()
+    if _app is None:
+        _app = QApplication(["test", "-platform", "offscreen"])
+except Exception:
+    _app = None
 
 from multi_writer.core.project import MultiWriterProject, BinderItem
 from multi_writer.core.ywriter_io import YWriterIO, YWriterImporter, YWriterExporter
