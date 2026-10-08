@@ -4,13 +4,79 @@ Supports Scrivener-style binder hierarchies, metadata, snapshots, and persistenc
 """
 
 import os
+import sys
 import json
 import uuid
 import time
 import shutil
+import tempfile
+from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from .recovery import atomic_write
 from .security import PathSecurity, IntegrityAuditor
+
+
+def get_default_user_projects_dir() -> str:
+    """
+    Returns a guaranteed writable directory for user projects.
+    Prioritizes the platform user Documents folder, then user Home,
+    then AppData, and finally system Temp as a fallback.
+    Prevents PermissionError when installed in system directories (e.g. C:\\Program Files).
+    """
+    # 1. Try PyQt6 QStandardPaths if available
+    try:
+        from PyQt6.QtCore import QStandardPaths
+        docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        if docs and os.path.isdir(docs):
+            target = os.path.join(docs, "Multi-Writer Projects")
+            os.makedirs(target, exist_ok=True)
+            return target
+    except Exception:
+        pass
+
+    # 2. Try Windows shell32 CSIDL_PERSONAL (5) if on Windows
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0:
+                docs = buf.value
+                if docs and os.path.isdir(docs):
+                    target = os.path.join(docs, "Multi-Writer Projects")
+                    os.makedirs(target, exist_ok=True)
+                    return target
+        except Exception:
+            pass
+
+    # 3. Try standard Path.home() / 'Documents'
+    try:
+        home_docs = os.path.join(str(Path.home()), "Documents", "Multi-Writer Projects")
+        os.makedirs(home_docs, exist_ok=True)
+        return home_docs
+    except (PermissionError, OSError):
+        pass
+
+    # 4. Try user home directly
+    try:
+        user_home_dir = os.path.join(str(Path.home()), "Multi-Writer Projects")
+        os.makedirs(user_home_dir, exist_ok=True)
+        return user_home_dir
+    except (PermissionError, OSError):
+        pass
+
+    # 5. Try AppData / Local Storage
+    try:
+        appdata = os.path.join(str(Path.home()), ".multi_writer", "Projects")
+        os.makedirs(appdata, exist_ok=True)
+        return appdata
+    except (PermissionError, OSError):
+        pass
+
+    # 6. Fallback to temp directory
+    temp_dir = os.path.join(tempfile.gettempdir(), "Multi-Writer", "Projects")
+    os.makedirs(temp_dir, exist_ok=True)
+    return temp_dir
 
 
 class BinderItem:
@@ -137,6 +203,26 @@ class MultiWriterProject:
         self._dirty: bool = True
         self._dirty_docs: set = set()
         self._text_hash_cache: Dict[str, str] = {}
+
+    @classmethod
+    def create_with_fallback(cls, target_dir: str, title: str = "My Manuscript", template: str = "novel") -> "MultiWriterProject":
+        """
+        Attempts to initialize a project in target_dir. If target_dir raises PermissionError
+        or OSError (e.g. system directory like C:\\Program Files), falls back safely to
+        a guaranteed writable user directory in Documents or AppData.
+        """
+        try:
+            proj = cls(target_dir)
+            proj.initialize_new(title=title, template=template)
+            return proj
+        except (PermissionError, OSError):
+            safe_dir = os.path.join(get_default_user_projects_dir(), "My_Manuscript")
+            proj = cls(safe_dir)
+            if not os.path.exists(proj.meta_file):
+                proj.initialize_new(title=title, template=template)
+            else:
+                proj.load()
+            return proj
 
     def initialize_new(self, title: str = "New Manuscript", template: str = "novel"):
         """Initializes a new project directory structure with templates."""

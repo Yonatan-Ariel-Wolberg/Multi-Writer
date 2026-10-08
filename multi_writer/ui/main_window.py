@@ -5,16 +5,106 @@ Harmonizes Overleaf, Scrivener, Markdown, DOCX, Zotero, Mendeley, and Plottr.
 
 import os
 import sys
+import tempfile
+from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, 
-                             QSplitter, QTabWidget, QMenuBar, QMenu, QFileDialog, 
-                             QMessageBox, QInputDialog, QApplication, QLineEdit,
-                             QLabel, QToolBar)
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QAction, QKeySequence, QIcon
+try:
+    from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, 
+                                 QSplitter, QTabWidget, QMenuBar, QMenu, QFileDialog, 
+                                 QMessageBox, QInputDialog, QApplication, QLineEdit,
+                                 QLabel, QToolBar)
+    from PyQt6.QtCore import Qt, QTimer, QStandardPaths
+    from PyQt6.QtGui import QAction, QKeySequence, QIcon
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+    class QMainWindow:
+        def __init__(self, *a, **k): pass
+        def setWindowTitle(self, *a): pass
+        def resize(self, *a): pass
+        def setCentralWidget(self, *a): pass
+        def menuBar(self): return QMenuBar()
+    class QWidget:
+        def __init__(self, *a, **k): pass
+        def setContentsMargins(self, *a): pass
+        def setLayout(self, *a): pass
+    class QHBoxLayout:
+        def __init__(self, *a, **k): pass
+        def setContentsMargins(self, *a): pass
+        def addWidget(self, *a): pass
+    class QVBoxLayout:
+        def __init__(self, *a, **k): pass
+        def setContentsMargins(self, *a): pass
+        def addWidget(self, *a): pass
+    class QSplitter:
+        def __init__(self, *a, **k): pass
+        def addWidget(self, *a): pass
+        def setSizes(self, *a): pass
+    class QTabWidget:
+        def __init__(self, *a, **k): pass
+        def addTab(self, *a): pass
+        def currentWidget(self): return None
+        def setCurrentWidget(self, *a): pass
+    class QMenuBar:
+        def __init__(self, *a, **k): pass
+        def addMenu(self, *a): return QMenu()
+    class QMenu:
+        def __init__(self, *a, **k): pass
+        def addAction(self, *a): pass
+        def addSeparator(self): pass
+    class QMessageBox:
+        @staticmethod
+        def critical(*a, **k): pass
+        @staticmethod
+        def warning(*a, **k): pass
+        @staticmethod
+        def information(*a, **k): pass
+    class QInputDialog:
+        @staticmethod
+        def getText(*a, **k): return ("", False)
+    class QFileDialog:
+        @staticmethod
+        def getExistingDirectory(*a, **k): return ""
+        @staticmethod
+        def getOpenFileName(*a, **k): return ("", "")
+        @staticmethod
+        def getSaveFileName(*a, **k): return ("", "")
+    class QAction:
+        def __init__(self, *a, **k):
+            self.triggered = type("Signal", (), {"connect": lambda s, x: None})()
+        def setShortcut(self, *a): pass
+    class QKeySequence:
+        StandardKey = type("StandardKey", (), {"Quit": 1, "Save": 2, "Open": 3, "New": 4})
+        def __init__(self, *a, **k): pass
+    class QIcon:
+        def __init__(self, *a, **k): pass
+    class Qt:
+        class Orientation:
+            Horizontal = 1
+            Vertical = 2
+    class QTimer:
+        def __init__(self, *a, **k):
+            self.timeout = type("Signal", (), {"connect": lambda s, x: None})()
+        def start(self, *a): pass
+        def stop(self): pass
+    class QStandardPaths:
+        class StandardLocation:
+            DocumentsLocation = 1
+            HomeLocation = 2
+            AppDataLocation = 3
+        @staticmethod
+        def writableLocation(*a): return ""
+    class QLineEdit:
+        def __init__(self, *a, **k): pass
+    class QLabel:
+        def __init__(self, *a, **k): pass
+    class QToolBar:
+        def __init__(self, *a, **k): pass
+    class QApplication:
+        pass
 
-from ..core.project import MultiWriterProject
+from ..core.project import MultiWriterProject, get_default_user_projects_dir
 from ..core.ywriter_io import YWriterIO
 from ..scrivener.binder import BinderTreeWidget
 from ..scrivener.corkboard import CorkboardView
@@ -59,13 +149,32 @@ class MultiWriterApp(QMainWindow):
         self._init_ui()
         self._create_menus()
 
-        # Load or initialize project
-        if project_path and os.path.isdir(project_path):
-            self.open_project(project_path)
-        else:
-            # Default working project in workspace or home
-            default_dir = os.path.join(os.getcwd(), "My_Manuscript")
-            self.create_new_project(default_dir, title="My New Manuscript", template="novel")
+        # Load or initialize project safely
+        project_loaded = False
+        if project_path:
+            try:
+                if os.path.isdir(project_path) and os.path.exists(os.path.join(project_path, "project.json")):
+                    self.open_project(project_path)
+                    project_loaded = True
+                elif os.path.isdir(project_path):
+                    self.create_new_project(project_path, title=os.path.basename(project_path) or "My Manuscript", template="novel")
+                    project_loaded = True
+            except (PermissionError, OSError):
+                project_loaded = False
+
+        if not project_loaded:
+            # Default working project in user Documents or home (never C:\Program Files)
+            projects_root = get_default_user_projects_dir()
+            default_dir = os.path.join(projects_root, "My_Manuscript")
+            if os.path.exists(os.path.join(default_dir, "project.json")):
+                try:
+                    self.open_project(default_dir)
+                    project_loaded = True
+                except Exception:
+                    project_loaded = False
+
+            if not project_loaded:
+                self.create_new_project(default_dir, title="My New Manuscript", template="novel")
 
         self.apply_theme(dark=True)
 
@@ -381,9 +490,25 @@ class MultiWriterApp(QMainWindow):
         act_ai_review.triggered.connect(self._request_ai_review)
         menu_tools.addAction(act_ai_review)
 
-    def create_new_project(self, directory: str, title: str = "My Manuscript", template: str = "novel"):
-        self.project = MultiWriterProject(directory)
-        self.project.initialize_new(title=title, template=template)
+    def create_new_project(self, directory: str, title: str = "My Manuscript", template: str = "novel") -> bool:
+        try:
+            self.project = MultiWriterProject(directory)
+            self.project.initialize_new(title=title, template=template)
+        except (PermissionError, OSError) as err:
+            QMessageBox.critical(
+                self,
+                "Permission Denied",
+                f"Cannot create manuscript in:\n{directory}\n\n"
+                f"Access is denied or insufficient write permissions.\n\n"
+                f"Please choose a folder inside your user Documents or Desktop directory."
+            )
+            # If no project is loaded yet, fall back to safe user documents folder
+            if not self.project or not os.path.exists(getattr(self.project, "meta_file", "")):
+                safe_dir = os.path.join(get_default_user_projects_dir(), "My_Manuscript")
+                if safe_dir != directory:
+                    return self.create_new_project(safe_dir, title=title, template=template)
+            return False
+
         self.ref_manager.filepath = self.project.references_file
         self.ref_tab.manager = self.ref_manager
         self.plottr_tab.set_project(self.project)
@@ -399,10 +524,21 @@ class MultiWriterApp(QMainWindow):
                 break
 
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
+        return True
 
-    def open_project(self, directory: str):
-        self.project = MultiWriterProject(directory)
-        self.project.load()
+    def open_project(self, directory: str) -> bool:
+        try:
+            self.project = MultiWriterProject(directory)
+            self.project.load()
+        except (PermissionError, OSError) as err:
+            QMessageBox.critical(
+                self,
+                "Cannot Open Project",
+                f"Cannot open project in:\n{directory}\n\n"
+                f"Access is denied or insufficient read permissions: {err}"
+            )
+            return False
+
         self.ref_manager.filepath = self.project.references_file
         self.ref_manager.load()
         self.ref_tab.manager = self.ref_manager
@@ -422,6 +558,7 @@ class MultiWriterApp(QMainWindow):
 
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._check_recovery()
+        return True
 
     def save_project(self):
         if not self.project:

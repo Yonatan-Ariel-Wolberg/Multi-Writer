@@ -188,6 +188,51 @@ class TestRemediationFixes(unittest.TestCase):
         bar.setValue(old_scroll)
         self.assertEqual(bar.value(), 240)
 
+    def test_default_user_projects_dir_guaranteed_writable(self):
+        """Verifies get_default_user_projects_dir returns a valid, writable path outside Program Files."""
+        from multi_writer.core.project import get_default_user_projects_dir
+
+        projects_dir = get_default_user_projects_dir()
+        self.assertTrue(os.path.isdir(projects_dir), f"Directory {projects_dir} does not exist")
+        # Ensure it is NOT inside Program Files on Windows
+        self.assertNotIn("Program Files", os.path.abspath(projects_dir))
+        
+        # Test write permission
+        test_file = os.path.join(projects_dir, ".mw_perm_test")
+        try:
+            with open(test_file, "w", encoding="utf-8") as f:
+                f.write("test")
+            self.assertTrue(os.path.isfile(test_file))
+        finally:
+            if os.path.exists(test_file):
+                os.remove(test_file)
+
+    def test_main_window_permission_error_fallback(self):
+        """Verifies that PermissionError during project creation is handled with safe fallback."""
+        from multi_writer.core.project import MultiWriterProject, get_default_user_projects_dir
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # Try creating a project in a simulated forbidden path
+            forbidden_path = os.path.join(tmp_dir, "Forbidden", "Sub")
+            
+            # Make MultiWriterProject.initialize_new raise PermissionError for forbidden_path
+            original_init = MultiWriterProject.initialize_new
+            def mocked_init(p_self, *args, **kwargs):
+                if "Forbidden" in p_self.root_dir:
+                    raise PermissionError("[WinError 5] Access is denied: 'C:\\Program Files\\Multi-Writer\\My_Manuscript'")
+                return original_init(p_self, *args, **kwargs)
+
+            try:
+                MultiWriterProject.initialize_new = mocked_init
+                # Should not raise an unhandled exception, but fall back safely
+                project = MultiWriterProject.create_with_fallback(forbidden_path, title="Test Protected")
+                self.assertIsNotNone(project)
+                self.assertNotIn("Forbidden", project.root_dir)
+                self.assertTrue(os.path.exists(project.meta_file))
+            finally:
+                MultiWriterProject.initialize_new = original_init
+
 
 if __name__ == '__main__':
     unittest.main()
+
