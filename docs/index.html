@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multi Writer — Dual-Engine Academic Authoring & Formatting Framework</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="assets/icon-192.png">
+  <meta name="theme-color" content="#1E3A8A">
+  <meta name="description" content="100% Typographic Parity between LaTeX PDF (Overleaf) and Native Microsoft Word (.docx, ISO/IEC 29500)">
+  
+  <style>
+    :root {
+      --primary: #1E3A8A;
+      --primary-dark: #0F172A;
+      --accent: #0284C7;
+      --accent-gold: #D97706;
+      --bg: #F8FAFC;
+      --card-bg: #FFFFFF;
+      --text: #1E293B;
+      --text-muted: #64748B;
+      --border: #E2E8F0;
+      --code-bg: #0F172A;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    body { background-color: var(--bg); color: var(--text); line-height: 1.6; }
+    
+    /* Header */
+    header { background: linear-gradient(135deg, var(--primary-dark) 0%, var(--primary) 100%); color: white; padding: 2.5rem 1.5rem; text-align: center; border-bottom: 4px solid var(--accent); }
+    .header-content { max-width: 1100px; margin: 0 auto; }
+    .badge { display: inline-block; background: rgba(2, 132, 199, 0.25); border: 1px solid var(--accent); color: #7DD3FC; padding: 0.3rem 0.8rem; border-radius: 9999px; font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 1rem; }
+    h1 { font-size: 2.7rem; font-weight: 800; margin-bottom: 0.8rem; letter-spacing: -0.02em; }
+    .subtitle { font-size: 1.25rem; color: #E2E8F0; max-width: 850px; margin: 0 auto 1.8rem; font-weight: 300; }
+    .header-buttons { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.75rem 1.5rem; border-radius: 8px; font-weight: 600; text-decoration: none; transition: all 0.2s; cursor: pointer; border: none; font-size: 0.95rem; }
+    .btn-primary { background: #0284C7; color: white; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.4); }
+    .btn-primary:hover { background: #0369A1; transform: translateY(-2px); }
+    .btn-secondary { background: rgba(255, 255, 255, 0.12); color: white; border: 1px solid rgba(255, 255, 255, 0.3); }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.22); }
+    .btn-gold { background: var(--accent-gold); color: white; }
+    .btn-gold:hover { background: #B45309; }
+
+    /* Container */
+    .container { max-width: 1200px; margin: 2rem auto; padding: 0 1.5rem; }
+    
+    /* Interactive Studio Section */
+    .studio-card { background: var(--card-bg); border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05); overflow: hidden; margin-bottom: 3rem; }
+    .studio-header { background: #F1F5F9; border-bottom: 1px solid var(--border); padding: 1rem 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; }
+    .studio-title { font-weight: 700; color: var(--primary); font-size: 1.1rem; display: flex; align-items: center; gap: 0.5rem; }
+    .template-select { padding: 0.45rem 1rem; border-radius: 6px; border: 1px solid #CBD5E1; background: white; font-size: 0.9rem; font-weight: 500; }
+
+    .studio-grid { display: grid; grid-template-columns: 1fr 1fr; min-height: 520px; }
+    @media (max-width: 860px) { .studio-grid { grid-template-columns: 1fr; } }
+    
+    .editor-pane { background: var(--code-bg); color: #E2E8F0; padding: 1.2rem; display: flex; flex-direction: column; }
+    .pane-title { font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #94A3B8; margin-bottom: 0.75rem; display: flex; justify-content: space-between; }
+    textarea.code-editor { width: 100%; flex: 1; background: transparent; border: none; color: #38BDF8; font-family: 'Consolas', 'Monaco', monospace; font-size: 0.9rem; resize: none; outline: none; line-height: 1.5; }
+    
+    .preview-pane { padding: 1.5rem; background: #FFFFFF; border-left: 1px solid var(--border); overflow-y: auto; max-height: 600px; }
+    .preview-tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 2px solid var(--border); padding-bottom: 0.5rem; }
+    .tab-btn { background: none; border: none; padding: 0.4rem 0.8rem; font-weight: 600; cursor: pointer; color: var(--text-muted); border-radius: 4px; }
+    .tab-btn.active { color: var(--primary); background: #EFF6FF; }
+
+    /* OpenXML Preview Styles */
+    .word-page { border: 1px solid #CBD5E1; box-shadow: 0 4px 12px rgba(0,0,0,0.06); padding: 2rem; background: #FFF; border-radius: 4px; margin-bottom: 1.5rem; }
+    .word-page.landscape { width: 100%; overflow-x: auto; background: #FAF5FF; border-color: #D8B4FE; }
+    .page-tag { display: inline-block; font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.5rem; border-radius: 4px; margin-bottom: 0.8rem; text-transform: uppercase; }
+    .tag-portrait { background: #E0F2FE; color: #0369A1; }
+    .tag-landscape { background: #F3E8FF; color: #7E22CE; }
+    
+    .table-container { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.88rem; }
+    .table-container th { background: #1E3A8A; color: white; font-weight: 600; padding: 0.6rem 0.8rem; text-align: left; border-top: 2px solid #1E3A8A; border-bottom: 2px solid #1E3A8A; }
+    .table-container td { padding: 0.5rem 0.8rem; border-bottom: 1px solid #E2E8F0; }
+    .table-container tr:nth-child(even) { background-color: #F8FAFC; }
+    .table-header-repeat { font-size: 0.75rem; color: #0284C7; font-weight: 700; margin-bottom: 0.4rem; display: flex; align-items: center; gap: 0.3rem; }
+
+    /* Feature Pillars Grid */
+    .section-title { font-size: 2rem; font-weight: 800; text-align: center; color: var(--primary-dark); margin: 3rem 0 1rem; }
+    .section-desc { text-align: center; color: var(--text-muted); max-width: 750px; margin: 0 auto 2.5rem; }
+    .pillars-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem; margin-bottom: 3rem; }
+    .pillar-card { background: white; padding: 1.6rem; border-radius: 10px; border: 1px solid var(--border); box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); transition: transform 0.2s; }
+    .pillar-card:hover { transform: translateY(-4px); box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); }
+    .pillar-icon { font-size: 2rem; margin-bottom: 0.8rem; }
+    .pillar-title { font-size: 1.2rem; font-weight: 700; color: var(--primary); margin-bottom: 0.5rem; }
+    .pillar-text { font-size: 0.92rem; color: #475569; }
+
+    /* Download Box */
+    .download-section { background: linear-gradient(135deg, #1E293B 0%, #0F172A 100%); color: white; padding: 3rem 2rem; border-radius: 12px; margin-bottom: 3rem; text-align: center; }
+    .download-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem; margin-top: 2rem; }
+    .dl-card { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.15); padding: 1.5rem; border-radius: 8px; text-align: left; }
+    .dl-card h3 { color: #38BDF8; font-size: 1.15rem; margin-bottom: 0.5rem; }
+    .dl-card p { font-size: 0.88rem; color: #CBD5E1; margin-bottom: 1.2rem; }
+    .code-box { background: #020617; border: 1px solid #1E293B; padding: 0.75rem 1rem; border-radius: 6px; font-family: monospace; color: #38BDF8; font-size: 0.85rem; margin-top: 1rem; word-break: break-all; }
+
+    /* Comparison Table */
+    .comp-table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); margin-bottom: 3rem; font-size: 0.9rem; }
+    .comp-table th { background: var(--primary); color: white; padding: 0.85rem 1rem; text-align: left; }
+    .comp-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+    .comp-table tr:hover { background-color: #F8FAFC; }
+    .check { color: #16A34A; font-weight: bold; }
+    .cross { color: #DC2626; font-weight: bold; }
+
+    footer { background: var(--primary-dark); color: #94A3B8; text-align: center; padding: 2rem; font-size: 0.9rem; border-top: 1px solid #334155; }
+    footer a { color: #38BDF8; text-decoration: none; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="header-content">
+      <div class="badge">OpenXML ISO/IEC 29500 Compliant</div>
+      <h1>Multi Writer</h1>
+      <p class="subtitle">Dual-Engine Academic Authoring & Formatting Framework: Guaranteeing 100% Typographic Parity between LaTeX PDF (Overleaf) and Microsoft Word (.docx).</p>
+      <div class="header-buttons">
+        <button id="pwa-install-btn" class="btn btn-gold" style="display:none;">📲 Install Multi Writer App</button>
+        <a href="#studio" class="btn btn-primary">⚡ Launch Web Studio</a>
+        <a href="#downloads" class="btn btn-secondary">📦 Download Package</a>
+        <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" class="btn btn-secondary">⭐ GitHub Repository</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+
+    <!-- Interactive Studio Section -->
+    <div id="studio" class="studio-card">
+      <div class="studio-header">
+        <div class="studio-title">
+          <span>✍️ Multi-Writer Live Dual-Format Studio</span>
+        </div>
+        <div>
+          <label style="font-size:0.88rem; font-weight:600; margin-right:0.5rem; color:#475569;">Load Academic Template:</label>
+          <select id="template-picker" class="template-select" onchange="loadTemplate()">
+            <option value="thesis_chapter">Thesis Chapter (Introduction + Methodology + Results)</option>
+            <option value="wide_table_landscape">Wide Data Table (Auto-Landscape Section Rotation)</option>
+            <option value="multipage_table">Multi-Page Table (w:tblHeader & w:cantSplit)</option>
+            <option value="math_matrix">Genomic Feature Equations & Math Matrix</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="studio-grid">
+        <!-- Left: Code Editor -->
+        <div class="editor-pane">
+          <div class="pane-title">
+            <span>LaTeX Source Buffer</span>
+            <span style="color:#38BDF8;">Direct AST Mode</span>
+          </div>
+          <textarea id="latex-editor" class="code-editor" spellcheck="false" oninput="renderPreview()"></textarea>
+        </div>
+
+        <!-- Right: Live Rendered View -->
+        <div class="preview-pane">
+          <div class="preview-tabs">
+            <button class="tab-btn active" onclick="switchTab('docx')">📄 Word DOCX OpenXML Preview</button>
+            <button class="tab-btn" onclick="switchTab('xml')">🔍 OpenXML Inspector</button>
+          </div>
+          <div id="docx-view"></div>
+          <div id="xml-view" style="display:none; font-family:monospace; font-size:0.85rem; color:#0F172A; white-space:pre-wrap; background:#F8FAFC; padding:1rem; border-radius:6px; border:1px solid #CBD5E1;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Capabilities / 7 Pillars -->
+    <h2 class="section-title">The 7 Native OpenXML Formatting Pillars</h2>
+    <p class="section-desc">Multi-Writer eliminates all document reflow anomalies, floating frame corruption, and equation degradation by compiling directly to ISO/IEC 29500 primitives.</p>
+
+    <div class="pillars-grid">
+      <div class="pillar-card">
+        <div class="pillar-icon">📑</div>
+        <div class="pillar-title">1. Heading Outline Hierarchy</div>
+        <div class="pillar-text">Injects native <code>w:outlineLvl</code> on Headings 1–4, activating Microsoft Word's Navigation Pane (Ctrl+F) and Table of Contents without manual tagging.</div>
+      </div>
+      <div class="pillar-card">
+        <div class="pillar-icon">🔄</div>
+        <div class="pillar-title">2. Table Repeating Headers</div>
+        <div class="pillar-text">Injects <code>w:tblHeader</code> on row 0. When a table breaks across pages, Word automatically repeats the header row at the top of every subsequent page.</div>
+      </div>
+      <div class="pillar-card">
+        <div class="pillar-icon">🛡️</div>
+        <div class="pillar-title">3. Anti-Row Splitting (cantSplit)</div>
+        <div class="pillar-text">Injects <code>w:cantSplit</code> into every table row, guaranteeing that individual cells are never awkwardly sliced across page boundaries.</div>
+      </div>
+      <div class="pillar-card">
+        <div class="pillar-icon">📐</div>
+        <div class="pillar-title">4. Automatic Landscape Rotation</div>
+        <div class="pillar-text">Automatically detects wide tables (≥6 columns or <code>sidewaystable</code>) and dynamically injects continuous landscape section breaks (11.69" × 8.27").</div>
+      </div>
+      <div class="pillar-card">
+        <div class="pillar-icon">🔬</div>
+        <div class="pillar-title">5. In-Table Equation Typography</div>
+        <div class="pillar-text">Applies OpenXML subscript/superscript tags, recursive fraction unwrappers, and Monospace Consolas fonts to equations inside table cells.</div>
+      </div>
+      <div class="pillar-card">
+        <div class="pillar-icon">🚫</div>
+        <div class="pillar-title">6. Zero Floating Frames</div>
+        <div class="pillar-text">Strictly forbids Adobe Acrobat's floating text boxes (<code>w:framePr</code>), ensuring that adding or removing a sentence preserves full reflow integrity.</div>
+      </div>
+      <div class="pillar-card">
+        <div class="pillar-icon">⚖️</div>
+        <div class="pillar-title">7. Forensic Multi-Modal Parity</div>
+        <div class="pillar-text">Audits word counts (±1%), heading totals, table counts, and guarantees zero unparsed LaTeX syntax (e.g. <code>\ref</code>, <code>\cite</code>) leak into Word.</div>
+      </div>
+    </div>
+
+    <!-- Comparison Table -->
+    <h2 class="section-title">Comparative Conversion Benchmarks</h2>
+    <p class="section-desc">Why direct OpenXML synthesis outperforms Adobe Acrobat Pro, LibreOffice, and raw Pandoc on complex academic dissertations.</p>
+
+    <table class="comp-table">
+      <thead>
+        <tr>
+          <th>Conversion Feature</th>
+          <th>Adobe Acrobat Pro Export</th>
+          <th>LibreOffice (soffice)</th>
+          <th>Raw Pandoc</th>
+          <th>Multi-Writer (This Framework)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Paragraph Reflow Integrity</strong></td>
+          <td class="cross">❌ Fragile Floating Boxes</td>
+          <td class="cross">❌ Splintered Text Frames</td>
+          <td class="check">✔ Native Reflow</td>
+          <td class="check">✔ Native Reflow</td>
+        </tr>
+        <tr>
+          <td><strong>Word Navigation Pane (outlineLvl)</strong></td>
+          <td class="cross">❌ Missing (Plain Bold)</td>
+          <td class="cross">❌ Missing</td>
+          <td class="cross">❌ Partial</td>
+          <td class="check">✔ Full Headings 1–4</td>
+        </tr>
+        <tr>
+          <td><strong>Table Repeat Headers (w:tblHeader)</strong></td>
+          <td class="cross">❌ Lost on Multi-Page</td>
+          <td class="cross">❌ Lost</td>
+          <td class="cross">❌ Manual Only</td>
+          <td class="check">✔ Automatic on Row 0</td>
+        </tr>
+        <tr>
+          <td><strong>Anti-Row Splitting (w:cantSplit)</strong></td>
+          <td class="cross">❌ Slices Cells</td>
+          <td class="cross">❌ Slices Cells</td>
+          <td class="cross">❌ Missing</td>
+          <td class="check">✔ Injected on All Rows</td>
+        </tr>
+        <tr>
+          <td><strong>Wide Table Auto-Landscape Rotation</strong></td>
+          <td class="cross">❌ Clipped Off-Page</td>
+          <td class="cross">❌ Lost Margins</td>
+          <td class="cross">❌ Stripped to Portrait</td>
+          <td class="check">✔ Auto Landscape (&ge;6 cols)</td>
+        </tr>
+        <tr>
+          <td><strong>In-Table Equation Typography</strong></td>
+          <td class="cross">❌ Jagged Low-Res Bitmap</td>
+          <td class="cross">❌ Scrambled Text</td>
+          <td class="cross">❌ Flat Text Tokens</td>
+          <td class="check">✔ Native Sub/Superscripts</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- Download Section -->
+    <div id="downloads" class="download-section">
+      <h2 style="font-size:2rem; font-weight:800; margin-bottom:0.8rem;">Download & Install Multi-Writer</h2>
+      <p style="color:#94A3B8; max-width:650px; margin:0 auto;">Download standalone distributions, install via pip directly from GitHub, or add as a native progressive desktop app.</p>
+      
+      <div class="download-grid">
+        <div class="dl-card">
+          <h3>📦 Python Package (sdist)</h3>
+          <p>Standard tarball distribution for Linux, macOS, and Windows.</p>
+          <a href="downloads/multiwriter-0.1.0.tar.gz" class="btn btn-primary" download>Download .tar.gz (v0.1.0)</a>
+        </div>
+
+        <div class="dl-card">
+          <h3>⚡ Source Archive (.zip)</h3>
+          <p>Complete source tree including parsers, OpenXML engines, and unit tests.</p>
+          <a href="downloads/multiwriter-latest.zip" class="btn btn-primary" download>Download Source (.zip)</a>
+        </div>
+
+        <div class="dl-card">
+          <h3>💻 Direct Pip Installation</h3>
+          <p>Install straight into your Python environment with console CLI command.</p>
+          <div class="code-box">pip install git+https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer.git</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <footer>
+    <p>Multi-Writer Dual-Engine Academic Authoring & Formatting Framework &copy; 2026 <strong>Yonatan Ariel Wolberg</strong>.</p>
+    <p style="margin-top:0.4rem;">Licensed under MIT &bull; <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank">GitHub Repository</a> &bull; <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/issues" target="_blank">Issue Tracker</a></p>
+  </footer>
+
+  <script>
+    // Templates
+    const templates = {
+      thesis_chapter: `\\section{Introduction}
+Whole-exome sequencing (WES) enables cost-effective high-resolution structural variant detection. Here we evaluate single callers and multi-caller ensembles across 63 quality-gated exome libraries.
+
+\\section{Methodology}
+Five prospective quality gates are enforced upfront: depth $\\ge 30\\times$, breadth at $10\\times \\ge 75\\%$, duplicate rate $\\le 20\\%$, mapping rate $\\ge 95\\%$, and mean correlation $\\bar{r} \\ge 0.85$.
+
+\\section{Results}
+The Optimal Local Quadrumvirate ($k \\ge 2$) achieves probe recall of $0.8380$ and $F_2 = 0.5360$, matching standalone Illumina DRAGEN hardware.
+
+\\section{Discussion and Conclusion}
+Integrating beta-binomial, negative binomial, and Bayesian MCMC algorithms resolves individual tool blind spots without proprietary cloud lock-in.`,
+
+      wide_table_landscape: `\\section{Empirical Quality Metrics Across Filtering Suites}
+Evaluating metrics across our 8-column wide multi-stage directory comparison:
+
+\\begin{landscape}
+\\begin{table}[htbp]
+\\caption{Empirical multi-stage callset metrics across No-QC and Yes-QC configurations.}
+\\begin{tabular}{l l r r r r r r}
+\\toprule
+\\textbf{Pipeline Stage} & \\textbf{Caller} & \\textbf{No-QC} & \\textbf{Yes-QC Control} & \\textbf{Median bp} & \\textbf{Yes-QC Mosdepth} & \\textbf{Mos. Median bp} & \\textbf{Calls/Sample} \\\\
+\\midrule
+Stage 1: Raw & CANOES & 878 & 517 & 38,178 bp & 298 & 30,459 bp & 8.2 / 4.7 \\\\
+Stage 1: Raw & CLAMMS & 16,194 & 694 & 1,150 bp & 862 & 2,496 bp & 11.0 / 13.7 \\\\
+Stage 1: Raw & ExomeDepth & 16,029 & 11,053 & 1,949 bp & 7,013 & 2,969 bp & 175.4 / 111.3 \\\\
+Stage 1: Raw & DRAGEN & 1,420 & 1,029 & 12,480 bp & 940 & 11,200 bp & 16.3 / 14.9 \\\\
+\\bottomrule
+\\end{tabular}
+\\end{table}
+\\end{landscape}`,
+
+      multipage_table: `\\begin{table}[htbp]
+\\caption{Multi-page structural variant caller inventory spanning subsequent pages.}
+\\begin{tabular}{l l X}
+\\toprule
+\\textbf{Algorithm} & \\textbf{Statistical Paradigm} & \\textbf{Operational Clinical Role} \\\\
+\\midrule
+CANOES & Negative Binomial HMM & Models read-depth overdispersion with GC & length covariates. \\\\
+CLAMMS & Mappability Mixture Model & Calibrates insert size and corrects segmental duplication bias. \\\\
+CNVkit & Circular Binary Segmentation & Combines on-target and 100 kb antitarget bins for macro-CNVs. \\\\
+ExomeDepth & Beta-Binomial Likelihood & Peak single-exon deletion sensitivity using dynamic peer panels. \\\\
+GATK-gCNV & Hierarchical Bayesian MCMC & Joint contig ploidy inference and interval shard scoring. \\\\
+\\bottomrule
+\\end{tabular}
+\\end{table}`,
+
+      math_matrix: `\\section{Genomic Feature Specifications and In-Table Mathematical Formulations}
+
+\\begin{table}[htbp]
+\\caption{Feature equations parsed with true OpenXML sub/superscript formatting.}
+\\begin{tabular}{l l X}
+\\toprule
+\\textbf{Feature ID} & \\textbf{Data Type} & \\textbf{Mathematical Extraction Formulation} \\\\
+\\midrule
+length & Integer & $\\text{length} = \\text{END} - \\text{START} + 1$ \\\\
+log10_size & Float & $\\log_{10}(\\text{length})$ \\\\
+mean_qual & Float & $\\frac{1}{7} \\sum_{c=1}^7 \\text{QUAL}_{\\text{norm}, c} \\in [0, 1000]$ \\\\
+gc_content & Float & $\\text{GC} = \\frac{G + C}{A + T + G + C} \\in [0, 1]$ \\\\
+l2r_dev & Float & $\\sqrt{\\frac{1}{N-1} \\sum_{i=1}^N (L2R_i - \\bar{L2R})^2}$ \\\\
+concordance & Integer & $k = \\sum_{c=1}^7 \\mathbb{I}(\\text{Caller}_c \\text{ called event})$ \\\\
+\\bottomrule
+\\end{tabular}
+\\end{table}`
+    };
+
+    function loadTemplate() {
+      const picker = document.getElementById("template-picker");
+      const editor = document.getElementById("latex-editor");
+      editor.value = templates[picker.value] || "";
+      renderPreview();
+    }
+
+    function renderPreview() {
+      const input = document.getElementById("latex-editor").value;
+      const preview = document.getElementById("docx-view");
+      const xmlView = document.getElementById("xml-view");
+
+      let html = "";
+      let xmlLog = "";
+      
+      const isLandscape = input.includes("\\begin{landscape}") || input.includes("sidewaystable");
+      const lines = input.split("\n");
+
+      html += `<div class="word-page ${isLandscape ? 'landscape' : ''}">`;
+      html += `<span class="page-tag ${isLandscape ? 'tag-landscape' : 'tag-portrait'}">${isLandscape ? 'Landscape Section Break (11.69" × 8.27")' : 'Portrait Section (8.27" × 11.69")'}</span>`;
+
+      let inTable = false;
+      let tableRows = [];
+
+      for (let ln of lines) {
+        let trimmed = ln.trim();
+
+        if (trimmed.startsWith("\\section{")) {
+          let title = trimmed.replace("\\section{", "").replace("}", "");
+          html += `<h2 style="color:#1E3A8A; margin: 1.2rem 0 0.4rem; font-size:1.3rem;">${title}</h2>`;
+          xmlLog += `<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:keepNext/><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>${title}</w:t></w:r></w:p>\n`;
+        } else if (trimmed.startsWith("\\caption{")) {
+          let cap = trimmed.replace("\\caption{", "").replace("}", "");
+          html += `<div style="text-align:center; font-size:0.85rem; color:#475569; font-style:italic; margin-top:1rem;">Table: ${cap}</div>`;
+        } else if (trimmed.startsWith("\\begin{tabular")) {
+          inTable = true;
+          tableRows = [];
+          xmlLog += `<w:tbl>\n  <w:tblPr><w:tblBorders>...booktabs...</w:tblBorders></w:tblPr>\n`;
+        } else if (trimmed.startsWith("\\end{tabular")) {
+          inTable = false;
+          html += `<div class="table-header-repeat"><span>🔄 &lt;w:tblHeader/&gt; Active: Repeating header row on page split</span></div>`;
+          html += `<table class="table-container">`;
+          for (let rIdx = 0; rIdx < tableRows.length; rIdx++) {
+            let cols = tableRows[rIdx];
+            let tag = rIdx === 0 ? "th" : "td";
+            html += `<tr>`;
+            for (let c of cols) {
+              html += `<${tag}>${formatMathInCell(c)}</${tag}>`;
+            }
+            html += `</tr>`;
+          }
+          html += `</table>`;
+          xmlLog += `  <w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>...headers...</w:tr>\n`;
+          xmlLog += `  <w:tr><w:trPr><w:cantSplit/></w:trPr>...data rows...</w:tr>\n</w:tbl>\n`;
+        } else if (inTable) {
+          if (!trimmed.startsWith("\\toprule") && !trimmed.startsWith("\\midrule") && !trimmed.startsWith("\\bottomrule") && !trimmed.startsWith("\\hline")) {
+            let cells = trimmed.replace(/\\\\$/, "").split("&").map(c => c.trim().replace(/\\textbf\{([^}]+)\}/, "$1"));
+            if (cells.length > 0 && cells[0]) {
+              tableRows.push(cells);
+            }
+          }
+        } else if (trimmed && !trimmed.startsWith("\\begin") && !trimmed.startsWith("\\end")) {
+          html += `<p style="margin-bottom:0.6rem; color:#334155;">${formatMathInCell(trimmed)}</p>`;
+          xmlLog += `<w:p><w:pPr><w:widowControl/></w:pPr><w:r><w:t>${trimmed.substring(0, 40)}...</w:t></w:r></w:p>\n`;
+        }
+      }
+
+      html += `</div>`;
+      preview.innerHTML = html;
+      xmlView.innerText = xmlLog || "No OpenXML tokens emitted.";
+    }
+
+    function formatMathInCell(txt) {
+      return txt
+        .replace(/\$([^\$]+)\$/g, (m, math) => {
+          return `<span style="font-family:'Cambria Math', serif; color:#0284C7; font-weight:600;">${math
+            .replace(/\\text\{([^}]+)\}/g, "$1")
+            .replace(/\\mathrm\{([^}]+)\}/g, "$1")
+            .replace(/\\ge\b/g, "≥")
+            .replace(/\\le\b/g, "≤")
+            .replace(/\\in\b/g, "∈")
+            .replace(/\\sum\b/g, "∑")
+            .replace(/\\times\b/g, "×")
+            .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "($1)/($2)")
+            .replace(/_([0-9a-zA-Z]+)/g, "<sub>$1</sub>")
+            .replace(/\^([0-9a-zA-Z]+)/g, "<sup>$1</sup>")
+          }</span>`;
+        })
+        .replace(/\\code\{([^}]+)\}/g, '<code style="font-family:Consolas; background:#F1F5F9; padding:0.1rem 0.3rem; border-radius:3px; color:#0F172A;">$1</code>');
+    }
+
+    function switchTab(mode) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (mode === 'docx') {
+        document.getElementById("docx-view").style.display = "block";
+        document.getElementById("xml-view").style.display = "none";
+        event.target.classList.add("active");
+      } else {
+        document.getElementById("docx-view").style.display = "none";
+        document.getElementById("xml-view").style.display = "block";
+        event.target.classList.add("active");
+      }
+    }
+
+    // PWA Install prompt
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      const btn = document.getElementById('pwa-install-btn');
+      if (btn) {
+        btn.style.display = 'inline-flex';
+        btn.addEventListener('click', () => {
+          btn.style.display = 'none';
+          deferredPrompt.prompt();
+          deferredPrompt.userChoice.then((choiceResult) => {
+            deferredPrompt = null;
+          });
+        });
+      }
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW register failed:', err));
+    }
+
+    window.onload = () => {
+      loadTemplate();
+    };
+  </script>
+</body>
+</html>
