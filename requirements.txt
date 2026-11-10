@@ -1,0 +1,27 @@
+# Core GUI & Web Engine
+PyQt6>=6.4.0
+PyQt6-WebEngine>=6.4.0
+
+# Document & Word Processing
+python-docx>=1.1.0
+markdown>=3.5.0
+
+# Bibliographic & Citations (Zotero / Mendeley)
+pybtex>=0.24.0
+
+# Analytics & Plotting (Plottr / Metrics)
+plotly>=5.18.0
+pandas>=2.1.0
+
+# Offline Natural Language & Grammar (Optional enhancements)
+language_tool_python>=2.7.1
+spacy>=3.7.0
+
+# Security (AES-256 Vault Encryption & Theft Prevention)
+cryptography>=42.0.0
+
+# Assets & Icons
+pillow>=10.2.0
+
+# AI Review Assistant (Optional cloud reviewer)
+google-antigravity

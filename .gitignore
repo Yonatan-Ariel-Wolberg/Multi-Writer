@@ -1,14 +1,25 @@
-# Python
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-build/
-develop-eggs/
+
+# Environments
+.venv/
+env/
+venv/
+ENV/
+.env
+
+# Distribution / packaging
 dist/
+build/
+*.egg-info/
+*.spec
 /downloads/
 !docs/downloads/
+develop-eggs/
 eggs/
 .eggs/
 lib/
@@ -17,15 +28,24 @@ parts/
 sdist/
 var/
 wheels/
-*.egg-info/
 .installed.cfg
 *.egg
 
-# Virtual Environments
-venv/
-env/
-ENV/
-.env
+# PyInstaller
+*.manifest
+
+# User / OS data
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Temporary outputs
+assets/interactive_plot.html
+temp_draft.qmd
+*.temp.qmd
+*.docx.tmp
+scratch/
 
 # LaTeX
 *.aux
@@ -41,7 +61,3 @@ ENV/
 *.toc
 *.lot
 *.lof
-
-# Output Artifacts
-*.docx.tmp
-scratch/

@@ -1,0 +1,776 @@
+"""
+Project management and document hierarchy for Multi-Writer.
+Supports Scrivener-style binder hierarchies, metadata, snapshots, and persistence.
+"""
+
+import os
+import sys
+import json
+import uuid
+import time
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional, Any, Tuple
+from .recovery import atomic_write
+from .security import PathSecurity, IntegrityAuditor
+
+
+def get_default_user_projects_dir() -> str:
+    """
+    Returns a guaranteed writable directory for user projects.
+    Prioritizes the platform user Documents folder, then user Home,
+    then AppData, and finally system Temp as a fallback.
+    Prevents PermissionError when installed in system directories (e.g. C:\\Program Files).
+    """
+    # 1. Try PyQt6 QStandardPaths if available
+    try:
+        from PyQt6.QtCore import QStandardPaths
+        docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        if docs and os.path.isdir(docs):
+            target = os.path.join(docs, "Multi-Writer Projects")
+            os.makedirs(target, exist_ok=True)
+            return target
+    except Exception:
+        pass
+
+    # 2. Try Windows shell32 CSIDL_PERSONAL (5) if on Windows
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0:
+                docs = buf.value
+                if docs and os.path.isdir(docs):
+                    target = os.path.join(docs, "Multi-Writer Projects")
+                    os.makedirs(target, exist_ok=True)
+                    return target
+        except Exception:
+            pass
+
+    # 3. Try standard Path.home() / 'Documents'
+    try:
+        home_docs = os.path.join(str(Path.home()), "Documents", "Multi-Writer Projects")
+        os.makedirs(home_docs, exist_ok=True)
+        return home_docs
+    except (PermissionError, OSError):
+        pass
+
+    # 4. Try user home directly
+    try:
+        user_home_dir = os.path.join(str(Path.home()), "Multi-Writer Projects")
+        os.makedirs(user_home_dir, exist_ok=True)
+        return user_home_dir
+    except (PermissionError, OSError):
+        pass
+
+    # 5. Try AppData / Local Storage
+    try:
+        appdata = os.path.join(str(Path.home()), ".multi_writer", "Projects")
+        os.makedirs(appdata, exist_ok=True)
+        return appdata
+    except (PermissionError, OSError):
+        pass
+
+    # 6. Fallback to temp directory
+    temp_dir = os.path.join(tempfile.gettempdir(), "Multi-Writer", "Projects")
+    os.makedirs(temp_dir, exist_ok=True)
+    return temp_dir
+
+
+class BinderItem:
+    def __init__(self, item_id: str, title: str, item_type: str = "text",
+                 parent_id: Optional[str] = None, children: Optional[List[str]] = None,
+                 synopsis: str = "", notes: str = "", status: str = "To Do",
+                 label: str = "None", target_words: int = 0,
+                 # Fiction & Dramatic Metadata (yWriter 7/8 parity)
+                 goal: str = "", conflict: str = "", outcome: str = "",
+                 pov_character: str = "",
+                 characters_present: Optional[List[str]] = None,
+                 location: str = "",
+                 items: Optional[List[str]] = None,
+                 in_universe_day: int = 1,
+                 in_universe_time: str = "",
+                 duration_minutes: int = 0,
+                 tension_rating: int = 5,
+                 is_unused: bool = False):
+        self.id = item_id
+        self.title = title
+        self.type = item_type  # 'folder', 'text', 'character', 'location', 'research', 'trash'
+        self.parent_id = parent_id
+        self.children = children if children is not None else []
+        self.synopsis = synopsis
+        self.notes = notes
+        self.status = status  # 'To Do', 'In Progress', 'First Draft', 'Revised', 'Final'
+        self.label = label    # 'Idea', 'Chapter', 'Scene', 'Important', 'Note'
+        self.target_words = target_words
+        # Dramatic & Chronological Metadata
+        self.goal = goal
+        self.conflict = conflict
+        self.outcome = outcome
+        self.pov_character = pov_character
+        self.characters_present = list(characters_present) if characters_present is not None else []
+        self.location = location
+        self.items = list(items) if items is not None else []
+        self.in_universe_day = in_universe_day
+        self.in_universe_time = in_universe_time
+        self.duration_minutes = duration_minutes
+        self.tension_rating = max(1, min(10, int(tension_rating))) if isinstance(tension_rating, (int, float, str)) and str(tension_rating).isdigit() else 5
+        self.is_unused = bool(is_unused)
+        self.created_at = time.time()
+        self.updated_at = time.time()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "type": self.type,
+            "parent_id": self.parent_id,
+            "children": self.children,
+            "synopsis": self.synopsis,
+            "notes": self.notes,
+            "status": self.status,
+            "label": self.label,
+            "target_words": self.target_words,
+            "goal": self.goal,
+            "conflict": self.conflict,
+            "outcome": self.outcome,
+            "pov_character": self.pov_character,
+            "characters_present": self.characters_present,
+            "location": self.location,
+            "items": self.items,
+            "in_universe_day": self.in_universe_day,
+            "in_universe_time": self.in_universe_time,
+            "duration_minutes": self.duration_minutes,
+            "tension_rating": self.tension_rating,
+            "is_unused": self.is_unused,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "BinderItem":
+        item = cls(
+            item_id=data.get("id", str(uuid.uuid4())),
+            title=data.get("title", "Untitled"),
+            item_type=data.get("type", "text"),
+            parent_id=data.get("parent_id"),
+            children=data.get("children", []),
+            synopsis=data.get("synopsis", ""),
+            notes=data.get("notes", ""),
+            status=data.get("status", "To Do"),
+            label=data.get("label", "None"),
+            target_words=data.get("target_words", 0),
+            goal=data.get("goal", ""),
+            conflict=data.get("conflict", ""),
+            outcome=data.get("outcome", ""),
+            pov_character=data.get("pov_character", ""),
+            characters_present=data.get("characters_present", []),
+            location=data.get("location", ""),
+            items=data.get("items", []),
+            in_universe_day=data.get("in_universe_day", 1),
+            in_universe_time=data.get("in_universe_time", ""),
+            duration_minutes=data.get("duration_minutes", 0),
+            tension_rating=data.get("tension_rating", 5),
+            is_unused=data.get("is_unused", False),
+        )
+        item.created_at = data.get("created_at", time.time())
+        item.updated_at = data.get("updated_at", time.time())
+        return item
+
+
+class MultiWriterProject:
+    """Represents a unified manuscript, research library, and plot project."""
+
+    def __init__(self, root_dir: str):
+        self.root_dir = os.path.abspath(root_dir)
+        self.docs_dir = os.path.join(self.root_dir, "docs")
+        self.snapshots_dir = os.path.join(self.root_dir, "snapshots")
+        self.assets_dir = os.path.join(self.root_dir, "assets")
+        self.meta_file = os.path.join(self.root_dir, "project.json")
+        self.binder_file = os.path.join(self.root_dir, "binder.json")
+        self.plottr_file = os.path.join(self.root_dir, "plottr.json")
+        self.references_file = os.path.join(self.root_dir, "references.json")
+        self.characters_file = os.path.join(self.root_dir, "characters.json")
+
+        self.title = "Untitled Project"
+        self.author = "Author"
+        self.target_word_count = 50000
+        self.created_at = time.time()
+        self.items: Dict[str, BinderItem] = {}
+        self.root_item_ids: List[str] = []
+        self._dirty: bool = True
+        self._dirty_docs: set = set()
+        self._text_hash_cache: Dict[str, str] = {}
+
+    @classmethod
+    def create_with_fallback(cls, target_dir: str, title: str = "My Manuscript", template: str = "novel") -> "MultiWriterProject":
+        """
+        Attempts to initialize a project in target_dir. If target_dir raises PermissionError
+        or OSError (e.g. system directory like C:\\Program Files), falls back safely to
+        a guaranteed writable user directory in Documents or AppData.
+        """
+        try:
+            proj = cls(target_dir)
+            proj.initialize_new(title=title, template=template)
+            return proj
+        except (PermissionError, OSError):
+            safe_dir = os.path.join(get_default_user_projects_dir(), "My_Manuscript")
+            proj = cls(safe_dir)
+            if not os.path.exists(proj.meta_file):
+                proj.initialize_new(title=title, template=template)
+            else:
+                proj.load()
+            return proj
+
+    def initialize_new(self, title: str = "New Manuscript", template: str = "novel"):
+        """Initializes a new project directory structure with templates."""
+        os.makedirs(self.docs_dir, exist_ok=True)
+        os.makedirs(self.snapshots_dir, exist_ok=True)
+        os.makedirs(self.assets_dir, exist_ok=True)
+
+        self.title = title
+        self.items = {}
+        self.root_item_ids = []
+
+        if template == "novel":
+            self._setup_novel_template()
+        elif template == "academic":
+            self._setup_academic_template()
+        elif template in ("empty", "none"):
+            pass
+        else:
+            self._setup_blank_template()
+
+        self.save()
+
+    def _setup_novel_template(self):
+        # 1. Manuscript Root
+        manuscript = self.add_item("Manuscript", item_type="folder")
+        ch1 = self.add_item("Chapter 1", item_type="folder", parent_id=manuscript.id)
+        sc1 = self.add_item("Scene 1 - The Hook", item_type="text", parent_id=ch1.id,
+                            synopsis="Introduce the protagonist and the inciting event.")
+        self.save_text(sc1.id, "# Scene 1: The Hook\n\nThe morning sun cut through the blinds...")
+
+        sc2 = self.add_item("Scene 2 - The Disruption", item_type="text", parent_id=ch1.id,
+                            synopsis="The ordinary world changes.")
+        self.save_text(sc2.id, "# Scene 2: The Disruption\n\nNothing would ever be the same...")
+
+        # 2. Characters
+        chars = self.add_item("Characters", item_type="folder")
+        c1 = self.add_item("Protagonist", item_type="character", parent_id=chars.id,
+                           synopsis="The hero driven by an internal wound and external goal.")
+        self.save_text(c1.id, "# Protagonist Profile\n\n- **Name**: Alex Vance\n- **Goal**: Uncover the truth\n- **Flaw**: Overly distrustful")
+
+        # 3. World & Places
+        places = self.add_item("Locations & World", item_type="folder")
+        p1 = self.add_item("The Archive Tower", item_type="location", parent_id=places.id)
+        self.save_text(p1.id, "# The Archive Tower\n\nA monolithic glass and stone spire where forgotten records are housed.")
+
+        # 4. Research & Notes
+        self.add_item("Research & Notes", item_type="folder")
+        # 5. Trash
+        self.add_item("Trash", item_type="trash")
+
+    def _setup_academic_template(self):
+        manuscript = self.add_item("Paper Draft", item_type="folder")
+        intro = self.add_item("1. Introduction", item_type="text", parent_id=manuscript.id,
+                              synopsis="Background, problem statement, research questions.")
+        self.save_text(intro.id, "# 1. Introduction\n\nUnderstanding large-scale systems requires rigorous empirical evaluation [@smith2023].\n\n$$\\lim_{n \\to \\infty} \\frac{1}{n} \\sum_{i=1}^n X_i = \\mu$$\n")
+
+        lit = self.add_item("2. Related Work", item_type="text", parent_id=manuscript.id)
+        self.save_text(lit.id, "# 2. Related Work\n\nPrior studies have demonstrated...")
+
+        method = self.add_item("3. Methodology", item_type="text", parent_id=manuscript.id)
+        self.save_text(method.id, "# 3. Methodology\n\nWe formalize the experimental protocol as follows:\n\n```mermaid\ngraph TD\n    A[Input Data] --> B[Preprocessing]\n    B --> C[Model Training]\n    C --> D[Evaluation]\n```\n")
+
+        results = self.add_item("4. Results & Discussion", item_type="text", parent_id=manuscript.id)
+        self.save_text(results.id, "# 4. Results & Discussion\n\nTable 1 summarizes empirical benchmarks.\n")
+
+        conclusion = self.add_item("5. Conclusion", item_type="text", parent_id=manuscript.id)
+        self.save_text(conclusion.id, "# 5. Conclusion\n\nIn this work, we presented...")
+
+        self.add_item("Literature & BibTeX", item_type="folder")
+        self.add_item("Supplementary Data", item_type="folder")
+        self.add_item("Trash", item_type="trash")
+
+    def _setup_blank_template(self):
+        root = self.add_item("Draft", item_type="folder")
+        doc = self.add_item("Untitled Document", item_type="text", parent_id=root.id)
+        self.save_text(doc.id, "# Untitled\n\nStart writing here...")
+        self.add_item("Notes", item_type="folder")
+        self.add_item("Trash", item_type="trash")
+
+    def add_item(self, title: str, item_type: str = "text", parent_id: Optional[str] = None,
+                 synopsis: str = "", target_words: int = 0,
+                 goal: str = "", conflict: str = "", outcome: str = "",
+                 pov_character: str = "", characters_present: Optional[List[str]] = None,
+                 location: str = "", items: Optional[List[str]] = None,
+                 in_universe_day: int = 1, in_universe_time: str = "",
+                 duration_minutes: int = 0, tension_rating: int = 5,
+                 is_unused: bool = False) -> BinderItem:
+        item_id = str(uuid.uuid4())
+        item = BinderItem(
+            item_id=item_id,
+            title=title,
+            item_type=item_type,
+            parent_id=parent_id,
+            synopsis=synopsis,
+            target_words=target_words,
+            goal=goal,
+            conflict=conflict,
+            outcome=outcome,
+            pov_character=pov_character,
+            characters_present=characters_present,
+            location=location,
+            items=items,
+            in_universe_day=in_universe_day,
+            in_universe_time=in_universe_time,
+            duration_minutes=duration_minutes,
+            tension_rating=tension_rating,
+            is_unused=is_unused
+        )
+        self.items[item_id] = item
+
+        if parent_id and parent_id in self.items:
+            self.items[parent_id].children.append(item_id)
+        else:
+            self.root_item_ids.append(item_id)
+
+        # Create empty file if text/character/location
+        if item_type in ["text", "character", "location", "research"]:
+            self.save_text(item_id, f"# {title}\n\n")
+
+        return item
+
+    def delete_item(self, item_id: str, permanent: bool = False):
+        if item_id not in self.items:
+            return
+
+        item = self.items[item_id]
+        trash_id = self.get_trash_folder_id()
+
+        if not permanent and trash_id and item.parent_id != trash_id and item.type != "trash":
+            # Move to trash
+            self.move_item(item_id, trash_id)
+            return
+
+        # Permanent deletion: delete children recursively
+        for child_id in list(item.children):
+            self.delete_item(child_id, permanent=True)
+
+        if item.parent_id and item.parent_id in self.items:
+            if item_id in self.items[item.parent_id].children:
+                self.items[item.parent_id].children.remove(item_id)
+        elif item_id in self.root_item_ids:
+            self.root_item_ids.remove(item_id)
+
+        # Remove file
+        doc_path = os.path.join(self.docs_dir, f"{item_id}.md")
+        if os.path.exists(doc_path):
+            os.remove(doc_path)
+
+        del self.items[item_id]
+
+    def is_descendant(self, ancestor_id: str, candidate_id: Optional[str]) -> bool:
+        """Returns True if candidate_id is equal to or a descendant of ancestor_id."""
+        if not candidate_id or ancestor_id not in self.items:
+            return False
+        if candidate_id == ancestor_id:
+            return True
+        curr = self.items.get(candidate_id)
+        visited = set()
+        while curr and curr.parent_id:
+            if curr.parent_id in visited:
+                break
+            visited.add(curr.parent_id)
+            if curr.parent_id == ancestor_id:
+                return True
+            curr = self.items.get(curr.parent_id)
+        return False
+
+    def move_item(self, item_id: str, new_parent_id: Optional[str], index: Optional[int] = None):
+        if item_id not in self.items:
+            return
+        # Prevent circular tree structures
+        if new_parent_id and self.is_descendant(item_id, new_parent_id):
+            raise ValueError(f"Cannot move item '{item_id}' into its descendant '{new_parent_id}'.")
+
+        item = self.items[item_id]
+
+        # Remove from old parent
+        if item.parent_id and item.parent_id in self.items:
+            if item_id in self.items[item.parent_id].children:
+                self.items[item.parent_id].children.remove(item_id)
+        elif item_id in self.root_item_ids:
+            if item_id in self.root_item_ids:
+                self.root_item_ids.remove(item_id)
+
+        item.parent_id = new_parent_id
+        if new_parent_id and new_parent_id in self.items:
+            new_parent = self.items[new_parent_id]
+            if index is not None and 0 <= index <= len(new_parent.children):
+                new_parent.children.insert(index, item_id)
+            else:
+                new_parent.children.append(item_id)
+        else:
+            if index is not None and 0 <= index <= len(self.root_item_ids):
+                self.root_item_ids.insert(index, item_id)
+            else:
+                self.root_item_ids.append(item_id)
+
+        self._dirty = True
+
+    def get_trash_folder_id(self) -> Optional[str]:
+        for item_id, item in self.items.items():
+            if item.type == "trash":
+                return item_id
+        return None
+
+    def split_item(self, item_id: str, split_index: int, new_title: str = "New Scene") -> Tuple[BinderItem, BinderItem]:
+        """
+        Splits text item at split_index into two consecutive sibling items.
+        Part 1 remains in the original item; Part 2 is saved into a new item.
+        """
+        if item_id not in self.items:
+            raise KeyError(f"Item not found: {item_id}")
+        orig_item = self.items[item_id]
+        full_text = self.get_text(item_id)
+
+        part1 = full_text[:split_index].rstrip()
+        part2 = full_text[split_index:].lstrip()
+
+        self.save_text(item_id, part1)
+        orig_item.updated_at = time.time()
+
+        parent_id = orig_item.parent_id
+        sibling_idx = None
+        if parent_id and parent_id in self.items:
+            children = self.items[parent_id].children
+            if item_id in children:
+                sibling_idx = children.index(item_id) + 1
+        elif item_id in self.root_item_ids:
+            sibling_idx = self.root_item_ids.index(item_id) + 1
+
+        new_item = self.add_item(
+            title=new_title,
+            item_type=orig_item.type,
+            parent_id=parent_id
+        )
+        if sibling_idx is not None:
+            self.move_item(new_item.id, parent_id, index=sibling_idx)
+
+        new_item.pov_character = orig_item.pov_character
+        new_item.location = orig_item.location
+        new_item.in_universe_day = orig_item.in_universe_day
+        new_item.status = orig_item.status
+        self.save_text(new_item.id, part2)
+
+        self._dirty = True
+        return orig_item, new_item
+
+    def merge_items(self, item_ids: List[str], merged_title: Optional[str] = None,
+                    divider: str = "\n\n***\n\n") -> BinderItem:
+        """
+        Merges multiple sibling items into a single combined item.
+        The first item is retained and updated with concatenated text.
+        Subsequent items are removed.
+        """
+        if not item_ids or len(item_ids) < 2:
+            raise ValueError("Merging requires at least two item IDs")
+
+        valid_items = [self.items[iid] for iid in item_ids if iid in self.items]
+        if len(valid_items) < 2:
+            raise ValueError("Not enough valid items to merge")
+
+        primary_item = valid_items[0]
+        texts = [self.get_text(it.id).strip() for it in valid_items]
+        merged_text = divider.join(texts)
+
+        if merged_title:
+            primary_item.title = merged_title
+
+        self.save_text(primary_item.id, merged_text)
+        primary_item.updated_at = time.time()
+
+        for other in valid_items[1:]:
+            self.delete_item(other.id, permanent=True)
+
+        self._dirty = True
+        return primary_item
+
+    def get_text(self, item_id: str) -> str:
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
+        if os.path.exists(doc_path):
+            try:
+                with open(doc_path, "r", encoding="utf-8") as f:
+                    return f.read()
+            except Exception:
+                return ""
+        return ""
+
+    def save_text(self, item_id: str, text: str):
+        os.makedirs(self.docs_dir, exist_ok=True)
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
+
+        import hashlib
+        h = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if self._text_hash_cache.get(item_id) == h and os.path.exists(doc_path):
+            return
+
+        atomic_write(doc_path, text)
+        self._text_hash_cache[item_id] = h
+        if item_id in self.items:
+            self.items[item_id].updated_at = time.time()
+            self._dirty = True
+
+    def get_word_count(self, item_id: str) -> int:
+        text = self.get_text(item_id)
+        return len(text.split())
+
+    def get_composite_text(self, item_ids: List[str], include_unused: bool = False) -> str:
+        """Concatenates texts of multiple binder items (Scrivenings composite view)."""
+        chunks = []
+        for i_id in item_ids:
+            if i_id in self.items and self.items[i_id].type != "folder":
+                if not include_unused and getattr(self.items[i_id], "is_unused", False):
+                    continue
+                text = self.get_text(i_id).strip()
+                if text:
+                    chunks.append(text)
+        return "\n\n---\n\n".join(chunks)
+
+    def get_scrivenings_composite(self, item_ids: List[str], include_unused: bool = False) -> str:
+        """Generates a composite text buffer with resilient boundary markers."""
+        from ..scrivener.scrivenings import ScriveningsEngine
+        items_data = []
+        for i_id in item_ids:
+            if i_id in self.items and self.items[i_id].type != "folder":
+                if not include_unused and getattr(self.items[i_id], "is_unused", False):
+                    continue
+                title = self.items[i_id].title
+                content = self.get_text(i_id)
+                items_data.append((i_id, title, content))
+        return ScriveningsEngine.compose(items_data)
+
+    def save_scrivenings_composite(self, composite_text: str) -> Dict[str, Any]:
+        """Decomposes composite text and updates individual document files."""
+        from ..scrivener.scrivenings import ScriveningsEngine
+        decomp = ScriveningsEngine.decompose(composite_text)
+        updated_count = 0
+        for i_id, content in decomp["scenes"].items():
+            if i_id in self.items:
+                self.save_text(i_id, content)
+                updated_count += 1
+        return {
+            "updated_count": updated_count,
+            "unattributed": decomp.get("unattributed", []),
+            "success": decomp.get("success", True)
+        }
+
+    def get_all_descendant_ids(self, parent_id: str) -> List[str]:
+        """Gets all descendants of a binder item in depth-first order."""
+        res = []
+        if parent_id not in self.items:
+            return res
+        for child_id in self.items[parent_id].children:
+            res.append(child_id)
+            res.extend(self.get_all_descendant_ids(child_id))
+        return res
+
+    def get_manuscript_total_words(self, include_unused: bool = False) -> int:
+        total = 0
+        for item_id, item in self.items.items():
+            if item.type not in ["folder", "trash"]:
+                if not include_unused and getattr(item, "is_unused", False):
+                    continue
+                total += self.get_word_count(item_id)
+        return total
+
+    # --- Snapshots System ---
+    def take_snapshot(self, item_id: str, note: str = "") -> str:
+        """Captures a snapshot version of the document with deduplication."""
+        if item_id not in self.items:
+            raise ValueError(f"Item {item_id} not found")
+        item_dir = os.path.join(self.snapshots_dir, item_id)
+        os.makedirs(item_dir, exist_ok=True)
+
+        content = self.get_text(item_id)
+        import hashlib
+        h = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+        # Check latest snapshot to prevent redundant duplicates
+        snaps = self.list_snapshots(item_id)
+        if snaps:
+            latest = snaps[0]
+            latest_id = latest.get("id", "")
+            latest_text = self.get_snapshot_text(item_id, latest_id)
+            if hashlib.sha256(latest_text.encode("utf-8")).hexdigest() == h:
+                return latest_id
+
+        snapshot_id = f"snap_{int(time.time() * 1000)}"
+        snap_meta = {
+            "id": snapshot_id,
+            "timestamp": time.time(),
+            "date_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "note": note,
+            "words": len(content.split()),
+            "hash": h
+        }
+
+        with open(os.path.join(item_dir, f"{snapshot_id}.txt"), "w", encoding="utf-8") as f:
+            f.write(content)
+        atomic_write(os.path.join(item_dir, f"{snapshot_id}.json"), json.dumps(snap_meta, indent=2))
+        self.prune_snapshots(item_id, max_keep=30)
+
+        return snapshot_id
+
+    def prune_snapshots(self, item_id: str, max_keep: int = 30) -> int:
+        """Prunes older snapshots exceeding max_keep retention threshold."""
+        snaps = self.list_snapshots(item_id)
+        if len(snaps) <= max_keep:
+            return 0
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
+        to_delete = snaps[max_keep:]
+        removed = 0
+        for s in to_delete:
+            sid = s.get("id")
+            if sid:
+                safe_sid = PathSecurity.sanitize_filename(sid)
+                txt_p = os.path.join(item_dir, f"{safe_sid}.txt")
+                json_p = os.path.join(item_dir, f"{safe_sid}.json")
+                if os.path.exists(txt_p): os.remove(txt_p)
+                if os.path.exists(json_p): os.remove(json_p)
+                removed += 1
+        return removed
+
+    def list_snapshots(self, item_id: str) -> List[Dict[str, Any]]:
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
+        if not os.path.exists(item_dir):
+            return []
+        snaps = []
+        for fname in sorted(os.listdir(item_dir), reverse=True):
+            if fname.endswith(".json"):
+                try:
+                    with open(os.path.join(item_dir, fname), "r", encoding="utf-8") as f:
+                        snaps.append(json.load(f))
+                except Exception:
+                    pass
+        return snaps
+
+    def get_snapshot_text(self, item_id: str, snapshot_id: str) -> str:
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        safe_snap = PathSecurity.sanitize_filename(snapshot_id)
+        snap_file = PathSecurity.safe_join(self.snapshots_dir, safe_id, f"{safe_snap}.txt")
+        if os.path.exists(snap_file):
+            with open(snap_file, "r", encoding="utf-8") as f:
+                return f.read()
+        return ""
+
+    def restore_snapshot(self, item_id: str, snapshot_id: str):
+        text = self.get_snapshot_text(item_id, snapshot_id)
+        self.take_snapshot(item_id, note="Auto-snapshot before restore")
+        self.save_text(item_id, text)
+
+    def verify_and_repair_integrity(self) -> Dict[str, Any]:
+        """Scans project items and docs for anomalies and safely repairs them."""
+        repaired_cycles = 0
+        repaired_dangling = 0
+        orphans_recovered = 0
+
+        # 1. Break circular parent references
+        for i_id, item in list(self.items.items()):
+            curr = item.parent_id
+            chain = {i_id}
+            while curr and curr in self.items:
+                if curr in chain:
+                    item.parent_id = None
+                    if i_id not in self.root_item_ids:
+                        self.root_item_ids.append(i_id)
+                    repaired_cycles += 1
+                    self._dirty = True
+                    break
+                chain.add(curr)
+                curr = self.items[curr].parent_id
+
+        # 2. Repair dangling child IDs
+        for i_id, item in self.items.items():
+            valid_children = [c for c in item.children if c in self.items]
+            if len(valid_children) != len(item.children):
+                repaired_dangling += (len(item.children) - len(valid_children))
+                item.children = valid_children
+                self._dirty = True
+
+        # 3. Clean root item IDs
+        valid_roots = [r for r in self.root_item_ids if r in self.items]
+        if len(valid_roots) != len(self.root_item_ids):
+            repaired_dangling += (len(self.root_item_ids) - len(valid_roots))
+            self.root_item_ids = valid_roots
+            self._dirty = True
+
+        # 4. Check for orphaned document files on disk
+        if os.path.exists(self.docs_dir):
+            for fname in os.listdir(self.docs_dir):
+                if fname.endswith(".md"):
+                    doc_id = fname[:-3]
+                    if doc_id not in self.items:
+                        rec = self.add_item(title=f"Recovered {doc_id[:8]}", item_type="text")
+                        orphans_recovered += 1
+
+        if self._dirty:
+            self.save(force=True)
+
+        return {
+            "healthy": (repaired_cycles == 0 and repaired_dangling == 0),
+            "repaired_cycles": repaired_cycles,
+            "repaired_dangling": repaired_dangling,
+            "orphans_recovered": orphans_recovered
+        }
+
+    # --- Persistence ---
+    def save(self, force: bool = False):
+        """Saves project metadata and binder structure to disk atomically."""
+        if not force and not self._dirty and os.path.exists(self.meta_file):
+            return
+
+        os.makedirs(self.root_dir, exist_ok=True)
+        meta = {
+            "title": self.title,
+            "author": self.author,
+            "target_word_count": self.target_word_count,
+            "created_at": self.created_at,
+            "updated_at": time.time()
+        }
+        atomic_write(self.meta_file, json.dumps(meta, indent=2))
+
+        binder_data = {
+            "root_item_ids": self.root_item_ids,
+            "items": {k: v.to_dict() for k, v in self.items.items()}
+        }
+        atomic_write(self.binder_file, json.dumps(binder_data, indent=2))
+        self._dirty = False
+
+    def load(self):
+        """Loads project from directory."""
+        if os.path.exists(self.meta_file):
+            with open(self.meta_file, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+                self.title = meta.get("title", "Untitled Project")
+                self.author = meta.get("author", "Author")
+                self.target_word_count = meta.get("target_word_count", 50000)
+                self.created_at = meta.get("created_at", time.time())
+
+        if os.path.exists(self.binder_file):
+            with open(self.binder_file, "r", encoding="utf-8") as f:
+                binder_data = json.load(f)
+                self.root_item_ids = binder_data.get("root_item_ids", [])
+                self.items = {
+                    k: BinderItem.from_dict(v)
+                    for k, v in binder_data.get("items", {}).items()
+                }
+        self._dirty = False

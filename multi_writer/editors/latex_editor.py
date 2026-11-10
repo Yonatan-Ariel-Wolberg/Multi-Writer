@@ -1,0 +1,3499 @@
+"""
+Dedicated Offline Overleaf-Compatible LaTeX Editor Module for Multi-Writer.
+Features:
+- Full offline Overleaf functionality: 40+ standard packages library catalog,
+  instant symbol palette, publication templates (IEEE, ACM, Nature, LNCS, Beamer, Thesis)
+- Real-time offline LaTeX diagnostics & linting engine (unclosed braces, mismatched environments,
+  math delimiters, undefined citations, undefined cross-references, missing packages)
+- Dual compilation: Built-in instant KaTeX/HTML live preview + native offline TeX detection & compile (pdflatex, xelatex, tectonic)
+- Publication-grade table creator and corrector (booktabs, alignment balance, Markdown/CSV conversion)
+- Figure & subfigure dialog generator
+- Overleaf-style bottom diagnostics drawer with click-to-jump to line
+- Two-way interaction and synchronization with Markdown Editor
+"""
+
+import os
+import sys
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from typing import Optional, Dict, List, Any, Tuple, Set
+from dataclasses import dataclass, field
+
+
+# ==============================================================================
+# 1. Package Library Catalog (40+ Offline Standard Overleaf Packages)
+# ==============================================================================
+
+class LaTeXLibraryCatalog:
+    """Comprehensive catalog of standard Overleaf packages. Fully offline with preamble management."""
+
+    PACKAGES: Dict[str, Dict[str, Any]] = {
+        # Math & Science
+        "amsmath": {
+            "category": "Math & Science",
+            "description": "AMS mathematical facilities, alignment environments, and display math tools.",
+            "options": "",
+            "sample": "\\begin{align}\n  a &= b + c \\\\\n  d &= e + f\n\\end{align}",
+            "docs": "Essential for multiline equations, align, gather, and subequations."
+        },
+        "amssymb": {
+            "category": "Math & Science",
+            "description": "Extended mathematical symbol collection and blackboard bold characters.",
+            "options": "",
+            "sample": "\\mathbb{R}^n, \\therefore, \\blacksquare",
+            "docs": "Provides standard mathematical symbols like real numbers \\mathbb{R}."
+        },
+        "amsfonts": {
+            "category": "Math & Science",
+            "description": "TeX fonts from the American Mathematical Society.",
+            "options": "",
+            "sample": "\\mathfrak{g}, \\mathbb{C}",
+            "docs": "Provides fraktur and blackboard fonts."
+        },
+        "mathtools": {
+            "category": "Math & Science",
+            "description": "Enhancements, bug fixes, and advanced delimiters for amsmath.",
+            "options": "",
+            "sample": "\\coloneqq, \\DeclarePairedDelimiter\\abs{\\lvert}{\\rvert}",
+            "docs": "Adds definitions for coloneqq, paired delimiters, and arrow extensions."
+        },
+        "bm": {
+            "category": "Math & Science",
+            "description": "Bold mathematical symbols preserving font style and italics.",
+            "options": "",
+            "sample": "\\bm{\\alpha} + \\bm{x}",
+            "docs": "Use \\bm{} instead of \\mathbf{} for Greek letters and math symbols."
+        },
+        "siunitx": {
+            "category": "Math & Science",
+            "description": "Comprehensive SI units and formatted number typesetting.",
+            "options": "",
+            "sample": "\\SI{9.81}{\\meter\\per\\second\\squared}, \\num{1.23e-4}",
+            "docs": "Ensures consistent scientific typography for numbers and units."
+        },
+        "physics": {
+            "category": "Math & Science",
+            "description": "Flexible macros for physics vectors, derivatives, and bra-ket notation.",
+            "options": "",
+            "sample": "\\bra{\\psi}\\ket{\\phi}, \\pdv{f}{x}, \\grad\\vb{E}",
+            "docs": "Standard physics shorthand for quantum states and vector calculus."
+        },
+        "chemformula": {
+            "category": "Math & Science",
+            "description": "Typesetting chemical formulas and reaction equations.",
+            "options": "",
+            "sample": "\\ch{2 H2 + O2 -> 2 H2O}",
+            "docs": "Straightforward chemical formula typesetting."
+        },
+        "cancel": {
+            "category": "Math & Science",
+            "description": "Draw cancel lines through math expressions for reductions.",
+            "options": "",
+            "sample": "\\cancel{x + 1}, \\cancelto{0}{x}",
+            "docs": "Useful for derivations showing terms canceling out."
+        },
+        "derivative": {
+            "category": "Math & Science",
+            "description": "Typeset derivatives, differentials, and partials cleanly.",
+            "options": "",
+            "sample": "\\odv{y}{x}, \\pdv[2]{f}{t}",
+            "docs": "Modern package for ordinary and partial derivatives."
+        },
+
+        # Tables & Alignment
+        "booktabs": {
+            "category": "Tables & Alignment",
+            "description": "Publication-quality horizontal rules for professional tables.",
+            "options": "",
+            "sample": "\\toprule \\midrule \\bottomrule",
+            "docs": "Replaces crude \\hline with weighted, spaced rules."
+        },
+        "tabularx": {
+            "category": "Tables & Alignment",
+            "description": "Tabular environment with auto-expanding 'X' columns.",
+            "options": "",
+            "sample": "\\begin{tabularx}{\\linewidth}{l X r}",
+            "docs": "Guarantees table matches page width by expanding columns."
+        },
+        "array": {
+            "category": "Tables & Alignment",
+            "description": "Extended column formatting and programmatic cell styling.",
+            "options": "",
+            "sample": "\\newcolumntype{C}{>{\\centering\\arraybackslash}p{3cm}}",
+            "docs": "Foundational package for table column definitions."
+        },
+        "longtable": {
+            "category": "Tables & Alignment",
+            "description": "Multi-page tables spanning page boundaries with repeat headers.",
+            "options": "",
+            "sample": "\\begin{longtable}{lll}",
+            "docs": "Use when tables contain too many rows for a single page."
+        },
+        "multirow": {
+            "category": "Tables & Alignment",
+            "description": "Create tabular cells that span across multiple vertical rows.",
+            "options": "",
+            "sample": "\\multirow{2}{*}{Merged Cell}",
+            "docs": "Supports multirow spanning inside tabular environments."
+        },
+        "makecell": {
+            "category": "Tables & Alignment",
+            "description": "Tabular column heads and multilined cells in a single entry.",
+            "options": "",
+            "sample": "\\makecell{Line 1\\\\Line 2}",
+            "docs": "Allows easy manual line breaks inside table cells."
+        },
+        "colortbl": {
+            "category": "Tables & Alignment",
+            "description": "Add background color to rows, columns, and individual cells.",
+            "options": "",
+            "sample": "\\rowcolor{gray!20}",
+            "docs": "Enables colored alternating rows in tables."
+        },
+
+        # Figures & Graphics
+        "graphicx": {
+            "category": "Figures & Graphics",
+            "description": "Enhanced graphics insertion, scaling, and rotation.",
+            "options": "",
+            "sample": "\\includegraphics[width=\\linewidth]{figure.png}",
+            "docs": "Universal package for including images and PDF figures."
+        },
+        "subcaption": {
+            "category": "Figures & Graphics",
+            "description": "Subfigures and subcaptions with independent labels.",
+            "options": "",
+            "sample": "\\begin{subfigure}{0.48\\linewidth} ... \\end{subfigure}",
+            "docs": "Modern replacement for obsolete subfigure and subfig packages."
+        },
+        "caption": {
+            "category": "Figures & Graphics",
+            "description": "Fine-grained customization of captions in figures and tables.",
+            "options": "font=small,labelfont=bf",
+            "sample": "\\captionsetup{font=small,labelfont=bf}",
+            "docs": "Controls caption font size, label weights, and separators."
+        },
+        "float": {
+            "category": "Figures & Graphics",
+            "description": "Precise float placement control (including [H] hard placement).",
+            "options": "",
+            "sample": "\\begin{figure}[H]",
+            "docs": "Forces figures/tables to stay exactly where defined."
+        },
+        "wrapfig": {
+            "category": "Figures & Graphics",
+            "description": "Produces figures with paragraphs wrapping around them.",
+            "options": "",
+            "sample": "\\begin{wrapfigure}{r}{0.4\\textwidth} ... \\end{wrapfigure}",
+            "docs": "Useful for magazine, textbook, or novel layouts."
+        },
+        "tikz": {
+            "category": "Figures & Graphics",
+            "description": "Create high-resolution vector diagrams and flowcharts directly in TeX.",
+            "options": "",
+            "sample": "\\begin{tikzpicture}\n  \\draw[thick,->] (0,0) -- (2,2);\n\\end{tikzpicture}",
+            "docs": "Standard LaTeX graphic drawing system."
+        },
+        "pgfplots": {
+            "category": "Figures & Graphics",
+            "description": "Publication-quality 2D and 3D scientific plots.",
+            "options": "compat=1.18",
+            "sample": "\\begin{axis}\n  \\addplot coordinates {(0,1) (1,2)};\n\\end{axis}",
+            "docs": "Directly plot scientific data curves within LaTeX."
+        },
+
+        # Layout & Typography
+        "geometry": {
+            "category": "Layout & Typography",
+            "description": "Flexible and simple interface to page dimensions and margins.",
+            "options": "margin=1in",
+            "sample": "\\usepackage[margin=1in]{geometry}",
+            "docs": "Set page margins, paper size, and orientation."
+        },
+        "microtype": {
+            "category": "Layout & Typography",
+            "description": "Subliminal typographic refinements, font expansion, and character protrusion.",
+            "options": "",
+            "sample": "\\usepackage{microtype}",
+            "docs": "Significantly improves text justification and reduces hyphenation."
+        },
+        "setspace": {
+            "category": "Layout & Typography",
+            "description": "Control line spacing (singlespacing, onehalfspacing, doublespacing).",
+            "options": "",
+            "sample": "\\onehalfspacing",
+            "docs": "Essential for thesis and dissertation draft submissions."
+        },
+        "multicol": {
+            "category": "Layout & Typography",
+            "description": "Intermix single and multi-column document layouts on the same page.",
+            "options": "",
+            "sample": "\\begin{multicols}{2} ... \\end{multicols}",
+            "docs": "Enables multi-column blocks without starting a new page."
+        },
+        "fancyhdr": {
+            "category": "Layout & Typography",
+            "description": "Extensive facilities for constructing custom headers and footers.",
+            "options": "",
+            "sample": "\\pagestyle{fancy}\n\\rhead{Page \\thepage}",
+            "docs": "Configure running page headers and footers."
+        },
+        "titlesec": {
+            "category": "Layout & Typography",
+            "description": "Custom styling for section headings, titles, and spacing.",
+            "options": "",
+            "sample": "\\titleformat{\\section}{\\bfseries\\large}{\\thesection}{1em}{}",
+            "docs": "Style section numbers, fonts, and borders."
+        },
+        "enumitem": {
+            "category": "Layout & Typography",
+            "description": "Complete control over layout of itemize, enumerate, and description lists.",
+            "options": "",
+            "sample": "\\begin{enumerate}[label=(\\alph*),noitemsep]",
+            "docs": "Customize list labels, indentation, and vertical spacing."
+        },
+        "lineno": {
+            "category": "Layout & Typography",
+            "description": "Line numbers on paragraphs for peer-review manuscript submission.",
+            "options": "",
+            "sample": "\\linenumbers",
+            "docs": "Standard requirement for journal review submissions."
+        },
+
+        # Citations & Bibliography
+        "cite": {
+            "category": "Citations & Bibliography",
+            "description": "Numeric citation handling with automatic sorting and range compression.",
+            "options": "",
+            "sample": "\\cite{einstein1905, hawking1974}",
+            "docs": "Compresses [1, 2, 3] into [1-3]."
+        },
+        "natbib": {
+            "category": "Citations & Bibliography",
+            "description": "Flexible bibliography support for both author-year and numerical citations.",
+            "options": "numbers,sort&compress",
+            "sample": "\\citep{smith2020}, \\citet{smith2020}",
+            "docs": "Standard citation system across sciences."
+        },
+        "biblatex": {
+            "category": "Citations & Bibliography",
+            "description": "Modern bibliography management with Biber backend and rich styling.",
+            "options": "style=numeric,backend=biber",
+            "sample": "\\printbibliography",
+            "docs": "Next-generation bibliography system replacing legacy BibTeX."
+        },
+        "hyperref": {
+            "category": "Citations & Bibliography",
+            "description": "Hypertext links in PDF documents for cross-references, URLs, citations.",
+            "options": "colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue",
+            "sample": "\\href{https://example.com}{Link}",
+            "docs": "Must typically be loaded as the last package in the preamble."
+        },
+        "cleveref": {
+            "category": "Citations & Bibliography",
+            "description": "Intelligent cross-referencing automatically determining reference type.",
+            "options": "capitalize",
+            "sample": "\\cref{fig:model}, \\cref{eq:loss}",
+            "docs": "Automatically prints 'Figure 1' or 'Equation (2)' without manual typing."
+        },
+
+        # Code & Algorithms
+        "listings": {
+            "category": "Code & Algorithms",
+            "description": "Typeset source code with syntax highlighting and line numbering.",
+            "options": "",
+            "sample": "\\begin{lstlisting}[language=Python]\ndef hello():\n    print('hi')\n\\end{lstlisting}",
+            "docs": "Standard offline code listing package."
+        },
+        "algorithm2e": {
+            "category": "Code & Algorithms",
+            "description": "Floating algorithm environment with flexible pseudocode keywords.",
+            "options": "ruled,vlined",
+            "sample": "\\begin{algorithm}[H]\n\\caption{Process Data}\n\\KwIn{Data}\n\\Return{Result}\n\\end{algorithm}",
+            "docs": "Widely used in computer science publications."
+        },
+        "algorithmicx": {
+            "category": "Code & Algorithms",
+            "description": "Second-generation algorithmic pseudocode typesetting system.",
+            "options": "",
+            "sample": "\\begin{algorithmic}\n\\State $x \\gets 1$\n\\end{algorithmic}",
+            "docs": "Flexible algorithm layout system."
+        },
+        "algpseudocode": {
+            "category": "Code & Algorithms",
+            "description": "Pseudocode layout system used with algorithmicx.",
+            "options": "",
+            "sample": "\\begin{algorithmic}[1]\n\\Procedure{Euclid}{$a,b$}\n\\EndProcedure\n\\end{algorithmic}",
+            "docs": "Clean, structured pseudocode formatting."
+        },
+
+        # Theorems & Callouts
+        "amsthm": {
+            "category": "Theorems & Callouts",
+            "description": "Typesetting theorems, lemmas, proofs, and definitions.",
+            "options": "",
+            "sample": "\\newtheorem{theorem}{Theorem}\n\\begin{theorem} ... \\end{theorem}\n\\begin{proof} ... \\end{proof}",
+            "docs": "Official AMS package for mathematical theorems and proof blocks."
+        },
+        "thmtools": {
+            "category": "Theorems & Callouts",
+            "description": "Extended key-value configuration for theorem environments.",
+            "options": "",
+            "sample": "\\declaretheorem[name=Lemma,numberwithin=section]{lem}",
+            "docs": "Powerful interface to customize theorem styling."
+        },
+        "tcolorbox": {
+            "category": "Theorems & Callouts",
+            "description": "Colored boxes, callouts, and highlighted frames with rounded corners.",
+            "options": "",
+            "sample": "\\begin{tcolorbox}[title=Note]\nKey insight here.\n\\end{tcolorbox}",
+            "docs": "Popular for callout boxes and highlighted tips."
+        },
+        "framed": {
+            "category": "Theorems & Callouts",
+            "description": "Framed or shaded environments that preserve page breaks cleanly.",
+            "options": "",
+            "sample": "\\begin{framed} ... \\end{framed}",
+            "docs": "Simple border frames around text blocks."
+        },
+
+        # Colors & Utilities
+        "xcolor": {
+            "category": "Colors & Utilities",
+            "description": "Driver-independent color extensions with custom tint blending.",
+            "options": "table,xcdraw",
+            "sample": "\\textcolor{blue}{Text}, \\colorbox{yellow}{Highlight}",
+            "docs": "Universal color handling in LaTeX."
+        },
+        "comment": {
+            "category": "Colors & Utilities",
+            "description": "Selectively include or exclude large multi-line blocks of text.",
+            "options": "",
+            "sample": "\\begin{comment} ... \\end{comment}",
+            "docs": "Multi-line comments ignored during compilation."
+        },
+        "lipsum": {
+            "category": "Colors & Utilities",
+            "description": "Generate Lorem Ipsum dummy placeholder paragraphs.",
+            "options": "",
+            "sample": "\\lipsum[1-3]",
+            "docs": "Convenient for testing document layouts."
+        },
+        "todonotes": {
+            "category": "Colors & Utilities",
+            "description": "Mark TODO notes in manuscript margins with visual callouts.",
+            "options": "",
+            "sample": "\\todo{Check citation here}",
+            "docs": "Overleaf-style margin notes during manuscript drafting."
+        },
+        "csquotes": {
+            "category": "Colors & Utilities",
+            "description": "Context-sensitive quotation facilities respecting localization.",
+            "options": "",
+            "sample": "\\enquote{Quoted text}",
+            "docs": "Ensures proper typographer's quotes."
+        }
+    }
+
+    @classmethod
+    def get_all_libraries(cls) -> Dict[str, Dict[str, Any]]:
+        return dict(cls.PACKAGES)
+
+    @classmethod
+    def get_categories(cls) -> List[str]:
+        return sorted(list({p["category"] for p in cls.PACKAGES.values()}))
+
+    @classmethod
+    def get_libraries_by_category(cls, category: str) -> List[Dict[str, Any]]:
+        return [
+            {"name": name, **info}
+            for name, info in cls.PACKAGES.items()
+            if info.get("category") == category
+        ]
+
+    @classmethod
+    def search_libraries(cls, query: str) -> List[Dict[str, Any]]:
+        q = query.strip().lower()
+        if not q:
+            return [{"name": name, **info} for name, info in cls.PACKAGES.items()]
+        results = []
+        for name, info in cls.PACKAGES.items():
+            if (q in name.lower() or
+                q in info.get("description", "").lower() or
+                q in info.get("category", "").lower() or
+                q in info.get("docs", "").lower()):
+                results.append({"name": name, **info})
+        return results
+
+    @classmethod
+    def has_package(cls, latex_text: str, package_name: str) -> bool:
+        pattern = r'\\usepackage(?:\s*\[[^\]]*\])?\s*\{[^}]*\b' + re.escape(package_name) + r'\b[^}]*\}'
+        return bool(re.search(pattern, latex_text))
+
+    @classmethod
+    def inject_package(cls, latex_text: str, package_name: str, options: str = "") -> str:
+        """Injects \\usepackage[options]{package_name} cleanly into the preamble without duplication."""
+        if cls.has_package(latex_text, package_name):
+            return latex_text
+
+        opt_part = f"[{options}]" if options else ""
+        line_to_add = f"\\usepackage{opt_part}{{{package_name}}}"
+
+        if r"\begin{document}" in latex_text:
+            doc_idx = latex_text.find(r"\begin{document}")
+            preamble = latex_text[:doc_idx]
+            post = latex_text[doc_idx:]
+
+            pkg_matches = list(re.finditer(r'\\usepackage(?:\[[^\]]*\])?\{[^}]*\}', preamble))
+            if pkg_matches:
+                last_match = pkg_matches[-1]
+                insert_pos = last_match.end()
+                nl_pos = preamble.find("\n", insert_pos)
+                if nl_pos != -1:
+                    preamble = preamble[:nl_pos+1] + line_to_add + "\n" + preamble[nl_pos+1:]
+                else:
+                    preamble = preamble[:insert_pos] + "\n" + line_to_add + preamble[insert_pos:]
+            else:
+                preamble = preamble.rstrip() + "\n" + line_to_add + "\n\n"
+            return preamble + post
+        else:
+            return line_to_add + "\n" + latex_text
+
+    @classmethod
+    def remove_package(cls, latex_text: str, package_name: str) -> str:
+        """Removes a package cleanly from the preamble."""
+        def _repl(m):
+            full = m.group(0)
+            options = m.group(1) or ""
+            pkgs_str = m.group(2)
+            pkgs = [p.strip() for p in pkgs_str.split(",") if p.strip()]
+            if package_name in pkgs:
+                pkgs.remove(package_name)
+                if not pkgs:
+                    return ""
+                opt_part = f"[{options}]" if options else ""
+                return f"\\usepackage{opt_part}{{{','.join(pkgs)}}}"
+            return full
+
+        pattern = r'\\usepackage(?:\[([^\]]*)\])?\{([^}]*)\}\s*\n?'
+        return re.sub(pattern, _repl, latex_text)
+
+
+# ==============================================================================
+# 2. Real-Time Offline Diagnostics & Linting Engine
+# ==============================================================================
+
+@dataclass
+class DiagnosticIssue:
+    line: int
+    column: int
+    severity: str  # "error", "warning", "info"
+    message: str
+    rule: str
+    suggestion: Optional[str] = None
+
+
+class LaTeXDiagnosticsEngine:
+    """
+    Parses and audits LaTeX documents completely offline:
+    - Unbalanced curly braces { and }
+    - Mismatched or unclosed environments (\\begin{...} vs \\end{...})
+    - Unclosed math delimiters ($$, \\[ \\], $)
+    - Undefined citations
+    - Undefined cross-references & duplicate labels
+    - Missing package declarations for commands used
+    """
+
+    @staticmethod
+    def _strip_comments(line: str) -> str:
+        """Strips TeX comments (% ...) respecting escaped \\% signs."""
+        res = []
+        escaped = False
+        for ch in line:
+            if ch == '\\':
+                escaped = not escaped
+                res.append(ch)
+            elif ch == '%' and not escaped:
+                break
+            else:
+                escaped = False
+                res.append(ch)
+        return "".join(res)
+
+    @classmethod
+    def diagnose(cls, latex_text: str, bib_keys: Optional[List[str]] = None) -> List[DiagnosticIssue]:
+        issues: List[DiagnosticIssue] = []
+        lines = latex_text.splitlines()
+
+        # -------------------------------------------------------------
+        # 1. Curly Braces Balancing
+        # -------------------------------------------------------------
+        brace_stack: List[Tuple[int, int]] = []
+        for line_no, raw_line in enumerate(lines, start=1):
+            clean_line = cls._strip_comments(raw_line)
+            escaped = False
+            for col_no, ch in enumerate(clean_line, start=1):
+                if ch == '\\':
+                    escaped = not escaped
+                    continue
+                if escaped:
+                    escaped = False
+                    continue
+                if ch == '{':
+                    brace_stack.append((line_no, col_no))
+                elif ch == '}':
+                    if not brace_stack:
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=col_no,
+                            severity="error",
+                            message=f"Unmatched closing brace '}}' at line {line_no}, col {col_no}.",
+                            rule="unmatched_brace",
+                            suggestion="Remove extra closing brace or add matching opening brace."
+                        ))
+                    else:
+                        brace_stack.pop()
+
+        for b_line, b_col in brace_stack:
+            issues.append(DiagnosticIssue(
+                line=b_line,
+                column=b_col,
+                severity="error",
+                message=f"Unclosed opening brace '{{' at line {b_line}, col {b_col}.",
+                rule="unclosed_brace",
+                suggestion="Add matching closing brace '}'."
+            ))
+
+        # -------------------------------------------------------------
+        # 2. Environment Matching (\begin{...} vs \end{...})
+        # -------------------------------------------------------------
+        env_stack: List[Tuple[str, int]] = []
+        env_regex = re.compile(r'\\(begin|end)\{([a-zA-Z0-9*_-]+)\}')
+
+        for line_no, raw_line in enumerate(lines, start=1):
+            clean_line = cls._strip_comments(raw_line)
+            for m in env_regex.finditer(clean_line):
+                action = m.group(1)
+                env_name = m.group(2)
+                col_no = m.start() + 1
+                if action == "begin":
+                    env_stack.append((env_name, line_no))
+                elif action == "end":
+                    if not env_stack:
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=col_no,
+                            severity="error",
+                            message=f"Mismatched \\end{{{env_name}}} with no corresponding \\begin at line {line_no}.",
+                            rule="mismatched_env",
+                            suggestion=f"Remove \\end{{{env_name}}} or add \\begin{{{env_name}}}."
+                        ))
+                    elif env_stack[-1][0] == env_name:
+                        env_stack.pop()
+                    else:
+                        top_env, top_line = env_stack.pop()
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=col_no,
+                            severity="error",
+                            message=f"Mismatched environment: \\begin{{{top_env}}} at line {top_line} closed by \\end{{{env_name}}} at line {line_no}.",
+                            rule="mismatched_env",
+                            suggestion=f"Replace \\end{{{env_name}}} with \\end{{{top_env}}}."
+                        ))
+
+        for env_name, start_line in env_stack:
+            issues.append(DiagnosticIssue(
+                line=start_line,
+                column=1,
+                severity="error",
+                message=f"Unclosed environment \\begin{{{env_name}}} opened at line {start_line}.",
+                rule="unclosed_env",
+                suggestion=f"Add \\end{{{env_name}}} before the end of document."
+            ))
+
+        # -------------------------------------------------------------
+        # 3. Math Delimiters (\[ \], $$, $)
+        # -------------------------------------------------------------
+        disp_stack: List[int] = []
+        for line_no, raw_line in enumerate(lines, start=1):
+            clean_line = cls._strip_comments(raw_line)
+            for m in re.finditer(r'\\(\[|\])', clean_line):
+                delim = m.group(1)
+                if delim == '[':
+                    disp_stack.append(line_no)
+                elif delim == ']':
+                    if not disp_stack:
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=m.start() + 1,
+                            severity="error",
+                            message=f"Stray display math closing delimiter '\\]' at line {line_no}.",
+                            rule="unclosed_math",
+                            suggestion="Add matching '\\[ display math opener."
+                        ))
+                    else:
+                        disp_stack.pop()
+
+        for start_line in disp_stack:
+            issues.append(DiagnosticIssue(
+                line=start_line,
+                column=1,
+                severity="error",
+                message=f"Unclosed display math '\\[ opened at line {start_line}.",
+                rule="unclosed_math",
+                suggestion="Add matching '\\]' closing delimiter."
+            ))
+
+        # Display math $$ pairs
+        dollar_pairs = []
+        for line_no, raw_line in enumerate(lines, start=1):
+            clean_line = cls._strip_comments(raw_line)
+            for m in re.finditer(r'\$\$', clean_line):
+                dollar_pairs.append(line_no)
+        if len(dollar_pairs) % 2 != 0:
+            last_line = dollar_pairs[-1] if dollar_pairs else 1
+            issues.append(DiagnosticIssue(
+                line=last_line,
+                column=1,
+                severity="error",
+                message="Unbalanced display math '$$' delimiters.",
+                rule="unclosed_math",
+                suggestion="Ensure '$$' blocks are opened and closed in pairs."
+            ))
+
+        # -------------------------------------------------------------
+        # 4. Citations & References
+        # -------------------------------------------------------------
+        if bib_keys is not None:
+            bib_set = set(bib_keys)
+            cite_regex = re.compile(r'\\(?:cite|citep|citet|parencite|textcite)(?:\[[^\]]*\])?\{([^}]+)\}')
+            for line_no, raw_line in enumerate(lines, start=1):
+                clean_line = cls._strip_comments(raw_line)
+                for m in cite_regex.finditer(clean_line):
+                    raw_keys = m.group(1)
+                    for k in [k.strip() for k in raw_keys.split(",") if k.strip()]:
+                        if k not in bib_set:
+                            issues.append(DiagnosticIssue(
+                                line=line_no,
+                                column=m.start() + 1,
+                                severity="warning",
+                                message=f"Undefined citation key: '{k}'.",
+                                rule="undefined_citation",
+                                suggestion=f"Add BibTeX entry for '{k}' to references."
+                            ))
+
+        # Labels & Cross-references
+        defined_labels: Dict[str, int] = {}
+        label_regex = re.compile(r'\\label\{([^}]+)\}')
+        ref_regex = re.compile(r'\\(?:ref|pageref|eqref|cref|Cref)\{([^}]+)\}')
+
+        for line_no, raw_line in enumerate(lines, start=1):
+            clean_line = cls._strip_comments(raw_line)
+            for m in label_regex.finditer(clean_line):
+                lbl = m.group(1).strip()
+                if lbl in defined_labels:
+                    issues.append(DiagnosticIssue(
+                        line=line_no,
+                        column=m.start() + 1,
+                        severity="warning",
+                        message=f"Duplicate label: '{lbl}' previously defined at line {defined_labels[lbl]}.",
+                        rule="duplicate_label",
+                        suggestion=f"Use a unique identifier for \\label{{{lbl}}}."
+                    ))
+                else:
+                    defined_labels[lbl] = line_no
+
+        for line_no, raw_line in enumerate(lines, start=1):
+            clean_line = cls._strip_comments(raw_line)
+            for m in ref_regex.finditer(clean_line):
+                refs_str = m.group(1)
+                for r in [r.strip() for r in refs_str.split(",") if r.strip()]:
+                    if r not in defined_labels:
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=m.start() + 1,
+                            severity="warning",
+                            message=f"Undefined cross-reference: '{r}'.",
+                            rule="undefined_ref",
+                            suggestion=f"Define \\label{{{r}}} near the corresponding float, section, or equation."
+                        ))
+
+        # -------------------------------------------------------------
+        # 5. Missing Package Rules
+        # -------------------------------------------------------------
+        package_rules = [
+            (r'\\(toprule|midrule|bottomrule)', "booktabs", "Table rule command"),
+            (r'\\includegraphics', "graphicx", "Image insertion command"),
+            (r'\\begin\{(align|gather|multline|flalign)\*?\}', "amsmath", "Display math environment"),
+            (r'\\(href|url)\{', "hyperref", "Hyperlink command"),
+            (r'\\begin\{lstlisting\}|\\lstinline', "listings", "Code listing command"),
+            (r'\\begin\{tikzpicture\}', "tikz", "Vector graphics environment"),
+            (r'\\begin\{subfigure\}', "subcaption", "Subfigure environment"),
+            (r'\\(SI|num)\{', "siunitx", "SI units command"),
+            (r'\\bm\{', "bm", "Bold math command"),
+        ]
+
+        for pattern, pkg, desc in package_rules:
+            if not LaTeXLibraryCatalog.has_package(latex_text, pkg):
+                reg = re.compile(pattern)
+                for line_no, raw_line in enumerate(lines, start=1):
+                    clean_line = cls._strip_comments(raw_line)
+                    m = reg.search(clean_line)
+                    if m:
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=m.start() + 1,
+                            severity="warning",
+                            message=f"{desc} '{m.group(0)}' requires package '{pkg}'.",
+                            rule="missing_package",
+                            suggestion=f"Add \\usepackage{{{pkg}}} to preamble."
+                        ))
+                        break
+
+        # Sort issues strictly by line and column
+        issues.sort(key=lambda x: (x.line, x.column))
+        return issues
+
+
+# ==============================================================================
+# 3. Publication Academic Templates Library (Overleaf Parity)
+# ==============================================================================
+
+class LaTeXTemplateLibrary:
+    """Pre-configured compile-ready academic templates matching Overleaf's standard catalog."""
+
+    TEMPLATES: Dict[str, Dict[str, Any]] = {
+        "article": {
+            "id": "article",
+            "name": "Standard Academic Article",
+            "category": "Journal Article",
+            "description": "Clean, single-column academic journal manuscript with abstract, math, and tables.",
+            "code": (
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage{amsmath,amsfonts,amssymb,mathtools}\n"
+                "\\usepackage{graphicx}\n"
+                "\\usepackage{hyperref}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{cite}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{microtype}\n\n"
+                "\\title{Empirical Analysis of Distributed Systems}\n"
+                "\\author{A. Researcher \\and B. Scientist}\n"
+                "\\date{\\today}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\begin{abstract}\n"
+                "This paper presents a formal analysis and experimental evaluation of distributed coordination protocols.\n"
+                "\\end{abstract}\n\n"
+                "\\section{Introduction}\n"
+                "\\label{sec:intro}\n"
+                "Distributed consensus is a foundational challenge in modern computer science \\cite{lamport1998}.\n"
+                "We formalize system state evolution in Equation~\\eqref{eq:state}:\n\n"
+                "\\begin{equation}\n"
+                "S_{t+1} = \\Phi(S_t, U_t) + W_t\n"
+                "\\label{eq:state}\n"
+                "\\end{equation}\n\n"
+                "\\section{Methodology}\n"
+                "\\label{sec:method}\n"
+                "As detailed in Section~\\ref{sec:intro}, our architecture partitions tasks dynamically.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Performance Metrics Across Configurations}\n"
+                "  \\label{tab:results}\n"
+                "  \\begin{tabular}{l c c}\n"
+                "    \\toprule\n"
+                "    Configuration & Latency (ms) & Throughput (req/s) \\\\\n"
+                "    \\midrule\n"
+                "    Baseline & 124.5 & 4,500 \\\\\n"
+                "    Optimized & 38.2 & 18,200 \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\section{Conclusion}\n"
+                "\\label{sec:conclusion}\n"
+                "We established performance bounds with significant throughput improvements.\n\n"
+                "\\bibliographystyle{plain}\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            )
+        },
+        "ieee": {
+            "id": "ieee",
+            "name": "IEEE Transactions / Conference",
+            "category": "Conference / Journal",
+            "description": "Standard two-column IEEEtran format for electrical engineering and computer science.",
+            "code": (
+                "\\documentclass[conference]{IEEEtran}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage{amsmath,amsfonts,amssymb}\n"
+                "\\usepackage{graphicx}\n"
+                "\\usepackage{cite}\n"
+                "\\usepackage{booktabs}\n\n"
+                "\\title{Scalable Architecture for Parallel Computing}\n"
+                "\\author{\\IEEEauthorblockN{Primary Author}\n"
+                "\\IEEEauthorblockA{Department of Computer Science\\\\\n"
+                "University of Technology\\\\\n"
+                "Email: author@example.edu}}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\begin{abstract}\n"
+                "Parallel processing requires robust synchronization primitives across distributed clusters.\n"
+                "\\end{abstract}\n\n"
+                "\\begin{IEEEkeywords}\n"
+                "Parallel computing, distributed systems, scalability, optimization.\n"
+                "\\end{IEEEkeywords}\n\n"
+                "\\section{Introduction}\n"
+                "\\label{sec:intro}\n"
+                "Parallel computing architectures exhibit complex scaling characteristics \\cite{dean2008}.\n\n"
+                "\\section{System Model}\n"
+                "\\label{sec:model}\n"
+                "We formalize throughput $T$ in Equation~\\eqref{eq:throughput}:\n"
+                "\\begin{equation}\n"
+                "T = \\sum_{i=1}^{N} \\frac{C_i}{\\tau_i}\n"
+                "\\label{eq:throughput}\n"
+                "\\end{equation}\n\n"
+                "\\section{Evaluation}\n"
+                "\\label{sec:eval}\n"
+                "Table~\\ref{tab:eval} summarizes the benchmark results.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Scaling Performance}\n"
+                "  \\label{tab:eval}\n"
+                "  \\begin{tabular}{l c c}\n"
+                "    \\toprule\n"
+                "    Nodes & Speedup & Efficiency \\\\\n"
+                "    \\midrule\n"
+                "    16 & 14.8 & 92.5\\% \\\\\n"
+                "    32 & 28.6 & 89.4\\% \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\section{Conclusion}\n"
+                "\\label{sec:conclusion}\n"
+                "The proposed framework achieves near-linear speedup.\n\n"
+                "\\bibliographystyle{IEEEtran}\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            )
+        },
+        "acm": {
+            "id": "acm",
+            "name": "ACM Conference Proceedings",
+            "category": "Conference",
+            "description": "Standard ACM SIGCONF format with author affiliation and bibliography.",
+            "code": (
+                "\\documentclass[sigconf]{acmart}\n"
+                "\\usepackage{booktabs}\n\n"
+                "\\title{High-Throughput Stream Processing on Edge Devices}\n"
+                "\\author{Primary Author}\n"
+                "\\affiliation{%\n"
+                "  \\institution{Research Institute}\n"
+                "  \\city{New York}\n"
+                "  \\country{USA}\n"
+                "}\n"
+                "\\email{author@acm.org}\n\n"
+                "\\begin{document}\n\n"
+                "\\begin{abstract}\n"
+                "Stream processing on edge hardware requires minimal memory footprint and real-time execution guarantees.\n"
+                "\\end{abstract}\n\n"
+                "\\maketitle\n\n"
+                "\\section{Introduction}\n"
+                "\\label{sec:intro}\n"
+                "Edge devices frequently operate under tight resource bounds.\n\n"
+                "\\section{Architecture}\n"
+                "\\label{sec:arch}\n"
+                "Our pipeline processes incoming events continuously:\n\n"
+                "\\begin{equation}\n"
+                "\\mathcal{L}(\\theta) = \\mathbb{E}_{x \\sim \\mathcal{D}} [ \\| f_\\theta(x) - y \\|^2 ]\n"
+                "\\label{eq:loss}\n"
+                "\\end{equation}\n\n"
+                "\\section{Experimental Results}\n"
+                "\\label{sec:results}\n"
+                "System evaluation is shown in Table~\\ref{tab:acm}.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Latency Benchmarks}\n"
+                "  \\label{tab:acm}\n"
+                "  \\begin{tabular}{l c}\n"
+                "    \\toprule\n"
+                "    Platform & Latency (ms) \\\\\n"
+                "    \\midrule\n"
+                "    Edge A & 12.4 \\\\\n"
+                "    Edge B & 8.9 \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\bibliographystyle{ACM-Reference-Format}\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            )
+        },
+        "nature": {
+            "id": "nature",
+            "name": "Nature / Springer Scientific Report",
+            "category": "Journal Article",
+            "description": "Springer Nature sn-jnl article class for multidisciplinary physical and life sciences.",
+            "code": (
+                "\\documentclass[sn-standardnature]{sn-jnl}\n"
+                "\\usepackage{graphicx}\n"
+                "\\usepackage{amsmath,amssymb,amsfonts}\n"
+                "\\usepackage{booktabs}\n\n"
+                "\\begin{document}\n\n"
+                "\\title[Scientific Breakthrough]{Observation of Quantum States in Nanoscale Systems}\n"
+                "\\author*[1]{\\fnm{Jane} \\sur{Doe}}\\email{jane.doe@nature.org}\n"
+                "\\affil[1]{\\orgname{Institute of Physics}, \\orgaddress{\\country{United Kingdom}}}\n\n"
+                "\\abstract{Here we report the direct experimental observation of quantum coherence in nanoscale lattices.}\n\n"
+                "\\keywords{Quantum physics, Nanotechnology, Coherence}\n\n"
+                "\\maketitle\n\n"
+                "\\section{Introduction}\n"
+                "\\label{sec:nature_intro}\n"
+                "Macroscopic quantum phenomena provide critical insights into fundamental physics.\n\n"
+                "\\section{Results}\n"
+                "\\label{sec:nature_results}\n"
+                "The Hamiltonian of the coupled system is given by Equation~\\eqref{eq:hamiltonian}:\n\n"
+                "\\begin{equation}\n"
+                "\\hat{H} = \\hbar \\omega \\hat{a}^\\dagger \\hat{a} + \\frac{1}{2} \\hbar \\Omega \\hat{\\sigma}_z\n"
+                "\\label{eq:hamiltonian}\n"
+                "\\end{equation}\n\n"
+                "\\section{Discussion}\n"
+                "\\label{sec:nature_disc}\n"
+                "These findings demonstrate sustained coherence at elevated temperatures.\n\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            )
+        },
+        "lncs": {
+            "id": "lncs",
+            "name": "Springer LNCS (Lecture Notes in Computer Science)",
+            "category": "Conference",
+            "description": "Official Springer llncs class for computer science proceedings and LNCS volumes.",
+            "code": (
+                "\\documentclass[runningheads]{llncs}\n"
+                "\\usepackage{graphicx}\n"
+                "\\usepackage{amsmath}\n"
+                "\\usepackage{booktabs}\n\n"
+                "\\begin{document}\n\n"
+                "\\title{Robust Neural Representations for Complex Reasoning}\n"
+                "\\titlerunning{Robust Neural Representations}\n\n"
+                "\\author{Alice Smith\\inst{1} \\and Bob Jones\\inst{2}}\n"
+                "\\authorrunning{A. Smith and B. Jones}\n"
+                "\\institute{University of Computer Science, Berlin, Germany \\and Research Labs, Zurich, Switzerland}\n\n"
+                "\\maketitle\n\n"
+                "\\begin{abstract}\n"
+                "We introduce a novel representation learning scheme for relational reasoning across heterogeneous knowledge graphs.\n"
+                "\\keywords{Representation Learning \\and Knowledge Graphs \\and Neural Reasoning.}\n"
+                "\\end{abstract}\n\n"
+                "\\section{Introduction}\n"
+                "\\label{sec:lncs_intro}\n"
+                "Relational reasoning remains a central goal of artificial intelligence.\n\n"
+                "\\section{Methodology}\n"
+                "\\label{sec:lncs_method}\n"
+                "Let $\\mathcal{G} = (\\mathcal{V}, \\mathcal{E})$ denote the knowledge graph.\n\n"
+                "\\begin{equation}\n"
+                "\\mathbf{h}_v^{(k+1)} = \\sigma \\left( \\sum_{u \\in \\mathcal{N}(v)} \\mathbf{W} \\mathbf{h}_u^{(k)} \\right)\n"
+                "\\label{eq:gnn}\n"
+                "\\end{equation}\n\n"
+                "\\section{Conclusion}\n"
+                "\\label{sec:lncs_concl}\n"
+                "Our experiments show consistent gains across standard benchmarks.\n\n"
+                "\\bibliographystyle{splncs04}\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            )
+        },
+        "beamer": {
+            "id": "beamer",
+            "name": "Academic Presentation (Beamer Slides)",
+            "category": "Presentation",
+            "description": "Slide deck with Madrid theme, blocks, alert boxes, and mathematical formulations.",
+            "code": (
+                "\\documentclass{beamer}\n"
+                "\\usetheme{Madrid}\n"
+                "\\usecolortheme{default}\n"
+                "\\usepackage{amsmath,amssymb}\n"
+                "\\usepackage{booktabs}\n\n"
+                "\\title[Conference Presentation]{Advances in Algorithmic Optimization}\n"
+                "\\subtitle{Theory and Practice}\n"
+                "\\author[Author Name]{Author Name}\n"
+                "\\institute[University]{Department of Mathematics\\\\University}\n"
+                "\\date{\\today}\n\n"
+                "\\begin{document}\n\n"
+                "\\begin{frame}\n"
+                "  \\titlepage\n"
+                "\\end{frame}\n\n"
+                "\\begin{frame}{Overview}\n"
+                "  \\tableofcontents\n"
+                "\\end{frame}\n\n"
+                "\\section{Introduction}\n"
+                "\\begin{frame}{Research Motivation}\n"
+                "  \\begin{itemize}\n"
+                "    \\item Real-world optimization problems are high-dimensional.\n"
+                "    \\item Traditional gradient methods suffer from local minima.\n"
+                "    \\item We propose an accelerated stochastic method.\n"
+                "  \\end{itemize}\n"
+                "\\end{frame}\n\n"
+                "\\section{Mathematical Formulation}\n"
+                "\\begin{frame}{Formulation and Convergence}\n"
+                "  \\begin{block}{Optimization Objective}\n"
+                "    \\begin{equation}\n"
+                "      \\min_{\\theta \\in \\mathbb{R}^d} f(\\theta) = \\frac{1}{N} \\sum_{i=1}^N \\ell_i(\\theta)\n"
+                "      \\label{eq:opt}\n"
+                "    \\end{equation}\n"
+                "  \\end{block}\n"
+                "  \\begin{alertblock}{Convergence Rate}\n"
+                "    The proposed algorithm achieves $\\mathcal{O}(1/k^2)$ accelerated convergence.\n"
+                "  \\end{alertblock}\n"
+                "\\end{frame}\n\n"
+                "\\section{Conclusions}\n"
+                "\\begin{frame}{Summary and Next Steps}\n"
+                "  \\begin{itemize}\n"
+                "    \\item Established tight convergence bounds.\n"
+                "    \\item Demonstrated $4\\times$ speedup on benchmark datasets.\n"
+                "  \\end{itemize}\n"
+                "\\end{frame}\n\n"
+                "\\end{document}\n"
+            )
+        },
+        "thesis": {
+            "id": "thesis",
+            "name": "PhD / Master Dissertation",
+            "category": "Thesis",
+            "description": "Multi-chapter dissertation template with frontmatter, table of contents, and chapters.",
+            "code": (
+                "\\documentclass[12pt,a4paper,oneside]{report}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage{amsmath,amsfonts,amssymb}\n"
+                "\\usepackage{graphicx}\n"
+                "\\usepackage{hyperref}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{cite}\n"
+                "\\usepackage{setspace}\n"
+                "\\usepackage[margin=1.2in]{geometry}\n\n"
+                "\\onehalfspacing\n\n"
+                "\\title{Theoretical Foundations and Practical Applications of Deep Learning}\n"
+                "\\author{Doctoral Candidate}\n"
+                "\\date{\\today}\n\n"
+                "\\begin{document}\n\n"
+                "\\maketitle\n\n"
+                "\\begin{abstract}\n"
+                "This dissertation investigates the theoretical generalization bounds and architectural paradigms of modern deep neural networks.\n"
+                "\\end{abstract}\n\n"
+                "\\tableofcontents\n\n"
+                "\\chapter{Introduction}\n"
+                "\\label{ch:intro}\n"
+                "Machine learning has undergone transformative growth across sciences \\cite{lecun2015}.\n\n"
+                "\\section{Research Objectives}\n"
+                "\\label{sec:thesis_obj}\n"
+                "The primary objective of this thesis is to formalize generalization dynamics.\n\n"
+                "\\chapter{Mathematical Framework}\n"
+                "\\label{ch:framework}\n"
+                "We formalize network weights $W$ and empirical risk $R_n(f)$:\n\n"
+                "\\begin{equation}\n"
+                "R_n(f) = \\frac{1}{n} \\sum_{i=1}^n \\ell(f(x_i), y_i)\n"
+                "\\label{eq:risk}\n"
+                "\\end{equation}\n\n"
+                "\\chapter{Conclusion and Future Work}\n"
+                "\\label{ch:concl}\n"
+                "We have proved generalization bounds under overparameterized regimes.\n\n"
+                "\\bibliographystyle{plain}\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            )
+        }
+    }
+
+    @classmethod
+    def get_templates(cls) -> List[Dict[str, Any]]:
+        return list(cls.TEMPLATES.values())
+
+    @classmethod
+    def get_template_by_id(cls, template_id: str) -> Optional[Dict[str, Any]]:
+        return cls.TEMPLATES.get(template_id)
+
+
+# ==============================================================================
+# 4. Local Offline TeX Engine Detection & Compilation
+# ==============================================================================
+
+@dataclass
+class CompileResult:
+    success: bool
+    engine: str
+    pdf_path: Optional[str]
+    log: str
+    errors: List[DiagnosticIssue] = field(default_factory=list)
+    duration: float = 0.0
+
+
+class OfflinePDFCompiler:
+    """Coordinates local offline LaTeX compilers (pdflatex, xelatex, tectonic)."""
+
+    SUPPORTED_ENGINES = ["tectonic", "pdflatex", "xelatex", "lualatex"]
+
+    @classmethod
+    def detect_available_engines(cls) -> List[str]:
+        available = []
+        for eng in cls.SUPPORTED_ENGINES:
+            if shutil.which(eng) is not None:
+                available.append(eng)
+        return available
+
+    @classmethod
+    def parse_tex_log(cls, log_text: str) -> List[DiagnosticIssue]:
+        issues = []
+        lines = log_text.splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith("!"):
+                msg = line[1:].strip()
+                line_no = 1
+                for j in range(i + 1, min(i + 5, len(lines))):
+                    m_l = re.match(r'l\.(\d+)', lines[j].strip())
+                    if m_l:
+                        line_no = int(m_l.group(1))
+                        break
+                issues.append(DiagnosticIssue(
+                    line=line_no,
+                    column=1,
+                    severity="error",
+                    message=f"TeX Compiler Error: {msg}",
+                    rule="compiler_error",
+                    suggestion="Check syntax or missing packages in preamble."
+                ))
+            elif "LaTeX Warning:" in line:
+                m_warn = re.search(r'LaTeX Warning:\s*(.+?)(?:on input line (\d+))?\.?$', line)
+                line_no = int(m_warn.group(2)) if m_warn and m_warn.group(2) else 1
+                msg = m_warn.group(1).strip() if m_warn else line.strip()
+                issues.append(DiagnosticIssue(
+                    line=line_no,
+                    column=1,
+                    severity="warning",
+                    message=f"Compiler Warning: {msg}",
+                    rule="compiler_warning",
+                    suggestion=None
+                ))
+        return issues
+
+    @classmethod
+    def compile(cls, latex_text: str, engine: Optional[str] = None,
+                output_dir: Optional[str] = None, job_name: str = "manuscript") -> CompileResult:
+        start_time = time.time()
+        available = cls.detect_available_engines()
+        target_engine = engine or (available[0] if available else "none")
+
+        if target_engine == "none" or target_engine not in available:
+            diag_issues = LaTeXDiagnosticsEngine.diagnose(latex_text)
+            return CompileResult(
+                success=False,
+                engine="none",
+                pdf_path=None,
+                log=(
+                    "Local TeX distribution (pdflatex, xelatex, tectonic) not detected on PATH.\n"
+                    "Multi-Writer's offline KaTeX HTML preview renderer is running with full math, table, and figure visualization.\n"
+                    "To compile native PDFs locally, install TeX Live (sudo apt install texlive-full) or MiKTeX or Tectonic."
+                ),
+                errors=diag_issues,
+                duration=time.time() - start_time
+            )
+
+        work_dir = output_dir or tempfile.mkdtemp(prefix="multiwriter_tex_")
+        tex_path = os.path.join(work_dir, f"{job_name}.tex")
+        pdf_path = os.path.join(work_dir, f"{job_name}.pdf")
+        log_path = os.path.join(work_dir, f"{job_name}.log")
+
+        with open(tex_path, "w", encoding="utf-8") as f:
+            f.write(latex_text)
+
+        if target_engine == "tectonic":
+            cmd = ["tectonic", "--outdir", work_dir, tex_path]
+        else:
+            cmd = [target_engine, "-interaction=nonstopmode", "-halt-on-error", f"-output-directory={work_dir}", tex_path]
+
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45, text=True)
+            log_content = res.stdout or ""
+            if os.path.exists(log_path):
+                with open(log_path, "r", encoding="utf-8", errors="replace") as f_log:
+                    log_content = f_log.read()
+
+            success = os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 0
+            errors = cls.parse_tex_log(log_content)
+            return CompileResult(
+                success=success,
+                engine=target_engine,
+                pdf_path=pdf_path if success else None,
+                log=log_content,
+                errors=errors,
+                duration=time.time() - start_time
+            )
+        except Exception as e:
+            return CompileResult(
+                success=False,
+                engine=target_engine,
+                pdf_path=None,
+                log=f"Compilation execution failed: {e}",
+                errors=[DiagnosticIssue(line=1, column=1, severity="error", message=str(e), rule="exec_error")],
+                duration=time.time() - start_time
+            )
+
+
+# ==============================================================================
+# 5. Preamble & Document Wrappers
+# ==============================================================================
+
+class LaTeXPreambleManager:
+    """Manages LaTeX document preambles, libraries, and class configurations."""
+
+    STANDARD_PACKAGES = [
+        "utf8 inputenc",
+        "amsmath,amsfonts,amssymb,mathtools",
+        "graphicx",
+        "hyperref",
+        "booktabs",
+        "cite",
+        "xcolor",
+        "geometry",
+        "float",
+        "caption",
+        "subcaption",
+        "array",
+        "tabularx",
+        "listings",
+        "tikz",
+        "microtype",
+        "enumitem",
+        "setspace",
+    ]
+
+    DOCUMENT_CLASSES = ["article", "report", "book", "letter", "beamer"]
+
+    @classmethod
+    def get_default_preamble(cls, title: str = "Manuscript", author: str = "Author",
+                             doc_class: str = "article", font_size: str = "11pt",
+                             paper: str = "a4paper", margins: str = "1in",
+                             line_spacing: str = "singlespacing") -> str:
+        lines = [
+            f"\\documentclass[{font_size},{paper}]{{{doc_class}}}",
+            "\\usepackage[utf8]{inputenc}",
+            "\\usepackage{amsmath,amsfonts,amssymb,mathtools}",
+            "\\usepackage{graphicx}",
+            "\\usepackage{hyperref}",
+            "\\usepackage{booktabs}",
+            "\\usepackage{cite}",
+            "\\usepackage{xcolor}",
+            f"\\usepackage[margin={margins}]{{geometry}}",
+            "\\usepackage{float}",
+            "\\usepackage{caption}",
+            "\\usepackage{subcaption}",
+            "\\usepackage{array}",
+            "\\usepackage{tabularx}",
+            "\\usepackage{listings}",
+            "\\usepackage{tikz}",
+            "\\usepackage{microtype}",
+            "\\usepackage{enumitem}",
+            "\\usepackage{setspace}",
+            f"\\{line_spacing}",
+            "",
+            f"\\title{{{title}}}",
+            f"\\author{{{author}}}",
+            "\\date{\\today}",
+            "",
+            "\\begin{document}",
+            "\\maketitle",
+            ""
+        ]
+        return "\n".join(lines)
+
+    @classmethod
+    def wrap_body(cls, body_content: str, title: str = "Manuscript", author: str = "Author",
+                  doc_class: str = "article", font_size: str = "11pt", paper: str = "a4paper",
+                  margins: str = "1in", bib_file: Optional[str] = "references.bib") -> str:
+        """Wraps document body into a complete compile-ready Overleaf document."""
+        preamble = cls.get_default_preamble(title=title, author=author, doc_class=doc_class,
+                                            font_size=font_size, paper=paper, margins=margins)
+        lines = [preamble, body_content.strip()]
+        if bib_file:
+            bib_stem = os.path.splitext(bib_file)[0]
+            lines.extend([
+                "",
+                "\\bibliographystyle{plain}",
+                f"\\bibliography{{{bib_stem}}}"
+            ])
+        lines.append("\n\\end{document}\n")
+        return "\n".join(lines)
+
+    @classmethod
+    def extract_body(cls, full_tex: str) -> str:
+        """Extracts document body text between \\begin{document} and \\end{document}."""
+        m = re.search(r'\\begin\{document\}(.*?)\\end\{document\}', full_tex, flags=re.DOTALL)
+        if m:
+            body = m.group(1)
+            body = re.sub(r'\\maketitle\s*', '', body)
+            body = re.sub(r'\\bibliographystyle\{[^}]+\}\s*', '', body)
+            body = re.sub(r'\\bibliography\{[^}]+\}\s*', '', body)
+            return body.strip()
+        return full_tex.strip()
+
+    @classmethod
+    def update_preamble(cls, full_tex: str, title: Optional[str] = None,
+                        author: Optional[str] = None, doc_class: Optional[str] = None) -> str:
+        """Updates document title, author, or class in existing LaTeX content."""
+        tex = full_tex
+        if title:
+            if re.search(r'\\title\{[^}]*\}', tex):
+                tex = re.sub(r'\\title\{[^}]*\}', lambda m: f"\\title{{{title}}}", tex, count=1)
+            else:
+                tex = f"\\title{{{title}}}\n" + tex
+        if author:
+            if re.search(r'\\author\{[^}]*\}', tex):
+                tex = re.sub(r'\\author\{[^}]*\}', lambda m: f"\\author{{{author}}}", tex, count=1)
+            else:
+                tex = f"\\author{{{author}}}\n" + tex
+        if doc_class:
+            tex = re.sub(
+                r'\\documentclass(\[[^\]]*\])?\{[^}]+\}',
+                lambda m: f"\\documentclass{m.group(1) or ''}{{{doc_class}}}",
+                tex, count=1
+            )
+        return tex
+
+
+# ==============================================================================
+# 6. Publication Table Creator and Corrector
+# ==============================================================================
+
+class TableCorrectionEngine:
+    """Engine for creating, correcting, and normalizing publication-grade LaTeX tables."""
+
+    @classmethod
+    def correct_table(cls, raw_latex: str, use_booktabs: bool = True,
+                      caption: Optional[str] = None, label: Optional[str] = None) -> str:
+        text = raw_latex.strip()
+
+        m_cap = re.search(r'\\caption\{([^}]+)\}', text)
+        if m_cap and not caption:
+            caption = m_cap.group(1)
+        m_lbl = re.search(r'\\label\{([^}]+)\}', text)
+        if m_lbl and not label:
+            label = m_lbl.group(1)
+
+        m_tab = re.search(r'\\begin\{tabular\}\s*\{([^}]+)\}(.*?)\\end\{tabular\}', text, flags=re.DOTALL)
+        if m_tab:
+            col_spec = m_tab.group(1).strip()
+            tab_body = m_tab.group(2).strip()
+        else:
+            col_spec = ""
+            tab_body = text
+
+        cleaned_body = re.sub(r'\\(toprule|midrule|bottomrule|hline)\s*', '', tab_body)
+        raw_rows = [r.strip() for r in re.split(r'\\\\', cleaned_body) if r.strip()]
+        if not raw_rows:
+            return raw_latex
+
+        parsed_rows = []
+        max_cols = 1
+        for r in raw_rows:
+            cells = [c.strip() for c in r.split('&')]
+            max_cols = max(max_cols, len(cells))
+            parsed_rows.append(cells)
+
+        balanced_rows = []
+        for cells in parsed_rows:
+            while len(cells) < max_cols:
+                cells.append("")
+            balanced_rows.append(cells)
+
+        if not col_spec or len(re.findall(r'[lcrpmb]', col_spec)) != max_cols:
+            col_spec = " ".join(["c"] * max_cols)
+
+        formatted_rows = []
+        for cells in balanced_rows:
+            row_str = " & ".join(cells) + " \\\\"
+            formatted_rows.append(f"  {row_str}")
+
+        lines = [
+            "\\begin{table}[htbp]",
+            "  \\centering"
+        ]
+        if caption:
+            lines.append(f"  \\caption{{{caption}}}")
+        if label:
+            lines.append(f"  \\label{{{label}}}")
+
+        lines.append(f"  \\begin{{tabular}}{{{col_spec}}}")
+        if use_booktabs:
+            lines.append("    \\toprule")
+            if formatted_rows:
+                lines.append(f"  {formatted_rows[0].strip()}")
+                lines.append("    \\midrule")
+                for r in formatted_rows[1:]:
+                    lines.append(f"  {r.strip()}")
+            lines.append("    \\bottomrule")
+        else:
+            lines.append("    \\hline")
+            for r in formatted_rows:
+                lines.append(f"  {r.strip()}")
+                lines.append("    \\hline")
+
+        lines.append("  \\end{tabular}")
+        lines.append("\\end{table}")
+
+        return "\n".join(lines)
+
+    @classmethod
+    def convert_markdown_table_to_latex(cls, md_table: str, use_booktabs: bool = True,
+                                        caption: str = "Summary Table", label: str = "tab:summary") -> str:
+        lines = [l.strip() for l in md_table.strip().split("\n") if l.strip()]
+        if not lines:
+            return ""
+
+        header_cells = []
+        alignments = []
+        data_rows = []
+
+        for i, line in enumerate(lines):
+            if not line.startswith("|") and "|" not in line:
+                continue
+            cells = [c.strip() for c in line.strip("|").split("|")]
+
+            if i == 0:
+                header_cells = cells
+            elif i == 1 and all(set(c).issubset({"-", ":", " "}) for c in cells):
+                for c in cells:
+                    s = c.strip()
+                    if s.startswith(":") and s.endswith(":"):
+                        alignments.append("c")
+                    elif s.endswith(":"):
+                        alignments.append("r")
+                    else:
+                        alignments.append("l")
+            else:
+                data_rows.append(cells)
+
+        num_cols = len(header_cells)
+        if num_cols == 0 and data_rows:
+            num_cols = len(data_rows[0])
+            header_cells = [f"Col {j+1}" for j in range(num_cols)]
+
+        if not alignments:
+            alignments = ["l"] * num_cols
+        while len(alignments) < num_cols:
+            alignments.append("c")
+
+        col_spec = " ".join(alignments[:num_cols])
+
+        out = [
+            "\\begin{table}[htbp]",
+            "  \\centering",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            f"  \\begin{{tabular}}{{{col_spec}}}"
+        ]
+
+        if use_booktabs:
+            out.append("    \\toprule")
+            out.append(f"    {' & '.join(header_cells)} \\\\")
+            out.append("    \\midrule")
+            for row in data_rows:
+                while len(row) < num_cols:
+                    row.append("")
+                out.append(f"    {' & '.join(row[:num_cols])} \\\\")
+            out.append("    \\bottomrule")
+        else:
+            out.append("    \\hline")
+            out.append(f"    {' & '.join(header_cells)} \\\\")
+            out.append("    \\hline")
+            for row in data_rows:
+                while len(row) < num_cols:
+                    row.append("")
+                out.append(f"    {' & '.join(row[:num_cols])} \\\\")
+            out.append("    \\hline")
+
+        out.append("  \\end{tabular}")
+        out.append("\\end{table}")
+
+        return "\n".join(out)
+
+    @classmethod
+    def convert_csv_to_latex(cls, csv_text: str, delimiter: str = ",",
+                             use_booktabs: bool = True, caption: str = "Data Table",
+                             label: str = "tab:data") -> str:
+        lines = [l.strip() for l in csv_text.strip().split("\n") if l.strip()]
+        if not lines:
+            return ""
+
+        rows = []
+        max_cols = 1
+        for line in lines:
+            cells = [c.strip().strip('"') for c in line.split(delimiter)]
+            max_cols = max(max_cols, len(cells))
+            rows.append(cells)
+
+        header = rows[0]
+        data = rows[1:] if len(rows) > 1 else []
+
+        col_spec = " ".join(["l"] + ["c"] * (max_cols - 1))
+        out = [
+            "\\begin{table}[htbp]",
+            "  \\centering",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            f"  \\begin{{tabular}}{{{col_spec}}}"
+        ]
+
+        if use_booktabs:
+            out.append("    \\toprule")
+            while len(header) < max_cols: header.append("")
+            out.append(f"    {' & '.join(header[:max_cols])} \\\\")
+            out.append("    \\midrule")
+            for r in data:
+                while len(r) < max_cols: r.append("")
+                out.append(f"    {' & '.join(r[:max_cols])} \\\\")
+            out.append("    \\bottomrule")
+        else:
+            out.append("    \\hline")
+            while len(header) < max_cols: header.append("")
+            out.append(f"    {' & '.join(header[:max_cols])} \\\\")
+            out.append("    \\hline")
+            for r in data:
+                while len(r) < max_cols: r.append("")
+                out.append(f"    {' & '.join(r[:max_cols])} \\\\")
+            out.append("    \\hline")
+
+        out.append("  \\end{tabular}")
+        out.append("\\end{table}")
+
+        return "\n".join(out)
+
+    @classmethod
+    def generate_blank_table(cls, rows: int = 3, cols: int = 3,
+                             headers: Optional[List[str]] = None,
+                             use_booktabs: bool = True,
+                             caption: str = "Summary of Results",
+                             label: str = "tab:results") -> str:
+        if not headers:
+            headers = [f"Header {i+1}" for i in range(cols)]
+        while len(headers) < cols:
+            headers.append(f"Header {len(headers)+1}")
+        headers = headers[:cols]
+
+        col_spec = " ".join(["c"] * cols)
+        lines = [
+            "\\begin{table}[htbp]",
+            "  \\centering",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            f"  \\begin{{tabular}}{{{col_spec}}}"
+        ]
+        if use_booktabs:
+            lines.append("    \\toprule")
+            lines.append(f"    {' & '.join(headers)} \\\\")
+            lines.append("    \\midrule")
+            for r in range(rows):
+                row_cells = [f"Data ({r+1},{c+1})" for c in range(cols)]
+                lines.append(f"    {' & '.join(row_cells)} \\\\")
+            lines.append("    \\bottomrule")
+        else:
+            lines.append("    \\hline")
+            lines.append(f"    {' & '.join(headers)} \\\\")
+            lines.append("    \\hline")
+            for r in range(rows):
+                row_cells = [f"Data ({r+1},{c+1})" for c in range(cols)]
+                lines.append(f"    {' & '.join(row_cells)} \\\\")
+            lines.append("    \\hline")
+        lines.append("  \\end{tabular}")
+        lines.append("\\end{table}")
+        return "\n".join(lines)
+
+
+# ==============================================================================
+# 7. Figure & Subfigure Generator
+# ==============================================================================
+
+class FigureGenerator:
+    """Generates standard Overleaf figures and subfigures with captions and labels."""
+
+    @classmethod
+    def generate_figure(cls, filepath: str, caption: str = "Figure description",
+                        label: str = "fig:example", width: str = r"0.8\linewidth",
+                        placement: str = "htbp", centering: bool = True) -> str:
+        filename = os.path.basename(filepath)
+        center_cmd = "  \\centering\n" if centering else ""
+        return (
+            f"\\begin{{figure}}[{placement}]\n"
+            f"{center_cmd}"
+            f"  \\includegraphics[width={width}]{{{filename}}}\n"
+            f"  \\caption{{{caption}}}\n"
+            f"  \\label{{{label}}}\n"
+            f"\\end{{figure}}"
+        )
+
+    @classmethod
+    def generate_subfigures(cls, subfigures: List[Dict[str, str]],
+                            main_caption: str = "Composite Figure",
+                            main_label: str = "fig:composite",
+                            placement: str = "htbp") -> str:
+        lines = [
+            f"\\begin{{figure}}[{placement}]",
+            "  \\centering"
+        ]
+        for sub in subfigures:
+            w = sub.get("width", r"0.48\linewidth")
+            fn = os.path.basename(sub.get("file", "image.png"))
+            cap = sub.get("caption", "Subfigure")
+            lbl = sub.get("label", "fig:sub")
+            lines.extend([
+                f"  \\begin{{subfigure}}{{{w}}}",
+                "    \\centering",
+                f"    \\includegraphics[width=\\linewidth]{{{fn}}}",
+                f"    \\caption{{{cap}}}",
+                f"    \\label{{{lbl}}}",
+                "  \\end{subfigure}\\hfill"
+            ])
+
+        lines.extend([
+            f"  \\caption{{{main_caption}}}",
+            f"  \\label{{{main_label}}}",
+            "\\end{figure}"
+        ])
+        return "\n".join(lines)
+
+
+# ==============================================================================
+# 7. Document Structure Tree, TeX Log Inspector, Wizards & Auto-Complete
+# ==============================================================================
+
+@dataclass
+class LaTeXStructureItem:
+    title: str
+    level: int
+    line: int
+    item_type: str  # 'part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph', 'figure', 'table', 'equation', 'label'
+
+
+class LaTeXStructureParser:
+    """Parses LaTeX text to extract document structure hierarchy and elements with line numbers."""
+
+    LEVEL_MAP = {
+        "part": 0,
+        "chapter": 1,
+        "section": 2,
+        "subsection": 3,
+        "subsubsection": 4,
+        "paragraph": 5,
+        "figure": 3,
+        "table": 3,
+        "equation": 3,
+        "label": 4,
+    }
+
+    @classmethod
+    def parse_structure(cls, text: str) -> List[LaTeXStructureItem]:
+        items = []
+        lines = text.split("\n")
+        in_fig = False
+        in_tbl = False
+        fig_cap = ""
+        tbl_cap = ""
+        fig_start = 0
+        tbl_start = 0
+
+        for idx, line in enumerate(lines, 1):
+            s = line.strip()
+
+            if s.startswith("%"):
+                continue
+
+            # Headings
+            m_sec = re.search(r'\\(part|chapter|section|subsection|subsubsection|paragraph)\*?\{([^}]+)\}', s)
+            if m_sec:
+                sec_type = m_sec.group(1)
+                sec_title = m_sec.group(2).strip()
+                lvl = cls.LEVEL_MAP.get(sec_type, 2)
+                items.append(LaTeXStructureItem(title=sec_title, level=lvl, line=idx, item_type=sec_type))
+                continue
+
+            # Figure environment
+            if r"\begin{figure}" in s:
+                in_fig = True
+                fig_start = idx
+                fig_cap = ""
+            elif in_fig:
+                m_cap = re.search(r'\\caption\{([^}]+)\}', s)
+                if m_cap:
+                    fig_cap = m_cap.group(1).strip()
+                if r"\end{figure}" in s:
+                    items.append(LaTeXStructureItem(
+                        title=f"Figure: {fig_cap or 'Untitled'}",
+                        level=cls.LEVEL_MAP["figure"],
+                        line=fig_start,
+                        item_type="figure"
+                    ))
+                    in_fig = False
+
+            # Table environment
+            if r"\begin{table}" in s:
+                in_tbl = True
+                tbl_start = idx
+                tbl_cap = ""
+            elif in_tbl:
+                m_cap = re.search(r'\\caption\{([^}]+)\}', s)
+                if m_cap:
+                    tbl_cap = m_cap.group(1).strip()
+                if r"\end{table}" in s:
+                    items.append(LaTeXStructureItem(
+                        title=f"Table: {tbl_cap or 'Untitled'}",
+                        level=cls.LEVEL_MAP["table"],
+                        line=tbl_start,
+                        item_type="table"
+                    ))
+                    in_tbl = False
+
+            # Equations
+            if r"\begin{equation}" in s or r"\begin{align}" in s:
+                items.append(LaTeXStructureItem(title="Equation", level=cls.LEVEL_MAP["equation"], line=idx, item_type="equation"))
+
+            # Standalone Labels
+            m_lbl = re.search(r'\\label\{([^}]+)\}', s)
+            if m_lbl and not in_fig and not in_tbl:
+                items.append(LaTeXStructureItem(title=f"Label: {m_lbl.group(1)}", level=cls.LEVEL_MAP["label"], line=idx, item_type="label"))
+
+        return items
+
+
+class TeXLogInspector:
+    """Parses raw TeX compiler logs into categorized Errors, Warnings, and Bad Boxes."""
+
+    @classmethod
+    def parse_log(cls, log_text: str) -> Dict[str, List[Dict[str, Any]]]:
+        errors = []
+        warnings = []
+        bad_boxes = []
+
+        lines = log_text.splitlines()
+        for idx, line in enumerate(lines):
+            # 1. Fatal Errors
+            if line.startswith("!"):
+                msg = line[1:].strip()
+                line_no = None
+                for next_l in lines[idx:idx+4]:
+                    m_l = re.search(r'l\.(\d+)', next_l)
+                    if m_l:
+                        line_no = int(m_l.group(1))
+                        break
+                errors.append({"line": line_no, "message": msg, "raw": line})
+
+            # 2. LaTeX Warnings
+            elif "LaTeX Warning:" in line:
+                msg = line.split("LaTeX Warning:", 1)[1].strip()
+                m_l = re.search(r'line (\d+)', line)
+                line_no = int(m_l.group(1)) if m_l else None
+                warnings.append({"line": line_no, "message": msg, "raw": line})
+
+            # 3. Bad Boxes (Overfull & Underfull)
+            elif "Overfull \\hbox" in line or "Underfull \\hbox" in line or "Overfull \\vbox" in line or "Underfull \\vbox" in line:
+                box_type = "Overfull \\hbox" if "Overfull \\hbox" in line else ("Underfull \\hbox" if "Underfull \\hbox" in line else "Bad Box")
+                m_pt = re.search(r'\(([\d.]+)pt too wide\)', line)
+                pt_val = float(m_pt.group(1)) if m_pt else 0.0
+                m_lines = re.search(r'lines? (\d+)(?:--(\d+))?', line)
+                line_no = int(m_lines.group(1)) if m_lines else None
+                bad_boxes.append({
+                    "type": box_type,
+                    "line": line_no,
+                    "pt_overflow": pt_val,
+                    "message": line.strip()
+                })
+
+        return {
+            "errors": errors,
+            "warnings": warnings,
+            "bad_boxes": bad_boxes,
+        }
+
+
+class LaTeXWizards:
+    """Generates production-grade LaTeX snippets for matrices, tables, and Beamer slides."""
+
+    @classmethod
+    def generate_matrix(cls, rows: int = 3, cols: int = 3, style: str = "pmatrix",
+                        entries: Optional[List[List[str]]] = None) -> str:
+        row_lines = []
+        for r in range(rows):
+            row_vals = []
+            for c in range(cols):
+                val = entries[r][c] if entries and r < len(entries) and c < len(entries[r]) else f"a_{{{r+1},{c+1}}}"
+                row_vals.append(val)
+            row_lines.append("  " + " & ".join(row_vals) + r" \\")
+        return f"\\begin{{{style}}}\n" + "\n".join(row_lines) + f"\n\\end{{{style}}}"
+
+    @classmethod
+    def generate_table(cls, rows: int = 3, cols: int = 3, alignments: Optional[List[str]] = None,
+                       booktabs: bool = True, caption: str = "Experimental Results",
+                       label: str = "tab:results") -> str:
+        align_str = "".join(alignments) if alignments else "l" + "c" * (cols - 1)
+        lines = [
+            r"\begin{table}[htbp]",
+            r"  \centering",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            f"  \\begin{{tabular}}{{{align_str}}}",
+        ]
+        if booktabs:
+            lines.append(r"    \toprule")
+            headers = [f"Header {c+1}" for c in range(cols)]
+            lines.append("    " + " & ".join(headers) + r" \\")
+            lines.append(r"    \midrule")
+            for r in range(rows - 1):
+                row_vals = [f"Data {r+1},{c+1}" for c in range(cols)]
+                lines.append("    " + " & ".join(row_vals) + r" \\")
+            lines.append(r"    \bottomrule")
+        else:
+            lines.append(r"    \hline")
+            headers = [f"Header {c+1}" for c in range(cols)]
+            lines.append("    " + " & ".join(headers) + r" \\ \hline")
+            for r in range(rows - 1):
+                row_vals = [f"Data {r+1},{c+1}" for c in range(cols)]
+                lines.append("    " + " & ".join(row_vals) + r" \\ \hline")
+
+        lines.extend([
+            r"  \end{tabular}",
+            r"\end{table}"
+        ])
+        return "\n".join(lines)
+
+    @classmethod
+    def generate_beamer_frame(cls, title: str = "Slide Title", subtitle: str = "",
+                              bullets: Optional[List[str]] = None, pause: bool = True) -> str:
+        bullets = bullets or ["Key discovery in the experiment", "Secondary observation", "Implications for theory"]
+        lines = [
+            f"\\begin{{frame}}{{{title}}}{{{subtitle}}}",
+            r"  \begin{itemize}"
+        ]
+        pause_tag = r" \pause" if pause else ""
+        for b in bullets:
+            lines.append(f"    \\item {b}{pause_tag}")
+        lines.extend([
+            r"  \end{itemize}",
+            r"\end{frame}"
+        ])
+        return "\n".join(lines)
+
+
+class LaTeXAutoCompleteEngine:
+    """Provides BibTeX citation keys and label completions."""
+
+    @classmethod
+    def extract_bib_keys(cls, bib_text: str) -> List[Dict[str, str]]:
+        pattern = r'@([a-zA-Z]+)\s*\{\s*([^,]+),([^@]*?)(?=\n@|\Z)'
+        matches = re.finditer(pattern, bib_text, re.DOTALL)
+        results = []
+        for m in matches:
+            entry_type = m.group(1)
+            key = m.group(2).strip()
+            fields_block = m.group(3)
+            title_m = re.search(r'title\s*=\s*[\{"]([^"\}]+)[\}"]', fields_block, re.IGNORECASE)
+            author_m = re.search(r'author\s*=\s*[\{"]([^"\}]+)[\}"]', fields_block, re.IGNORECASE)
+            year_m = re.search(r'year\s*=\s*[\{"]?(\d+)[\}"]?', fields_block, re.IGNORECASE)
+            results.append({
+                "key": key,
+                "type": entry_type,
+                "title": title_m.group(1).strip() if title_m else "",
+                "author": author_m.group(1).strip() if author_m else "",
+                "year": year_m.group(1).strip() if year_m else ""
+            })
+        return results
+
+    @classmethod
+    def extract_labels(cls, latex_text: str) -> List[str]:
+        return list(set(re.findall(r'\\label\{([^}]+)\}', latex_text)))
+
+
+# ==============================================================================
+# 8. GUI Components (PyQt6-dependent)
+# ==============================================================================
+
+try:
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit,
+                                 QPushButton, QSplitter, QLabel, QComboBox,
+                                 QTextBrowser, QDialog, QFormLayout, QLineEdit,
+                                 QFileDialog, QMessageBox, QCheckBox, QSpinBox,
+                                 QTabWidget, QListWidget, QListWidgetItem,
+                                 QTableWidget, QTableWidgetItem, QHeaderView,
+                                 QGridLayout, QScrollArea, QToolButton, QMenu, QFrame)
+    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QRegularExpression
+    from PyQt6.QtGui import (QFont, QTextCursor, QSyntaxHighlighter,
+                             QTextCharFormat, QColor, QKeySequence, QShortcut)
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+
+
+if PYQT_AVAILABLE:
+    class LaTeXSyntaxHighlighter(QSyntaxHighlighter):
+        """Overleaf-style syntax highlighter for LaTeX source documents."""
+
+        def __init__(self, document, dark: bool = True):
+            super().__init__(document)
+            self.dark = dark
+            self._init_rules()
+
+        def _init_rules(self):
+            self.rules = []
+
+            # Commands
+            fmt_cmd = QTextCharFormat()
+            fmt_cmd.setForeground(QColor("#38bdf8" if self.dark else "#0284c7"))
+            fmt_cmd.setFontWeight(QFont.Weight.Bold)
+            self.rules.append((QRegularExpression(r'\\[a-zA-Z]+'), fmt_cmd))
+
+            # Environments
+            fmt_env = QTextCharFormat()
+            fmt_env.setForeground(QColor("#c084fc" if self.dark else "#9333ea"))
+            fmt_env.setFontWeight(QFont.Weight.Bold)
+            self.rules.append((QRegularExpression(r'\\(begin|end)\{[^}]+\}'), fmt_env))
+
+            # Math
+            fmt_math = QTextCharFormat()
+            fmt_math.setForeground(QColor("#34d399" if self.dark else "#059669"))
+            self.rules.append((QRegularExpression(r'\$[^\$\n]*\$'), fmt_math))
+            self.rules.append((QRegularExpression(r'\$\$.*?\$\$'), fmt_math))
+            self.rules.append((QRegularExpression(r'\\\[.*?\\\]'), fmt_math))
+
+            # Arguments & Braces
+            fmt_arg = QTextCharFormat()
+            fmt_arg.setForeground(QColor("#fbbf24" if self.dark else "#d97706"))
+            self.rules.append((QRegularExpression(r'\{[^}]*\}'), fmt_arg))
+
+            # Options
+            fmt_opt = QTextCharFormat()
+            fmt_opt.setForeground(QColor("#f472b6" if self.dark else "#db2777"))
+            self.rules.append((QRegularExpression(r'\[[^\]]*\]'), fmt_opt))
+
+            # Comments
+            fmt_comm = QTextCharFormat()
+            fmt_comm.setForeground(QColor("#64748b" if self.dark else "#94a3b8"))
+            fmt_comm.setFontItalic(True)
+            self.rules.append((QRegularExpression(r'%[^\n]*'), fmt_comm))
+
+        def highlightBlock(self, text: str):
+            for pattern, fmt in self.rules:
+                match_iter = pattern.globalMatch(text)
+                while match_iter.hasNext():
+                    match = match_iter.next()
+                    self.setFormat(match.capturedStart(), match.capturedLength(), fmt)
+
+
+    class LibraryCatalogDialog(QDialog):
+        """Interactive search and package manager for 40+ standard Overleaf libraries."""
+
+        def __init__(self, current_text: str = "", parent=None):
+            super().__init__(parent)
+            self.current_text = current_text
+            self.setWindowTitle("Overleaf Library & Package Catalog (Offline)")
+            self.resize(750, 520)
+
+            layout = QVBoxLayout(self)
+
+            # Search bar & category filter
+            top_bar = QHBoxLayout()
+            self.search_in = QLineEdit()
+            self.search_in.setPlaceholderText("Search 40+ offline packages (e.g., amsmath, tikz, booktabs)...")
+            self.search_in.textChanged.connect(self._refresh_list)
+
+            self.cb_cat = QComboBox()
+            self.cb_cat.addItem("All Categories")
+            self.cb_cat.addItems(LaTeXLibraryCatalog.get_categories())
+            self.cb_cat.currentTextChanged.connect(self._refresh_list)
+
+            top_bar.addWidget(self.search_in, 2)
+            top_bar.addWidget(self.cb_cat, 1)
+            layout.addLayout(top_bar)
+
+            # Splitter: List on Left, Details on Right
+            splitter = QSplitter(Qt.Orientation.Horizontal)
+
+            self.pkg_list = QListWidget()
+            self.pkg_list.currentRowChanged.connect(self._on_package_selected)
+            splitter.addWidget(self.pkg_list)
+
+            details_widget = QWidget()
+            details_layout = QVBoxLayout(details_widget)
+            details_layout.setContentsMargins(10, 0, 0, 0)
+
+            self.lbl_name = QLabel("<b>Select a package</b>")
+            self.lbl_name.setStyleSheet("font-size: 15px; color: #38bdf8;")
+            self.lbl_cat = QLabel("")
+            self.lbl_cat.setStyleSheet("color: #94a3b8; font-size: 11px;")
+
+            self.txt_desc = QTextBrowser()
+            self.txt_desc.setOpenExternalLinks(False)
+
+            self.lbl_status = QLabel("")
+            self.lbl_status.setStyleSheet("font-weight: bold;")
+
+            action_row = QHBoxLayout()
+            self.btn_add = QPushButton("➕ Add to Manuscript")
+            self.btn_add.clicked.connect(self._add_current_pkg)
+            self.btn_remove = QPushButton("➖ Remove from Manuscript")
+            self.btn_remove.clicked.connect(self._remove_current_pkg)
+            action_row.addWidget(self.btn_add)
+            action_row.addWidget(self.btn_remove)
+            action_row.addStretch()
+
+            details_layout.addWidget(self.lbl_name)
+            details_layout.addWidget(self.lbl_cat)
+            details_layout.addWidget(self.txt_desc)
+            details_layout.addWidget(self.lbl_status)
+            details_layout.addLayout(action_row)
+
+            splitter.addWidget(details_widget)
+            splitter.setSizes([260, 490])
+            layout.addWidget(splitter)
+
+            # Close button
+            btn_close = QPushButton("Close")
+            btn_close.clicked.connect(self.accept)
+            bottom_bar = QHBoxLayout()
+            bottom_bar.addStretch()
+            bottom_bar.addWidget(btn_close)
+            layout.addLayout(bottom_bar)
+
+            self._refresh_list()
+
+        def _refresh_list(self):
+            q = self.search_in.text().strip()
+            cat = self.cb_cat.currentText()
+            self.pkg_list.clear()
+
+            matched = LaTeXLibraryCatalog.search_libraries(q)
+            if cat != "All Categories":
+                matched = [p for p in matched if p.get("category") == cat]
+
+            for pkg in matched:
+                item = QListWidgetItem(pkg["name"])
+                installed = LaTeXLibraryCatalog.has_package(self.current_text, pkg["name"])
+                if installed:
+                    item.setText(f"✓ {pkg['name']}")
+                    item.setForeground(QColor("#34d399"))
+                else:
+                    item.setText(f"  {pkg['name']}")
+                item.setData(Qt.ItemDataRole.UserRole, pkg["name"])
+                self.pkg_list.addItem(item)
+
+            if self.pkg_list.count() > 0:
+                self.pkg_list.setCurrentRow(0)
+
+        def _on_package_selected(self, row: int):
+            item = self.pkg_list.item(row)
+            if not item:
+                return
+            pkg_name = item.data(Qt.ItemDataRole.UserRole)
+            info = LaTeXLibraryCatalog.PACKAGES.get(pkg_name, {})
+
+            self.lbl_name.setText(f"<b>{pkg_name}</b>")
+            self.lbl_cat.setText(f"Category: {info.get('category', 'General')}")
+
+            installed = LaTeXLibraryCatalog.has_package(self.current_text, pkg_name)
+            if installed:
+                self.lbl_status.setText("● Currently active in manuscript")
+                self.lbl_status.setStyleSheet("color: #34d399; font-weight: bold;")
+                self.btn_add.setEnabled(False)
+                self.btn_remove.setEnabled(True)
+            else:
+                self.lbl_status.setText("○ Not included in manuscript")
+                self.lbl_status.setStyleSheet("color: #94a3b8;")
+                self.btn_add.setEnabled(True)
+                self.btn_remove.setEnabled(False)
+
+            html = f"""
+            <p><b>Description:</b> {info.get('description', '')}</p>
+            <p><b>Default Options:</b> <code>{info.get('options') or '(none)'}</code></p>
+            <p><b>Usage Notes:</b> {info.get('docs', '')}</p>
+            <p><b>Sample Code:</b></p>
+            <pre style="background: #1e293b; color: #f8fafc; padding: 8px; border-radius: 4px;">{info.get('sample', '')}</pre>
+            """
+            self.txt_desc.setHtml(html)
+
+        def _add_current_pkg(self):
+            item = self.pkg_list.currentItem()
+            if not item:
+                return
+            pkg_name = item.data(Qt.ItemDataRole.UserRole)
+            info = LaTeXLibraryCatalog.PACKAGES.get(pkg_name, {})
+            self.current_text = LaTeXLibraryCatalog.inject_package(
+                self.current_text, pkg_name, options=info.get("options", "")
+            )
+            self._refresh_list()
+
+        def _remove_current_pkg(self):
+            item = self.pkg_list.currentItem()
+            if not item:
+                return
+            pkg_name = item.data(Qt.ItemDataRole.UserRole)
+            self.current_text = LaTeXLibraryCatalog.remove_package(self.current_text, pkg_name)
+            self._refresh_list()
+
+        def get_updated_text(self) -> str:
+            return self.current_text
+
+
+    class SymbolPaletteDialog(QDialog):
+        """Instant Overleaf Math & Symbol Palette for one-click insertion."""
+        symbol_selected = pyqtSignal(str)
+
+        SYMBOLS = {
+            "Greek Lowercase": [
+                (r"\alpha", "α"), (r"\beta", "β"), (r"\gamma", "γ"), (r"\delta", "δ"),
+                (r"\epsilon", "ε"), (r"\zeta", "ζ"), (r"\eta", "η"), (r"\theta", "θ"),
+                (r"\iota", "ι"), (r"\kappa", "κ"), (r"\lambda", "λ"), (r"\mu", "μ"),
+                (r"\nu", "ν"), (r"\xi", "ξ"), (r"\pi", "π"), (r"\rho", "ρ"),
+                (r"\sigma", "σ"), (r"\tau", "τ"), (r"\upsilon", "υ"), (r"\phi", "φ"),
+                (r"\chi", "χ"), (r"\psi", "ψ"), (r"\omega", "ω")
+            ],
+            "Greek Uppercase": [
+                (r"\Gamma", "Γ"), (r"\Delta", "Δ"), (r"\Theta", "Θ"), (r"\Lambda", "Λ"),
+                (r"\Xi", "Ξ"), (r"\Pi", "Π"), (r"\Sigma", "Σ"), (r"\Upsilon", "Υ"),
+                (r"\Phi", "Φ"), (r"\Psi", "Ψ"), (r"\Omega", "Ω")
+            ],
+            "Operators": [
+                (r"\pm", "±"), (r"\mp", "∓"), (r"\times", "×"), (r"\div", "÷"),
+                (r"\cdot", "·"), (r"\circ", "∘"), (r"\otimes", "⊗"), (r"\oplus", "⊕"),
+                (r"\odot", "⊙"), (r"\nabla", "∇"), (r"\partial", "∂"), (r"\int", "∫"),
+                (r"\iint", "∬"), (r"\iiint", "∭"), (r"\oint", "∮"), (r"\sum", "∑"),
+                (r"\prod", "∏"), (r"\sqrt{}", "√"), (r"\infty", "∞")
+            ],
+            "Relations": [
+                (r"\le", "≤"), (r"\ge", "≥"), (r"\ne", "≠"), (r"\approx", "≈"),
+                (r"\equiv", "≡"), (r"\sim", "∼"), (r"\simeq", "≃"), (r"\ll", "≪"),
+                (r"\gg", "≫"), (r"\propto", "∝"), (r"\in", "∈"), (r"\notin", "∉"),
+                (r"\subset", "⊂"), (r"\supset", "⊃"), (r"\subseteq", "⊆"), (r"\supseteq", "⊇"),
+                (r"\cup", "∪"), (r"\cap", "∩"), (r"\setminus", "∖"), (r"\emptyset", "∅")
+            ],
+            "Arrows & Logic": [
+                (r"\to", "→"), (r"\leftarrow", "←"), (r"\leftrightarrow", "↔"), (r"\implies", "⇒"),
+                (r"\Leftarrow", "⇐"), (r"\iff", "⇔"), (r"\mapsto", "↦"), (r"\uparrow", "↑"),
+                (r"\downarrow", "↓"), (r"\forall", "∀"), (r"\exists", "∃"), (r"\neg", "¬"),
+                (r"\land", "∧"), (r"\lor", "∨")
+            ],
+            "Accents & Decorators": [
+                (r"\hat{x}", "x̂"), (r"\bar{x}", "x̄"), (r"\tilde{x}", "x̃"), (r"\vec{x}", "x⃗"),
+                (r"\dot{x}", "ẋ"), (r"\ddot{x}", "ẍ"), (r"\overline{x}", "x̅"), (r"\underline{x}", "x̲")
+            ],
+            "Delimiters": [
+                (r"\left( x \right)", "( )"), (r"\left[ x \right]", "[ ]"),
+                (r"\left\{ x \right\}", "{ }"), (r"\left| x \right|", "| |"),
+                (r"\left\| x \right\|", "‖ ‖"), (r"\left\langle x \right\rangle", "⟨ ⟩")
+            ]
+        }
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("Overleaf Symbol Palette")
+            self.resize(520, 380)
+
+            layout = QVBoxLayout(self)
+            self.tabs = QTabWidget()
+
+            for cat, sym_list in self.SYMBOLS.items():
+                tab = QWidget()
+                grid = QGridLayout(tab)
+                grid.setSpacing(4)
+                cols = 6
+                for idx, (tex, glyph) in enumerate(sym_list):
+                    btn = QPushButton(f"{glyph}\n{tex}")
+                    btn.setToolTip(tex)
+                    btn.setStyleSheet("font-size: 11px; padding: 4px;")
+                    btn.clicked.connect(lambda _, t=tex: self._on_clicked(t))
+                    r, c = idx // cols, idx % cols
+                    grid.addWidget(btn, r, c)
+                grid.setRowStretch(grid.rowCount(), 1)
+                self.tabs.addTab(tab, cat)
+
+            layout.addWidget(self.tabs)
+
+            btn_close = QPushButton("Close")
+            btn_close.clicked.connect(self.accept)
+            layout.addWidget(btn_close)
+
+        def _on_clicked(self, tex: str):
+            self.symbol_selected.emit(tex)
+
+
+    class TemplatePickerDialog(QDialog):
+        """Interactive template selector with live preview for publication templates."""
+        template_selected = pyqtSignal(str)
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("Overleaf Publication Templates (Offline)")
+            self.resize(780, 520)
+
+            layout = QVBoxLayout(self)
+
+            splitter = QSplitter(Qt.Orientation.Horizontal)
+
+            self.list_widget = QListWidget()
+            self.list_widget.currentRowChanged.connect(self._on_template_selected)
+            for t in LaTeXTemplateLibrary.get_templates():
+                item = QListWidgetItem(f"📄 {t['name']}")
+                item.setData(Qt.ItemDataRole.UserRole, t["id"])
+                self.list_widget.addItem(item)
+            splitter.addWidget(self.list_widget)
+
+            right_panel = QWidget()
+            right_layout = QVBoxLayout(right_panel)
+            right_layout.setContentsMargins(10, 0, 0, 0)
+
+            self.lbl_title = QLabel("<b>Select a template</b>")
+            self.lbl_title.setStyleSheet("font-size: 15px; color: #38bdf8;")
+            self.lbl_desc = QLabel("")
+            self.lbl_desc.setWordWrap(True)
+            self.lbl_desc.setStyleSheet("color: #94a3b8; font-size: 12px;")
+
+            self.preview_code = QPlainTextEdit()
+            self.preview_code.setReadOnly(True)
+            font = QFont("Consolas", 10)
+            font.setStyleHint(QFont.StyleHint.Monospace)
+            self.preview_code.setFont(font)
+
+            btn_box = QHBoxLayout()
+            self.btn_use = QPushButton("🚀 Use Template in Editor")
+            self.btn_use.setStyleSheet("background-color: #10b981; color: white; font-weight: bold; padding: 6px 14px;")
+            self.btn_use.clicked.connect(self._on_use_template)
+            btn_cancel = QPushButton("Cancel")
+            btn_cancel.clicked.connect(self.reject)
+            btn_box.addStretch()
+            btn_box.addWidget(btn_cancel)
+            btn_box.addWidget(self.btn_use)
+
+            right_layout.addWidget(self.lbl_title)
+            right_layout.addWidget(self.lbl_desc)
+            right_layout.addWidget(self.preview_code)
+            right_layout.addLayout(btn_box)
+
+            splitter.addWidget(right_panel)
+            splitter.setSizes([260, 520])
+            layout.addWidget(splitter)
+
+            if self.list_widget.count() > 0:
+                self.list_widget.setCurrentRow(0)
+
+        def _on_template_selected(self, row: int):
+            item = self.list_widget.item(row)
+            if not item:
+                return
+            t_id = item.data(Qt.ItemDataRole.UserRole)
+            tmpl = LaTeXTemplateLibrary.get_template_by_id(t_id)
+            if tmpl:
+                self.lbl_title.setText(f"<b>{tmpl['name']}</b> ({tmpl['category']})")
+                self.lbl_desc.setText(tmpl["description"])
+                self.preview_code.setPlainText(tmpl["code"])
+
+        def _on_use_template(self):
+            item = self.list_widget.currentItem()
+            if not item:
+                return
+            t_id = item.data(Qt.ItemDataRole.UserRole)
+            tmpl = LaTeXTemplateLibrary.get_template_by_id(t_id)
+            if tmpl:
+                self.template_selected.emit(tmpl["code"])
+                self.accept()
+
+
+    class DiagnosticsDrawerWidget(QWidget):
+        """Collapsible Overleaf error/warning drawer with clickable line jumping."""
+        jump_requested = pyqtSignal(int)
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.issues: List[DiagnosticIssue] = []
+
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(2)
+
+            # Header row
+            header = QHBoxLayout()
+            header.setContentsMargins(6, 2, 6, 2)
+            self.lbl_summary = QLabel("● Diagnostics: Ready")
+            self.lbl_summary.setStyleSheet("font-weight: bold; font-size: 11px; color: #10b981;")
+
+            self.btn_toggle = QToolButton()
+            self.btn_toggle.setText("▼ Issues (0)")
+            self.btn_toggle.setCheckable(True)
+            self.btn_toggle.setChecked(True)
+            self.btn_toggle.clicked.connect(self._toggle_collapse)
+
+            header.addWidget(self.lbl_summary)
+            header.addStretch()
+            header.addWidget(self.btn_toggle)
+            layout.addLayout(header)
+
+            # Table of issues
+            self.table = QTableWidget()
+            self.table.setColumnCount(4)
+            self.table.setHorizontalHeaderLabels(["Sev", "Line", "Message", "Rule"])
+            self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+            self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+            self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+            self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+            self.table.itemDoubleClicked.connect(self._on_item_activated)
+            self.table.itemClicked.connect(self._on_item_activated)
+            self.table.setMaximumHeight(140)
+
+            layout.addWidget(self.table)
+
+        def set_issues(self, issues: List[DiagnosticIssue]):
+            self.issues = issues
+            self.table.setRowCount(0)
+
+            errors = sum(1 for i in issues if i.severity == "error")
+            warnings = sum(1 for i in issues if i.severity == "warning")
+
+            if errors > 0:
+                self.lbl_summary.setText(f"● {errors} Error{'s' if errors > 1 else ''}, {warnings} Warning{'s' if warnings > 1 else ''}")
+                self.lbl_summary.setStyleSheet("font-weight: bold; font-size: 11px; color: #ef4444;")
+            elif warnings > 0:
+                self.lbl_summary.setText(f"● {warnings} Warning{'s' if warnings > 1 else ''}")
+                self.lbl_summary.setStyleSheet("font-weight: bold; font-size: 11px; color: #f59e0b;")
+            else:
+                self.lbl_summary.setText("● Diagnostics: No errors or warnings found")
+                self.lbl_summary.setStyleSheet("font-weight: bold; font-size: 11px; color: #10b981;")
+
+            self.btn_toggle.setText(f"▼ Issues ({len(issues)})")
+
+            for r, iss in enumerate(issues):
+                self.table.insertRow(r)
+                icon = "🔴" if iss.severity == "error" else ("🟡" if iss.severity == "warning" else "🔵")
+                item_sev = QTableWidgetItem(icon)
+                item_line = QTableWidgetItem(str(iss.line))
+                item_msg = QTableWidgetItem(iss.message)
+                item_rule = QTableWidgetItem(iss.rule)
+
+                if iss.severity == "error":
+                    item_msg.setForeground(QColor("#f87171"))
+                elif iss.severity == "warning":
+                    item_msg.setForeground(QColor("#fbbf24"))
+
+                self.table.setItem(r, 0, item_sev)
+                self.table.setItem(r, 1, item_line)
+                self.table.setItem(r, 2, item_msg)
+                self.table.setItem(r, 3, item_rule)
+
+        def _on_item_activated(self, item: QTableWidgetItem):
+            row = item.row()
+            if 0 <= row < len(self.issues):
+                self.jump_requested.emit(self.issues[row].line)
+
+        def _toggle_collapse(self):
+            if self.btn_toggle.isChecked():
+                self.table.show()
+                self.btn_toggle.setText(f"▼ Issues ({len(self.issues)})")
+            else:
+                self.table.hide()
+                self.btn_toggle.setText(f"▲ Issues ({len(self.issues)})")
+
+
+    class FigureDialog(QDialog):
+        """Interactive Figure & Subfigure creation dialog with placement, width, and labels."""
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("Insert Overleaf Figure / Subfigures")
+            self.resize(520, 380)
+
+            layout = QVBoxLayout(self)
+            self.tab_widget = QTabWidget()
+
+            # Single Figure
+            tab_single = QWidget()
+            form_single = QFormLayout(tab_single)
+
+            path_row = QHBoxLayout()
+            self.in_path = QLineEdit()
+            self.in_path.setPlaceholderText("image.png or figures/chart.pdf")
+            btn_browse = QPushButton("Browse...")
+            btn_browse.clicked.connect(self._browse_image)
+            path_row.addWidget(self.in_path)
+            path_row.addWidget(btn_browse)
+            form_single.addRow("Image File:", path_row)
+
+            self.in_caption = QLineEdit("Experimental results and comparison")
+            form_single.addRow("Caption:", self.in_caption)
+
+            self.in_label = QLineEdit("fig:results")
+            form_single.addRow("Label:", self.in_label)
+
+            self.cb_width = QComboBox()
+            self.cb_width.addItems([r"0.8\linewidth", r"1.0\textwidth", r"0.5\linewidth", r"10cm", r"6cm"])
+            self.cb_width.setEditable(True)
+            form_single.addRow("Width:", self.cb_width)
+
+            self.cb_placement = QComboBox()
+            self.cb_placement.addItems(["htbp", "h!", "t", "b", "p"])
+            form_single.addRow("Placement:", self.cb_placement)
+
+            self.chk_center = QCheckBox("Center Figure (\\centering)")
+            self.chk_center.setChecked(True)
+            form_single.addRow("", self.chk_center)
+
+            self.tab_widget.addTab(tab_single, "🖼️ Single Figure")
+
+            # Composite Subfigures
+            tab_sub = QWidget()
+            form_sub = QFormLayout(tab_sub)
+
+            self.in_sub_cap = QLineEdit("Comparative Analysis Across Systems")
+            form_sub.addRow("Main Caption:", self.in_sub_cap)
+            self.in_sub_lbl = QLineEdit("fig:comparison")
+            form_sub.addRow("Main Label:", self.in_sub_lbl)
+
+            self.in_sub1_file = QLineEdit("subfig_a.png")
+            form_sub.addRow("Subfigure 1 File:", self.in_sub1_file)
+            self.in_sub1_cap = QLineEdit("Baseline Model")
+            form_sub.addRow("Subfigure 1 Cap:", self.in_sub1_cap)
+            self.in_sub1_lbl = QLineEdit("fig:sub_baseline")
+            form_sub.addRow("Subfigure 1 Label:", self.in_sub1_lbl)
+
+            self.in_sub2_file = QLineEdit("subfig_b.png")
+            form_sub.addRow("Subfigure 2 File:", self.in_sub2_file)
+            self.in_sub2_cap = QLineEdit("Proposed Architecture")
+            form_sub.addRow("Subfigure 2 Cap:", self.in_sub2_cap)
+            self.in_sub2_lbl = QLineEdit("fig:sub_proposed")
+            form_sub.addRow("Subfigure 2 Label:", self.in_sub2_lbl)
+
+            self.tab_widget.addTab(tab_sub, "👥 Composite Subfigures")
+            layout.addWidget(self.tab_widget)
+
+            btn_box = QHBoxLayout()
+            self.btn_insert = QPushButton("Insert Figure")
+            self.btn_insert.clicked.connect(self.accept)
+            self.btn_cancel = QPushButton("Cancel")
+            self.btn_cancel.clicked.connect(self.reject)
+            btn_box.addStretch()
+            btn_box.addWidget(self.btn_cancel)
+            btn_box.addWidget(self.btn_insert)
+            layout.addLayout(btn_box)
+
+        def _browse_image(self):
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Select Image File", "",
+                "Images (*.png *.jpg *.jpeg *.pdf *.eps *.svg);;All Files (*)"
+            )
+            if path:
+                self.in_path.setText(os.path.basename(path))
+                stem = os.path.splitext(os.path.basename(path))[0]
+                self.in_label.setText(f"fig:{stem.lower()}")
+
+        def get_latex_code(self) -> str:
+            if self.tab_widget.currentIndex() == 1:
+                subs = [
+                    {
+                        "file": self.in_sub1_file.text().strip() or "sub1.png",
+                        "caption": self.in_sub1_cap.text().strip() or "Subfigure A",
+                        "label": self.in_sub1_lbl.text().strip() or "fig:sub_a",
+                        "width": r"0.48\linewidth"
+                    },
+                    {
+                        "file": self.in_sub2_file.text().strip() or "sub2.png",
+                        "caption": self.in_sub2_cap.text().strip() or "Subfigure B",
+                        "label": self.in_sub2_lbl.text().strip() or "fig:sub_b",
+                        "width": r"0.48\linewidth"
+                    }
+                ]
+                return FigureGenerator.generate_subfigures(
+                    subfigures=subs,
+                    main_caption=self.in_sub_cap.text().strip() or "Composite Figure",
+                    main_label=self.in_sub_lbl.text().strip() or "fig:composite"
+                )
+            else:
+                return FigureGenerator.generate_figure(
+                    filepath=self.in_path.text().strip() or "image.png",
+                    caption=self.in_caption.text().strip() or "Figure description",
+                    label=self.in_label.text().strip() or "fig:example",
+                    width=self.cb_width.currentText().strip() or r"0.8\linewidth",
+                    placement=self.cb_placement.currentText().strip() or "htbp",
+                    centering=self.chk_center.isChecked()
+                )
+
+
+    class TableCorrectionDialog(QDialog):
+        """Interactive Table Creation & Correction Dialog."""
+
+        def __init__(self, initial_text: str = "", parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("LaTeX Table Tool & Publication Corrector")
+            self.resize(640, 520)
+
+            layout = QVBoxLayout(self)
+            layout.addWidget(QLabel("<b>Input LaTeX, Markdown, or CSV Table:</b>"))
+            self.txt_input = QPlainTextEdit()
+            self.txt_input.setPlaceholderText(
+                "Paste malformed LaTeX table, Markdown (| a | b |), or CSV to format and standardize..."
+            )
+            if initial_text:
+                self.txt_input.setPlainText(initial_text)
+            layout.addWidget(self.txt_input)
+
+            form = QFormLayout()
+            self.in_caption = QLineEdit("Summary of Experimental Results")
+            form.addRow("Caption:", self.in_caption)
+            self.in_label = QLineEdit("tab:results")
+            form.addRow("Label:", self.in_label)
+
+            self.chk_booktabs = QCheckBox("Use Publication Booktabs (\\toprule, \\midrule, \\bottomrule)")
+            self.chk_booktabs.setChecked(True)
+            form.addRow("", self.chk_booktabs)
+            layout.addLayout(form)
+
+            btn_row = QHBoxLayout()
+            btn_correct = QPushButton("⚡ Auto-Correct / Standardize Table")
+            btn_correct.clicked.connect(self._run_correction)
+
+            btn_template = QPushButton("▦ 3x3 Template")
+            btn_template.clicked.connect(self._insert_template)
+
+            lbl_grid = QLabel("New Grid:")
+            self.spin_rows = QSpinBox()
+            self.spin_rows.setRange(1, 20)
+            self.spin_rows.setValue(3)
+            self.spin_rows.setPrefix("Rows: ")
+
+            self.spin_cols = QSpinBox()
+            self.spin_cols.setRange(1, 15)
+            self.spin_cols.setValue(3)
+            self.spin_cols.setPrefix("Cols: ")
+
+            btn_grid = QPushButton("Create Grid")
+            btn_grid.clicked.connect(self._generate_custom_grid)
+
+            btn_row.addWidget(btn_correct)
+            btn_row.addWidget(btn_template)
+            btn_row.addWidget(lbl_grid)
+            btn_row.addWidget(self.spin_rows)
+            btn_row.addWidget(self.spin_cols)
+            btn_row.addWidget(btn_grid)
+            btn_row.addStretch()
+            layout.addLayout(btn_row)
+
+            btn_box = QHBoxLayout()
+            self.btn_insert = QPushButton("Insert Table into Manuscript")
+            self.btn_insert.clicked.connect(self.accept)
+            self.btn_cancel = QPushButton("Cancel")
+            self.btn_cancel.clicked.connect(self.reject)
+            btn_box.addStretch()
+            btn_box.addWidget(self.btn_cancel)
+            btn_box.addWidget(self.btn_insert)
+            layout.addLayout(btn_box)
+
+        def _insert_template(self):
+            template = (
+                "Metric & Baseline & Proposed \\\\\n"
+                "Accuracy & 84.2\\% & 96.5\\% \\\\\n"
+                "Speed (ms) & 120 & 45 \\\\\n"
+                "F1 Score & 0.82 & 0.95 \\\\"
+            )
+            self.txt_input.setPlainText(template)
+            self._run_correction()
+
+        def _generate_custom_grid(self):
+            rows = self.spin_rows.value()
+            cols = self.spin_cols.value()
+            cap = self.in_caption.text().strip() or "Table"
+            lbl = self.in_label.text().strip() or "tab:data"
+            use_bt = self.chk_booktabs.isChecked()
+            tbl = TableCorrectionEngine.generate_blank_table(
+                rows=rows, cols=cols, use_booktabs=use_bt, caption=cap, label=lbl
+            )
+            self.txt_input.setPlainText(tbl)
+
+        def _run_correction(self):
+            raw = self.txt_input.toPlainText().strip()
+            if not raw:
+                return
+
+            cap = self.in_caption.text().strip() or "Table"
+            lbl = self.in_label.text().strip() or "tab:data"
+            use_bt = self.chk_booktabs.isChecked()
+
+            if "|" in raw and any(line.strip().startswith("|") for line in raw.split("\n")):
+                corrected = TableCorrectionEngine.convert_markdown_table_to_latex(
+                    raw, use_booktabs=use_bt, caption=cap, label=lbl
+                )
+            elif "," in raw and "\\begin" not in raw and "&" not in raw:
+                corrected = TableCorrectionEngine.convert_csv_to_latex(
+                    raw, delimiter=",", use_booktabs=use_bt, caption=cap, label=lbl
+                )
+            else:
+                corrected = TableCorrectionEngine.correct_table(
+                    raw, use_booktabs=use_bt, caption=cap, label=lbl
+                )
+
+            self.txt_input.setPlainText(corrected)
+
+        def get_latex_code(self) -> str:
+            text = self.txt_input.toPlainText().strip()
+            if "\\begin{tabular}" not in text and "\\begin{table}" not in text:
+                self._run_correction()
+                return self.txt_input.toPlainText().strip()
+            return text
+
+
+    class DocumentSettingsDialog(QDialog):
+        """Overleaf Document Settings & Custom Preamble Configuration Dialog."""
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("Overleaf Document Setup & Libraries")
+            self.resize(460, 380)
+
+            layout = QVBoxLayout(self)
+            form = QFormLayout()
+
+            self.in_title = QLineEdit("Academic Manuscript")
+            form.addRow("Document Title:", self.in_title)
+
+            self.in_author = QLineEdit("Author Name")
+            form.addRow("Author(s):", self.in_author)
+
+            self.cb_class = QComboBox()
+            self.cb_class.addItems(["article", "report", "book", "beamer", "letter"])
+            form.addRow("Document Class:", self.cb_class)
+
+            self.cb_font = QComboBox()
+            self.cb_font.addItems(["11pt", "10pt", "12pt"])
+            form.addRow("Base Font Size:", self.cb_font)
+
+            self.cb_paper = QComboBox()
+            self.cb_paper.addItems(["a4paper", "letterpaper"])
+            form.addRow("Paper Size:", self.cb_paper)
+
+            self.cb_margin = QComboBox()
+            self.cb_margin.addItems(["1in", "0.75in", "2cm", "2.5cm"])
+            self.cb_margin.setEditable(True)
+            form.addRow("Margins (Geometry):", self.cb_margin)
+
+            self.cb_spacing = QComboBox()
+            self.cb_spacing.addItems(["singlespacing", "onehalfspacing", "doublespacing"])
+            form.addRow("Line Spacing:", self.cb_spacing)
+
+            self.cb_bibstyle = QComboBox()
+            self.cb_bibstyle.addItems(["plain", "alpha", "unsrt", "IEEEtran", "apalike"])
+            form.addRow("BibTeX Style:", self.cb_bibstyle)
+
+            layout.addLayout(form)
+
+            btn_box = QHBoxLayout()
+            self.btn_apply = QPushButton("Apply to Manuscript")
+            self.btn_apply.clicked.connect(self.accept)
+            self.btn_cancel = QPushButton("Cancel")
+            self.btn_cancel.clicked.connect(self.reject)
+            btn_box.addStretch()
+            btn_box.addWidget(self.btn_cancel)
+            btn_box.addWidget(self.btn_apply)
+            layout.addLayout(btn_box)
+
+        def get_preamble(self) -> str:
+            return LaTeXPreambleManager.get_default_preamble(
+                title=self.in_title.text().strip() or "Manuscript",
+                author=self.in_author.text().strip() or "Author",
+                doc_class=self.cb_class.currentText(),
+                font_size=self.cb_font.currentText(),
+                paper=self.cb_paper.currentText(),
+                margins=self.cb_margin.currentText(),
+                line_spacing=self.cb_spacing.currentText()
+            )
+
+
+    class OverleafLaTeXEditor(QWidget):
+        """
+        Dedicated Offline LaTeX Editor with full Overleaf feature parity:
+        - 40+ package catalog with one-click injection and removal
+        - Instant symbol & math palette
+        - Pre-configured academic templates (IEEE, ACM, Nature, LNCS, Beamer, Thesis)
+        - Real-time offline diagnostics drawer with line-jumping
+        - Dual compilation: built-in offline KaTeX/HTML live preview + native TeX compiler detection
+        - Prominent green '▶ Recompile' button (Ctrl+Return / F5)
+        - Publication-grade figure and table builders
+        """
+        text_changed = pyqtSignal()
+        send_to_markdown = pyqtSignal(str)
+        request_citation_picker = pyqtSignal()
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.view_mode = "split"
+            self.references_dict: Dict[str, str] = {}
+
+            self.auto_compile_enabled = True
+
+            layout = QVBoxLayout(self)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+
+            # =========================================================
+            # Tier 1: Overleaf Project Header & Compiler Bar
+            # =========================================================
+            self.header_bar = QWidget()
+            self.header_bar.setStyleSheet(
+                "background-color: #1e293b; color: #f8fafc; border-bottom: 1px solid #334155;"
+            )
+            h_layout = QHBoxLayout(self.header_bar)
+            h_layout.setContentsMargins(8, 4, 8, 4)
+            h_layout.setSpacing(6)
+
+            # Overleaf Menu Button
+            self.btn_menu = QToolButton()
+            self.btn_menu.setText("☰ Menu")
+            self.btn_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            self.btn_menu.setStyleSheet(
+                "QToolButton { background-color: #334155; color: white; font-weight: bold; "
+                "border-radius: 4px; padding: 4px 10px; font-size: 11px; } "
+                "QToolButton:hover { background-color: #475569; }"
+            )
+            menu = QMenu(self.btn_menu)
+            act_settings = menu.addAction("⚙️ Document Settings & Preamble")
+            act_settings.triggered.connect(self._show_document_settings)
+            act_pkgs = menu.addAction("📦 Manage Overleaf Packages (40+)")
+            act_pkgs.triggered.connect(self._show_library_catalog)
+            act_tmpls = menu.addAction("📄 Academic Templates Gallery")
+            act_tmpls.triggered.connect(self._show_template_picker)
+            menu.addSeparator()
+            act_pdf = menu.addAction("📥 Export Standalone PDF...")
+            act_pdf.triggered.connect(self._export_pdf_dialog)
+            act_md = menu.addAction("📝 Convert & Send to Markdown")
+            act_md.triggered.connect(self._emit_send_to_markdown)
+            menu.addSeparator()
+            act_stats = menu.addAction("📊 Document Statistics")
+            act_stats.triggered.connect(self._show_word_count_dialog)
+            self.btn_menu.setMenu(menu)
+            h_layout.addWidget(self.btn_menu)
+
+            lbl_title = QLabel("Overleaf LaTeX")
+            lbl_title.setStyleSheet("font-weight: bold; color: #38bdf8; font-size: 12px; margin-left: 4px;")
+            h_layout.addWidget(lbl_title)
+
+            # Compiler Engine Selector
+            lbl_eng = QLabel("Engine:")
+            lbl_eng.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            h_layout.addWidget(lbl_eng)
+            self.cb_engine = QComboBox()
+            self.cb_engine.addItems(["pdfLaTeX", "XeLaTeX", "LuaLaTeX", "Tectonic"])
+            self.cb_engine.setStyleSheet(
+                "background-color: #334155; color: white; border: 1px solid #475569; "
+                "border-radius: 3px; padding: 2px 6px; font-size: 11px;"
+            )
+            h_layout.addWidget(self.cb_engine)
+
+            # Prominent Green Recompile Button
+            self.btn_recompile = QPushButton("▶ Recompile")
+            self.btn_recompile.setToolTip("Recompile Manuscript & Run Diagnostics (Ctrl+Return or F5)")
+            self.btn_recompile.setStyleSheet(
+                "QPushButton { background-color: #10b981; color: white; font-weight: bold; "
+                "border-radius: 4px; padding: 4px 14px; font-size: 12px; } "
+                "QPushButton:hover { background-color: #059669; }"
+            )
+            self.btn_recompile.clicked.connect(self.recompile)
+            h_layout.addWidget(self.btn_recompile)
+
+            # Recompile shortcuts (Ctrl+Return and F5)
+            self.sc_recompile_return = QShortcut(QKeySequence("Ctrl+Return"), self)
+            self.sc_recompile_return.activated.connect(self.recompile)
+            self.sc_recompile_f5 = QShortcut(QKeySequence("F5"), self)
+            self.sc_recompile_f5.activated.connect(self.recompile)
+
+            # Auto-compile toggle button
+            self.btn_autocompile = QPushButton("⚡ Auto-Compile")
+            self.btn_autocompile.setCheckable(True)
+            self.btn_autocompile.setChecked(True)
+            self.btn_autocompile.setToolTip("Toggle automatic compilation on text edits (300ms debounce)")
+            self.btn_autocompile.setStyleSheet(
+                "QPushButton { background-color: #0d9488; color: white; font-size: 11px; "
+                "font-weight: bold; border-radius: 4px; padding: 3px 8px; } "
+                "QPushButton:hover { background-color: #0f766e; }"
+            )
+            self.btn_autocompile.toggled.connect(self._toggle_autocompile)
+            h_layout.addWidget(self.btn_autocompile)
+
+            # Diagnostic Status Badges (Pills)
+            self.btn_err_pill = QPushButton("❌ 0 Errors")
+            self.btn_err_pill.setToolTip("Click to expand/collapse diagnostics drawer")
+            self.btn_err_pill.setStyleSheet(
+                "background-color: #334155; color: #94a3b8; border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+            )
+            self.btn_err_pill.clicked.connect(self._toggle_diagnostics_drawer)
+            h_layout.addWidget(self.btn_err_pill)
+
+            self.btn_warn_pill = QPushButton("⚠️ 0 Warnings")
+            self.btn_warn_pill.setToolTip("Click to expand/collapse diagnostics drawer")
+            self.btn_warn_pill.setStyleSheet(
+                "background-color: #334155; color: #94a3b8; border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+            )
+            self.btn_warn_pill.clicked.connect(self._toggle_diagnostics_drawer)
+            h_layout.addWidget(self.btn_warn_pill)
+
+            h_layout.addStretch()
+
+            # Sync Button
+            self.btn_sync = QPushButton("↕ Sync")
+            self.btn_sync.setToolTip("Synchronize source cursor and live KaTeX preview")
+            self.btn_sync.setStyleSheet(
+                "background-color: #334155; color: #f8fafc; border-radius: 4px; padding: 3px 8px; font-size: 11px;"
+            )
+            self.btn_sync.clicked.connect(self.recompile)
+            h_layout.addWidget(self.btn_sync)
+
+            # Download PDF Button
+            self.btn_download_pdf = QPushButton("📥 PDF")
+            self.btn_download_pdf.setToolTip("Compile & Download Standalone PDF with Local Engine")
+            self.btn_download_pdf.setStyleSheet(
+                "background-color: #334155; color: #38bdf8; font-weight: bold; border-radius: 4px; padding: 3px 8px; font-size: 11px;"
+            )
+            self.btn_download_pdf.clicked.connect(self._export_pdf_dialog)
+            h_layout.addWidget(self.btn_download_pdf)
+
+            # View Mode Selector
+            self.cb_view = QComboBox()
+            self.cb_view.addItems(["Split View (Overleaf)", "LaTeX Code Only", "Preview Only"])
+            self.cb_view.setStyleSheet(
+                "background-color: #334155; color: white; border: 1px solid #475569; "
+                "border-radius: 3px; padding: 2px 6px; font-size: 11px;"
+            )
+            self.cb_view.currentTextChanged.connect(self._on_view_changed)
+            h_layout.addWidget(self.cb_view)
+
+            layout.addWidget(self.header_bar)
+
+            # =========================================================
+            # Tier 2: Overleaf Source & Math Editing Ribbon
+            # =========================================================
+            self.ribbon_bar = QWidget()
+            self.ribbon_bar.setStyleSheet(
+                "background-color: #f8fafc; border-bottom: 1px solid #e2e8f0; color: #1e293b;"
+            )
+            r_layout = QHBoxLayout(self.ribbon_bar)
+            r_layout.setContentsMargins(6, 3, 6, 3)
+            r_layout.setSpacing(4)
+
+            # Structure dropdown
+            self.cb_structure = QComboBox()
+            self.cb_structure.addItems([
+                "Structure...",
+                "Section (\\section)",
+                "Subsection (\\subsection)",
+                "Subsubsection (\\subsubsection)",
+                "Paragraph (\\paragraph)",
+                "Chapter (\\chapter)",
+                "Appendix (\\appendix)"
+            ])
+            self.cb_structure.activated.connect(self._insert_structure)
+            r_layout.addWidget(self.cb_structure)
+
+            # Text styling buttons
+            btn_bold = QPushButton("𝐁")
+            btn_bold.setToolTip("Bold (\\textbf{...}) - Ctrl+B")
+            btn_bold.setFixedWidth(28)
+            btn_bold.clicked.connect(lambda: self._wrap_selection(r"\textbf{", "}"))
+            r_layout.addWidget(btn_bold)
+
+            btn_italic = QPushButton("𝐼")
+            btn_italic.setToolTip("Italic (\\textit{...}) - Ctrl+I")
+            btn_italic.setFixedWidth(28)
+            btn_italic.clicked.connect(lambda: self._wrap_selection(r"\textit{", "}"))
+            r_layout.addWidget(btn_italic)
+
+            btn_underline = QPushButton("U̲")
+            btn_underline.setToolTip("Underline (\\underline{...})")
+            btn_underline.setFixedWidth(28)
+            btn_underline.clicked.connect(lambda: self._wrap_selection(r"\underline{", "}"))
+            r_layout.addWidget(btn_underline)
+
+            btn_sout = QPushButton("S̶")
+            btn_sout.setToolTip("Strikethrough (\\sout{...})")
+            btn_sout.setFixedWidth(28)
+            btn_sout.clicked.connect(lambda: self._wrap_selection(r"\sout{", "}"))
+            r_layout.addWidget(btn_sout)
+
+            btn_code = QPushButton("texttt")
+            btn_code.setToolTip("Monospace (\\texttt{...})")
+            btn_code.clicked.connect(lambda: self._wrap_selection(r"\texttt{", "}"))
+            r_layout.addWidget(btn_code)
+
+            # Lists
+            btn_item = QPushButton("• List")
+            btn_item.setToolTip("Bulleted List (\\begin{itemize})")
+            btn_item.clicked.connect(lambda: self._insert_list("itemize"))
+            r_layout.addWidget(btn_item)
+
+            btn_enum = QPushButton("1. List")
+            btn_enum.setToolTip("Numbered List (\\begin{enumerate})")
+            btn_enum.clicked.connect(lambda: self._insert_list("enumerate"))
+            r_layout.addWidget(btn_enum)
+
+            # Math buttons
+            btn_inline_math = QPushButton("$...$")
+            btn_inline_math.setToolTip("Inline Math ($...$)")
+            btn_inline_math.clicked.connect(lambda: self._wrap_selection("$", "$"))
+            r_layout.addWidget(btn_inline_math)
+
+            btn_disp_math = QPushButton("\\[ \\]")
+            btn_disp_math.setToolTip("Display Math (\\[...\\])")
+            btn_disp_math.clicked.connect(self._insert_display_math)
+            r_layout.addWidget(btn_disp_math)
+
+            btn_eq_env = QPushButton("∑ Eq")
+            btn_eq_env.setToolTip("Equation Environment (\\begin{equation})")
+            btn_eq_env.clicked.connect(self._insert_equation_env)
+            r_layout.addWidget(btn_eq_env)
+
+            # Math tools dropdown
+            self.cb_math = QComboBox()
+            self.cb_math.addItems([
+                "∑ Math Tools...",
+                "Fraction (\\frac{a}{b})",
+                "Square Root (\\sqrt{x})",
+                "Integral (\\int_a^b)",
+                "Summation (\\sum_i^n)",
+                "Limit (\\lim_{x \\to 0})",
+                "Vector (\\vec{v})",
+                "Matrix (pmatrix)",
+                "Matrix (bmatrix)",
+                "Cases (\\begin{cases})",
+                "Align (\\begin{align})"
+            ])
+            self.cb_math.activated.connect(self._insert_math_tool)
+            r_layout.addWidget(self.cb_math)
+
+            # Quick Greek & Math Symbols combo
+            self.cb_quick_symbols = QComboBox()
+            self._init_quick_symbols_dropdown()
+            self.cb_quick_symbols.activated.connect(self._insert_quick_symbol)
+            r_layout.addWidget(self.cb_quick_symbols)
+
+            # Palette button
+            btn_symbols = QPushButton("Ω Symbols")
+            btn_symbols.setToolTip("Open Math & Greek Symbol Palette")
+            btn_symbols.clicked.connect(self._show_symbol_palette)
+            r_layout.addWidget(btn_symbols)
+
+            # Insert Academic Items
+            btn_cite = QPushButton("📎 \\cite")
+            btn_cite.setToolTip("Insert Citation (\\cite{key})")
+            btn_cite.clicked.connect(self.request_citation_picker.emit)
+            r_layout.addWidget(btn_cite)
+
+            btn_ref = QPushButton("🏷️ \\ref")
+            btn_ref.setToolTip("Insert Cross-Reference (\\ref{...})")
+            btn_ref.clicked.connect(self._insert_ref)
+            r_layout.addWidget(btn_ref)
+
+            btn_fig = QPushButton("🖼️ Figure")
+            btn_fig.setToolTip("Insert Overleaf Figure / Subfigures")
+            btn_fig.clicked.connect(self._show_figure_dialog)
+            r_layout.addWidget(btn_fig)
+
+            btn_table = QPushButton("▦ Table")
+            btn_table.setToolTip("Create or Correct LaTeX Table")
+            btn_table.clicked.connect(self._show_table_dialog)
+            r_layout.addWidget(btn_table)
+
+            btn_lst = QPushButton("💻 Code")
+            btn_lst.setToolTip("Insert Code Block (\\begin{lstlisting})")
+            btn_lst.clicked.connect(self._insert_code_listing)
+            r_layout.addWidget(btn_lst)
+
+            btn_fn = QPushButton("🦶 Note")
+            btn_fn.setToolTip("Insert Footnote (\\footnote{...})")
+            btn_fn.clicked.connect(self._insert_footnote)
+            r_layout.addWidget(btn_fn)
+
+            r_layout.addStretch()
+
+            btn_pkgs = QPushButton("📦 Packages")
+            btn_pkgs.setToolTip("Browse & Manage 40+ Standard Overleaf Libraries")
+            btn_pkgs.clicked.connect(self._show_library_catalog)
+            r_layout.addWidget(btn_pkgs)
+
+            btn_tmpls = QPushButton("📄 Templates")
+            btn_tmpls.setToolTip("Choose Publication Template (IEEE, ACM, Nature, LNCS, Beamer, Thesis)")
+            btn_tmpls.clicked.connect(self._show_template_picker)
+            r_layout.addWidget(btn_tmpls)
+
+            layout.addWidget(self.ribbon_bar)
+
+            # ---------------------------------------------------------
+            # Central Splitter: Editor on Left, Live Rendered Preview on Right
+            # ---------------------------------------------------------
+            self.splitter = QSplitter(Qt.Orientation.Horizontal)
+
+            self.editor = QPlainTextEdit()
+            font = QFont("Consolas", 11)
+            font.setStyleHint(QFont.StyleHint.Monospace)
+            self.editor.setFont(font)
+            self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here...")
+            self.highlighter = LaTeXSyntaxHighlighter(self.editor.document(), dark=True)
+            self.editor.textChanged.connect(self._on_text_modified)
+            self.splitter.addWidget(self.editor)
+
+            # Preview
+            self.preview_view = QTextBrowser()
+            self.preview_view.setOpenExternalLinks(True)
+            self.splitter.addWidget(self.preview_view)
+            self.splitter.setSizes([600, 500])
+            layout.addWidget(self.splitter)
+
+            # ---------------------------------------------------------
+            # Bottom Overleaf Diagnostics Drawer
+            # ---------------------------------------------------------
+            self.diagnostics_drawer = DiagnosticsDrawerWidget(self)
+            self.diagnostics_drawer.jump_requested.connect(self.jump_to_line)
+            layout.addWidget(self.diagnostics_drawer)
+
+            # Bottom Status Bar
+            self.status_bar = QHBoxLayout()
+            self.status_bar.setContentsMargins(6, 3, 6, 3)
+            self.lbl_metrics = QLabel("LaTeX: 0 lines • 0 words • 0 equations • 0 figures • 0 tables")
+            self.lbl_metrics.setStyleSheet("color: #64748b; font-size: 11px;")
+            self.status_bar.addWidget(self.lbl_metrics)
+            self.status_bar.addStretch()
+            layout.addLayout(self.status_bar)
+
+            # Debounced render timer (300ms)
+            self.render_timer = QTimer()
+            self.render_timer.setSingleShot(True)
+            self.render_timer.timeout.connect(self._on_debounced_render)
+
+        def recompile(self):
+            """Manual recompile: updates preview, runs diagnostics, and checks local PDF engine."""
+            self._update_preview()
+            self._run_diagnostics()
+            self._update_metrics()
+
+        def jump_to_line(self, line_number: int):
+            """Moves editor cursor directly to specified line and highlights it."""
+            if line_number < 1:
+                line_number = 1
+            doc = self.editor.document()
+            block = doc.findBlockByLineNumber(line_number - 1)
+            if block.isValid():
+                cursor = QTextCursor(block)
+                cursor.select(QTextCursor.SelectionType.LineUnderCursor)
+                self.editor.setTextCursor(cursor)
+                self.editor.centerCursor()
+                self.editor.setFocus()
+
+        def set_references(self, refs: Dict[str, str]):
+            self.references_dict = refs
+            self._update_preview()
+            self._run_diagnostics()
+
+        def set_text(self, text: str):
+            self.editor.blockSignals(True)
+            self.editor.setPlainText(text)
+            self.editor.blockSignals(False)
+            self._update_preview()
+            self._run_diagnostics()
+            self._update_metrics()
+
+        def get_text(self) -> str:
+            return self.editor.toPlainText()
+
+        def insert_text_at_cursor(self, text: str):
+            cursor = self.editor.textCursor()
+            cursor.insertText(text)
+            self.editor.setTextCursor(cursor)
+
+        def load_markdown(self, md_text: str):
+            from ..export.exporter import ManuscriptExporter
+            tex = ManuscriptExporter.export_latex(md_text)
+            self.set_text(tex)
+
+        def _wrap_selection(self, before: str, after: str):
+            cursor = self.editor.textCursor()
+            sel = cursor.selectedText()
+            if sel:
+                cursor.insertText(f"{before}{sel}{after}")
+            else:
+                cursor.insertText(f"{before}{after}")
+                cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.MoveAnchor, len(after))
+                self.editor.setTextCursor(cursor)
+
+        def _insert_display_math(self):
+            self.insert_text_at_cursor("\n\\[\n  E = mc^2\n\\]\n")
+
+        def _insert_equation_env(self):
+            eq = "\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n"
+            self.insert_text_at_cursor(f"\n{eq}\n")
+
+        def _insert_math_tool(self, idx: int):
+            if idx == 0:
+                return
+            snippets = [
+                "",
+                "\\frac{numerator}{denominator}",
+                "\\sqrt{x}",
+                "\\int_{a}^{b} f(x) \\, dx",
+                "\\sum_{i=1}^{n} x_i",
+                "\\begin{pmatrix}\n  a & b \\\\\n  c & d\n\\end{pmatrix}",
+                "\\begin{bmatrix}\n  1 & 0 \\\\\n  0 & 1\n\\end{bmatrix}",
+                "\\begin{cases}\n  a & \\text{if } x > 0 \\\\\n  b & \\text{otherwise}\n\\end{cases}",
+                "\\begin{align}\n  y &= ax + b \\\\\n  z &= cy + d\n\\end{align}"
+            ]
+            if idx < len(snippets):
+                self.insert_text_at_cursor(f"\n{snippets[idx]}\n")
+            self.cb_math.setCurrentIndex(0)
+
+        def _insert_structure(self, idx: int):
+            if idx == 0:
+                return
+            cmds = ["", "section", "subsection", "subsubsection", "paragraph", "chapter", "appendix"]
+            cmd = cmds[idx]
+            if cmd == "appendix":
+                self.insert_text_at_cursor("\n\\appendix\n")
+            else:
+                self._wrap_selection(f"\\{cmd}{{", "}\n")
+            self.cb_structure.setCurrentIndex(0)
+
+        def _show_symbol_palette(self):
+            diag = SymbolPaletteDialog(self)
+            diag.symbol_selected.connect(self.insert_text_at_cursor)
+            diag.exec()
+
+        def _show_library_catalog(self):
+            diag = LibraryCatalogDialog(current_text=self.get_text(), parent=self)
+            if diag.exec() == QDialog.DialogCode.Accepted:
+                updated = diag.get_updated_text()
+                if updated != self.get_text():
+                    self.set_text(updated)
+
+        def _show_template_picker(self):
+            diag = TemplatePickerDialog(self)
+            diag.template_selected.connect(self._load_template_confirm)
+            diag.exec()
+
+        def _load_template_confirm(self, code: str):
+            if self.get_text().strip():
+                reply = QMessageBox.question(
+                    self, "Replace Manuscript?",
+                    "Loading this template will replace the current manuscript content. Proceed?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
+            self.set_text(code)
+
+        def _show_figure_dialog(self):
+            diag = FigureDialog(self)
+            if diag.exec() == QDialog.DialogCode.Accepted:
+                code = diag.get_latex_code()
+                self.insert_text_at_cursor(f"\n{code}\n")
+
+        def _show_table_dialog(self):
+            cursor = self.editor.textCursor()
+            sel = cursor.selectedText().replace("\u2029", "\n")
+            diag = TableCorrectionDialog(initial_text=sel, parent=self)
+            if diag.exec() == QDialog.DialogCode.Accepted:
+                code = diag.get_latex_code()
+                if sel:
+                    cursor.insertText(code)
+                else:
+                    self.insert_text_at_cursor(f"\n{code}\n")
+
+        def _show_document_settings(self):
+            diag = DocumentSettingsDialog(self)
+            if diag.exec() == QDialog.DialogCode.Accepted:
+                new_preamble = diag.get_preamble()
+                current_text = self.get_text()
+                if "\\begin{document}" in current_text:
+                    body = LaTeXPreambleManager.extract_body(current_text)
+                    doc_class = diag.cb_class.currentText()
+                    font_size = diag.cb_font.currentText()
+                    paper = diag.cb_paper.currentText()
+                    margins = diag.cb_margin.currentText()
+                    updated = LaTeXPreambleManager.wrap_body(
+                        body_content=body,
+                        title=diag.in_title.text().strip() or "Manuscript",
+                        author=diag.in_author.text().strip() or "Author",
+                        doc_class=doc_class,
+                        font_size=font_size,
+                        paper=paper,
+                        margins=margins,
+                        bib_file="references.bib"
+                    )
+                    self.set_text(updated)
+                else:
+                    self.set_text(new_preamble + "\n" + current_text + "\n\\end{document}\n")
+
+        def _emit_send_to_markdown(self):
+            text = self.get_text()
+            if text.strip():
+                self.send_to_markdown.emit(text)
+
+        def _export_pdf_dialog(self):
+            engines = OfflinePDFCompiler.detect_available_engines()
+            if not engines:
+                QMessageBox.information(
+                    self, "Offline PDF Engine Notice",
+                    "No local TeX compiler (pdflatex, xelatex, or tectonic) was detected on your PATH.\n\n"
+                    "Multi-Writer's built-in offline KaTeX HTML preview renderer is running with full math, table, and figure visualization.\n\n"
+                    "To generate standalone native PDFs offline, install TeX Live (sudo apt install texlive-full) or MiKTeX or Tectonic."
+                )
+                return
+
+            path, _ = QFileDialog.getSaveFileName(self, "Export Standalone PDF", "manuscript.pdf", "PDF Files (*.pdf)")
+            if not path:
+                return
+
+            out_dir = os.path.dirname(path)
+            stem = os.path.splitext(os.path.basename(path))[0]
+            res = OfflinePDFCompiler.compile(self.get_text(), output_dir=out_dir, job_name=stem)
+            if res.success:
+                QMessageBox.information(self, "Compilation Successful", f"PDF compiled successfully via {res.engine} in {res.duration:.2f}s:\n{path}")
+            else:
+                QMessageBox.warning(self, "Compilation Failed", f"TeX compilation failed via {res.engine}:\n\n{res.log[:1000]}")
+
+        def _init_quick_symbols_dropdown(self):
+            items = [
+                ("Special / Greek...", ""),
+                # Greek Lowercase
+                ("α (alpha)", r"\alpha "),
+                ("β (beta)", r"\beta "),
+                ("γ (gamma)", r"\gamma "),
+                ("δ (delta)", r"\delta "),
+                ("ε (epsilon)", r"\epsilon "),
+                ("θ (theta)", r"\theta "),
+                ("λ (lambda)", r"\lambda "),
+                ("μ (mu)", r"\mu "),
+                ("π (pi)", r"\pi "),
+                ("σ (sigma)", r"\sigma "),
+                ("τ (tau)", r"\tau "),
+                ("φ (phi)", r"\phi "),
+                ("ψ (psi)", r"\psi "),
+                ("ω (omega)", r"\omega "),
+                # Greek Uppercase
+                ("Γ (Gamma)", r"\Gamma "),
+                ("Δ (Delta)", r"\Delta "),
+                ("Θ (Theta)", r"\Theta "),
+                ("Λ (Lambda)", r"\Lambda "),
+                ("Σ (Sigma)", r"\Sigma "),
+                ("Φ (Phi)", r"\Phi "),
+                ("Ω (Omega)", r"\Omega "),
+                # Math Relations & Operators
+                ("≤ (le)", r"\le "),
+                ("≥ (ge)", r"\ge "),
+                ("≠ (neq)", r"\neq "),
+                ("≈ (approx)", r"\approx "),
+                ("± (pm)", r"\pm "),
+                ("× (times)", r"\times "),
+                ("÷ (div)", r"\div "),
+                ("· (cdot)", r"\cdot "),
+                ("∈ (in)", r"\in "),
+                ("∉ (notin)", r"\notin "),
+                ("⊂ (subset)", r"\subset "),
+                ("∪ (cup)", r"\cup "),
+                ("∩ (cap)", r"\cap "),
+                ("→ (to)", r"\to "),
+                ("⇒ (implies)", r"\implies "),
+                ("⇔ (iff)", r"\iff "),
+                ("∞ (infty)", r"\infty "),
+                ("∂ (partial)", r"\partial "),
+                ("∇ (nabla)", r"\nabla "),
+                # Escapes & Special chars
+                ("% (percent)", r"\%"),
+                ("& (ampersand)", r"\&"),
+                ("_ (underscore)", r"\_"),
+                ("# (hash)", r"\#"),
+                ("$ (dollar)", r"\$"),
+                ("{ } (braces)", r"\{ \} "),
+                ("~ (tilde)", r"\~{}"),
+                ("^ (caret)", r"\^{}"),
+                (r"\ (backslash)", r"\textbackslash ")
+            ]
+            self.cb_quick_symbols.clear()
+            for label, code in items:
+                self.cb_quick_symbols.addItem(label, code)
+
+        def _insert_quick_symbol(self, idx: int):
+            if idx == 0:
+                return
+            sym = self.cb_quick_symbols.itemData(idx)
+            if sym:
+                self.insert_text_at_cursor(sym)
+            self.cb_quick_symbols.setCurrentIndex(0)
+
+        def _insert_list(self, list_type: str):
+            if list_type == "itemize":
+                self.insert_text_at_cursor("\n\\begin{itemize}\n  \\item \n\\end{itemize}\n")
+            elif list_type == "enumerate":
+                self.insert_text_at_cursor("\n\\begin{enumerate}\n  \\item \n\\end{enumerate}\n")
+
+        def _insert_ref(self):
+            self._wrap_selection(r"\ref{", "}")
+
+        def _insert_code_listing(self):
+            code_env = "\\begin{lstlisting}[language=Python]\n# Code snippet\ndef solve():\n    return 42\n\\end{lstlisting}\n"
+            self.insert_text_at_cursor(f"\n{code_env}\n")
+
+        def _insert_footnote(self):
+            self._wrap_selection(r"\footnote{", "}")
+
+        def _toggle_autocompile(self, checked: bool):
+            self.auto_compile_enabled = checked
+            if checked:
+                self.btn_autocompile.setStyleSheet("QPushButton { background-color: #0d9488; color: white; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: bold; } QPushButton:hover { background-color: #0f766e; }")
+                self.recompile()
+            else:
+                self.btn_autocompile.setStyleSheet("QPushButton { background-color: #475569; color: #cbd5e1; border-radius: 4px; padding: 3px 8px; font-size: 11px; } QPushButton:hover { background-color: #334155; }")
+
+        def _toggle_diagnostics_drawer(self):
+            self.diagnostics_drawer.btn_toggle.setChecked(not self.diagnostics_drawer.btn_toggle.isChecked())
+            self.diagnostics_drawer._toggle_collapse()
+
+        def _show_word_count_dialog(self):
+            text = self.editor.toPlainText()
+            lines = len(text.splitlines()) if text else 0
+            words = len(re.findall(r'\b[a-zA-Z]+\b', text))
+            chars = len(text)
+            eq_count = len(re.findall(r'\\begin\{(?:equation|align)', text)) + len(re.findall(r'\$\$|\\\[', text))
+            fig_count = len(re.findall(r'\\begin\{figure\}', text))
+            tab_count = len(re.findall(r'\\begin\{tabular\}', text))
+            cite_count = len(re.findall(r'\\cite\{[^}]+\}', text))
+
+            msg = (
+                f"<b>Manuscript Statistics:</b><br><br>"
+                f"• <b>Words:</b> {words:,}<br>"
+                f"• <b>Characters:</b> {chars:,}<br>"
+                f"• <b>Lines:</b> {lines:,}<br>"
+                f"• <b>Equations:</b> {eq_count:,}<br>"
+                f"• <b>Figures:</b> {fig_count:,}<br>"
+                f"• <b>Tables:</b> {tab_count:,}<br>"
+                f"• <b>Citations:</b> {cite_count:,}"
+            )
+            QMessageBox.information(self, "Overleaf Document Statistics", msg)
+
+        def _on_text_modified(self):
+            if self.auto_compile_enabled:
+                self.render_timer.start(300)
+            self._update_metrics()
+            self.text_changed.emit()
+
+        def _on_debounced_render(self):
+            self._update_preview()
+            self._run_diagnostics()
+
+        def _update_metrics(self):
+            text = self.editor.toPlainText()
+            lines = len(text.splitlines()) if text else 0
+            words = len(re.findall(r'\b[a-zA-Z]+\b', text))
+            eq_count = len(re.findall(r'\\begin\{(?:equation|align)', text)) + len(re.findall(r'\$\$|\\\[', text))
+            fig_count = len(re.findall(r'\\begin\{figure\}', text))
+            tab_count = len(re.findall(r'\\begin\{tabular\}', text))
+
+            self.lbl_metrics.setText(
+                f"LaTeX: {lines:,} lines • {words:,} words • {eq_count} equations • {fig_count} figures • {tab_count} tables"
+            )
+
+        def _run_diagnostics(self):
+            text = self.editor.toPlainText()
+            bib_keys = list(self.references_dict.keys()) if self.references_dict else None
+            issues = LaTeXDiagnosticsEngine.diagnose(text, bib_keys=bib_keys)
+            self.diagnostics_drawer.set_issues(issues)
+
+            errors = sum(1 for i in issues if i.severity == "error")
+            warnings = sum(1 for i in issues if i.severity == "warning")
+
+            if hasattr(self, "btn_err_pill"):
+                self.btn_err_pill.setText(f"❌ {errors} Errors")
+                if errors > 0:
+                    self.btn_err_pill.setStyleSheet(
+                        "background-color: #ef4444; color: white; font-weight: bold; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+                else:
+                    self.btn_err_pill.setStyleSheet(
+                        "background-color: #334155; color: #94a3b8; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+
+            if hasattr(self, "btn_warn_pill"):
+                self.btn_warn_pill.setText(f"⚠️ {warnings} Warnings")
+                if warnings > 0:
+                    self.btn_warn_pill.setStyleSheet(
+                        "background-color: #f59e0b; color: #0f172a; font-weight: bold; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+                else:
+                    self.btn_warn_pill.setStyleSheet(
+                        "background-color: #334155; color: #94a3b8; "
+                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
+                    )
+
+        def _update_preview(self):
+            from ..export.exporter import ManuscriptExporter
+            from .live_preview import PreviewRenderer
+
+            latex_text = self.editor.toPlainText()
+            if not latex_text.strip():
+                self.preview_view.setHtml("<p style='color:#64748b; padding:20px;'>No LaTeX content to preview.</p>")
+                return
+
+            try:
+                parsed = ManuscriptExporter.import_latex(latex_text)
+                rendered_html = PreviewRenderer.render(
+                    markdown_text=parsed["content"],
+                    title=parsed.get("title", "Manuscript Preview"),
+                    references=self.references_dict
+                )
+                vbar = self.preview_view.verticalScrollBar()
+                old_scroll = vbar.value()
+                self.preview_view.setHtml(rendered_html)
+                vbar.setValue(old_scroll)
+            except Exception:
+                pass
+
+        def _on_view_changed(self, mode_text: str):
+            if "Split" in mode_text:
+                self.editor.show()
+                self.preview_view.show()
+                self.splitter.setSizes([600, 500])
+            elif "Code" in mode_text:
+                self.editor.show()
+                self.preview_view.hide()
+            elif "Preview" in mode_text:
+                self.editor.hide()
+                self.preview_view.show()
+                self._update_preview()
+else:
+    class OverleafLaTeXEditor:
+        """Headless mock for CI environments without PyQt6/PyQt5."""
+        def __init__(self, parent=None):
+            self._text = ""
+            self.references_dict = {}
+            self.view_mode = "split"
+            self.auto_compile_enabled = True
+
+        def set_text(self, text: str):
+            self._text = text
+
+        def get_text(self) -> str:
+            return self._text
+
+        def insert_text_at_cursor(self, text: str):
+            self._text += text
+
+        def recompile(self):
+            pass
+
+        def set_references(self, refs):
+            self.references_dict = refs
+
+        def jump_to_line(self, line_number: int):
+            pass
+
+
+LaTeXEditorTab = OverleafLaTeXEditor
