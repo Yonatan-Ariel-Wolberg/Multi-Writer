@@ -47,7 +47,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-BUILDER_VERSION = "1.3.0"
+BUILDER_VERSION = "1.3.1"
 USER_AGENT = f"Multi-Writer-Builder/{BUILDER_VERSION}"
 OLLAMA_LATEST_API_URL = "https://api.github.com/repos/ollama/ollama/releases/latest"
 OLLAMA_LATEST_DOWNLOAD_BASE = "https://github.com/ollama/ollama/releases/latest/download"

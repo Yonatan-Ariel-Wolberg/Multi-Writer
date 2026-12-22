@@ -569,7 +569,7 @@ def _create_macos_app_launcher(apps_dir: str, target_dir: str) -> str:
         "    <key>CFBundleIdentifier</key>\n"
         "    <string>com.yonatanwolberg.multiwriter</string>\n"
         "    <key>CFBundleVersion</key>\n"
-        "    <string>1.3.0</string>\n"
+        "    <string>1.3.1</string>\n"
         "    <key>CFBundlePackageType</key>\n"
         "    <string>APPL</string>\n"
         "    <key>CFBundleExecutable</key>\n"
@@ -1020,7 +1020,7 @@ class WelcomePage(QWizardPage):
             icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(icon_label)
 
-        title = QLabel("<h2>Install Multi-Writer v1.3.0</h2>")
+        title = QLabel("<h2>Install Multi-Writer v1.3.1</h2>")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
@@ -1276,7 +1276,7 @@ class MultiWriterSetupWizard(QWizard):
 def cli_installer(setup_venv: bool = True) -> int:
     """Text-based interactive setup wizard fallback when GUI is unavailable."""
     print("=" * 60)
-    print("Multi-Writer v1.3.0 Setup Wizard")
+    print("Multi-Writer v1.3.1 Setup Wizard")
     print("=" * 60)
 
     src_dir = os.path.abspath(os.path.dirname(__file__))
@@ -1334,7 +1334,7 @@ def cli_uninstaller(
     """Command-line clean uninstaller wrapper around `perform_clean_uninstall`."""
     install_dir = target_dir or get_default_install_dir()
     print("=" * 60)
-    print("Multi-Writer v1.3.0 Clean Uninstaller")
+    print("Multi-Writer v1.3.1 Clean Uninstaller")
     print("=" * 60)
     print(f"\nTarget install directory: {install_dir}")
     print(f"Purge user manuscripts: {'YES' if purge_user_data else 'NO (preserved safely)'}")
@@ -1372,7 +1372,7 @@ def tk_gui_installer(setup_venv: bool = True) -> int:
     from tkinter import filedialog, messagebox
 
     root = tk.Tk()
-    root.title("Multi-Writer v1.3.0 Setup Wizard")
+    root.title("Multi-Writer v1.3.1 Setup Wizard")
     root.geometry("540x290")
     root.resizable(False, False)
 
@@ -1383,7 +1383,7 @@ def tk_gui_installer(setup_venv: bool = True) -> int:
     menu_var = tk.BooleanVar(value=True)
     status_var = tk.StringVar(value="Choose destination folder and click Install.")
 
-    tk.Label(root, text="Multi-Writer Studio v1.3.0 Setup", font=("TkDefaultFont", 13, "bold")).pack(
+    tk.Label(root, text="Multi-Writer Studio v1.3.1 Setup", font=("TkDefaultFont", 13, "bold")).pack(
         anchor="w", padx=16, pady=(14, 4)
     )
     tk.Label(root, text="Destination Folder (rootless, no admin required):").pack(anchor="w", padx=16)

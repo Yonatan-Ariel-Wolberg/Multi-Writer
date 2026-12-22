@@ -88,14 +88,15 @@ class TestWebDiskIO(unittest.TestCase):
             "autosave-status must use textContent, never innerHTML",
         )
 
-    def test_version_badges_bumped_to_v1_3_0(self):
+    def test_version_badges_bumped_to_v1_3_1(self):
         self.assertNotIn("v1.1.0", self.html, "Stale v1.1.0 version badge found in docs/index.html")
         self.assertNotIn("v1.1.3", self.html, "Stale v1.1.3 version badge found in docs/index.html")
         self.assertNotIn("v1.2.0", self.html, "Stale v1.2.0 version badge found in docs/index.html")
+        self.assertNotIn("v1.3.0", self.html, "Stale v1.3.0 version badge found in docs/index.html")
         self.assertEqual(
-            self.html.count("v1.3.0"),
+            self.html.count("v1.3.1"),
             4,
-            "Expected all 4 version strings in docs/index.html to be updated to v1.3.0",
+            "Expected all 4 version strings in docs/index.html to be updated to v1.3.1",
         )
         for offline_asset in (
             "Multi-Writer-Windows-OfflineAI.zip",

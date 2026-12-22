@@ -17,7 +17,7 @@ Write-Host "==========================================================" -Foregro
 Write-Host ""
 
 $repo = "Yonatan-Ariel-Wolberg/Multi-Writer"
-$appVersion = "1.3.0"
+$appVersion = "1.3.1"
 $artifact = "Multi-Writer-Setup.exe"
 $downloadUrl = "https://github.com/$repo/releases/latest/download/$artifact"
 $sumsUrl = "https://github.com/$repo/releases/latest/download/SHA256SUMS.txt"

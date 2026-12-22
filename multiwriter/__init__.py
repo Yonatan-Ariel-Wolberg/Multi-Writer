@@ -21,7 +21,7 @@ Key Invariants & Design Notes:
 import importlib
 from typing import Any, List
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 __author__ = "Yonatan Ariel Wolberg"
 
 # PEP 562 lazy export table: defers heavy python-docx/lxml/pypdf imports on cold startup
