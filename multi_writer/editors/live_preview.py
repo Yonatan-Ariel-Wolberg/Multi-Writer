@@ -14,7 +14,8 @@ class PreviewRenderer:
 
     @classmethod
     def render(cls, markdown_text: str, title: str = "Preview",
-               references: Optional[Dict[str, str]] = None) -> str:
+               references: Optional[Dict[str, str]] = None,
+               dark_mode: Optional[bool] = None) -> str:
         md = markdown_text
 
         # 1. Protect & extract Mermaid diagrams first: ```mermaid ... ```
@@ -88,13 +89,19 @@ class PreviewRenderer:
             segments[idx] = re.sub(r'\[@([a-zA-Z0-9_\-:]+)\]', cite_replace, segments[idx])
         html_body = "".join(segments)
 
-        return cls._wrap_html(html_body, title)
+        return cls._wrap_html(html_body, title, dark_mode=dark_mode)
 
     @classmethod
     def render_html(cls, markdown_text: str, title: str = "Preview",
-                    references: Optional[Dict[str, str]] = None, **kwargs) -> str:
+                    references: Optional[Dict[str, str]] = None,
+                    dark_mode: Optional[bool] = None, **kwargs) -> str:
         """Alias for render() supporting explicit render_html calls."""
-        return cls.render(markdown_text=markdown_text, title=title, references=references)
+        return cls.render(
+            markdown_text=markdown_text,
+            title=title,
+            references=references,
+            dark_mode=dark_mode,
+        )
 
 
     @classmethod
@@ -213,7 +220,7 @@ class PreviewRenderer:
         return t
 
     @classmethod
-    def _wrap_html(cls, body: str, title: str) -> str:
+    def _wrap_html(cls, body: str, title: str, dark_mode: Optional[bool] = None) -> str:
         mermaid_script = ""
         assets_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "ui", "assets")
         mermaid_path = os.path.join(assets_dir, "mermaid.min.js")
@@ -224,14 +231,56 @@ class PreviewRenderer:
             except Exception:
                 pass
 
-        return f"""<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <title>{html.escape(title)}</title>
-    <!-- 100% Offline Pure Math Typography & Vector Mermaid (No external network calls) -->
-    <style>
-        :root {{
+        if dark_mode is True:
+            bg_color = "#0f172a"
+            text_color = "#e2e8f0"
+            link_color = "#818cf8"
+            code_bg = "#1e293b"
+            border_color = "#334155"
+            quote_border = "#818cf8"
+            citation_bg = "#1e1b4b"
+            citation_border = "#4f46e5"
+            root_css = f"""        :root {{
+            color-scheme: dark;
+            --bg-color: {bg_color};
+            --text-color: {text_color};
+            --link-color: {link_color};
+            --code-bg: {code_bg};
+            --border-color: {border_color};
+            --quote-border: {quote_border};
+            --citation-bg: {citation_bg};
+            --citation-border: {citation_border};
+        }}"""
+        elif dark_mode is False:
+            bg_color = "#ffffff"
+            text_color = "#1e293b"
+            link_color = "#2563eb"
+            code_bg = "#f8fafc"
+            border_color = "#e2e8f0"
+            quote_border = "#3b82f6"
+            citation_bg = "#eff6ff"
+            citation_border = "#bfdbfe"
+            root_css = f"""        :root {{
+            color-scheme: light;
+            --bg-color: {bg_color};
+            --text-color: {text_color};
+            --link-color: {link_color};
+            --code-bg: {code_bg};
+            --border-color: {border_color};
+            --quote-border: {quote_border};
+            --citation-bg: {citation_bg};
+            --citation-border: {citation_border};
+        }}"""
+        else:
+            bg_color = "#ffffff"
+            text_color = "#1e293b"
+            link_color = "#2563eb"
+            code_bg = "#f8fafc"
+            border_color = "#e2e8f0"
+            quote_border = "#3b82f6"
+            citation_bg = "#eff6ff"
+            citation_border = "#bfdbfe"
+            root_css = """        :root {
             --bg-color: #ffffff;
             --text-color: #1e293b;
             --link-color: #2563eb;
@@ -240,50 +289,76 @@ class PreviewRenderer:
             --quote-border: #3b82f6;
             --citation-bg: #eff6ff;
             --citation-border: #bfdbfe;
-        }}
-        @media (prefers-color-scheme: dark) {{
-            :root {{
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
                 --bg-color: #0f172a;
-                --text-color: #f1f5f9;
-                --link-color: #60a5fa;
+                --text-color: #e2e8f0;
+                --link-color: #818cf8;
                 --code-bg: #1e293b;
                 --border-color: #334155;
-                --quote-border: #60a5fa;
-                --citation-bg: #1e293b;
-                --citation-border: #3b82f6;
-            }}
+                --quote-border: #818cf8;
+                --citation-bg: #1e1b4b;
+                --citation-border: #4f46e5;
+            }
+        }"""
+
+        return f"""<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{html.escape(title)}</title>
+    <!-- 100% Offline Pure Math Typography & Vector Mermaid (No external network calls) -->
+    <style>
+{root_css}
+        html {{
+            background-color: {bg_color};
+            background-color: var(--bg-color);
         }}
         body {{
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif, "Apple Color Emoji";
             font-size: 16px;
             line-height: 1.7;
+            color: {text_color};
             color: var(--text-color);
+            background-color: {bg_color};
             background-color: var(--bg-color);
-            padding: 30px 45px;
+            padding: 28px 40px;
             max-width: 880px;
             margin: 0 auto;
         }}
+        a {{
+            color: {link_color};
+            color: var(--link-color);
+        }}
         h1, h2, h3, h4 {{
             font-family: Georgia, Cambria, "Times New Roman", serif;
+            color: {text_color};
             color: var(--text-color);
             margin-top: 1.5em;
             margin-bottom: 0.6em;
             line-height: 1.25;
         }}
-        h1 {{ font-size: 2.2em; border-bottom: 2px solid var(--border-color); padding-bottom: 0.3em; }}
-        h2 {{ font-size: 1.6em; border-bottom: 1px solid var(--border-color); padding-bottom: 0.2em; }}
+        h1 {{ font-size: 2.2em; border-bottom: 2px solid {border_color}; border-bottom: 2px solid var(--border-color); padding-bottom: 0.3em; }}
+        h2 {{ font-size: 1.6em; border-bottom: 1px solid {border_color}; border-bottom: 1px solid var(--border-color); padding-bottom: 0.2em; }}
         h3 {{ font-size: 1.25em; }}
         p {{ margin-bottom: 1.2em; }}
         blockquote {{
+            border-left: 4px solid {quote_border};
             border-left: 4px solid var(--quote-border);
             margin: 1.2em 0;
             padding: 0.6em 1.2em;
+            background-color: {code_bg};
             background-color: var(--code-bg);
             border-radius: 0 4px 4px 0;
             font-style: italic;
         }}
         pre {{
+            background-color: {code_bg};
             background-color: var(--code-bg);
+            color: {text_color};
+            color: var(--text-color);
+            border: 1px solid {border_color};
             border: 1px solid var(--border-color);
             padding: 14px;
             border-radius: 6px;
@@ -292,7 +367,10 @@ class PreviewRenderer:
             font-size: 14px;
         }}
         code {{
+            background-color: {code_bg};
             background-color: var(--code-bg);
+            color: {text_color};
+            color: var(--text-color);
             padding: 2px 6px;
             border-radius: 4px;
             font-family: "JetBrains Mono", Consolas, monospace;
@@ -304,18 +382,23 @@ class PreviewRenderer:
             margin: 1.5em 0;
         }}
         th, td {{
+            border: 1px solid {border_color};
             border: 1px solid var(--border-color);
             padding: 8px 14px;
             text-align: left;
         }}
         th {{
+            background-color: {code_bg};
             background-color: var(--code-bg);
             font-weight: 600;
         }}
         .citation-badge {{
             display: inline-block;
+            background-color: {citation_bg};
             background-color: var(--citation-bg);
+            border: 1px solid {citation_border};
             border: 1px solid var(--citation-border);
+            color: {link_color};
             color: var(--link-color);
             border-radius: 4px;
             padding: 1px 6px;
@@ -334,13 +417,16 @@ class PreviewRenderer:
         .mermaid-container {{
             text-align: center;
             margin: 1.5em 0;
+            background: {code_bg};
             background: var(--code-bg);
+            border: 1px dashed {border_color};
             border: 1px dashed var(--border-color);
             border-radius: 6px;
             padding: 16px;
         }}
         hr {{
             border: none;
+            border-top: 1px solid {border_color};
             border-top: 1px solid var(--border-color);
             margin: 2em 0;
         }}

@@ -4,10 +4,89 @@ Right Dock Panels: Local Context Entity Tracker & Antigravity Assistant.
 
 import threading
 from typing import Optional
-from PyQt6.QtWidgets import (QDockWidget, QWidget, QVBoxLayout, QHBoxLayout, 
-                             QLabel, QListWidget, QPushButton, QTextBrowser, 
-                             QInputDialog, QMessageBox, QLineEdit)
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+try:
+    from PyQt6.QtWidgets import (QDockWidget, QWidget, QVBoxLayout, QHBoxLayout,
+                                 QLabel, QListWidget, QPushButton, QTextBrowser,
+                                 QInputDialog, QMessageBox, QLineEdit)
+    from PyQt6.QtCore import Qt, QThread, pyqtSignal
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+
+    class _DummySignal:
+        def __init__(self): self._cbs = []
+        def connect(self, cb): self._cbs.append(cb)
+        def emit(self, *a, **k):
+            for cb in list(self._cbs): cb(*a, **k)
+
+    def pyqtSignal(*args, **kwargs):
+        return _DummySignal()
+
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._text = str(args[0]) if args and isinstance(args[0], str) else ""
+            self._stylesheet = ""
+            self._items = []
+            self._enabled = True
+            self.clicked = _DummySignal()
+        def setAllowedAreas(self, *a): pass
+        def setWidget(self, *a): pass
+        def setContentsMargins(self, *a): pass
+        def setSpacing(self, *a): pass
+        def addWidget(self, *a): pass
+        def addLayout(self, *a): pass
+        def addStretch(self, *a): pass
+        def setStyleSheet(self, css="", *a): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
+        def setPlaceholderText(self, *a): pass
+        def setWordWrap(self, *a): pass
+        def setText(self, txt): self._text = str(txt)
+        def setMarkdown(self, txt): self._text = str(txt)
+        def text(self): return self._text
+        def setEnabled(self, val): self._enabled = bool(val)
+        def isEnabled(self): return self._enabled
+        def clear(self): self._items.clear()
+        def addItems(self, items): self._items.extend(items)
+        def count(self): return len(self._items)
+
+    class QDockWidget(_DummyWidget): pass
+    class QWidget(_DummyWidget): pass
+    class QVBoxLayout(_DummyWidget): pass
+    class QHBoxLayout(_DummyWidget): pass
+    class QLabel(_DummyWidget): pass
+    class QListWidget(_DummyWidget): pass
+    class QPushButton(_DummyWidget): pass
+    class QTextBrowser(_DummyWidget): pass
+    class QLineEdit(_DummyWidget):
+        class EchoMode:
+            Password = 2
+            Normal = 0
+    class QInputDialog:
+        @staticmethod
+        def getText(*a, **k): return ("", False)
+    class QMessageBox:
+        class StandardButton:
+            Yes = 1
+            No = 2
+        @staticmethod
+        def information(*a, **k): pass
+        @staticmethod
+        def warning(*a, **k): pass
+        @staticmethod
+        def question(*a, **k): return 2
+    class QThread:
+        def __init__(self, *a, **k):
+            self._interrupted = False
+            self._running = False
+        def requestInterruption(self): self._interrupted = True
+        def isInterruptionRequested(self): return self._interrupted
+        def isRunning(self): return self._running
+        def start(self): pass
+    class Qt:
+        class DockWidgetArea:
+            RightDockWidgetArea = 2
+            LeftDockWidgetArea = 1
+
 from ..analysis.nlp_context import LocalEntityTracker
 
 
@@ -49,24 +128,57 @@ class LocalContextDock(QDockWidget):
         self._worker = None
         self._retired_workers = []
         self._generation = 0
+        self._is_dark_theme: bool = True
 
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
-        layout.addWidget(QLabel("<b>Characters in Scene:</b>"))
+        self.lbl_hint = QLabel("Entities update automatically as you write.")
+        self.lbl_hint.setWordWrap(True)
+        layout.addWidget(self.lbl_hint)
+
+        self.lbl_chars = QLabel("<b>Characters in Scene:</b>")
+        layout.addWidget(self.lbl_chars)
         self.list_chars = QListWidget()
         layout.addWidget(self.list_chars)
 
-        layout.addWidget(QLabel("<b>Locations & Places:</b>"))
+        self.lbl_locs = QLabel("<b>Locations & Places:</b>")
+        layout.addWidget(self.lbl_locs)
         self.list_locs = QListWidget()
         layout.addWidget(self.list_locs)
 
-        layout.addWidget(QLabel("<b>Organizations:</b>"))
+        self.lbl_orgs = QLabel("<b>Organizations:</b>")
+        layout.addWidget(self.lbl_orgs)
         self.list_orgs = QListWidget()
         layout.addWidget(self.list_orgs)
 
         self.setWidget(widget)
+        self.apply_theme(self._is_dark_theme)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling to the entity tracker lists and labels."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            header_style = "color: #e2e8f0;"
+            hint_style = "color: #94a3b8; font-size: 11px;"
+            list_style = (
+                "QListWidget { background-color: #0f172a; color: #f8fafc; "
+                "border: 1px solid #334155; border-radius: 4px; padding: 2px; }"
+            )
+        else:
+            header_style = "color: #0f172a;"
+            hint_style = "color: #64748b; font-size: 11px;"
+            list_style = (
+                "QListWidget { background-color: #ffffff; color: #0f172a; "
+                "border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px; }"
+            )
+        self.lbl_hint.setStyleSheet(hint_style)
+        for lbl in (self.lbl_chars, self.lbl_locs, self.lbl_orgs):
+            lbl.setStyleSheet(header_style)
+        for lst in (self.list_chars, self.list_locs, self.list_orgs):
+            lst.setStyleSheet(list_style)
 
     def analyze_text(self, text: str):
         self._generation += 1
@@ -149,17 +261,24 @@ class AntigravityDock(QDockWidget):
         self.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
 
         self._session_api_key: str = ""
+        self._is_dark_theme: bool = True
 
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
         tb = QHBoxLayout()
+        tb.setSpacing(6)
         self.btn_analyze = QPushButton("Review Draft")
         self.btn_set_key = QPushButton("Set API Key")
         tb.addWidget(self.btn_analyze)
         tb.addWidget(self.btn_set_key)
         layout.addLayout(tb)
+
+        self.lbl_hint = QLabel("Optional cloud review — set your Gemini API key to critique pacing & flow.")
+        self.lbl_hint.setWordWrap(True)
+        layout.addWidget(self.lbl_hint)
 
         self.chat_display = QTextBrowser()
         self.chat_display.setPlaceholderText("Agent feedback, pacing critiques, and structural reviews appear here...")
@@ -170,6 +289,23 @@ class AntigravityDock(QDockWidget):
         self.btn_analyze.clicked.connect(self._on_analyze_clicked)
         self.btn_set_key.clicked.connect(self._set_key)
         self.worker = None
+        self.apply_theme(self._is_dark_theme)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling to the assistant dock."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.chat_display.setStyleSheet(
+                "QTextBrowser { background-color: #0f172a; color: #e2e8f0; "
+                "border: 1px solid #334155; border-radius: 6px; padding: 6px; }"
+            )
+        else:
+            self.lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
+            self.chat_display.setStyleSheet(
+                "QTextBrowser { background-color: #ffffff; color: #0f172a; "
+                "border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; }"
+            )
 
     def _on_analyze_clicked(self):
         """Trigger draft review via connected slot or parent window fallback."""

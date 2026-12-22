@@ -88,12 +88,13 @@ class TestWebDiskIO(unittest.TestCase):
             "autosave-status must use textContent, never innerHTML",
         )
 
-    def test_version_badges_bumped_to_v1_1_1(self):
+    def test_version_badges_bumped_to_v1_2_0(self):
         self.assertNotIn("v1.1.0", self.html, "Stale v1.1.0 version badge found in docs/index.html")
+        self.assertNotIn("v1.1.3", self.html, "Stale v1.1.3 version badge found in docs/index.html")
         self.assertEqual(
-            self.html.count("v1.1.3"),
+            self.html.count("v1.2.0"),
             4,
-            "Expected all 4 version strings in docs/index.html to be updated to v1.1.3",
+            "Expected all 4 version strings in docs/index.html to be updated to v1.2.0",
         )
 
     def test_service_worker_v3_and_network_first_html(self):

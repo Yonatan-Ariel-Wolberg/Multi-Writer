@@ -491,6 +491,7 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
         class _StubWidget:
             def __init__(self):
                 self.manager = None
+                self._text = ""
             def _refresh_table(self): pass
             def set_references(self, *a, **k): pass
             def set_project(self, *a, **k): pass
@@ -500,7 +501,9 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
             def setCurrentWidget(self, *a, **k): pass
             def load_item(self, *a, **k): pass
             def analyze_text(self, *a, **k): pass
-            def setText(self, *a, **k): pass
+            def setText(self, text=""): self._text = str(text)
+            def text(self): return self._text
+            def start(self, *a, **k): pass
             def stop(self): pass
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -520,7 +523,9 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
                 app_self.inspector = _StubWidget()
                 app_self.context_dock = _StubWidget()
                 app_self.tabs = _StubWidget()
+                app_self.status_lbl = _StubWidget()
                 app_self.save_debounce_timer = _StubWidget()
+                app_self.save_status_timer = _StubWidget()
 
             with mock.patch.object(main_window_mod.MultiWriterApp, "_init_ui", fake_init_ui), \
                  mock.patch.object(main_window_mod.MultiWriterApp, "_create_menus", lambda s: None), \
@@ -565,29 +570,33 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
                 self.assertFalse(app.data_studio_tab._is_dirty)
                 self.assertTrue(os.path.isfile(os.path.join(proj_dir, "data_studio", "workspace.json")))
                 self.assertTrue(os.path.isfile(os.path.join(proj_dir, "data_studio", "active_dataset.csv")))
-                # Verify saved confirmation message mentions datasets
-                info_mock.assert_called()
-                saved_msg = info_mock.call_args[0][2]
+                # Verify non-blocking save confirmation (zero modal popup) mentioning datasets
+                info_mock.assert_not_called()
+                saved_msg = (
+                    getattr(app, "last_save_message", "")
+                    or (app.status_lbl.text() if hasattr(app, "status_lbl") else "")
+                )
                 self.assertIn("datasets", saved_msg.lower())
 
 
 class TestVersionBumpParity(unittest.TestCase):
-    """Task 4: Verify 1.1.3 version bump across all desktop/installer metadata files."""
+    """Task 4: Verify 1.2.0 version bump across all desktop/installer metadata files."""
 
-    def test_version_1_1_3_across_packaging_and_installers(self):
+    def test_version_1_2_0_across_packaging_and_installers(self):
         expected_snippets = {
-            "pyproject.toml": 'version = "1.1.3"',
-            "setup.py": 'version="1.1.3"',
-            "installer/setup.iss": '#define MyAppVersion "1.1.3"',
-            "install.ps1": '$appVersion = "1.1.3"',
-            "docs/install.ps1": '$appVersion = "1.1.3"',
-            "installer_gui.py": "Multi-Writer v1.1.3",
+            "pyproject.toml": 'version = "1.2.0"',
+            "setup.py": 'version="1.2.0"',
+            "installer/setup.iss": '#define MyAppVersion "1.2.0"',
+            "install.ps1": '$appVersion = "1.2.0"',
+            "docs/install.ps1": '$appVersion = "1.2.0"',
+            "installer_gui.py": "Multi-Writer v1.2.0",
         }
         for rel_path, snippet in expected_snippets.items():
             full_path = os.path.join(REPO_ROOT, rel_path)
             with open(full_path, "r", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn(snippet, content, f"Expected {snippet!r} in {rel_path}")
+            self.assertNotIn("1.1.3", content, f"Stale 1.1.3 found in {rel_path}")
             self.assertNotIn("1.1.0", content, f"Stale 1.1.0 found in {rel_path}")
 
         with open(os.path.join(REPO_ROOT, "install.ps1"), "rb") as f1, \

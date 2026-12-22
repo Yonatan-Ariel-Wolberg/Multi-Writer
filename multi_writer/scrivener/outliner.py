@@ -13,11 +13,18 @@ try:
 except ImportError:
     PYQT_AVAILABLE = False
     class QWidget:
-        def __init__(self, *args, **kwargs): pass
+        def __init__(self, *args, **kwargs):
+            self._text = str(args[0]) if args and isinstance(args[0], str) else ""
+            self._stylesheet = ""
         def setContentsMargins(self, *a, **k): pass
+        def setSpacing(self, *a, **k): pass
         def addWidget(self, *a, **k): pass
         def addLayout(self, *a, **k): pass
         def addStretch(self, *a, **k): pass
+        def setStyleSheet(self, css="", *a, **k): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
+        def setText(self, txt): self._text = str(txt)
+        def text(self): return self._text
     class QVBoxLayout(QWidget): pass
     class QHBoxLayout(QWidget): pass
     class QLabel(QWidget): pass
@@ -34,12 +41,14 @@ except ImportError:
         class SelectionBehavior:
             SelectRows = 0
         def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
             self.itemDoubleClicked = pyqtSignal()
             self.itemChanged = pyqtSignal()
         def setColumnCount(self, *a): pass
         def setHorizontalHeaderLabels(self, *a): pass
         def horizontalHeader(self): return _DummyHeader()
         def setSelectionBehavior(self, *a): pass
+        def setAlternatingRowColors(self, *a): pass
         def blockSignals(self, *a): pass
         def setRowCount(self, *a): pass
         def insertRow(self, *a): pass
@@ -79,14 +88,18 @@ class OutlinerView(QWidget):
         super().__init__(parent)
         self.project: Optional[MultiWriterProject] = None
         self.item_id_map: List[str] = []
+        self._is_dark_theme: bool = True
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
         header = QHBoxLayout()
         self.lbl_title = QLabel("<b>Manuscript Outliner</b>")
+        self.lbl_hint = QLabel("Double-click any row to open in editor")
         header.addWidget(self.lbl_title)
         header.addStretch()
+        header.addWidget(self.lbl_hint)
         layout.addLayout(header)
 
         self.table = QTableWidget()
@@ -101,10 +114,69 @@ class OutlinerView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        if hasattr(self.table, "setAlternatingRowColors"):
+            self.table.setAlternatingRowColors(True)
         self.table.itemDoubleClicked.connect(self._on_double_click)
         self.table.itemChanged.connect(self._on_item_changed)
 
         layout.addWidget(self.table)
+        self.apply_theme(self._is_dark_theme)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling to the outliner header and table."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            self.lbl_title.setStyleSheet("color: #f8fafc; font-size: 13px;")
+            self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.table.setStyleSheet("""
+                QTableWidget {
+                    background-color: #0f172a;
+                    alternate-background-color: #162033;
+                    color: #f8fafc;
+                    gridline-color: #334155;
+                    border: 1px solid #334155;
+                    border-radius: 6px;
+                    selection-background-color: #3730a3;
+                    selection-color: #ffffff;
+                }
+                QHeaderView::section {
+                    background-color: #1e293b;
+                    color: #e2e8f0;
+                    border: 1px solid #334155;
+                    padding: 5px 8px;
+                    font-weight: bold;
+                }
+                QTableCornerButton::section {
+                    background-color: #1e293b;
+                    border: 1px solid #334155;
+                }
+            """)
+        else:
+            self.lbl_title.setStyleSheet("color: #0f172a; font-size: 13px;")
+            self.lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
+            self.table.setStyleSheet("""
+                QTableWidget {
+                    background-color: #ffffff;
+                    alternate-background-color: #f8fafc;
+                    color: #0f172a;
+                    gridline-color: #e2e8f0;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 6px;
+                    selection-background-color: #dbeafe;
+                    selection-color: #0f172a;
+                }
+                QHeaderView::section {
+                    background-color: #f1f5f9;
+                    color: #1e293b;
+                    border: 1px solid #cbd5e1;
+                    padding: 5px 8px;
+                    font-weight: bold;
+                }
+                QTableCornerButton::section {
+                    background-color: #f1f5f9;
+                    border: 1px solid #cbd5e1;
+                }
+            """)
 
     def populate(self, project: MultiWriterProject, root_folder_id: Optional[str] = None):
         self.project = project

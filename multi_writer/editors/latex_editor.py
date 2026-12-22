@@ -1971,6 +1971,24 @@ except ImportError:
     PYQT_AVAILABLE = False
 
 
+# Lazy/defensive FindReplaceBar import
+try:
+    from ..ui.find_replace import FindReplaceBar
+except Exception:
+    FindReplaceBar = None
+
+
+def _resolve_find_replace_bar():
+    global FindReplaceBar
+    if FindReplaceBar is None:
+        try:
+            from ..ui.find_replace import FindReplaceBar as _FRB
+            FindReplaceBar = _FRB
+        except Exception:
+            return None
+    return FindReplaceBar
+
+
 if PYQT_AVAILABLE:
     class LaTeXSyntaxHighlighter(QSyntaxHighlighter):
         """Overleaf-style syntax highlighter for LaTeX source documents."""
@@ -1979,6 +1997,11 @@ if PYQT_AVAILABLE:
             super().__init__(document)
             self.dark = dark
             self._init_rules()
+
+        def set_dark_mode(self, dark: bool) -> None:
+            self.dark = bool(dark)
+            self._init_rules()
+            self.rehighlight()
 
         def _init_rules(self):
             self.rules = []
@@ -2387,6 +2410,35 @@ if PYQT_AVAILABLE:
             self.table.setMaximumHeight(140)
 
             layout.addWidget(self.table)
+            self._is_dark_theme = True
+
+        def apply_theme(self, dark: bool) -> None:
+            self._is_dark_theme = bool(dark)
+            if self._is_dark_theme:
+                bg = "#111827"
+                tbl_bg = "#0f172a"
+                border = "#1f2937"
+                fg = "#e2e8f0"
+                hdr_bg = "#1e293b"
+                hdr_fg = "#94a3b8"
+                btn_bg = "#1f2937"
+            else:
+                bg = "#f8fafc"
+                tbl_bg = "#ffffff"
+                border = "#e2e8f0"
+                fg = "#0f172a"
+                hdr_bg = "#f1f5f9"
+                hdr_fg = "#475569"
+                btn_bg = "#ffffff"
+            self.setStyleSheet(
+                f"QWidget {{ background-color: {bg}; color: {fg}; }}"
+                f"QToolButton {{ background-color: {btn_bg}; color: {fg}; border: 1px solid {border}; "
+                f"border-radius: 4px; padding: 2px 8px; font-size: 11px; }}"
+            )
+            self.table.setStyleSheet(
+                f"QTableWidget {{ background-color: {tbl_bg}; color: {fg}; border: 1px solid {border}; gridline-color: {border}; }}"
+                f"QHeaderView::section {{ background-color: {hdr_bg}; color: {hdr_fg}; border: none; border-bottom: 1px solid {border}; padding: 4px; }}"
+            )
 
         def set_issues(self, issues: List[DiagnosticIssue]):
             self.issues = issues
@@ -2765,37 +2817,46 @@ if PYQT_AVAILABLE:
         send_to_markdown = pyqtSignal(str)
         request_citation_picker = pyqtSignal()
 
+        DEFAULT_FONT_SIZE = 11
+        MIN_FONT_SIZE = 8
+        MAX_FONT_SIZE = 28
+
         def __init__(self, parent=None):
             super().__init__(parent)
             self.view_mode = "split"
             self.references_dict: Dict[str, str] = {}
-
             self.auto_compile_enabled = True
+            self._is_dark_theme: bool = True
+            self._font_size: int = self.DEFAULT_FONT_SIZE
+            self._last_err_count: int = 0
+            self._last_warn_count: int = 0
 
-            layout = QVBoxLayout(self)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(0)
+            self._main_layout = QVBoxLayout(self)
+            self._main_layout.setContentsMargins(0, 0, 0, 0)
+            self._main_layout.setSpacing(0)
 
             # =========================================================
-            # Tier 1: Overleaf Project Header & Compiler Bar
+            # Tier 1: Overleaf Project Header & Compiler Bar (scrollable)
             # =========================================================
+            self.header_scroll = QScrollArea()
+            self.header_scroll.setObjectName("LatexHeaderScroll")
+            self.header_scroll.setWidgetResizable(True)
+            self.header_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.header_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.header_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self.header_scroll.setFixedHeight(38)
+            self.header_scroll.setMinimumWidth(0)
+
             self.header_bar = QWidget()
-            self.header_bar.setStyleSheet(
-                "background-color: #1e293b; color: #f8fafc; border-bottom: 1px solid #334155;"
-            )
+            self.header_bar.setObjectName("LatexHeaderBar")
             h_layout = QHBoxLayout(self.header_bar)
-            h_layout.setContentsMargins(8, 4, 8, 4)
-            h_layout.setSpacing(6)
+            h_layout.setContentsMargins(8, 3, 8, 3)
+            h_layout.setSpacing(5)
 
             # Overleaf Menu Button
             self.btn_menu = QToolButton()
             self.btn_menu.setText("☰ Menu")
             self.btn_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            self.btn_menu.setStyleSheet(
-                "QToolButton { background-color: #334155; color: white; font-weight: bold; "
-                "border-radius: 4px; padding: 4px 10px; font-size: 11px; } "
-                "QToolButton:hover { background-color: #475569; }"
-            )
             menu = QMenu(self.btn_menu)
             act_settings = menu.addAction("⚙️ Document Settings & Preamble")
             act_settings.triggered.connect(self._show_document_settings)
@@ -2814,20 +2875,14 @@ if PYQT_AVAILABLE:
             self.btn_menu.setMenu(menu)
             h_layout.addWidget(self.btn_menu)
 
-            lbl_title = QLabel("Overleaf LaTeX")
-            lbl_title.setStyleSheet("font-weight: bold; color: #38bdf8; font-size: 12px; margin-left: 4px;")
-            h_layout.addWidget(lbl_title)
+            self.lbl_title = QLabel("Overleaf LaTeX")
+            h_layout.addWidget(self.lbl_title)
 
             # Compiler Engine Selector
-            lbl_eng = QLabel("Engine:")
-            lbl_eng.setStyleSheet("color: #94a3b8; font-size: 11px;")
-            h_layout.addWidget(lbl_eng)
+            self.lbl_eng = QLabel("Engine:")
+            h_layout.addWidget(self.lbl_eng)
             self.cb_engine = QComboBox()
             self.cb_engine.addItems(["pdfLaTeX", "XeLaTeX", "LuaLaTeX", "Tectonic"])
-            self.cb_engine.setStyleSheet(
-                "background-color: #334155; color: white; border: 1px solid #475569; "
-                "border-radius: 3px; padding: 2px 6px; font-size: 11px;"
-            )
             h_layout.addWidget(self.cb_engine)
 
             # Prominent Green Recompile Button
@@ -2835,7 +2890,7 @@ if PYQT_AVAILABLE:
             self.btn_recompile.setToolTip("Recompile Manuscript & Run Diagnostics (Ctrl+Return or F5)")
             self.btn_recompile.setStyleSheet(
                 "QPushButton { background-color: #10b981; color: white; font-weight: bold; "
-                "border-radius: 4px; padding: 4px 14px; font-size: 12px; } "
+                "border: none; border-radius: 4px; padding: 3px 12px; font-size: 11px; } "
                 "QPushButton:hover { background-color: #059669; }"
             )
             self.btn_recompile.clicked.connect(self.recompile)
@@ -2848,32 +2903,21 @@ if PYQT_AVAILABLE:
             self.sc_recompile_f5.activated.connect(self.recompile)
 
             # Auto-compile toggle button
-            self.btn_autocompile = QPushButton("⚡ Auto-Compile")
+            self.btn_autocompile = QPushButton("⚡ Auto")
             self.btn_autocompile.setCheckable(True)
             self.btn_autocompile.setChecked(True)
             self.btn_autocompile.setToolTip("Toggle automatic compilation on text edits (300ms debounce)")
-            self.btn_autocompile.setStyleSheet(
-                "QPushButton { background-color: #0d9488; color: white; font-size: 11px; "
-                "font-weight: bold; border-radius: 4px; padding: 3px 8px; } "
-                "QPushButton:hover { background-color: #0f766e; }"
-            )
             self.btn_autocompile.toggled.connect(self._toggle_autocompile)
             h_layout.addWidget(self.btn_autocompile)
 
             # Diagnostic Status Badges (Pills)
             self.btn_err_pill = QPushButton("❌ 0 Errors")
             self.btn_err_pill.setToolTip("Click to expand/collapse diagnostics drawer")
-            self.btn_err_pill.setStyleSheet(
-                "background-color: #334155; color: #94a3b8; border-radius: 11px; padding: 2px 10px; font-size: 11px;"
-            )
             self.btn_err_pill.clicked.connect(self._toggle_diagnostics_drawer)
             h_layout.addWidget(self.btn_err_pill)
 
             self.btn_warn_pill = QPushButton("⚠️ 0 Warnings")
             self.btn_warn_pill.setToolTip("Click to expand/collapse diagnostics drawer")
-            self.btn_warn_pill.setStyleSheet(
-                "background-color: #334155; color: #94a3b8; border-radius: 11px; padding: 2px 10px; font-size: 11px;"
-            )
             self.btn_warn_pill.clicked.connect(self._toggle_diagnostics_drawer)
             h_layout.addWidget(self.btn_warn_pill)
 
@@ -2882,43 +2926,41 @@ if PYQT_AVAILABLE:
             # Sync Button
             self.btn_sync = QPushButton("↕ Sync")
             self.btn_sync.setToolTip("Synchronize source cursor and live KaTeX preview")
-            self.btn_sync.setStyleSheet(
-                "background-color: #334155; color: #f8fafc; border-radius: 4px; padding: 3px 8px; font-size: 11px;"
-            )
             self.btn_sync.clicked.connect(self.recompile)
             h_layout.addWidget(self.btn_sync)
 
             # Download PDF Button
             self.btn_download_pdf = QPushButton("📥 PDF")
             self.btn_download_pdf.setToolTip("Compile & Download Standalone PDF with Local Engine")
-            self.btn_download_pdf.setStyleSheet(
-                "background-color: #334155; color: #38bdf8; font-weight: bold; border-radius: 4px; padding: 3px 8px; font-size: 11px;"
-            )
             self.btn_download_pdf.clicked.connect(self._export_pdf_dialog)
             h_layout.addWidget(self.btn_download_pdf)
 
             # View Mode Selector
             self.cb_view = QComboBox()
             self.cb_view.addItems(["Split View (Overleaf)", "LaTeX Code Only", "Preview Only"])
-            self.cb_view.setStyleSheet(
-                "background-color: #334155; color: white; border: 1px solid #475569; "
-                "border-radius: 3px; padding: 2px 6px; font-size: 11px;"
-            )
             self.cb_view.currentTextChanged.connect(self._on_view_changed)
             h_layout.addWidget(self.cb_view)
 
-            layout.addWidget(self.header_bar)
+            self.header_scroll.setWidget(self.header_bar)
+            self._main_layout.addWidget(self.header_scroll)
 
             # =========================================================
-            # Tier 2: Overleaf Source & Math Editing Ribbon
+            # Tier 2: Overleaf Source & Math Editing Ribbon (scrollable, zero min-width bloat)
             # =========================================================
+            self.ribbon_scroll = QScrollArea()
+            self.ribbon_scroll.setObjectName("LatexRibbonScroll")
+            self.ribbon_scroll.setWidgetResizable(True)
+            self.ribbon_scroll.setFrameShape(QFrame.Shape.NoFrame)
+            self.ribbon_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.ribbon_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self.ribbon_scroll.setFixedHeight(36)
+            self.ribbon_scroll.setMinimumWidth(0)
+
             self.ribbon_bar = QWidget()
-            self.ribbon_bar.setStyleSheet(
-                "background-color: #f8fafc; border-bottom: 1px solid #e2e8f0; color: #1e293b;"
-            )
+            self.ribbon_bar.setObjectName("LatexRibbonBar")
             r_layout = QHBoxLayout(self.ribbon_bar)
-            r_layout.setContentsMargins(6, 3, 6, 3)
-            r_layout.setSpacing(4)
+            r_layout.setContentsMargins(6, 2, 6, 2)
+            r_layout.setSpacing(3)
 
             # Structure dropdown
             self.cb_structure = QComboBox()
@@ -2937,25 +2979,25 @@ if PYQT_AVAILABLE:
             # Text styling buttons
             btn_bold = QPushButton("𝐁")
             btn_bold.setToolTip("Bold (\\textbf{...}) - Ctrl+B")
-            btn_bold.setFixedWidth(28)
+            btn_bold.setFixedWidth(26)
             btn_bold.clicked.connect(lambda: self._wrap_selection(r"\textbf{", "}"))
             r_layout.addWidget(btn_bold)
 
             btn_italic = QPushButton("𝐼")
             btn_italic.setToolTip("Italic (\\textit{...}) - Ctrl+I")
-            btn_italic.setFixedWidth(28)
+            btn_italic.setFixedWidth(26)
             btn_italic.clicked.connect(lambda: self._wrap_selection(r"\textit{", "}"))
             r_layout.addWidget(btn_italic)
 
             btn_underline = QPushButton("U̲")
             btn_underline.setToolTip("Underline (\\underline{...})")
-            btn_underline.setFixedWidth(28)
+            btn_underline.setFixedWidth(26)
             btn_underline.clicked.connect(lambda: self._wrap_selection(r"\underline{", "}"))
             r_layout.addWidget(btn_underline)
 
             btn_sout = QPushButton("S̶")
             btn_sout.setToolTip("Strikethrough (\\sout{...})")
-            btn_sout.setFixedWidth(28)
+            btn_sout.setFixedWidth(26)
             btn_sout.clicked.connect(lambda: self._wrap_selection(r"\sout{", "}"))
             r_layout.addWidget(btn_sout)
 
@@ -3040,6 +3082,11 @@ if PYQT_AVAILABLE:
             btn_fn.clicked.connect(self._insert_footnote)
             r_layout.addWidget(btn_fn)
 
+            btn_find = QPushButton("🔍 Find")
+            btn_find.setToolTip("Find & Replace (Ctrl+F / Ctrl+H)")
+            btn_find.clicked.connect(lambda: self.open_find(False))
+            r_layout.addWidget(btn_find)
+
             r_layout.addStretch()
 
             btn_pkgs = QPushButton("📦 Packages")
@@ -3052,20 +3099,34 @@ if PYQT_AVAILABLE:
             btn_tmpls.clicked.connect(self._show_template_picker)
             r_layout.addWidget(btn_tmpls)
 
-            layout.addWidget(self.ribbon_bar)
+            self.ribbon_scroll.setWidget(self.ribbon_bar)
+            self._main_layout.addWidget(self.ribbon_scroll)
+
+            # Editor (created before FindReplaceBar so bar attaches cleanly)
+            self.editor = QPlainTextEdit()
+            self._apply_editor_font()
+            try:
+                self.editor.document().setDocumentMargin(10)
+            except Exception:
+                pass
+            self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here...")
+            self.highlighter = LaTeXSyntaxHighlighter(self.editor.document(), dark=self._is_dark_theme)
+            self.editor.textChanged.connect(self._on_text_modified)
+
+            # Inline Find & Replace Bar
+            self.find_bar = None
+            frb_cls = _resolve_find_replace_bar()
+            if frb_cls is not None:
+                try:
+                    self.find_bar = frb_cls(editor=self.editor, parent=self)
+                    self._main_layout.addWidget(self.find_bar)
+                except Exception:
+                    self.find_bar = None
 
             # ---------------------------------------------------------
             # Central Splitter: Editor on Left, Live Rendered Preview on Right
             # ---------------------------------------------------------
             self.splitter = QSplitter(Qt.Orientation.Horizontal)
-
-            self.editor = QPlainTextEdit()
-            font = QFont("Consolas", 11)
-            font.setStyleHint(QFont.StyleHint.Monospace)
-            self.editor.setFont(font)
-            self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here...")
-            self.highlighter = LaTeXSyntaxHighlighter(self.editor.document(), dark=True)
-            self.editor.textChanged.connect(self._on_text_modified)
             self.splitter.addWidget(self.editor)
 
             # Preview
@@ -3073,28 +3134,261 @@ if PYQT_AVAILABLE:
             self.preview_view.setOpenExternalLinks(True)
             self.splitter.addWidget(self.preview_view)
             self.splitter.setSizes([600, 500])
-            layout.addWidget(self.splitter)
+            self._main_layout.addWidget(self.splitter)
 
             # ---------------------------------------------------------
             # Bottom Overleaf Diagnostics Drawer
             # ---------------------------------------------------------
             self.diagnostics_drawer = DiagnosticsDrawerWidget(self)
             self.diagnostics_drawer.jump_requested.connect(self.jump_to_line)
-            layout.addWidget(self.diagnostics_drawer)
+            self._main_layout.addWidget(self.diagnostics_drawer)
 
             # Bottom Status Bar
-            self.status_bar = QHBoxLayout()
-            self.status_bar.setContentsMargins(6, 3, 6, 3)
+            self.status_bar_widget = QWidget()
+            self.status_bar_widget.setObjectName("LatexStatsBar")
+            self.status_bar = QHBoxLayout(self.status_bar_widget)
+            self.status_bar.setContentsMargins(8, 3, 8, 3)
             self.lbl_metrics = QLabel("LaTeX: 0 lines • 0 words • 0 equations • 0 figures • 0 tables")
-            self.lbl_metrics.setStyleSheet("color: #64748b; font-size: 11px;")
             self.status_bar.addWidget(self.lbl_metrics)
             self.status_bar.addStretch()
-            layout.addLayout(self.status_bar)
+            self._main_layout.addWidget(self.status_bar_widget)
 
             # Debounced render timer (300ms)
             self.render_timer = QTimer()
             self.render_timer.setSingleShot(True)
             self.render_timer.timeout.connect(self._on_debounced_render)
+
+            self.apply_theme(self._is_dark_theme)
+
+        def _apply_editor_font(self) -> None:
+            font = QFont("Consolas", self._font_size)
+            font.setStyleHint(QFont.StyleHint.Monospace)
+            self.editor.setFont(font)
+
+        def _style_autocompile_button(self) -> None:
+            if self.auto_compile_enabled:
+                self.btn_autocompile.setStyleSheet(
+                    "QPushButton { background-color: #0d9488; color: #ffffff; border: none; "
+                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: bold; } "
+                    "QPushButton:hover { background-color: #0f766e; }"
+                )
+            elif self._is_dark_theme:
+                self.btn_autocompile.setStyleSheet(
+                    "QPushButton { background-color: #1f2937; color: #94a3b8; border: 1px solid #374151; "
+                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; } "
+                    "QPushButton:hover { background-color: #374151; }"
+                )
+            else:
+                self.btn_autocompile.setStyleSheet(
+                    "QPushButton { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; "
+                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; } "
+                    "QPushButton:hover { background-color: #e2e8f0; }"
+                )
+
+        def _style_diagnostic_pills(self) -> None:
+            idle_bg = "#1f2937" if self._is_dark_theme else "#ffffff"
+            idle_fg = "#94a3b8" if self._is_dark_theme else "#475569"
+            idle_border = "#374151" if self._is_dark_theme else "#cbd5e1"
+            if hasattr(self, "btn_err_pill"):
+                self.btn_err_pill.setText(f"❌ {self._last_err_count} Errors")
+                if self._last_err_count > 0:
+                    self.btn_err_pill.setStyleSheet(
+                        "background-color: #ef4444; color: #ffffff; font-weight: bold; "
+                        "border: none; border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                    )
+                else:
+                    self.btn_err_pill.setStyleSheet(
+                        f"background-color: {idle_bg}; color: {idle_fg}; border: 1px solid {idle_border}; "
+                        f"border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                    )
+            if hasattr(self, "btn_warn_pill"):
+                self.btn_warn_pill.setText(f"⚠️ {self._last_warn_count} Warnings")
+                if self._last_warn_count > 0:
+                    self.btn_warn_pill.setStyleSheet(
+                        "background-color: #f59e0b; color: #0f172a; font-weight: bold; "
+                        "border: none; border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                    )
+                else:
+                    self.btn_warn_pill.setStyleSheet(
+                        f"background-color: {idle_bg}; color: {idle_fg}; border: 1px solid {idle_border}; "
+                        f"border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                    )
+
+        def apply_theme(self, dark: bool) -> None:
+            """Applies cohesive Dark or Light theme across header bar, editing ribbon, editor, highlighter, find bar, drawer, and preview."""
+            self._is_dark_theme = bool(dark)
+
+            if self._is_dark_theme:
+                hdr_bg = "#111827"
+                hdr_border = "#1f2937"
+                hdr_fg = "#f8fafc"
+                title_fg = "#38bdf8"
+                muted_fg = "#94a3b8"
+                ctrl_bg = "#1f2937"
+                ctrl_hover = "#374151"
+                ctrl_border = "#374151"
+                pdf_fg = "#38bdf8"
+                rib_bg = "#1e293b"
+                rib_border = "#334155"
+                rib_btn_bg = "#0f172a"
+                rib_btn_hover = "#334155"
+                rib_btn_border = "#334155"
+                rib_fg = "#e2e8f0"
+                editor_bg = "#0f172a"
+                editor_fg = "#f1f5f9"
+                preview_bg = "#0f172a"
+                scroll_handle = "#334155"
+            else:
+                hdr_bg = "#e2e8f0"
+                hdr_border = "#cbd5e1"
+                hdr_fg = "#0f172a"
+                title_fg = "#0369a1"
+                muted_fg = "#475569"
+                ctrl_bg = "#ffffff"
+                ctrl_hover = "#f1f5f9"
+                ctrl_border = "#cbd5e1"
+                pdf_fg = "#0284c7"
+                rib_bg = "#f8fafc"
+                rib_border = "#e2e8f0"
+                rib_btn_bg = "#ffffff"
+                rib_btn_hover = "#e2e8f0"
+                rib_btn_border = "#cbd5e1"
+                rib_fg = "#1e293b"
+                editor_bg = "#ffffff"
+                editor_fg = "#0f172a"
+                preview_bg = "#ffffff"
+                scroll_handle = "#cbd5e1"
+
+            self.header_scroll.setStyleSheet(
+                f"QScrollArea#LatexHeaderScroll {{ background-color: {hdr_bg}; border: none; border-bottom: 1px solid {hdr_border}; }}"
+                f"QScrollArea#LatexHeaderScroll QScrollBar:horizontal {{ height: 4px; background: transparent; }}"
+                f"QScrollArea#LatexHeaderScroll QScrollBar::handle:horizontal {{ background: {scroll_handle}; border-radius: 2px; }}"
+            )
+            if hasattr(self.header_scroll, "viewport"):
+                try:
+                    self.header_scroll.viewport().setStyleSheet(f"background-color: {hdr_bg};")
+                except Exception:
+                    pass
+            self.header_bar.setStyleSheet(
+                f"QWidget#LatexHeaderBar {{ background-color: {hdr_bg}; color: {hdr_fg}; }}"
+            )
+            self.lbl_title.setStyleSheet(
+                f"font-weight: bold; color: {title_fg}; font-size: 12px; margin-left: 2px; background: transparent;"
+            )
+            self.lbl_eng.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
+            self.btn_menu.setStyleSheet(
+                f"QToolButton {{ background-color: {ctrl_bg}; color: {hdr_fg}; font-weight: bold; "
+                f"border: 1px solid {ctrl_border}; border-radius: 4px; padding: 3px 9px; font-size: 11px; }} "
+                f"QToolButton:hover {{ background-color: {ctrl_hover}; }}"
+            )
+            combo_qss = (
+                f"QComboBox {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
+                f"border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 25px; }}"
+            )
+            self.cb_engine.setStyleSheet(combo_qss)
+            self.cb_view.setStyleSheet(combo_qss)
+            self.btn_sync.setStyleSheet(
+                f"QPushButton {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
+                f"border-radius: 4px; padding: 3px 8px; font-size: 11px; }} "
+                f"QPushButton:hover {{ background-color: {ctrl_hover}; }}"
+            )
+            self.btn_download_pdf.setStyleSheet(
+                f"QPushButton {{ background-color: {ctrl_bg}; color: {pdf_fg}; border: 1px solid {ctrl_border}; "
+                f"font-weight: bold; border-radius: 4px; padding: 3px 8px; font-size: 11px; }} "
+                f"QPushButton:hover {{ background-color: {ctrl_hover}; }}"
+            )
+            self._style_autocompile_button()
+            self._style_diagnostic_pills()
+
+            self.ribbon_scroll.setStyleSheet(
+                f"QScrollArea#LatexRibbonScroll {{ background-color: {rib_bg}; border: none; border-bottom: 1px solid {rib_border}; }}"
+                f"QScrollArea#LatexRibbonScroll QScrollBar:horizontal {{ height: 4px; background: transparent; }}"
+                f"QScrollArea#LatexRibbonScroll QScrollBar::handle:horizontal {{ background: {scroll_handle}; border-radius: 2px; }}"
+            )
+            if hasattr(self.ribbon_scroll, "viewport"):
+                try:
+                    self.ribbon_scroll.viewport().setStyleSheet(f"background-color: {rib_bg};")
+                except Exception:
+                    pass
+            self.ribbon_bar.setStyleSheet(
+                f"QWidget#LatexRibbonBar {{ background-color: {rib_bg}; color: {rib_fg}; }}"
+                f"QWidget#LatexRibbonBar QPushButton {{ background-color: {rib_btn_bg}; color: {rib_fg}; "
+                f"border: 1px solid {rib_btn_border}; border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 24px; }}"
+                f"QWidget#LatexRibbonBar QPushButton:hover {{ background-color: {rib_btn_hover}; }}"
+                f"QWidget#LatexRibbonBar QComboBox {{ background-color: {rib_btn_bg}; color: {rib_fg}; "
+                f"border: 1px solid {rib_btn_border}; border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 24px; }}"
+            )
+            self.editor.setStyleSheet(
+                f"QPlainTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 6px; "
+                f"selection-background-color: #4f46e5; selection-color: #ffffff; }}"
+            )
+            self.preview_view.setStyleSheet(
+                f"QTextBrowser {{ background-color: {preview_bg}; color: {rib_fg}; border: none; }}"
+            )
+            self.status_bar_widget.setStyleSheet(
+                f"QWidget#LatexStatsBar {{ background-color: {hdr_bg}; border-top: 1px solid {hdr_border}; }}"
+            )
+            self.lbl_metrics.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
+
+            if hasattr(self, "highlighter") and hasattr(self.highlighter, "set_dark_mode"):
+                self.highlighter.set_dark_mode(self._is_dark_theme)
+            if hasattr(self, "diagnostics_drawer") and hasattr(self.diagnostics_drawer, "apply_theme"):
+                self.diagnostics_drawer.apply_theme(self._is_dark_theme)
+            if self.find_bar is not None and hasattr(self.find_bar, "apply_theme"):
+                try:
+                    self.find_bar.apply_theme(self._is_dark_theme)
+                except Exception:
+                    pass
+
+            self._update_preview()
+
+        def open_find(self, show_replace: bool = False) -> None:
+            """Opens inline Find & Replace bar attached to the LaTeX source editor."""
+            if self.find_bar is None:
+                frb_cls = _resolve_find_replace_bar()
+                if frb_cls is not None:
+                    try:
+                        self.find_bar = frb_cls(editor=self.editor, parent=self)
+                        self._main_layout.insertWidget(2, self.find_bar)
+                        if hasattr(self.find_bar, "apply_theme"):
+                            self.find_bar.apply_theme(self._is_dark_theme)
+                    except Exception:
+                        self.find_bar = None
+            if self.find_bar is not None and hasattr(self.find_bar, "open_find"):
+                self.find_bar.open_find(show_replace=show_replace)
+
+        def zoom_in(self, step: int = 1) -> int:
+            self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
+            self._apply_editor_font()
+            return self._font_size
+
+        def zoom_out(self, step: int = 1) -> int:
+            self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
+            self._apply_editor_font()
+            return self._font_size
+
+        def zoom_reset(self) -> int:
+            self._font_size = self.DEFAULT_FONT_SIZE
+            self._apply_editor_font()
+            return self._font_size
+
+        def undo(self) -> None:
+            self.editor.undo()
+
+        def redo(self) -> None:
+            self.editor.redo()
+
+        def cut(self) -> None:
+            self.editor.cut()
+
+        def copy(self) -> None:
+            self.editor.copy()
+
+        def paste(self) -> None:
+            self.editor.paste()
+
+        def select_all(self) -> None:
+            self.editor.selectAll()
 
         def recompile(self):
             """Manual recompile: updates preview, runs diagnostics, and checks local PDF engine."""
@@ -3378,12 +3672,10 @@ if PYQT_AVAILABLE:
             self._wrap_selection(r"\footnote{", "}")
 
         def _toggle_autocompile(self, checked: bool):
-            self.auto_compile_enabled = checked
-            if checked:
-                self.btn_autocompile.setStyleSheet("QPushButton { background-color: #0d9488; color: white; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: bold; } QPushButton:hover { background-color: #0f766e; }")
+            self.auto_compile_enabled = bool(checked)
+            self._style_autocompile_button()
+            if self.auto_compile_enabled:
                 self.recompile()
-            else:
-                self.btn_autocompile.setStyleSheet("QPushButton { background-color: #475569; color: #cbd5e1; border-radius: 4px; padding: 3px 8px; font-size: 11px; } QPushButton:hover { background-color: #334155; }")
 
         def _toggle_diagnostics_drawer(self):
             self.diagnostics_drawer.btn_toggle.setChecked(not self.diagnostics_drawer.btn_toggle.isChecked())
@@ -3439,34 +3731,9 @@ if PYQT_AVAILABLE:
             issues = LaTeXDiagnosticsEngine.diagnose(text, bib_keys=bib_keys)
             self.diagnostics_drawer.set_issues(issues)
 
-            errors = sum(1 for i in issues if i.severity == "error")
-            warnings = sum(1 for i in issues if i.severity == "warning")
-
-            if hasattr(self, "btn_err_pill"):
-                self.btn_err_pill.setText(f"❌ {errors} Errors")
-                if errors > 0:
-                    self.btn_err_pill.setStyleSheet(
-                        "background-color: #ef4444; color: white; font-weight: bold; "
-                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
-                    )
-                else:
-                    self.btn_err_pill.setStyleSheet(
-                        "background-color: #334155; color: #94a3b8; "
-                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
-                    )
-
-            if hasattr(self, "btn_warn_pill"):
-                self.btn_warn_pill.setText(f"⚠️ {warnings} Warnings")
-                if warnings > 0:
-                    self.btn_warn_pill.setStyleSheet(
-                        "background-color: #f59e0b; color: #0f172a; font-weight: bold; "
-                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
-                    )
-                else:
-                    self.btn_warn_pill.setStyleSheet(
-                        "background-color: #334155; color: #94a3b8; "
-                        "border-radius: 11px; padding: 2px 10px; font-size: 11px;"
-                    )
+            self._last_err_count = sum(1 for i in issues if i.severity == "error")
+            self._last_warn_count = sum(1 for i in issues if i.severity == "warning")
+            self._style_diagnostic_pills()
 
         def _update_preview(self):
             from ..export.exporter import ManuscriptExporter
@@ -3474,7 +3741,14 @@ if PYQT_AVAILABLE:
 
             latex_text = self.editor.toPlainText()
             if not latex_text.strip():
-                self.preview_view.setHtml("<p style='color:#64748b; padding:20px;'>No LaTeX content to preview.</p>")
+                bg = "#0f172a" if self._is_dark_theme else "#ffffff"
+                fg = "#94a3b8" if self._is_dark_theme else "#64748b"
+                self.preview_view.setHtml(
+                    f"<html><body style='background-color:{bg}; color:{fg}; "
+                    f"font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; padding:24px;'>"
+                    f"<p>No LaTeX content to preview yet. Start typing or pick a template from <b>Templates</b>.</p>"
+                    f"</body></html>"
+                )
                 return
 
             try:
@@ -3482,7 +3756,8 @@ if PYQT_AVAILABLE:
                 rendered_html = PreviewRenderer.render(
                     markdown_text=parsed["content"],
                     title=parsed.get("title", "Manuscript Preview"),
-                    references=self.references_dict
+                    references=self.references_dict,
+                    dark_mode=self._is_dark_theme,
                 )
                 vbar = self.preview_view.verticalScrollBar()
                 old_scroll = vbar.value()
@@ -3504,8 +3779,43 @@ if PYQT_AVAILABLE:
                 self.preview_view.show()
                 self._update_preview()
 else:
+    class _HeadlessLatexTextStub:
+        """Minimal editor proxy bound to OverleafLaTeXEditor._text for headless FindReplaceBar compatibility."""
+
+        def __init__(self, owner):
+            self._owner = owner
+
+        def toPlainText(self) -> str:
+            return self._owner._text
+
+        def setPlainText(self, text: str) -> None:
+            self._owner._text = str(text)
+
+        def textCursor(self):
+            class _Cursor:
+                def hasSelection(self): return False
+                def selectedText(self): return ""
+                def insertText(self, t): self._owner._text += str(t)
+                def movePosition(self, *a, **k): pass
+            c = _Cursor()
+            c._owner = self._owner
+            return c
+
+        def setTextCursor(self, *a, **k): pass
+        def setFocus(self): pass
+        def undo(self): pass
+        def redo(self): pass
+        def cut(self): pass
+        def copy(self): pass
+        def paste(self): pass
+        def selectAll(self): pass
+
     class OverleafLaTeXEditor:
         """Headless mock for CI environments without PyQt6/PyQt5."""
+        DEFAULT_FONT_SIZE = 11
+        MIN_FONT_SIZE = 8
+        MAX_FONT_SIZE = 28
+
         MATH_TOOL_ENTRIES = [
             ("∑ Math Tools...", ""),
             ("Fraction (\\frac{a}{b})", "\\frac{numerator}{denominator}"),
@@ -3525,6 +3835,67 @@ else:
             self.references_dict = {}
             self.view_mode = "split"
             self.auto_compile_enabled = True
+            self._is_dark_theme: bool = True
+            self._font_size: int = self.DEFAULT_FONT_SIZE
+            self.editor = _HeadlessLatexTextStub(self)
+            self.find_bar = None
+            frb_cls = _resolve_find_replace_bar()
+            if frb_cls is not None:
+                try:
+                    self.find_bar = frb_cls(editor=self.editor, parent=None)
+                except Exception:
+                    self.find_bar = None
+
+        def apply_theme(self, dark: bool) -> None:
+            self._is_dark_theme = bool(dark)
+            if self.find_bar is not None and hasattr(self.find_bar, "apply_theme"):
+                try:
+                    self.find_bar.apply_theme(self._is_dark_theme)
+                except Exception:
+                    pass
+
+        def open_find(self, show_replace: bool = False) -> None:
+            if self.find_bar is None:
+                frb_cls = _resolve_find_replace_bar()
+                if frb_cls is not None:
+                    try:
+                        self.find_bar = frb_cls(editor=self.editor, parent=None)
+                        if hasattr(self.find_bar, "apply_theme"):
+                            self.find_bar.apply_theme(self._is_dark_theme)
+                    except Exception:
+                        self.find_bar = None
+            if self.find_bar is not None and hasattr(self.find_bar, "open_find"):
+                self.find_bar.open_find(show_replace=show_replace)
+
+        def zoom_in(self, step: int = 1) -> int:
+            self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
+            return self._font_size
+
+        def zoom_out(self, step: int = 1) -> int:
+            self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
+            return self._font_size
+
+        def zoom_reset(self) -> int:
+            self._font_size = self.DEFAULT_FONT_SIZE
+            return self._font_size
+
+        def undo(self) -> None:
+            self.editor.undo()
+
+        def redo(self) -> None:
+            self.editor.redo()
+
+        def cut(self) -> None:
+            self.editor.cut()
+
+        def copy(self) -> None:
+            self.editor.copy()
+
+        def paste(self) -> None:
+            self.editor.paste()
+
+        def select_all(self) -> None:
+            self.editor.selectAll()
 
         def set_text(self, text: str):
             self._text = text
@@ -3534,6 +3905,10 @@ else:
 
         def insert_text_at_cursor(self, text: str):
             self._text += text
+
+        def load_markdown(self, md_text: str):
+            from ..export.exporter import ManuscriptExporter
+            self.set_text(ManuscriptExporter.export_latex(md_text))
 
         def _insert_math_tool(self, idx: int):
             if idx <= 0 or idx >= len(self.MATH_TOOL_ENTRIES):

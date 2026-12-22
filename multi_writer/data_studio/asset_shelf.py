@@ -27,18 +27,25 @@ except ImportError:
         def __init__(self, *a, **k): 
             self._signals = {}
             self._items = []
+            self._stylesheet = ""
+            self._text = str(a[0]) if a and isinstance(a[0], str) else ""
         def __getattr__(self, name): 
+            if name.startswith("_"):
+                raise AttributeError(name)
             if name.endswith("Changed") or name in ("clicked", "currentTextChanged"):
                 if name not in self._signals:
                     self._signals[name] = pyqtSignal()
                 return self._signals[name]
             return lambda *a, **k: self
         def setContentsMargins(self, *a): pass
+        def setSpacing(self, *a): pass
         def addWidget(self, w, *a): self._items.append(w)
         def addLayout(self, *a): pass
         def addStretch(self, *a): pass
-        def setStyleSheet(self, *a): pass
+        def setStyleSheet(self, css="", *a): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
         def setPlaceholderText(self, *a): pass
+        def setText(self, txt): self._text = str(txt)
         def clear(self): self._items.clear()
         def count(self): return len(self._items)
         def takeAt(self, idx):
@@ -47,7 +54,7 @@ except ImportError:
                 def widget(self): return self._w
             return _Item(self._items.pop(0)) if self._items else None
         def currentText(self): return "All Assets"
-        def text(self): return ""
+        def text(self): return self._text
     QDockWidget = _Dummy
     QWidget = _Dummy
     QVBoxLayout = _Dummy
@@ -56,7 +63,7 @@ except ImportError:
     QPushButton = _Dummy
     QScrollArea = _Dummy
     class QFrame(_Dummy):
-        class FrameShape:
+        class Shape:
             StyledPanel = 1
     QLineEdit = _Dummy
     QComboBox = _Dummy
@@ -76,7 +83,7 @@ except ImportError:
             LeftDockWidgetArea = 1
         class AlignmentFlag:
             AlignTop = 1
-        class FrameShape:
+        class Shape:
             StyledPanel = 1
     Qt = _DummyQt
     def pyqtSignal(*args, **kwargs):
@@ -174,6 +181,7 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         self.project_path: Optional[str] = None
         self.assets: List[ShelfAsset] = []
+        self._is_dark_theme: bool = True
 
         self._init_ui()
 
@@ -208,7 +216,6 @@ class FigureTableAssetShelfDock(QDockWidget):
         # Scrollable Cards Container
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setStyleSheet("QScrollArea { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 6px; }")
 
         self.cards_container = QWidget()
         self.cards_layout = QVBoxLayout(self.cards_container)
@@ -221,10 +228,27 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         # Bottom Info Status
         self.lbl_count = QLabel("0 saved assets in shelf.")
-        self.lbl_count.setStyleSheet("color: #64748b; font-size: 11px;")
         main_layout.addWidget(self.lbl_count)
 
         self.setWidget(container)
+        self.apply_theme(self._is_dark_theme)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling to the shelf tray and rebuilds cards."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            self.scroll.setStyleSheet(
+                "QScrollArea { border: 1px solid #334155; background-color: #0f172a; border-radius: 6px; }"
+            )
+            self.cards_container.setStyleSheet("background-color: #0f172a;")
+            self.lbl_count.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        else:
+            self.scroll.setStyleSheet(
+                "QScrollArea { border: 1px solid #cbd5e1; background-color: #f8fafc; border-radius: 6px; }"
+            )
+            self.cards_container.setStyleSheet("background-color: #f8fafc;")
+            self.lbl_count.setStyleSheet("color: #64748b; font-size: 11px;")
+        self._refresh_cards()
 
     def load_project(self, project: Any):
         """Binds the active project and loads existing saved assets."""
@@ -284,12 +308,16 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         self.lbl_count.setText(f"{len(filtered)} asset{'s' if len(filtered) != 1 else ''} in shelf.")
 
+        is_dark = getattr(self, "_is_dark_theme", True)
         if not filtered:
             empty_lbl = QLabel(
                 "<i>No figures or tables pinned yet.<br>"
                 "Click <b>'📌 Pin to Shelf'</b> in Data Studio or import an image above.</i>"
             )
-            empty_lbl.setStyleSheet("color: #94a3b8; padding: 20px 10px; text-align: center;")
+            empty_color = "#94a3b8" if is_dark else "#64748b"
+            empty_lbl.setStyleSheet(
+                f"color: {empty_color}; background: transparent; padding: 20px 10px; text-align: center;"
+            )
             self.cards_layout.addWidget(empty_lbl)
             return
 
@@ -299,19 +327,45 @@ class FigureTableAssetShelfDock(QDockWidget):
 
     def _create_asset_card(self, asset: ShelfAsset) -> QWidget:
         """Constructs an individual interactive card for a saved asset."""
+        is_dark = getattr(self, "_is_dark_theme", True)
         card = QFrame()
-        card.setFrameShape(QFrame.FrameShape.StyledPanel)
-        card.setStyleSheet("""
-            QFrame {
-                background: #ffffff;
-                border: 1px solid #e2e8f0;
-                border-radius: 6px;
-                padding: 6px;
-            }
-            QFrame:hover {
-                border: 1px solid #3b82f6;
-            }
-        """)
+        card.setFrameShape(QFrame.Shape.StyledPanel)
+        if is_dark:
+            card.setStyleSheet("""
+                QFrame {
+                    background-color: #1e293b;
+                    border: 1px solid #334155;
+                    border-radius: 6px;
+                    padding: 6px;
+                }
+                QFrame:hover {
+                    border: 1px solid #6366f1;
+                }
+            """)
+            badge_style = "background-color: #1e1b4b; color: #a5b4fc; padding: 2px 6px; border-radius: 4px; font-size: 10px;"
+            title_style = "color: #f8fafc; font-size: 12px; background: transparent;"
+            del_style = "color: #94a3b8; font-weight: bold; border: none; background: transparent; font-size: 14px;"
+            caption_color = "#cbd5e1"
+            ref_color = "#a5b4fc"
+            latex_btn_style = "background-color: #334155; color: #f8fafc; border: 1px solid #475569; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;"
+        else:
+            card.setStyleSheet("""
+                QFrame {
+                    background-color: #ffffff;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 6px;
+                    padding: 6px;
+                }
+                QFrame:hover {
+                    border: 1px solid #3b82f6;
+                }
+            """)
+            badge_style = "background-color: #eff6ff; color: #2563eb; padding: 2px 6px; border-radius: 4px; font-size: 10px;"
+            title_style = "color: #0f172a; font-size: 12px; background: transparent;"
+            del_style = "color: #64748b; font-weight: bold; border: none; background: transparent; font-size: 14px;"
+            caption_color = "#475569"
+            ref_color = "#6d28d9"
+            latex_btn_style = "background-color: #1e293b; color: #ffffff; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;"
 
         layout = QVBoxLayout(card)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -325,27 +379,28 @@ class FigureTableAssetShelfDock(QDockWidget):
             )
         )
         badge_lbl = QLabel(f"<b>{html.escape(type_badge)}</b>")
-        badge_lbl.setStyleSheet("background: #eff6ff; color: #2563eb; padding: 2px 6px; border-radius: 4px; font-size: 10px;")
+        badge_lbl.setStyleSheet(badge_style)
         hdr.addWidget(badge_lbl)
 
         title_lbl = QLabel(f"<b>{html.escape(str(asset.title))}</b>")
-        title_lbl.setStyleSheet("color: #0f172a; font-size: 12px;")
+        title_lbl.setStyleSheet(title_style)
         hdr.addWidget(title_lbl)
         hdr.addStretch()
 
         # Delete button
         btn_del = QPushButton("×")
         btn_del.setToolTip("Remove asset from shelf")
-        btn_del.setStyleSheet("color: #94a3b8; font-weight: bold; border: none; background: transparent; font-size: 14px;")
+        btn_del.setStyleSheet(del_style)
         btn_del.clicked.connect(lambda _, a_id=asset.id: self.remove_asset(a_id))
         hdr.addWidget(btn_del)
         layout.addLayout(hdr)
 
         # Caption & Label Info
-        info_text = f"<span style='color: #64748b;'>{html.escape(str(asset.caption or asset.title))}</span>"
+        info_text = f"<span style='color: {caption_color};'>{html.escape(str(asset.caption or asset.title))}</span>"
         if asset.label:
-            info_text += f"<br><code style='color: #8b5cf6; font-size: 10px;'>\\ref{{{html.escape(str(asset.label))}}}</code>"
+            info_text += f"<br><code style='color: {ref_color}; font-size: 10px;'>\\ref{{{html.escape(str(asset.label))}}}</code>"
         lbl_info = QLabel(info_text)
+        lbl_info.setStyleSheet("background: transparent;")
         lbl_info.setWordWrap(True)
         layout.addWidget(lbl_info)
 
@@ -355,7 +410,7 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         btn_latex = QPushButton("📄 LaTeX")
         btn_latex.setToolTip("Insert publication-ready figure/table into LaTeX editor")
-        btn_latex.setStyleSheet("background: #1e293b; color: white; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;")
+        btn_latex.setStyleSheet(latex_btn_style)
         btn_latex.clicked.connect(lambda _, a=asset: self._insert_to_latex(a))
         btn_box.addWidget(btn_latex)
 

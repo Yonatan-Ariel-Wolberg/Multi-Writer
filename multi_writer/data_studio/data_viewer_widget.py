@@ -42,6 +42,8 @@ except ImportError:
             self._signals = {}
             self._signals_blocked = False
             self._current_text = args[0] if (args and isinstance(args[0], str)) else ""
+            self._stylesheet = ""
+            self._html = ""
             self._items = []
             self._cells = {}
             self._rows = 0
@@ -58,10 +60,12 @@ except ImportError:
                 return self._signals[name]
             return lambda *a, **k: self
         def setContentsMargins(self, *a, **k): pass
+        def setSpacing(self, *a, **k): pass
         def addWidget(self, *a, **k): pass
         def addLayout(self, *a, **k): pass
         def addStretch(self, *a, **k): pass
-        def setStyleSheet(self, *a, **k): pass
+        def setStyleSheet(self, css="", *a, **k): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
         def setPlaceholderText(self, *a, **k): pass
         def clear(self):
             self._items.clear()
@@ -231,7 +235,9 @@ class DataStudioWidget(QWidget):
         self._is_dirty: bool = False
         self._is_populating: bool = False
         self._is_restoring: bool = False
+        self._is_dark_theme: bool = True
         self._init_ui()
+        self.apply_theme(self._is_dark_theme)
         self._is_dirty = False
 
     def _init_ui(self):
@@ -239,62 +245,65 @@ class DataStudioWidget(QWidget):
         main_layout.setContentsMargins(8, 8, 8, 8)
         main_layout.setSpacing(6)
 
-        # Top Control Ribbon
-        ribbon = QHBoxLayout()
-        ribbon.setSpacing(8)
+        # Compact Two-Row Top Control Ribbon (prevents wide horizontal overflow on 1080p/125%-DPI screens)
+        ribbon_row1 = QHBoxLayout()
+        ribbon_row1.setSpacing(6)
 
         btn_open = QPushButton("📂 Open Dataset...")
         btn_open.setToolTip("Open Excel (.xlsx), CSV, or TSV file")
-        btn_open.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        btn_open.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
         btn_open.clicked.connect(self._on_open_file_dialog)
-        ribbon.addWidget(btn_open)
+        ribbon_row1.addWidget(btn_open)
 
         btn_arc = QPushButton("🎭 Story Arc")
         btn_arc.setToolTip("Extract and plot dramatic tension pacing arc across all manuscript scenes")
-        btn_arc.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 5px 11px; border-radius: 4px;")
+        btn_arc.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
         btn_arc.clicked.connect(self._on_load_story_arc)
-        ribbon.addWidget(btn_arc)
+        ribbon_row1.addWidget(btn_arc)
 
         btn_pov = QPushButton("👥 POV Balance")
         btn_pov.setToolTip("Extract and plot Point-of-View word distribution across characters")
-        btn_pov.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 5px 11px; border-radius: 4px;")
+        btn_pov.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
         btn_pov.clicked.connect(self._on_load_pov_balance)
-        ribbon.addWidget(btn_pov)
+        ribbon_row1.addWidget(btn_pov)
 
         self.lbl_sheet = QLabel("Sheet:")
         self.cb_sheets = QComboBox()
         self.cb_sheets.currentTextChanged.connect(self._on_sheet_changed)
-        ribbon.addWidget(self.lbl_sheet)
-        ribbon.addWidget(self.cb_sheets)
+        ribbon_row1.addWidget(self.lbl_sheet)
+        ribbon_row1.addWidget(self.cb_sheets)
 
         self.txt_search = QLineEdit()
         self.txt_search.setPlaceholderText("🔍 Filter dataset rows...")
         self.txt_search.textChanged.connect(self._on_search_filter)
-        ribbon.addWidget(self.txt_search)
+        ribbon_row1.addWidget(self.txt_search)
 
-        ribbon.addStretch()
+        main_layout.addLayout(ribbon_row1)
 
-        btn_pin_table = QPushButton("📌 Pin Table to Shelf")
+        ribbon_row2 = QHBoxLayout()
+        ribbon_row2.setSpacing(6)
+
+        btn_pin_table = QPushButton("📌 Pin Table")
         btn_pin_table.setToolTip("Save this table to the Figures & Tables Shelf")
-        btn_pin_table.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        btn_pin_table.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
         btn_pin_table.clicked.connect(self._on_pin_table_to_shelf)
-        ribbon.addWidget(btn_pin_table)
+        ribbon_row2.addWidget(btn_pin_table)
 
-        btn_insert_md = QPushButton("📋 Insert as Markdown")
+        btn_insert_md = QPushButton("📋 Insert Markdown")
         btn_insert_md.setToolTip("Insert data table into active Markdown manuscript")
         btn_insert_md.clicked.connect(self._on_insert_as_markdown)
-        ribbon.addWidget(btn_insert_md)
+        ribbon_row2.addWidget(btn_insert_md)
 
-        btn_insert_latex = QPushButton("📄 Insert as LaTeX")
+        btn_insert_latex = QPushButton("📄 Insert LaTeX")
         btn_insert_latex.setToolTip("Insert publication-grade booktabs table into LaTeX editor")
         btn_insert_latex.clicked.connect(self._on_insert_as_latex)
-        ribbon.addWidget(btn_insert_latex)
+        ribbon_row2.addWidget(btn_insert_latex)
 
-        main_layout.addLayout(ribbon)
+        ribbon_row2.addStretch()
+        main_layout.addLayout(ribbon_row2)
 
         # Dataset Status Banner
         self.lbl_status = QLabel("No dataset loaded. Click 'Open Dataset...' to load Excel, TSV, or CSV data.")
-        self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
         main_layout.addWidget(self.lbl_status)
 
         # Main Workspace Tabs
@@ -353,7 +362,6 @@ class DataStudioWidget(QWidget):
 
         # Column stats bar
         self.lbl_col_stats = QLabel("Select a column to inspect data type and statistical summary.")
-        self.lbl_col_stats.setStyleSheet("background: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 8px; border-radius: 4px; color: #475569; font-size: 11px;")
         tbl_layout.addWidget(self.lbl_col_stats)
 
         self.tabs.addTab(self.tab_table, "📋 Spreadsheet Grid")
@@ -441,7 +449,6 @@ class DataStudioWidget(QWidget):
         # Right: Live Interactive SVG Plot View
         self.plot_preview = QTextBrowser()
         self.plot_preview.setOpenExternalLinks(False)
-        self.plot_preview.setStyleSheet("background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;")
         splitter.addWidget(self.plot_preview)
 
         splitter.setSizes([300, 600])
@@ -454,12 +461,12 @@ class DataStudioWidget(QWidget):
         math_layout.setContentsMargins(4, 4, 4, 4)
         math_layout.setSpacing(6)
 
-        # Top Control Ribbon for Math & Stats Studio
-        math_ribbon = QHBoxLayout()
-        math_ribbon.setSpacing(8)
+        # Top Control Ribbon for Math & Stats Studio (compact two-row layout to avoid overflow)
+        math_ribbon_row1 = QHBoxLayout()
+        math_ribbon_row1.setSpacing(6)
 
         lbl_mode = QLabel("<b>Analytics Engine:</b>")
-        math_ribbon.addWidget(lbl_mode)
+        math_ribbon_row1.addWidget(lbl_mode)
 
         self.cb_math_preset = QComboBox()
         self.cb_math_preset.addItems([
@@ -477,35 +484,40 @@ class DataStudioWidget(QWidget):
             "Custom Mathematical Script (Python REPL)"
         ])
         self.cb_math_preset.currentTextChanged.connect(self._on_math_preset_changed)
-        math_ribbon.addWidget(self.cb_math_preset)
+        math_ribbon_row1.addWidget(self.cb_math_preset)
 
-        btn_run_math = QPushButton("▶ Run Model / Analytics")
+        btn_run_math = QPushButton("▶ Run Model")
         btn_run_math.setToolTip("Execute statistical analysis or mathematical model")
-        btn_run_math.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        btn_run_math.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
         btn_run_math.clicked.connect(self._on_run_math_analytics)
-        math_ribbon.addWidget(btn_run_math)
+        math_ribbon_row1.addWidget(btn_run_math)
 
-        math_ribbon.addStretch()
+        math_ribbon_row1.addStretch()
+        math_layout.addLayout(math_ribbon_row1)
 
-        btn_pin_math = QPushButton("📌 Pin Report to Shelf")
+        math_ribbon_row2 = QHBoxLayout()
+        math_ribbon_row2.setSpacing(6)
+
+        btn_pin_math = QPushButton("📌 Pin Report")
         btn_pin_math.setToolTip("Save this statistical summary report to the Figures & Tables Shelf")
-        btn_pin_math.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 5px 10px; border-radius: 4px;")
+        btn_pin_math.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
         btn_pin_math.clicked.connect(self._on_pin_math_report_to_shelf)
-        math_ribbon.addWidget(btn_pin_math)
+        math_ribbon_row2.addWidget(btn_pin_math)
 
-        btn_insert_math_latex = QPushButton("📄 Insert to LaTeX")
+        btn_insert_math_latex = QPushButton("📄 Insert LaTeX")
         btn_insert_math_latex.clicked.connect(self._on_insert_math_latex)
-        math_ribbon.addWidget(btn_insert_math_latex)
+        math_ribbon_row2.addWidget(btn_insert_math_latex)
 
-        btn_insert_math_md = QPushButton("📋 Insert to MD")
+        btn_insert_math_md = QPushButton("📋 Insert MD")
         btn_insert_math_md.clicked.connect(self._on_insert_math_md)
-        math_ribbon.addWidget(btn_insert_math_md)
+        math_ribbon_row2.addWidget(btn_insert_math_md)
 
-        btn_insert_math_docx = QPushButton("📝 Insert to Word")
+        btn_insert_math_docx = QPushButton("📝 Insert Word")
         btn_insert_math_docx.clicked.connect(self._on_insert_math_docx)
-        math_ribbon.addWidget(btn_insert_math_docx)
+        math_ribbon_row2.addWidget(btn_insert_math_docx)
 
-        math_layout.addLayout(math_ribbon)
+        math_ribbon_row2.addStretch()
+        math_layout.addLayout(math_ribbon_row2)
 
         # Splitter: Left Formula/Script Input, Right Formatted Statistical Output
         math_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -533,7 +545,6 @@ class DataStudioWidget(QWidget):
         self.txt_math_output = QTextEdit()
         self.txt_math_output.setReadOnly(True)
         self.txt_math_output.setFont(QFont("Consolas", 10))
-        self.txt_math_output.setStyleSheet("background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;")
         right_layout.addWidget(self.txt_math_output)
         math_splitter.addWidget(right_box)
 
@@ -542,6 +553,66 @@ class DataStudioWidget(QWidget):
         self.tabs.addTab(self.tab_math, "🧮 Math & Stats Studio")
 
         main_layout.addWidget(self.tabs)
+
+    def _wrap_plot_html(self, svg: str) -> str:
+        """Wraps an SVG figure with a theme-aware desk surround and clean paper card frame."""
+        is_dark = getattr(self, "_is_dark_theme", True)
+        if is_dark:
+            body_bg = "#0f172a"
+            frame_border = "#334155"
+            shadow = "0 4px 12px rgba(0,0,0,0.45)"
+        else:
+            body_bg = "#f8fafc"
+            frame_border = "#e2e8f0"
+            shadow = "0 4px 6px -1px rgba(0,0,0,0.1)"
+        return f"""
+        <html>
+        <body style="margin:0; padding:12px; background:{body_bg}; display:flex; align-items:center; justify-content:center;">
+            <div style="background:#ffffff; border:1px solid {frame_border}; border-radius:8px; box-shadow:{shadow}; padding:10px;">
+                {svg}
+            </div>
+        </body>
+        </html>
+        """
+
+    def apply_theme(self, dark: bool) -> None:
+        """Synchronizes Data Studio surfaces, stats bar, plot surround, and math console with Dark/Light mode."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            if hasattr(self, "lbl_col_stats"):
+                self.lbl_col_stats.setStyleSheet(
+                    "background-color: #1e293b; border: 1px solid #334155; padding: 4px 8px; "
+                    "border-radius: 4px; color: #cbd5e1; font-size: 11px;"
+                )
+            if hasattr(self, "plot_preview"):
+                self.plot_preview.setStyleSheet(
+                    "background-color: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #cbd5e1;"
+                )
+            if hasattr(self, "txt_math_output"):
+                self.txt_math_output.setStyleSheet(
+                    "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
+                )
+        else:
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
+            if hasattr(self, "lbl_col_stats"):
+                self.lbl_col_stats.setStyleSheet(
+                    "background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 8px; "
+                    "border-radius: 4px; color: #475569; font-size: 11px;"
+                )
+            if hasattr(self, "plot_preview"):
+                self.plot_preview.setStyleSheet(
+                    "background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; color: #0f172a;"
+                )
+            if hasattr(self, "txt_math_output"):
+                self.txt_math_output.setStyleSheet(
+                    "background-color: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
+                )
+
+        if getattr(self, "_last_rendered_svg", "") and hasattr(self, "plot_preview"):
+            self.plot_preview.setHtml(self._wrap_plot_html(self._last_rendered_svg))
 
     def _mark_dirty(self):
         """Marks the Data Studio workspace dirty and notifies listeners unless restoring/populating."""
@@ -1124,17 +1195,8 @@ class DataStudioWidget(QWidget):
         )
 
         svg = TableauPlotterEngine.render_svg(self.dataset, config)
-        html_wrapper = f"""
-        <html>
-        <body style="margin:0; padding:10px; background:#f8fafc; display:flex; align-items:center; justify-content:center;">
-            <div style="background:#ffffff; border-radius:8px; box-shadow:0 4px 6px -1px rgba(0,0,0,0.1); padding:10px;">
-                {svg}
-            </div>
-        </body>
-        </html>
-        """
-        self.plot_preview.setHtml(html_wrapper)
         self._last_rendered_svg = svg
+        self.plot_preview.setHtml(self._wrap_plot_html(svg))
 
     def _on_search_filter(self, query: str):
         if not self.dataset:

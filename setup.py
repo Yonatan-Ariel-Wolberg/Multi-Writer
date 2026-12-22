@@ -4,7 +4,7 @@ from setuptools import find_packages, setup
 # This setup.py mirrors pyproject.toml for backwards compatibility with legacy tooling.
 setup(
     name="multi-writer",
-    version="1.1.3",
+    version="1.2.0",
     description=(
         "Offline Academic & Creative Writing Studio and Dual-Engine LaTeX PDF <-> "
         "Native Microsoft Word OpenXML (DOCX) Framework"

@@ -34,6 +34,7 @@ except ImportError:
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._text = str(args[0]) if args and isinstance(args[0], str) else ""
+            self._stylesheet = ""
             self._items = []
             self._cells = {}
             self._rows = 0
@@ -42,6 +43,11 @@ except ImportError:
             self.itemDoubleClicked = _DummySignal()
         def setWindowTitle(self, *a): pass
         def resize(self, *a): pass
+        def setContentsMargins(self, *a): pass
+        def setSpacing(self, *a): pass
+        def setStyleSheet(self, css="", *a): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
+        def setAlternatingRowColors(self, *a): pass
         def addWidget(self, *a): pass
         def addLayout(self, *a): pass
         def addStretch(self, *a): pass
@@ -72,10 +78,14 @@ except ImportError:
         def __init__(self, text=""):
             self._text = str(text)
             self._flags = 1
+            self._bg = None
+            self._fg = None
         def text(self): return self._text
         def setToolTip(self, *a): pass
-        def setBackground(self, *a): pass
-        def setForeground(self, *a): pass
+        def setBackground(self, brush): self._bg = brush
+        def setForeground(self, brush): self._fg = brush
+        def background(self): return self._bg
+        def foreground(self): return self._fg
         def flags(self): return self._flags
         def setFlags(self, f): self._flags = f
 
@@ -108,9 +118,15 @@ except ImportError:
         @staticmethod
         def question(*a, **k): return 2
     class QColor:
-        def __init__(self, *a): pass
+        def __init__(self, color="", *a):
+            self._color = str(color)
+        def name(self):
+            return self._color
     class QBrush:
-        def __init__(self, *a): pass
+        def __init__(self, color=None, *a):
+            self._color = color
+        def color(self):
+            return self._color
     class Qt:
         class ItemFlag:
             ItemIsEditable = 1
@@ -175,11 +191,15 @@ class PlottrTimelineTab(QWidget):
         super().__init__(parent)
         self.data = data or PlotTimelineData.create_template("save_the_cat")
         self.project: Optional[MultiWriterProject] = None
+        self._is_dark_theme: bool = True
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
         # Toolbar
         tb = QHBoxLayout()
+        tb.setSpacing(6)
         self.lbl_title = QLabel("<b>Plottr Narrative Timeline:</b>")
         tb.addWidget(self.lbl_title)
 
@@ -214,6 +234,59 @@ class PlottrTimelineTab(QWidget):
         self.table.itemDoubleClicked.connect(self._on_cell_double_click)
         layout.addWidget(self.table)
 
+        self.apply_theme(self._is_dark_theme)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling to the timeline matrix and re-renders cells."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            self.lbl_title.setStyleSheet("color: #f8fafc;")
+            self.table.setStyleSheet("""
+                QTableWidget {
+                    background-color: #0f172a;
+                    color: #f8fafc;
+                    gridline-color: #334155;
+                    border: 1px solid #334155;
+                    border-radius: 6px;
+                    selection-background-color: #3730a3;
+                    selection-color: #ffffff;
+                }
+                QHeaderView::section {
+                    background-color: #1e293b;
+                    color: #e2e8f0;
+                    border: 1px solid #334155;
+                    padding: 5px 8px;
+                    font-weight: bold;
+                }
+                QTableCornerButton::section {
+                    background-color: #1e293b;
+                    border: 1px solid #334155;
+                }
+            """)
+        else:
+            self.lbl_title.setStyleSheet("color: #0f172a;")
+            self.table.setStyleSheet("""
+                QTableWidget {
+                    background-color: #ffffff;
+                    color: #0f172a;
+                    gridline-color: #e2e8f0;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 6px;
+                    selection-background-color: #dbeafe;
+                    selection-color: #0f172a;
+                }
+                QHeaderView::section {
+                    background-color: #f1f5f9;
+                    color: #1e293b;
+                    border: 1px solid #cbd5e1;
+                    padding: 5px 8px;
+                    font-weight: bold;
+                }
+                QTableCornerButton::section {
+                    background-color: #f1f5f9;
+                    border: 1px solid #cbd5e1;
+                }
+            """)
         self._refresh_matrix()
 
     def set_project(self, project: Optional[MultiWriterProject]):
@@ -254,6 +327,12 @@ class PlottrTimelineTab(QWidget):
         self.table.setVerticalHeaderLabels([p.title for p in self.data.plotlines])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
+        is_dark = getattr(self, "_is_dark_theme", True)
+        card_bg = QColor("#1e3a5f") if is_dark else QColor("#eff6ff")
+        card_fg = QColor("#f8fafc") if is_dark else QColor("#0f172a")
+        empty_bg = QColor("#0f172a") if is_dark else QColor("#ffffff")
+        empty_fg = QColor("#64748b") if is_dark else QColor("#94a3b8")
+
         for r_idx, line in enumerate(self.data.plotlines):
             for c_idx, col in enumerate(self.data.columns):
                 card = self.data.get_card(line.id, col.id)
@@ -261,10 +340,12 @@ class PlottrTimelineTab(QWidget):
                     preview = (card.description[:40] + "...") if len(card.description) > 40 else card.description
                     item = QTableWidgetItem(f"{card.title}\n{preview}" if preview else card.title)
                     item.setToolTip(f"{card.title}\n\n{card.description}")
-                    item.setBackground(QBrush(QColor("#eff6ff")))
+                    item.setBackground(QBrush(card_bg))
+                    item.setForeground(QBrush(card_fg))
                 else:
                     item = QTableWidgetItem("+ Add Scene")
-                    item.setForeground(QBrush(QColor("#9ca3af")))
+                    item.setBackground(QBrush(empty_bg))
+                    item.setForeground(QBrush(empty_fg))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r_idx, c_idx, item)
 

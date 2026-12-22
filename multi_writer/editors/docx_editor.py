@@ -14,51 +14,122 @@ from ..core.entity_bible import LocalSystemLanguageManager
 
 try:
     from PyQt6.QtWidgets import (
-        QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, 
+        QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
         QTextEdit, QSplitter, QComboBox, QFileDialog, QMessageBox,
         QToolBar, QFontComboBox, QSpinBox, QMenu, QTabWidget, QDialog,
-        QGridLayout, QGroupBox, QLineEdit, QCheckBox
+        QGridLayout, QGroupBox, QLineEdit, QCheckBox,
+        QScrollArea, QFrame, QSizePolicy,
     )
     from PyQt6.QtCore import Qt, pyqtSignal, QTimer
     from PyQt6.QtGui import QFont, QTextCursor
     PYQT_AVAILABLE = True
 except ImportError:
     PYQT_AVAILABLE = False
+
     class QTextCursor:
         class MoveOperation:
             Left = 1
+            StartOfBlock = 11
+
         class MoveMode:
             MoveAnchor = 0
             KeepAnchor = 1
+
+    class QFont:
+        def __init__(self, family="Calibri", size=11, *a, **k):
+            self._family = family
+            self._size = int(size)
+
+        def setPointSize(self, pt):
+            self._size = int(pt)
+
+        def pointSize(self):
+            return self._size
+
+    class _DummyDocument:
+        def setDocumentMargin(self, *a, **k):
+            pass
+
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
             self._text = ""
+            self._html = ""
+            self._font = QFont("Calibri", 11)
+            self._visible = True
+            self._checked = False
+            self._stylesheet = ""
+            self._current_text = ""
+
         def __getattr__(self, name):
             if name.endswith("Changed") or name in ("clicked", "timeout"):
                 if name not in self._signals:
                     self._signals[name] = pyqtSignal()
                 return self._signals[name]
             return lambda *a, **k: self
+
         def setContentsMargins(self, *a, **k): pass
+        def setSpacing(self, *a, **k): pass
         def addWidget(self, *a, **k): pass
+        def insertWidget(self, *a, **k): pass
         def addLayout(self, *a, **k): pass
         def addStretch(self, *a, **k): pass
-        def setStyleSheet(self, *a, **k): pass
+        def addTab(self, *a, **k): pass
+        def setStyleSheet(self, s): self._stylesheet = str(s)
+        def styleSheet(self): return self._stylesheet
+        def setObjectName(self, *a, **k): pass
         def setToolTip(self, *a, **k): pass
-        def addItems(self, *a, **k): pass
+        def addItems(self, items):
+            if items and not self._current_text:
+                self._current_text = str(items[0])
+        def addItem(self, text, *a, **k):
+            if not self._current_text:
+                self._current_text = str(text)
+        def setCurrentText(self, t): self._current_text = str(t)
+        def currentText(self): return self._current_text
         def setSizes(self, *a, **k): pass
         def setPlainText(self, t): self._text = str(t)
         def toPlainText(self): return self._text
-        def setHtml(self, *a, **k): pass
-        def setVisible(self, *a, **k): pass
-        def setText(self, *a, **k): pass
+        def append(self, t): self._text = (self._text + "\n" + str(t)) if self._text else str(t)
+        def setHtml(self, h): self._html = str(h)
+        def toHtml(self): return self._html
+        def setReadOnly(self, *a, **k): pass
+        def setPlaceholderText(self, *a, **k): pass
+        def setVisible(self, v): self._visible = bool(v)
+        def isVisible(self): return self._visible
+        def isChecked(self): return self._checked
+        def setChecked(self, v): self._checked = bool(v)
+        def setText(self, t): self._text = str(t)
+        def text(self): return self._text
+        def setFont(self, f): self._font = f
+        def font(self): return self._font
+        def setFocus(self): pass
         def blockSignals(self, *a): pass
+        def setWidget(self, *a, **k): pass
+        def setWidgetResizable(self, *a, **k): pass
+        def setFrameShape(self, *a, **k): pass
+        def setVerticalScrollBarPolicy(self, *a, **k): pass
+        def setHorizontalScrollBarPolicy(self, *a, **k): pass
+        def setFixedHeight(self, *a, **k): pass
+        def setMaximumHeight(self, *a, **k): pass
+        def setMinimumHeight(self, *a, **k): pass
+        def setMinimumWidth(self, *a, **k): pass
+        def setMaximumWidth(self, *a, **k): pass
+        def setSizePolicy(self, *a, **k): pass
+        def undo(self): pass
+        def redo(self): pass
+        def cut(self): pass
+        def copy(self): pass
+        def paste(self): pass
+        def selectAll(self): pass
+        def document(self): return _DummyDocument()
+
         def verticalScrollBar(self):
             class _V:
                 def value(self): return 0
                 def setValue(self, *a): pass
             return _V()
+
         def textCursor(self):
             class _C:
                 def hasSelection(self): return False
@@ -66,7 +137,9 @@ except ImportError:
                 def insertText(self, *a): pass
                 def movePosition(self, *a, **k): pass
             return _C()
+
         def setTextCursor(self, *a): pass
+
     QWidget = _DummyWidget
     QVBoxLayout = _DummyWidget
     QHBoxLayout = _DummyWidget
@@ -78,13 +151,50 @@ except ImportError:
     QFileDialog = _DummyWidget
     QMessageBox = _DummyWidget
     QToolBar = _DummyWidget
+    QFontComboBox = _DummyWidget
+    QSpinBox = _DummyWidget
+    QMenu = _DummyWidget
+    QTabWidget = _DummyWidget
+    QDialog = _DummyWidget
+    QGridLayout = _DummyWidget
+    QGroupBox = _DummyWidget
     QLineEdit = _DummyWidget
     QCheckBox = _DummyWidget
+    QScrollArea = _DummyWidget
+
+    class QFrame(_DummyWidget):
+        class Shape:
+            NoFrame = 0
+            VLine = 5
+
+    class QSizePolicy:
+        class Policy:
+            Fixed = 0
+            Minimum = 1
+            Preferred = 5
+            Expanding = 7
+            Ignored = 13
+
     class _DummyQt:
         class Orientation:
             Horizontal = 0
             Vertical = 1
+
+        class ScrollBarPolicy:
+            ScrollBarAsNeeded = 0
+            ScrollBarAlwaysOff = 1
+            ScrollBarAlwaysOn = 2
+
     Qt = _DummyQt
+
+    class QTimer:
+        def __init__(self, *args, **kwargs):
+            self.timeout = pyqtSignal()
+        def setSingleShot(self, *a): pass
+        def setInterval(self, *a): pass
+        def start(self, *a): pass
+        def stop(self): pass
+
     def pyqtSignal(*args, **kwargs):
         class _Signal:
             def __init__(self): self._cbs = []
@@ -94,13 +204,41 @@ except ImportError:
         return _Signal()
 
 
+# Lazy/defensive FindReplaceBar import
+try:
+    from ..ui.find_replace import FindReplaceBar
+except Exception:
+    FindReplaceBar = None
+
+
+def _resolve_find_replace_bar():
+    global FindReplaceBar
+    if FindReplaceBar is None:
+        try:
+            from ..ui.find_replace import FindReplaceBar as _FRB
+            FindReplaceBar = _FRB
+        except Exception:
+            return None
+    return FindReplaceBar
+
+
 class WordPreviewRenderer:
     """Renders document content into a realistic Microsoft Word page preview."""
 
     @classmethod
-    def render(cls, markdown_text: str, title: str = "Document") -> str:
+    def render(cls, markdown_text: str, title: str = "Document",
+               dark_mode: Optional[bool] = None) -> str:
         # Convert markdown text to clean HTML
         html_body = cls._markdown_to_word_html(markdown_text)
+
+        if dark_mode is True:
+            desk_bg = "#0f172a"
+            page_border = "#334155"
+            page_shadow = "0 8px 28px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.30)"
+        else:
+            desk_bg = "#e2e8f0"
+            page_border = "#cbd5e1"
+            page_shadow = "0 4px 15px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05)"
 
         return f"""<!DOCTYPE html>
 <html>
@@ -108,22 +246,23 @@ class WordPreviewRenderer:
     <meta charset="utf-8">
     <title>{html.escape(title)} - Word Preview</title>
     <style>
-        body {{
-            background-color: #f1f5f9;
+        html, body {{
+            background-color: {desk_bg};
             margin: 0;
-            padding: 24px 12px;
+            padding: 20px 14px;
             font-family: "Calibri", "Aptos", "Segoe UI", Arial, sans-serif;
             display: flex;
             justify-content: center;
         }}
         .word-page {{
+            background-color: #ffffff;
             background: #ffffff;
             width: 100%;
             max-width: 750px;
             min-height: 1000px;
-            padding: 72px 72px 72px 72px; /* 1-inch Word margins */
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
-            border: 1px solid #cbd5e1;
+            padding: 64px 64px 64px 64px; /* 1-inch Word margins */
+            box-shadow: {page_shadow};
+            border: 1px solid {page_border};
             box-sizing: border-box;
             color: #1e293b;
             line-height: 1.5;
@@ -395,52 +534,74 @@ class DocxEditorTab(QWidget):
     send_to_latex = pyqtSignal(str)
     send_to_markdown = pyqtSignal(str)
 
+    DEFAULT_FONT_SIZE = 11
+    MIN_FONT_SIZE = 8
+    MAX_FONT_SIZE = 28
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.current_filepath: Optional[str] = None
         self.current_filename: str = "Document.docx"
         self._is_dirty: bool = False
+        self._is_dark_theme: bool = True
+        self._font_family: str = "Calibri"
+        self._font_size: int = self.DEFAULT_FONT_SIZE
+        self._uses_shared_find_bar: bool = False
 
         self._init_ui()
 
-    def _init_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+    @staticmethod
+    def _wrap_in_hscroll(widget: QWidget, object_name: str, fixed_height: int = 36) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setObjectName(object_name)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setFixedHeight(fixed_height)
+        scroll.setMinimumWidth(0)
+        scroll.setWidget(widget)
+        return scroll
 
-        # 1. Top File & Action Ribbon
-        file_ribbon = QHBoxLayout()
-        file_ribbon.setContentsMargins(8, 6, 8, 6)
-        file_ribbon.setSpacing(8)
+    def _init_ui(self):
+        self._main_layout = QVBoxLayout(self)
+        self._main_layout.setContentsMargins(0, 0, 0, 0)
+        self._main_layout.setSpacing(0)
+
+        # 1. Top File & Action Ribbon (horizontally scrollable, zero width bloat)
+        self.file_ribbon_widget = QWidget()
+        self.file_ribbon_widget.setObjectName("DocxFileRibbon")
+        file_ribbon = QHBoxLayout(self.file_ribbon_widget)
+        file_ribbon.setContentsMargins(8, 4, 8, 4)
+        file_ribbon.setSpacing(6)
 
         self.lbl_title = QLabel("<b>DOCX: Untitled.docx</b>")
-        self.lbl_title.setStyleSheet("font-size: 13px; color: #1e3a8a;")
         file_ribbon.addWidget(self.lbl_title)
 
         btn_open = QPushButton("📂 Open .docx")
         btn_open.clicked.connect(self._open_docx)
         file_ribbon.addWidget(btn_open)
 
-        btn_save = QPushButton("💾 Save .docx")
-        btn_save.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold;")
-        btn_save.clicked.connect(self._save_docx)
-        file_ribbon.addWidget(btn_save)
+        self.btn_save = QPushButton("💾 Save .docx")
+        self.btn_save.setObjectName("DocxPrimarySaveBtn")
+        self.btn_save.clicked.connect(self._save_docx)
+        file_ribbon.addWidget(self.btn_save)
 
         btn_save_as = QPushButton("💾 Save As...")
         btn_save_as.clicked.connect(self._save_as_docx)
         file_ribbon.addWidget(btn_save_as)
 
-        btn_odt = QPushButton("📄 Export .odt")
+        btn_odt = QPushButton("📄 .odt")
         btn_odt.setToolTip("Export as LibreOffice Writer OpenDocument Text")
         btn_odt.clicked.connect(self._export_odt)
         file_ribbon.addWidget(btn_odt)
 
-        btn_rtf = QPushButton("📄 Export .rtf")
+        btn_rtf = QPushButton("📄 .rtf")
         btn_rtf.setToolTip("Export as Rich Text Format")
         btn_rtf.clicked.connect(self._export_rtf)
         file_ribbon.addWidget(btn_rtf)
 
-        btn_binder = QPushButton("📥 Import into Binder")
+        btn_binder = QPushButton("📥 To Binder")
         btn_binder.setToolTip("Import document directly into manuscript Binder tree")
         btn_binder.clicked.connect(self._import_binder)
         file_ribbon.addWidget(btn_binder)
@@ -452,37 +613,24 @@ class DocxEditorTab(QWidget):
         self.cb_view.currentTextChanged.connect(self._on_view_changed)
         file_ribbon.addWidget(self.cb_view)
 
-        main_layout.addLayout(file_ribbon)
+        self.file_ribbon_scroll = self._wrap_in_hscroll(
+            self.file_ribbon_widget, "DocxFileRibbonScroll", fixed_height=38
+        )
+        self._main_layout.addWidget(self.file_ribbon_scroll)
 
-        # 2. Microsoft Word Multi-Tab Ribbon Taskbar
+        # 2. Microsoft Word Multi-Tab Ribbon Taskbar (compact, theme-aware, scrollable per tab)
         self.ribbon_tabs = QTabWidget()
-        self.ribbon_tabs.setStyleSheet("""
-            QTabWidget::pane {
-                border-top: 2px solid #2b579a;
-                background: #f8fafc;
-                border-bottom: 1px solid #cbd5e1;
-            }
-            QTabBar::tab {
-                background: #e2e8f0;
-                color: #1e293b;
-                padding: 5px 12px;
-                margin-right: 2px;
-                font-weight: 600;
-                font-size: 11px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-            }
-            QTabBar::tab:selected {
-                background: #2b579a;
-                color: #ffffff;
-            }
-        """)
+        self.ribbon_tabs.setObjectName("DocxRibbonTabs")
+        self.ribbon_tabs.setMaximumHeight(76)
+        self.ribbon_tabs.setMinimumWidth(0)
+        self._ribbon_tab_scrolls = []
 
         # Tab 1: Home Ribbon
         tab_home = QWidget()
+        tab_home.setObjectName("DocxRibbonTabContent")
         home_layout = QHBoxLayout(tab_home)
-        home_layout.setContentsMargins(6, 3, 6, 3)
-        home_layout.setSpacing(5)
+        home_layout.setContentsMargins(6, 2, 6, 2)
+        home_layout.setSpacing(4)
 
         # Font Family & Size
         self.cb_font = QComboBox()
@@ -549,18 +697,21 @@ class DocxEditorTab(QWidget):
         home_layout.addWidget(self.cb_style)
 
         btn_find_toggle = QPushButton("🔍 Find/Replace")
-        btn_find_toggle.setToolTip("Toggle Find & Replace Bar")
+        btn_find_toggle.setToolTip("Toggle Find & Replace Bar (Ctrl+F / Ctrl+H)")
         btn_find_toggle.clicked.connect(self._toggle_find_replace)
         home_layout.addWidget(btn_find_toggle)
 
         home_layout.addStretch()
-        self.ribbon_tabs.addTab(tab_home, "🏠 Home")
+        scroll_home = self._wrap_in_hscroll(tab_home, "DocxRibbonTabScroll", fixed_height=36)
+        self._ribbon_tab_scrolls.append(scroll_home)
+        self.ribbon_tabs.addTab(scroll_home, "🏠 Home")
 
         # Tab 2: Insert Ribbon
         tab_insert = QWidget()
+        tab_insert.setObjectName("DocxRibbonTabContent")
         insert_layout = QHBoxLayout(tab_insert)
-        insert_layout.setContentsMargins(6, 3, 6, 3)
-        insert_layout.setSpacing(5)
+        insert_layout.setContentsMargins(6, 2, 6, 2)
+        insert_layout.setSpacing(4)
 
         btn_pagebreak = QPushButton("📄 Page Break")
         btn_pagebreak.setToolTip("Insert Word Page Break (---pagebreak---)")
@@ -612,7 +763,10 @@ class DocxEditorTab(QWidget):
         btn_symbols_dlg.clicked.connect(self._show_special_characters_dialog)
         insert_layout.addWidget(btn_symbols_dlg)
 
-        for sym, tip in [("—", "Em-dash (Alt+0151)"), ("–", "En-dash (Alt+0150)"), ("“ ”", "Smart Quotes"), ("…", "Ellipsis"), ("©", "Copyright"), ("®", "Registered"), ("™", "Trademark"), ("°", "Degree")]:
+        for sym, tip in [
+            ("—", "Em-dash (Alt+0151)"), ("–", "En-dash (Alt+0150)"), ("“ ”", "Smart Quotes"),
+            ("…", "Ellipsis"), ("©", "Copyright"), ("®", "Registered"), ("™", "Trademark"), ("°", "Degree")
+        ]:
             b_s = QPushButton(sym)
             b_s.setToolTip(tip)
             b_s.setMaximumWidth(32)
@@ -620,12 +774,15 @@ class DocxEditorTab(QWidget):
             insert_layout.addWidget(b_s)
 
         insert_layout.addStretch()
-        self.ribbon_tabs.addTab(tab_insert, "➕ Insert")
+        scroll_insert = self._wrap_in_hscroll(tab_insert, "DocxRibbonTabScroll", fixed_height=36)
+        self._ribbon_tab_scrolls.append(scroll_insert)
+        self.ribbon_tabs.addTab(scroll_insert, "➕ Insert")
 
         # Tab 3: Layout Ribbon
         tab_layout = QWidget()
+        tab_layout.setObjectName("DocxRibbonTabContent")
         layout_ribbon = QHBoxLayout(tab_layout)
-        layout_ribbon.setContentsMargins(6, 3, 6, 3)
+        layout_ribbon.setContentsMargins(6, 2, 6, 2)
         layout_ribbon.setSpacing(6)
 
         lbl_margin = QLabel("Margins:")
@@ -655,15 +812,18 @@ class DocxEditorTab(QWidget):
         layout_ribbon.addWidget(self.cb_columns)
 
         layout_ribbon.addStretch()
-        self.ribbon_tabs.addTab(tab_layout, "📐 Layout")
+        scroll_layout = self._wrap_in_hscroll(tab_layout, "DocxRibbonTabScroll", fixed_height=36)
+        self._ribbon_tab_scrolls.append(scroll_layout)
+        self.ribbon_tabs.addTab(scroll_layout, "📐 Layout")
 
         # Tab 4: Review & Language Ribbon
         tab_review = QWidget()
+        tab_review.setObjectName("DocxRibbonTabContent")
         review_layout = QHBoxLayout(tab_review)
-        review_layout.setContentsMargins(6, 3, 6, 3)
-        review_layout.setSpacing(6)
+        review_layout.setContentsMargins(6, 2, 6, 2)
+        review_layout.setSpacing(5)
 
-        lbl_lang = QLabel("<b>Installed Proofing Language:</b>")
+        lbl_lang = QLabel("<b>Proofing Language:</b>")
         self.cb_languages = QComboBox()
         installed_langs = LocalSystemLanguageManager.detect_installed_languages()
         for l_item in installed_langs:
@@ -702,12 +862,69 @@ class DocxEditorTab(QWidget):
         review_layout.addWidget(btn_word_count)
 
         review_layout.addStretch()
-        self.ribbon_tabs.addTab(tab_review, "🔍 Review & Language")
+        scroll_review = self._wrap_in_hscroll(tab_review, "DocxRibbonTabScroll", fixed_height=36)
+        self._ribbon_tab_scrolls.append(scroll_review)
+        self.ribbon_tabs.addTab(scroll_review, "🔍 Review & Language")
 
-        main_layout.addWidget(self.ribbon_tabs)
+        self._main_layout.addWidget(self.ribbon_tabs)
 
-        # Find & Replace Bar
+        # Left: Document Editor (created before FindReplaceBar so bar attaches cleanly)
+        self.editor = QTextEdit()
+        self._apply_editor_font()
+        try:
+            self.editor.document().setDocumentMargin(12)
+        except Exception:
+            pass
+        self.editor.setPlaceholderText("Write your Word manuscript here or open a .docx file...")
+        self.editor.textChanged.connect(self._on_text_modified)
+
+        # Inline Find & Replace Bar (shared FindReplaceBar if available, themed fallback otherwise)
+        frb_cls = _resolve_find_replace_bar()
+        if frb_cls is not None:
+            try:
+                self.find_bar = frb_cls(editor=self.editor, parent=self)
+                self._uses_shared_find_bar = True
+            except Exception:
+                self._uses_shared_find_bar = False
+                self._build_fallback_find_bar()
+        else:
+            self._uses_shared_find_bar = False
+            self._build_fallback_find_bar()
+        self._main_layout.addWidget(self.find_bar)
+
+        # 3. Main Workspace Splitter
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.addWidget(self.editor)
+
+        # Right: Live Paginated Word Preview
+        self.preview = QTextEdit()
+        self.preview.setReadOnly(True)
+        self.splitter.addWidget(self.preview)
+
+        self.splitter.setSizes([600, 600])
+        self._main_layout.addWidget(self.splitter)
+
+        # 4. Status & Word Metrics Bar
+        self.status_bar_widget = QWidget()
+        self.status_bar_widget.setObjectName("DocxStatsBar")
+        self.status_bar = QHBoxLayout(self.status_bar_widget)
+        self.status_bar.setContentsMargins(8, 3, 8, 3)
+        self.lbl_stats = QLabel("Words: 0 | Chars: 0 | Pages: 0.0 (est.)")
+        self.status_bar.addWidget(self.lbl_stats)
+        self.status_bar.addStretch()
+        self._main_layout.addWidget(self.status_bar_widget)
+
+        # Debounced preview timer
+        self.preview_timer = QTimer(self)
+        self.preview_timer.setSingleShot(True)
+        self.preview_timer.setInterval(250)
+        self.preview_timer.timeout.connect(self._update_preview)
+
+        self.apply_theme(self._is_dark_theme)
+
+    def _build_fallback_find_bar(self):
         self.find_bar = QWidget()
+        self.find_bar.setObjectName("DocxFallbackFindBar")
         find_layout = QHBoxLayout(self.find_bar)
         find_layout.setContentsMargins(8, 3, 8, 3)
         find_layout.setSpacing(6)
@@ -725,7 +942,6 @@ class DocxEditorTab(QWidget):
         self.cb_whole = QCheckBox("Word")
         self.cb_regex = QCheckBox("Regex")
         self.lbl_find_status = QLabel("")
-        self.lbl_find_status.setStyleSheet("color: #64748b; font-size: 11px;")
 
         find_layout.addWidget(QLabel("Find:"))
         find_layout.addWidget(self.find_input)
@@ -740,40 +956,259 @@ class DocxEditorTab(QWidget):
         find_layout.addWidget(self.lbl_find_status)
         find_layout.addStretch()
         self.find_bar.setVisible(False)
-        main_layout.addWidget(self.find_bar)
 
-        # 3. Main Workspace Splitter
-        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+    def _apply_editor_font(self) -> None:
+        try:
+            self.editor.setFont(QFont(self._font_family, self._font_size))
+        except Exception:
+            pass
 
-        # Left: Document Editor
-        self.editor = QTextEdit()
-        self.editor.setFont(QFont("Calibri", 11))
-        self.editor.setPlaceholderText("Write your Word manuscript here or open a .docx file...")
-        self.editor.textChanged.connect(self._on_text_modified)
-        self.splitter.addWidget(self.editor)
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light theme to Word ribbon, title, editor, find bar, and paper preview desk."""
+        self._is_dark_theme = bool(dark)
 
-        # Right: Live Paginated Word Preview
-        self.preview = QTextEdit()
-        self.preview.setReadOnly(True)
-        self.splitter.addWidget(self.preview)
+        if self._is_dark_theme:
+            bar_bg = "#111827"
+            bar_border = "#1f2937"
+            pane_bg = "#1e293b"
+            pane_border = "#334155"
+            tab_bg = "#111827"
+            tab_fg = "#94a3b8"
+            tab_hover = "#1f2937"
+            tab_sel_bg = "#2563eb"
+            tab_sel_fg = "#ffffff"
+            accent_border = "#3b82f6"
+            title_fg = "#93c5fd"
+            btn_bg = "#0f172a"
+            btn_hover = "#334155"
+            btn_border = "#334155"
+            text_fg = "#f1f5f9"
+            muted_fg = "#94a3b8"
+            editor_bg = "#0f172a"
+            editor_fg = "#f1f5f9"
+            desk_bg = "#0f172a"
+            scroll_handle = "#334155"
+        else:
+            bar_bg = "#f8fafc"
+            bar_border = "#e2e8f0"
+            pane_bg = "#f8fafc"
+            pane_border = "#cbd5e1"
+            tab_bg = "#e2e8f0"
+            tab_fg = "#1e293b"
+            tab_hover = "#cbd5e1"
+            tab_sel_bg = "#2b579a"
+            tab_sel_fg = "#ffffff"
+            accent_border = "#2b579a"
+            title_fg = "#1e3a8a"
+            btn_bg = "#ffffff"
+            btn_hover = "#e2e8f0"
+            btn_border = "#cbd5e1"
+            text_fg = "#0f172a"
+            muted_fg = "#64748b"
+            editor_bg = "#ffffff"
+            editor_fg = "#0f172a"
+            desk_bg = "#e2e8f0"
+            scroll_handle = "#cbd5e1"
 
-        self.splitter.setSizes([600, 600])
-        main_layout.addWidget(self.splitter)
+        scroll_qss = (
+            f"QScrollArea {{ background-color: transparent; border: none; }}"
+            f"QScrollArea QScrollBar:horizontal {{ height: 4px; background: transparent; }}"
+            f"QScrollArea QScrollBar::handle:horizontal {{ background: {scroll_handle}; border-radius: 2px; }}"
+        )
+        self.file_ribbon_scroll.setStyleSheet(
+            f"QScrollArea#DocxFileRibbonScroll {{ background-color: {bar_bg}; border: none; border-bottom: 1px solid {bar_border}; }}"
+            f"QScrollArea#DocxFileRibbonScroll QScrollBar:horizontal {{ height: 4px; background: transparent; }}"
+            f"QScrollArea#DocxFileRibbonScroll QScrollBar::handle:horizontal {{ background: {scroll_handle}; border-radius: 2px; }}"
+        )
+        if hasattr(self.file_ribbon_scroll, "viewport"):
+            try:
+                self.file_ribbon_scroll.viewport().setStyleSheet(f"background-color: {bar_bg};")
+            except Exception:
+                pass
+        self.file_ribbon_widget.setStyleSheet(
+            f"QWidget#DocxFileRibbon {{ background-color: {bar_bg}; color: {text_fg}; }}"
+            f"QWidget#DocxFileRibbon QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
+            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; max-height: 26px; }}"
+            f"QWidget#DocxFileRibbon QPushButton:hover {{ background-color: {btn_hover}; }}"
+            f"QWidget#DocxFileRibbon QPushButton#DocxPrimarySaveBtn {{ background-color: #2563eb; color: #ffffff; "
+            f"border: 1px solid #1d4ed8; font-weight: 600; }}"
+            f"QWidget#DocxFileRibbon QPushButton#DocxPrimarySaveBtn:hover {{ background-color: #1d4ed8; }}"
+            f"QWidget#DocxFileRibbon QComboBox {{ background-color: {btn_bg}; color: {text_fg}; "
+            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 8px; font-size: 11px; max-height: 26px; }}"
+        )
+        self.lbl_title.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {title_fg}; background: transparent;")
 
-        # 4. Status & Word Metrics Bar
-        self.status_bar = QHBoxLayout()
-        self.status_bar.setContentsMargins(8, 3, 8, 3)
-        self.lbl_stats = QLabel("Words: 0 | Chars: 0 | Pages: 0.0 (est.)")
-        self.lbl_stats.setStyleSheet("color: #64748b; font-size: 11px;")
-        self.status_bar.addWidget(self.lbl_stats)
-        self.status_bar.addStretch()
-        main_layout.addLayout(self.status_bar)
+        self.ribbon_tabs.setStyleSheet(f"""
+            QTabWidget#DocxRibbonTabs::pane {{
+                border-top: 2px solid {accent_border};
+                background-color: {pane_bg};
+                border-bottom: 1px solid {pane_border};
+            }}
+            QTabWidget#DocxRibbonTabs > QTabBar::tab {{
+                background-color: {tab_bg};
+                color: {tab_fg};
+                padding: 4px 12px;
+                margin-right: 2px;
+                font-weight: 600;
+                font-size: 11px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+            }}
+            QTabWidget#DocxRibbonTabs > QTabBar::tab:hover {{
+                background-color: {tab_hover};
+                color: {text_fg};
+            }}
+            QTabWidget#DocxRibbonTabs > QTabBar::tab:selected {{
+                background-color: {tab_sel_bg};
+                color: {tab_sel_fg};
+            }}
+            QWidget#DocxRibbonTabContent {{
+                background-color: {pane_bg};
+                color: {text_fg};
+            }}
+            QWidget#DocxRibbonTabContent QLabel {{
+                color: {text_fg};
+                background: transparent;
+                font-size: 11px;
+            }}
+            QWidget#DocxRibbonTabContent QPushButton {{
+                background-color: {btn_bg};
+                color: {text_fg};
+                border: 1px solid {btn_border};
+                border-radius: 4px;
+                padding: 2px 7px;
+                font-size: 11px;
+                max-height: 25px;
+            }}
+            QWidget#DocxRibbonTabContent QPushButton:hover {{
+                background-color: {btn_hover};
+            }}
+            QWidget#DocxRibbonTabContent QComboBox {{
+                background-color: {btn_bg};
+                color: {text_fg};
+                border: 1px solid {btn_border};
+                border-radius: 4px;
+                padding: 2px 6px;
+                font-size: 11px;
+                max-height: 25px;
+            }}
+        """)
+        for sc in getattr(self, "_ribbon_tab_scrolls", []):
+            sc.setStyleSheet(scroll_qss)
+            if hasattr(sc, "viewport"):
+                try:
+                    sc.viewport().setStyleSheet(f"background-color: {pane_bg};")
+                except Exception:
+                    pass
 
-        # Debounced preview timer
-        self.preview_timer = QTimer(self)
-        self.preview_timer.setSingleShot(True)
-        self.preview_timer.setInterval(250)
-        self.preview_timer.timeout.connect(self._update_preview)
+        if self._uses_shared_find_bar and hasattr(self.find_bar, "apply_theme"):
+            try:
+                self.find_bar.apply_theme(self._is_dark_theme)
+            except Exception:
+                pass
+        elif not self._uses_shared_find_bar and hasattr(self, "find_bar"):
+            self.find_bar.setStyleSheet(
+                f"QWidget#DocxFallbackFindBar {{ background-color: {bar_bg}; color: {text_fg}; "
+                f"border-bottom: 1px solid {bar_border}; }}"
+                f"QWidget#DocxFallbackFindBar QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
+                f"QWidget#DocxFallbackFindBar QLineEdit {{ background-color: {btn_bg}; color: {text_fg}; "
+                f"border: 1px solid {btn_border}; border-radius: 4px; padding: 2px 6px; }}"
+                f"QWidget#DocxFallbackFindBar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
+                f"border: 1px solid {btn_border}; border-radius: 4px; padding: 2px 8px; font-size: 11px; }}"
+            )
+            if hasattr(self, "lbl_find_status"):
+                self.lbl_find_status.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
+
+        self.editor.setStyleSheet(
+            f"QTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 8px; "
+            f"selection-background-color: #4f46e5; selection-color: #ffffff; }}"
+        )
+        # Desk surround around crisp white Word page
+        self.preview.setStyleSheet(f"QTextEdit {{ background-color: {desk_bg}; border: none; }}")
+        self.status_bar_widget.setStyleSheet(
+            f"QWidget#DocxStatsBar {{ background-color: {bar_bg}; border-top: 1px solid {bar_border}; }}"
+        )
+        self.lbl_stats.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
+
+        self._update_preview()
+
+    def set_document_text(self, text: str, title: str = "Active Document") -> None:
+        """Loads active manuscript content from the Binder into Word Studio seamlessly."""
+        clean_title = (title or "Active Document").strip() or "Active Document"
+        self.current_filepath = None
+        if not clean_title.lower().endswith(".docx"):
+            self.current_filename = f"{clean_title}.docx"
+        else:
+            self.current_filename = clean_title
+        self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
+        self.set_text(text or "")
+        self._is_dirty = False
+
+    def load_markdown_content(self, text: str, title: str = "Active Document") -> None:
+        """Alias for set_document_text() allowing MainWindow Binder-to-DOCX sync."""
+        self.set_document_text(text, title=title)
+
+    def open_find(self, show_replace: bool = False) -> None:
+        """Opens inline Find & Replace bar attached to the Word editor."""
+        if not self._uses_shared_find_bar:
+            frb_cls = _resolve_find_replace_bar()
+            if frb_cls is not None:
+                try:
+                    new_bar = frb_cls(editor=self.editor, parent=self)
+                    if hasattr(new_bar, "apply_theme"):
+                        new_bar.apply_theme(self._is_dark_theme)
+                    if hasattr(self.find_bar, "setVisible"):
+                        self.find_bar.setVisible(False)
+                    self.find_bar = new_bar
+                    self._uses_shared_find_bar = True
+                    self._main_layout.insertWidget(2, self.find_bar)
+                except Exception:
+                    pass
+        if self._uses_shared_find_bar and hasattr(self.find_bar, "open_find"):
+            self.find_bar.open_find(show_replace=show_replace)
+        else:
+            self.find_bar.setVisible(True)
+            if hasattr(self, "find_input") and hasattr(self.find_input, "setFocus"):
+                self.find_input.setFocus()
+
+    def zoom_in(self, step: int = 1) -> int:
+        self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
+        self._apply_editor_font()
+        return self._font_size
+
+    def zoom_out(self, step: int = 1) -> int:
+        self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
+        self._apply_editor_font()
+        return self._font_size
+
+    def zoom_reset(self) -> int:
+        self._font_size = self.DEFAULT_FONT_SIZE
+        self._apply_editor_font()
+        return self._font_size
+
+    def undo(self) -> None:
+        if hasattr(self.editor, "undo"):
+            self.editor.undo()
+
+    def redo(self) -> None:
+        if hasattr(self.editor, "redo"):
+            self.editor.redo()
+
+    def cut(self) -> None:
+        if hasattr(self.editor, "cut"):
+            self.editor.cut()
+
+    def copy(self) -> None:
+        if hasattr(self.editor, "copy"):
+            self.editor.copy()
+
+    def paste(self) -> None:
+        if hasattr(self.editor, "paste"):
+            self.editor.paste()
+
+    def select_all(self) -> None:
+        if hasattr(self.editor, "selectAll"):
+            self.editor.selectAll()
 
     def set_text(self, text: str):
         self.editor.blockSignals(True)
@@ -799,7 +1234,11 @@ class DocxEditorTab(QWidget):
 
     def _update_preview(self):
         txt = self.editor.toPlainText()
-        html_preview = WordPreviewRenderer.render(txt, title=self.current_filename)
+        html_preview = WordPreviewRenderer.render(
+            txt,
+            title=self.current_filename,
+            dark_mode=getattr(self, "_is_dark_theme", True),
+        )
         vbar = self.preview.verticalScrollBar()
         old_val = vbar.value()
         self.preview.setHtml(html_preview)
@@ -879,7 +1318,7 @@ class DocxEditorTab(QWidget):
             self.set_text(content)
             self.current_filepath = path
             self.current_filename = os.path.basename(path)
-            self.lbl_title.setText(f"<b>DOCX: {self.current_filename}</b>")
+            self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
             self._is_dirty = False
             QMessageBox.information(self, "Loaded", f"Loaded {self.current_filename} with full formatting!")
         except Exception as e:
@@ -908,7 +1347,7 @@ class DocxEditorTab(QWidget):
             saved = DocxEngine.export_docx(text, target_path, title=title)
             self.current_filepath = saved
             self.current_filename = os.path.basename(saved)
-            self.lbl_title.setText(f"<b>DOCX: {self.current_filename}</b>")
+            self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
             self._is_dirty = False
             QMessageBox.information(self, "Saved", f"Document saved successfully to:\n{saved}")
         except Exception as e:
@@ -925,16 +1364,16 @@ class DocxEditorTab(QWidget):
 
     def _set_font_family(self, font_name: str):
         try:
-            self.editor.setFont(QFont(font_name, 11))
+            self._font_family = font_name
+            self._apply_editor_font()
         except Exception:
             pass
 
     def _set_font_size(self, size_str: str):
         try:
             pt = int(size_str.replace("pt", "").strip())
-            f = self.editor.font()
-            f.setPointSize(pt)
-            self.editor.setFont(f)
+            self._font_size = max(self.MIN_FONT_SIZE, min(self.MAX_FONT_SIZE, pt))
+            self._apply_editor_font()
         except Exception:
             pass
 
@@ -1041,12 +1480,20 @@ class DocxEditorTab(QWidget):
             self._wrap_selection("\n::: columns 3\n", "\n:::\n")
 
     def _toggle_find_replace(self):
+        if self._uses_shared_find_bar and hasattr(self.find_bar, "open_find"):
+            if hasattr(self.find_bar, "isVisible") and self.find_bar.isVisible() and hasattr(self.find_bar, "close_bar"):
+                self.find_bar.close_bar()
+            else:
+                self.find_bar.open_find(show_replace=True)
+            return
         vis = not self.find_bar.isVisible()
         self.find_bar.setVisible(vis)
-        if vis and hasattr(self.find_input, "setFocus"):
+        if vis and hasattr(self, "find_input") and hasattr(self.find_input, "setFocus"):
             self.find_input.setFocus()
 
     def _find_next(self):
+        if self._uses_shared_find_bar and hasattr(self.find_bar, "find_next"):
+            return self.find_bar.find_next()
         query = self.find_input.text() if hasattr(self.find_input, "text") else ""
         if not query:
             return
@@ -1060,6 +1507,8 @@ class DocxEditorTab(QWidget):
         self.lbl_find_status.setText(f"{count} match{'es' if count != 1 else ''} found")
 
     def _do_replace(self):
+        if self._uses_shared_find_bar and hasattr(self.find_bar, "replace_one"):
+            return self.find_bar.replace_one()
         query = self.find_input.text() if hasattr(self.find_input, "text") else ""
         rep = self.replace_input.text() if hasattr(self.replace_input, "text") else ""
         if not query:
@@ -1075,6 +1524,8 @@ class DocxEditorTab(QWidget):
             self.lbl_find_status.setText("1 match replaced")
 
     def _do_replace_all(self):
+        if self._uses_shared_find_bar and hasattr(self.find_bar, "replace_all"):
+            return self.find_bar.replace_all()
         query = self.find_input.text() if hasattr(self.find_input, "text") else ""
         rep = self.replace_input.text() if hasattr(self.replace_input, "text") else ""
         if not query:
