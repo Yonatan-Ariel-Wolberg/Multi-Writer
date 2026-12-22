@@ -28,14 +28,21 @@ SetupIconFile=..\icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+UninstallDisplayIcon={app}\icon.ico
+UninstallDisplayName={#MyAppName}
+CloseApplications=yes
+RestartApplications=no
 DisableProgramGroupPage=auto
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; OnlyBelowVersion: 6.1; Check: not IsAdminInstallMode
 
 [Files]
@@ -43,11 +50,23 @@ Source: "..\dist\Multi-Writer\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Source: "..\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icon.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{userdocs}"; IconFilename: "{app}\icon.ico"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{userdocs}"; IconFilename: "{app}\icon.ico"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\MultiWriterStudio\Multi-Writer"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\MultiWriterStudio"; Flags: uninsdeletekeyifempty dontcreatekey
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
+Type: filesandordirs; Name: "{localappdata}\MultiWriterStudio\Multi-Writer"
+Type: dirifempty; Name: "{localappdata}\MultiWriterStudio"
+Type: filesandordirs; Name: "{userappdata}\MultiWriterStudio\Multi-Writer"
+Type: dirifempty; Name: "{userappdata}\MultiWriterStudio"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{userdocs}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

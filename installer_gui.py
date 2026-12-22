@@ -6,11 +6,21 @@ package installation (both `multi_writer` and `multiwriter`), and safe shortcut 
 """
 
 import base64
+import glob
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
+from typing import Any, Dict, List, Optional
+
+try:
+    from multi_writer.core.project import get_default_user_projects_dir
+except ImportError:
+    def get_default_user_projects_dir() -> str:
+        home = os.path.expanduser("~")
+        return home if os.path.isdir(home) else os.getcwd()
 
 try:
     from PyQt6.QtWidgets import (
@@ -48,9 +58,16 @@ except ImportError:
         def __init__(self, *args, **kwargs):
             pass
 
-    class QWizardPage:
-        def __init__(self, *args, **kwargs):
+        def start(self):
             pass
+
+    class QWizardPage:
+        def __init__(self, parent=None, *args, **kwargs):
+            self._wizard = parent
+            self.completeChanged = pyqtSignal()
+
+        def wizard(self):
+            return self._wizard
 
         def setTitle(self, *a):
             pass
@@ -63,6 +80,9 @@ except ImportError:
 
         def initializePage(self):
             pass
+
+        def validatePage(self):
+            return True
 
         def isComplete(self):
             return True
@@ -82,8 +102,8 @@ except ImportError:
         def setWindowIcon(self, *a):
             pass
 
-        def addPage(self, *a):
-            pass
+        def addPage(self, page):
+            page._wizard = self
 
         def show(self):
             pass
@@ -166,18 +186,35 @@ except ImportError:
 
     class QProgressBar:
         def __init__(self, *args):
-            pass
+            self._value = 0
 
         def setRange(self, *a):
             pass
 
-        def setValue(self, *a):
-            pass
+        def setValue(self, val):
+            self._value = val
+
+        def value(self):
+            return self._value
 
     class QMessageBox:
+        StandardButton = type("StandardButton", (), {"Yes": 1, "No": 2})
+
         @staticmethod
         def critical(*a):
             pass
+
+        @staticmethod
+        def warning(*a):
+            pass
+
+        @staticmethod
+        def information(*a):
+            pass
+
+        @staticmethod
+        def question(*a):
+            return 2
 
     class QFileDialog:
         @staticmethod
@@ -235,6 +272,8 @@ INSTALL_FILES = (
     "icon.ico",
     "icon.icns",
     "README.md",
+    "uninstall.sh",
+    "uninstall.ps1",
 )
 
 
@@ -334,20 +373,70 @@ def _encode_powershell_command(script: str) -> str:
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
+def resolve_launch_command(target_dir: str, system_name: Optional[str] = None) -> List[str]:
+    """
+    Resolve the preferred executable command to launch Multi-Writer from `target_dir`:
+    1. Bundled standalone executable in `target_dir/bin/Multi-Writer(.exe)` (or macOS `.app`)
+    2. Isolated virtual environment interpreter in `target_dir/.venv` running `target_dir/run.py`
+    3. Current Python interpreter (`sys.executable`) running `target_dir/run.py`
+    Never blindly falls back to an unconfigured system python3/pythonw.exe when a bundled
+    binary or isolated .venv exists.
+    """
+    sys_name = system_name or platform.system()
+    target_abs = os.path.abspath(os.path.expanduser(target_dir))
+    run_py = os.path.join(target_abs, "run.py")
+
+    if sys_name == "Windows":
+        bundled_exe = os.path.join(target_abs, "bin", "Multi-Writer.exe")
+        if os.path.isfile(bundled_exe):
+            return [bundled_exe]
+
+        venv_pythonw = os.path.join(target_abs, ".venv", "Scripts", "pythonw.exe")
+        if os.path.isfile(venv_pythonw):
+            return [venv_pythonw, run_py]
+
+        venv_python = os.path.join(target_abs, ".venv", "Scripts", "python.exe")
+        if os.path.isfile(venv_python):
+            return [venv_python, run_py]
+    else:
+        bundled_bin = os.path.join(target_abs, "bin", "Multi-Writer")
+        if os.path.isfile(bundled_bin):
+            return [bundled_bin]
+
+        if sys_name == "Darwin":
+            bundled_app_bin = os.path.join(
+                target_abs, "bin", "Multi-Writer.app", "Contents", "MacOS", "Multi-Writer"
+            )
+            if os.path.isfile(bundled_app_bin):
+                return [bundled_app_bin]
+
+        venv_python = os.path.join(target_abs, ".venv", "bin", "python")
+        if os.path.isfile(venv_python):
+            return [venv_python, run_py]
+
+        venv_python3 = os.path.join(target_abs, ".venv", "bin", "python3")
+        if os.path.isfile(venv_python3):
+            return [venv_python3, run_py]
+
+    return [sys.executable, run_py]
+
+
 def _create_windows_lnk(lnk_path: str, target_dir: str) -> None:
     """Create a Windows .lnk shortcut using PowerShell -EncodedCommand with env-var parameter passing."""
-    run_py = os.path.join(target_dir, "run.py")
+    cmd = resolve_launch_command(target_dir, system_name="Windows")
+    target_path = cmd[0]
+    arguments = " ".join(f'"{arg}"' for arg in cmd[1:])
     icon_ico = os.path.join(target_dir, "icon.ico")
-    pythonw = shutil.which("pythonw.exe") or "pythonw.exe"
+    workdir = get_default_user_projects_dir()
     encoded_cmd = _encode_powershell_command(_PS_CREATE_SHORTCUT_SCRIPT)
 
     env = os.environ.copy()
     env.update(
         {
             "MW_LNK_PATH": lnk_path,
-            "MW_TARGET_PATH": pythonw,
-            "MW_ARGUMENTS": f'"{run_py}"',
-            "MW_WORKDIR": target_dir,
+            "MW_TARGET_PATH": target_path,
+            "MW_ARGUMENTS": arguments,
+            "MW_WORKDIR": workdir,
             "MW_ICON_PATH": icon_ico,
         }
     )
@@ -365,17 +454,29 @@ def _create_windows_lnk(lnk_path: str, target_dir: str) -> None:
         raise RuntimeError(f"Failed to create Windows shortcut '{lnk_path}': {err_msg}")
 
 
+def _quote_desktop_arg(arg: str) -> str:
+    """Escape a single argument for a freedesktop .desktop Exec line."""
+    escaped = (
+        arg.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+    )
+    return f'"{escaped}"'
+
+
 def _write_linux_desktop_entry(target_file: str, target_dir: str) -> None:
-    """Write a freedesktop .desktop launcher pointing cleanly to target_dir/run.py."""
+    """Write a freedesktop .desktop launcher using the resolved launch command."""
     icon_path = os.path.join(target_dir, "icon.png")
-    run_py = os.path.join(target_dir, "run.py").replace("\\", "\\\\").replace('"', '\\"')
+    cmd = resolve_launch_command(target_dir, system_name="Linux")
+    exec_cmd = " ".join(_quote_desktop_arg(part) for part in cmd)
     entry = (
         "[Desktop Entry]\n"
         "Version=1.0\n"
         "Type=Application\n"
         "Name=Multi-Writer\n"
         "Comment=Offline Writing Studio\n"
-        f'Exec=python3 "{run_py}" %F\n'
+        f"Exec={exec_cmd} %F\n"
         f"Icon={icon_path}\n"
         "Terminal=false\n"
         "Categories=Office;WordProcessor;\n"
@@ -383,6 +484,57 @@ def _write_linux_desktop_entry(target_file: str, target_dir: str) -> None:
     with open(target_file, "w", encoding="utf-8") as f:
         f.write(entry)
     os.chmod(target_file, 0o755)
+
+
+def _create_macos_app_launcher(apps_dir: str, target_dir: str) -> str:
+    """Create a macOS ~/Applications/Multi-Writer.app launcher bundle."""
+    app_bundle = os.path.join(apps_dir, "Multi-Writer.app")
+    contents_dir = os.path.join(app_bundle, "Contents")
+    macos_dir = os.path.join(contents_dir, "MacOS")
+    resources_dir = os.path.join(contents_dir, "Resources")
+    os.makedirs(macos_dir, exist_ok=True)
+    os.makedirs(resources_dir, exist_ok=True)
+
+    icon_icns = os.path.join(target_dir, "icon.icns")
+    if os.path.isfile(icon_icns):
+        shutil.copy2(icon_icns, os.path.join(resources_dir, "icon.icns"))
+
+    plist_path = os.path.join(contents_dir, "Info.plist")
+    plist_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        '<plist version="1.0">\n'
+        "<dict>\n"
+        "    <key>CFBundleName</key>\n"
+        "    <string>Multi-Writer</string>\n"
+        "    <key>CFBundleDisplayName</key>\n"
+        "    <string>Multi-Writer</string>\n"
+        "    <key>CFBundleIdentifier</key>\n"
+        "    <string>com.yonatanwolberg.multiwriter</string>\n"
+        "    <key>CFBundleVersion</key>\n"
+        "    <string>1.1.0</string>\n"
+        "    <key>CFBundlePackageType</key>\n"
+        "    <string>APPL</string>\n"
+        "    <key>CFBundleExecutable</key>\n"
+        "    <string>Multi-Writer</string>\n"
+        "    <key>CFBundleIconFile</key>\n"
+        "    <string>icon.icns</string>\n"
+        "</dict>\n"
+        "</plist>\n"
+    )
+    with open(plist_path, "w", encoding="utf-8") as fh:
+        fh.write(plist_content)
+
+    cmd = resolve_launch_command(target_dir, system_name="Darwin")
+    shell_cmd = " ".join(shlex.quote(part) for part in cmd)
+    launcher_bin = os.path.join(macos_dir, "Multi-Writer")
+    with open(launcher_bin, "w", encoding="utf-8") as fh:
+        fh.write("#!/usr/bin/env bash\n")
+        fh.write("set -euo pipefail\n")
+        fh.write(f'exec {shell_cmd} "$@"\n')
+    os.chmod(launcher_bin, 0o755)
+    return app_bundle
 
 
 def create_desktop_shortcut(target_dir: str) -> None:
@@ -400,15 +552,18 @@ def create_desktop_shortcut(target_dir: str) -> None:
 
     elif sys_name == "Darwin":
         if os.path.isdir(desktop_dir):
+            cmd = resolve_launch_command(target_dir, system_name="Darwin")
+            shell_cmd = " ".join(shlex.quote(part) for part in cmd)
             launcher = os.path.join(desktop_dir, "Multi-Writer.command")
             with open(launcher, "w", encoding="utf-8") as f:
                 f.write("#!/usr/bin/env bash\n")
-                f.write(f'exec python3 "{os.path.join(target_dir, "run.py")}" "$@"\n')
+                f.write("set -euo pipefail\n")
+                f.write(f'exec {shell_cmd} "$@"\n')
             os.chmod(launcher, 0o755)
 
 
 def create_menu_shortcut(target_dir: str) -> None:
-    """Create an Applications / Start Menu shortcut on Linux or Windows."""
+    """Create an Applications / Start Menu shortcut on Linux, Windows, or macOS."""
     sys_name = platform.system()
 
     if sys_name == "Linux":
@@ -423,6 +578,63 @@ def create_menu_shortcut(target_dir: str) -> None:
             os.makedirs(programs_dir, exist_ok=True)
             _create_windows_lnk(os.path.join(programs_dir, "Multi-Writer.lnk"), target_dir)
 
+    elif sys_name == "Darwin":
+        apps_dir = os.path.expanduser("~/Applications")
+        os.makedirs(apps_dir, exist_ok=True)
+        _create_macos_app_launcher(apps_dir, target_dir)
+
+
+def _setup_isolated_venv(target_dir: str, notify) -> str:
+    """Create `target_dir/.venv` and install Multi-Writer dependencies when no bundled binary exists."""
+    venv_dir = os.path.join(target_dir, ".venv")
+    notify(70, "Creating isolated Python virtual environment (.venv)...")
+    venv_proc = subprocess.run(
+        [sys.executable, "-m", "venv", venv_dir],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if venv_proc.returncode != 0:
+        err = (venv_proc.stderr or venv_proc.stdout or "Unknown venv error").strip()
+        raise RuntimeError(f"Failed to create virtual environment at '{venv_dir}': {err}")
+
+    if platform.system() == "Windows":
+        venv_python = os.path.join(venv_dir, "Scripts", "python.exe")
+    else:
+        venv_python = os.path.join(venv_dir, "bin", "python")
+
+    if not os.path.isfile(venv_python):
+        raise RuntimeError(f"Virtual environment created, but Python interpreter was not found at '{venv_python}'.")
+
+    req_file = os.path.join(target_dir, "requirements.txt")
+    if os.path.isfile(req_file):
+        notify(76, "Installing dependencies into isolated .venv...")
+        req_proc = subprocess.run(
+            [venv_python, "-m", "pip", "install", "-r", req_file],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if req_proc.returncode != 0:
+            err = (req_proc.stderr or req_proc.stdout or "Unknown pip error").strip()
+            raise RuntimeError(f"Failed to install dependencies from requirements.txt: {err}")
+
+    if os.path.isfile(os.path.join(target_dir, "pyproject.toml")) or os.path.isfile(
+        os.path.join(target_dir, "setup.py")
+    ):
+        notify(82, "Registering Multi-Writer package in isolated .venv...")
+        pkg_proc = subprocess.run(
+            [venv_python, "-m", "pip", "install", "--no-deps", "-e", target_dir],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if pkg_proc.returncode != 0:
+            err = (pkg_proc.stderr or pkg_proc.stdout or "Unknown pip editable install error").strip()
+            raise RuntimeError(f"Failed to install Multi-Writer package into .venv: {err}")
+
+    return venv_python
+
 
 def perform_installation(
     src_dir: str,
@@ -430,8 +642,9 @@ def perform_installation(
     create_desktop: bool,
     create_menu: bool,
     progress_callback=None,
+    setup_venv: bool = True,
 ) -> None:
-    """Execute verified non-overlapping file copying and shortcut registration."""
+    """Execute verified non-overlapping file copying, optional .venv setup, and shortcut registration."""
 
     def notify(pct: int, msg: str) -> None:
         if progress_callback:
@@ -464,22 +677,37 @@ def perform_installation(
                 shutil.rmtree(pkg_dst)
             shutil.copytree(pkg_src, pkg_dst, ignore=ignore_pyc)
 
-    notify(50, "Copying packaging metadata and launcher files...")
+    notify(45, "Copying packaging metadata and launcher files...")
     for fname in INSTALL_FILES:
         src_file = os.path.join(src_dir, fname)
         dst_file = os.path.join(target_dir, fname)
         if os.path.isfile(src_file):
             shutil.copy2(src_file, dst_file)
 
-    notify(65, "Configuring bundled executable (if present)...")
+    notify(60, "Configuring bundled executable (if present)...")
     dist_bin = os.path.join(src_dir, "dist", "Multi-Writer")
+    dist_app = os.path.join(src_dir, "dist", "Multi-Writer.app")
+    has_bundled_bin = False
     if os.path.isdir(dist_bin):
         dist_dst = os.path.join(target_dir, "bin")
         if os.path.exists(dist_dst):
             shutil.rmtree(dist_dst)
         shutil.copytree(dist_bin, dist_dst)
+        has_bundled_bin = True
+    elif os.path.isdir(dist_app):
+        dist_dst = os.path.join(target_dir, "bin", "Multi-Writer.app")
+        os.makedirs(os.path.dirname(dist_dst), exist_ok=True)
+        if os.path.exists(dist_dst):
+            shutil.rmtree(dist_dst)
+        shutil.copytree(dist_app, dist_dst)
+        has_bundled_bin = True
 
-    notify(85, "Creating shortcuts...")
+    if setup_venv and not has_bundled_bin:
+        _setup_isolated_venv(target_dir, notify)
+    elif not setup_venv:
+        notify(75, "Skipping virtual environment setup (--no-venv)...")
+
+    notify(90, "Creating shortcuts...")
     if create_desktop:
         create_desktop_shortcut(target_dir)
 
@@ -489,16 +717,201 @@ def perform_installation(
     notify(100, "Installation complete!")
 
 
+def _has_existing_installation(install_dir: str) -> bool:
+    """Return True if `install_dir` appears to contain an existing Multi-Writer installation."""
+    if not install_dir or not os.path.isdir(install_dir):
+        return False
+    markers = (
+        os.path.join(install_dir, "run.py"),
+        os.path.join(install_dir, "bin", "Multi-Writer"),
+        os.path.join(install_dir, "bin", "Multi-Writer.exe"),
+        os.path.join(install_dir, "Multi-Writer"),
+        os.path.join(install_dir, "Multi-Writer.exe"),
+        os.path.join(install_dir, "multi_writer"),
+    )
+    return any(os.path.exists(marker) for marker in markers)
+
+
+def perform_clean_uninstall(
+    install_dir: str,
+    *,
+    remove_caches: bool = True,
+    purge_user_data: bool = False,
+    home_dir: Optional[str] = None,
+    appdata_dir: Optional[str] = None,
+    localappdata_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Cleanly uninstall Multi-Writer application files, shortcuts, and caches while
+    preserving user manuscripts in Documents/Multi-Writer Projects unless
+    `purge_user_data=True`.
+
+    Optional `home_dir`, `appdata_dir`, and `localappdata_dir` overrides allow
+    hermetic testing inside temporary directories without touching host paths.
+    """
+    removed: List[str] = []
+    preserved: List[str] = []
+    errors: List[str] = []
+
+    effective_home = (
+        os.path.abspath(os.path.expanduser(home_dir))
+        if home_dir is not None
+        else os.path.abspath(os.path.expanduser("~"))
+    )
+    effective_appdata = (
+        os.path.abspath(os.path.expanduser(appdata_dir))
+        if appdata_dir is not None
+        else (os.path.abspath(os.environ["APPDATA"]) if (home_dir is None and os.environ.get("APPDATA")) else "")
+    )
+    effective_localappdata = (
+        os.path.abspath(os.path.expanduser(localappdata_dir))
+        if localappdata_dir is not None
+        else (
+            os.path.abspath(os.environ["LOCALAPPDATA"])
+            if (home_dir is None and os.environ.get("LOCALAPPDATA"))
+            else ""
+        )
+    )
+
+    def _safe_delete(target_path: str) -> None:
+        if not target_path:
+            return
+        abs_target = os.path.abspath(os.path.expanduser(target_path))
+        # Refuse to delete filesystem root or the entire home directory
+        if abs_target in (os.path.abspath(os.sep), effective_home):
+            errors.append(f"Refused to delete protected path: {abs_target}")
+            return
+        if not os.path.lexists(abs_target):
+            return
+        try:
+            if os.path.isdir(abs_target) and not os.path.islink(abs_target):
+                shutil.rmtree(abs_target)
+            else:
+                os.unlink(abs_target)
+            removed.append(abs_target)
+        except OSError as exc:
+            errors.append(f"{abs_target}: {exc}")
+
+    # 1. Remove installation directory (preserving an embedded Projects/ folder unless purging)
+    if install_dir and str(install_dir).strip():
+        abs_install = os.path.abspath(os.path.expanduser(install_dir))
+        if abs_install not in (os.path.abspath(os.sep), effective_home) and os.path.lexists(abs_install):
+            embedded_projects = os.path.join(abs_install, "Projects")
+            if not purge_user_data and os.path.isdir(embedded_projects):
+                for entry in os.listdir(abs_install):
+                    if entry.lower() == "projects":
+                        continue
+                    _safe_delete(os.path.join(abs_install, entry))
+                preserved.append(os.path.abspath(embedded_projects))
+            else:
+                _safe_delete(abs_install)
+
+    # 2. Remove shortcuts, icons, and launcher wrappers across Linux/macOS/Windows
+    shortcut_targets = [
+        os.path.join(effective_home, ".local", "share", "applications", "multi-writer.desktop"),
+        os.path.join(effective_home, "Desktop", "multi-writer.desktop"),
+        os.path.join(effective_home, ".local", "bin", "multi-writer"),
+        os.path.join(effective_home, ".local", "bin", "uninstall-multi-writer"),
+        os.path.join(effective_home, "Applications", "Multi-Writer.app"),
+        os.path.join(effective_home, "Desktop", "Multi-Writer.command"),
+        os.path.join(effective_home, "Desktop", "Multi-Writer.lnk"),
+    ]
+    icon_pattern = os.path.join(
+        effective_home, ".local", "share", "icons", "hicolor", "*", "apps", "multi-writer.png"
+    )
+    shortcut_targets.extend(sorted(glob.glob(icon_pattern)))
+
+    if effective_appdata:
+        start_programs = os.path.join(effective_appdata, "Microsoft", "Windows", "Start Menu", "Programs")
+        shortcut_targets.extend(
+            [
+                os.path.join(start_programs, "Multi-Writer.lnk"),
+                os.path.join(start_programs, "Uninstall Multi-Writer.lnk"),
+                os.path.join(start_programs, "Multi-Writer"),
+            ]
+        )
+
+    for target in shortcut_targets:
+        _safe_delete(target)
+
+    # 3. Remove application caches & config metadata (never user manuscripts)
+    if remove_caches:
+        cache_targets = [
+            os.path.join(effective_home, ".config", "MultiWriterStudio"),
+            os.path.join(effective_home, ".config", "Multi-Writer"),
+            os.path.join(effective_home, ".cache", "MultiWriterStudio"),
+            os.path.join(effective_home, ".cache", "Multi-Writer"),
+            os.path.join(effective_home, ".local", "share", "MultiWriterStudio"),
+            os.path.join(effective_home, ".local", "share", "Multi-Writer"),
+            os.path.join(effective_home, "Library", "Application Support", "MultiWriterStudio"),
+            os.path.join(effective_home, "Library", "Application Support", "Multi-Writer"),
+            os.path.join(effective_home, "Library", "Caches", "MultiWriterStudio"),
+            os.path.join(effective_home, "Library", "Caches", "Multi-Writer"),
+            os.path.join(effective_home, "Library", "Preferences", "com.multiwriterstudio.Multi-Writer.plist"),
+            os.path.join(effective_home, "Library", "Preferences", "com.yonatanwolberg.multiwriter.plist"),
+            os.path.join(
+                effective_home,
+                "Library",
+                "Saved Application State",
+                "com.multiwriterstudio.Multi-Writer.savedState",
+            ),
+            os.path.join(
+                effective_home,
+                "Library",
+                "Saved Application State",
+                "com.yonatanwolberg.multiwriter.savedState",
+            ),
+        ]
+        if effective_localappdata:
+            cache_targets.append(os.path.join(effective_localappdata, "MultiWriterStudio"))
+        if effective_appdata:
+            cache_targets.extend(
+                [
+                    os.path.join(effective_appdata, "MultiWriterStudio"),
+                    os.path.join(effective_appdata, "Multi-Writer"),
+                ]
+            )
+        for target in cache_targets:
+            _safe_delete(target)
+
+    # 4. Handle user manuscript directories (preserved by default; deleted only if purge_user_data=True)
+    user_data_dirs = [
+        os.path.join(effective_home, "Documents", "Multi-Writer Projects"),
+        os.path.join(effective_home, "Multi-Writer Projects"),
+        os.path.join(effective_home, ".multi_writer"),
+    ]
+    if effective_localappdata:
+        user_data_dirs.append(os.path.join(effective_localappdata, "Multi-Writer", "Projects"))
+
+    for data_dir in user_data_dirs:
+        abs_data = os.path.abspath(data_dir)
+        if os.path.lexists(abs_data):
+            if purge_user_data:
+                _safe_delete(abs_data)
+            elif abs_data not in preserved:
+                preserved.append(abs_data)
+
+    return {"removed": removed, "preserved": preserved, "errors": errors}
+
+
 class InstallWorker(QThread):
     progress = pyqtSignal(int, str)
     finished = pyqtSignal(bool, str)
 
-    def __init__(self, src_dir: str, target_dir: str, create_desktop: bool, create_menu: bool):
+    def __init__(
+        self,
+        src_dir: str,
+        target_dir: str,
+        create_desktop: bool,
+        create_menu: bool,
+        setup_venv: bool = True,
+    ):
         super().__init__()
         self.src_dir = src_dir
         self.target_dir = target_dir
         self.create_desktop = create_desktop
         self.create_menu = create_menu
+        self.setup_venv = setup_venv
 
     def run(self):
         try:
@@ -508,6 +921,7 @@ class InstallWorker(QThread):
                 self.create_desktop,
                 self.create_menu,
                 lambda pct, msg: self.progress.emit(pct, msg),
+                setup_venv=self.setup_venv,
             )
             self.finished.emit(True, "Multi-Writer has been successfully installed on your computer.")
         except Exception as exc:
@@ -550,6 +964,46 @@ class WelcomePage(QWizardPage):
         )
         desc.setWordWrap(True)
         layout.addWidget(desc)
+
+        self._existing_install_dir = get_default_install_dir()
+        if _has_existing_installation(self._existing_install_dir):
+            self.existing_lbl = QLabel(
+                f"<i>Existing installation detected at: {self._existing_install_dir}</i>"
+            )
+            self.existing_lbl.setWordWrap(True)
+            layout.addWidget(self.existing_lbl)
+
+            self.btn_uninstall = QPushButton("Clean Uninstall Existing Multi-Writer...")
+            self.btn_uninstall.clicked.connect(self._on_uninstall_clicked)
+            layout.addWidget(self.btn_uninstall)
+
+    def _on_uninstall_clicked(self):
+        reply = QMessageBox.question(
+            self,
+            "Confirm Clean Uninstall",
+            f"Remove Multi-Writer from:\n{self._existing_install_dir}\n\n"
+            "App files, shortcuts, and caches will be deleted.\n"
+            "Your manuscripts in Documents/Multi-Writer Projects will be preserved safely.",
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            report = perform_clean_uninstall(
+                self._existing_install_dir,
+                remove_caches=True,
+                purge_user_data=False,
+            )
+            if report["errors"]:
+                QMessageBox.warning(
+                    self,
+                    "Uninstall Completed with Warnings",
+                    "Removed items, with warnings:\n" + "\n".join(report["errors"]),
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    "Clean Uninstall Complete",
+                    f"Removed {len(report['removed'])} item(s). "
+                    "Your manuscripts in Documents/Multi-Writer Projects remain safe.",
+                )
 
 
 class DirectoryPage(QWizardPage):
@@ -599,6 +1053,23 @@ class DirectoryPage(QWizardPage):
             self.path_in.setText(d)
             self._update_space_label()
 
+    def validatePage(self) -> bool:
+        """Validate destination path overlap and free disk space before advancing to installation."""
+        target = self.path_in.text().strip()
+        try:
+            _validate_non_overlapping_paths(self._src_dir, target)
+            required_bytes = estimate_required_space_bytes(self._src_dir)
+            free_bytes = get_free_disk_space_bytes(target)
+            if free_bytes < required_bytes:
+                raise OSError(
+                    f"Insufficient disk space at '{target}': "
+                    f"{_format_bytes(free_bytes)} available, {_format_bytes(required_bytes)} required."
+                )
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Invalid Installation Folder", str(exc))
+            return False
+        return True
+
 
 class OptionsPage(QWizardPage):
     def __init__(self, parent=None):
@@ -638,14 +1109,21 @@ class InstallProgressPage(QWizardPage):
         self.is_done = False
 
     def initializePage(self):
+        self.is_done = False
+        self.progress_bar.setValue(0)
+        self.status_lbl.setText("Initializing setup...")
+        if hasattr(self, "completeChanged"):
+            self.completeChanged.emit()
+
         wizard = self.wizard()
         target = wizard.dir_page.path_in.text()
         desktop = wizard.options_page.cb_desktop.isChecked()
         menu = wizard.options_page.cb_menu.isChecked()
+        setup_venv = getattr(wizard, "setup_venv", True)
 
         src_dir = os.path.abspath(os.path.dirname(__file__))
 
-        self.worker = InstallWorker(src_dir, target, desktop, menu)
+        self.worker = InstallWorker(src_dir, target, desktop, menu, setup_venv=setup_venv)
         self.worker.progress.connect(self._on_progress)
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
@@ -682,10 +1160,27 @@ class FinishPage(QWizardPage):
         layout.addWidget(self.cb_launch)
         layout.addStretch()
 
+    def launch_installed_app(self, target_dir: Optional[str] = None):
+        """Launch installed Multi-Writer using resolved command and safe user projects CWD."""
+        if target_dir is None:
+            wizard = self.wizard()
+            target_dir = wizard.dir_page.path_in.text() if wizard else ""
+        if not target_dir or not str(target_dir).strip():
+            return None
+        cmd = resolve_launch_command(target_dir)
+        if not cmd:
+            return None
+        check_target = cmd[-1] if len(cmd) > 1 else cmd[0]
+        if not os.path.exists(check_target):
+            return None
+        launch_cwd = get_default_user_projects_dir()
+        return subprocess.Popen(cmd, cwd=launch_cwd)
+
 
 class MultiWriterSetupWizard(QWizard):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, setup_venv: bool = True):
         super().__init__(parent)
+        self.setup_venv = setup_venv
         self.setWindowTitle("Multi-Writer Setup Wizard")
         self.resize(600, 440)
 
@@ -706,7 +1201,7 @@ class MultiWriterSetupWizard(QWizard):
         self.addPage(self.finish_page)
 
 
-def cli_installer() -> int:
+def cli_installer(setup_venv: bool = True) -> int:
     """Text-based interactive setup wizard fallback when GUI is unavailable."""
     print("=" * 60)
     print("Multi-Writer v1.1.0 Setup Wizard")
@@ -746,41 +1241,103 @@ def cli_installer() -> int:
             create_dt,
             create_mn,
             lambda pct, msg: print(f"[{pct}%] {msg}"),
+            setup_venv=setup_venv,
         )
+        launch_cmd = resolve_launch_command(target_dir)
+        rendered_cmd = " ".join(f'"{part}"' if " " in part else part for part in launch_cmd)
         print("\nMulti-Writer was successfully installed!")
         print(f"Location: {target_dir}")
-        print(f'Run command: python3 "{os.path.join(target_dir, "run.py")}"\n')
+        print(f"Run command: {rendered_cmd}\n")
         return 0
     except Exception as exc:
         print(f"\n[ERROR] Installation failed: {exc}", file=sys.stderr)
         return 1
 
 
+def cli_uninstaller(
+    target_dir: Optional[str] = None,
+    purge_user_data: bool = False,
+    assume_yes: bool = False,
+) -> int:
+    """Command-line clean uninstaller wrapper around `perform_clean_uninstall`."""
+    install_dir = target_dir or get_default_install_dir()
+    print("=" * 60)
+    print("Multi-Writer v1.1.0 Clean Uninstaller")
+    print("=" * 60)
+    print(f"\nTarget install directory: {install_dir}")
+    print(f"Purge user manuscripts: {'YES' if purge_user_data else 'NO (preserved safely)'}")
+
+    if not assume_yes:
+        try:
+            confirm = input("Proceed with clean uninstall? [y/N]: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            confirm = "n"
+        if confirm not in ("y", "yes"):
+            print("Uninstall cancelled.")
+            return 0
+
+    report = perform_clean_uninstall(
+        install_dir,
+        remove_caches=True,
+        purge_user_data=purge_user_data,
+    )
+    for item in report["removed"]:
+        print(f"  [removed]   {item}")
+    for item in report["preserved"]:
+        print(f"  [preserved] {item}")
+    for err in report["errors"]:
+        print(f"  [error]     {err}", file=sys.stderr)
+
+    if report["errors"]:
+        return 1
+    print("\nMulti-Writer has been cleanly uninstalled.")
+    return 0
+
+
 def main() -> None:
     if "-h" in sys.argv or "--help" in sys.argv:
         print("Multi-Writer Setup Wizard")
         print("Usage:")
-        print("  python installer_gui.py        Launch Graphical Setup Wizard (requires PyQt6)")
-        print("  python installer_gui.py --cli  Run interactive Command-Line Setup Wizard")
-        print("  python installer_gui.py --help Show this help message")
+        print("  python installer_gui.py                 Launch Graphical Setup Wizard (requires PyQt6)")
+        print("  python installer_gui.py --cli           Run interactive Command-Line Setup Wizard")
+        print("  python installer_gui.py --no-venv       Skip isolated .venv creation/pip install")
+        print("  python installer_gui.py --uninstall     Cleanly uninstall Multi-Writer (preserves manuscripts)")
+        print("  python installer_gui.py --uninstall --purge-user-data --yes")
+        print("  python installer_gui.py --help          Show this help message")
         return
+
+    if "--uninstall" in sys.argv:
+        purge_user_data = "--purge-user-data" in sys.argv
+        assume_yes = "--yes" in sys.argv or "-y" in sys.argv
+        target_override = None
+        if "--target-dir" in sys.argv:
+            idx = sys.argv.index("--target-dir")
+            if idx + 1 < len(sys.argv):
+                target_override = sys.argv[idx + 1]
+        sys.exit(
+            cli_uninstaller(
+                target_dir=target_override,
+                purge_user_data=purge_user_data,
+                assume_yes=assume_yes,
+            )
+        )
+
+    setup_venv = "--no-venv" not in sys.argv
 
     if "--cli" in sys.argv or not HAS_PYQT:
         if not HAS_PYQT:
             print("[INFO] PyQt6 GUI environment not detected.")
             print("[INFO] Starting interactive Command-Line Setup Wizard...\n")
-        sys.exit(cli_installer())
+        sys.exit(cli_installer(setup_venv=setup_venv))
 
     app = QApplication(sys.argv)
-    wizard = MultiWriterSetupWizard()
+    wizard = MultiWriterSetupWizard(setup_venv=setup_venv)
     wizard.show()
     res = wizard.exec()
 
     if res == QWizard.DialogCode.Accepted and wizard.finish_page.cb_launch.isChecked():
         target_dir = wizard.dir_page.path_in.text()
-        run_file = os.path.join(target_dir, "run.py")
-        if os.path.exists(run_file):
-            subprocess.Popen([sys.executable, run_file])
+        wizard.finish_page.launch_installed_app(target_dir)
 
 
 if __name__ == "__main__":

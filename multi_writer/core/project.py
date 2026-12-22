@@ -18,21 +18,86 @@ from .recovery import atomic_write
 from .security import PathSecurity, IntegrityAuditor
 
 
+def _is_program_files_path(path: str) -> bool:
+    """Return True if `path` resides inside a Windows Program Files directory (case-insensitive)."""
+    if not path:
+        return False
+    raw = str(path)
+    norm_raw = raw.replace("\\", "/").lower()
+    raw_parts = [part for part in norm_raw.split("/") if part]
+    if any(part in ("program files", "program files (x86)") for part in raw_parts):
+        return True
+    try:
+        abs_norm = os.path.abspath(raw).replace("\\", "/").lower()
+        abs_parts = [part for part in abs_norm.split("/") if part]
+        if any(part in ("program files", "program files (x86)") for part in abs_parts):
+            return True
+    except Exception:
+        pass
+    for env_var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
+        pf = os.environ.get(env_var)
+        if pf:
+            pf_norm = os.path.abspath(pf).replace("\\", "/").rstrip("/").lower()
+            cand_norm = os.path.abspath(raw).replace("\\", "/").rstrip("/").lower()
+            if cand_norm == pf_norm or cand_norm.startswith(pf_norm + "/"):
+                return True
+    return False
+
+
+def _probe_writable_dir(target: str) -> Optional[str]:
+    """
+    Create `target` if needed, reject Program Files paths, and verify real write+unlink
+    permission using a temporary probe file (catches Windows Defender Controlled Folder
+    Access and read-only ACLs where os.makedirs(..., exist_ok=True) silently succeeds).
+    """
+    if not target:
+        return None
+    resolved = os.path.abspath(os.path.expanduser(target))
+    if _is_program_files_path(resolved):
+        return None
+
+    probe_path: Optional[str] = None
+    try:
+        os.makedirs(resolved, exist_ok=True)
+        if not os.path.isdir(resolved):
+            return None
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=resolved,
+            prefix=".mw_write_probe_",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            probe_path = fh.name
+            fh.write(b"ok")
+            fh.flush()
+        os.unlink(probe_path)
+        probe_path = None
+        return resolved
+    except (PermissionError, OSError):
+        if probe_path and os.path.exists(probe_path):
+            try:
+                os.unlink(probe_path)
+            except OSError:
+                pass
+        return None
+
+
 def get_default_user_projects_dir() -> str:
     """
-    Returns a guaranteed writable directory for user projects.
-    Prioritizes the platform user Documents folder, then user Home,
-    then AppData, and finally system Temp as a fallback.
-    Prevents PermissionError when installed in system directories (e.g. C:\\Program Files).
+    Returns a guaranteed writable directory for user projects outside Program Files.
+    Prioritizes platform user Documents, then user Home, then %LOCALAPPDATA%\\Multi-Writer\\Projects
+    on Windows, then ~/.multi_writer/Projects, and finally system Temp as a fallback.
+    Every candidate is verified via a real temp-file create+unlink write probe.
     """
     # 1. Try PyQt6 QStandardPaths if available
     try:
         from PyQt6.QtCore import QStandardPaths
         docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
         if docs and os.path.isdir(docs):
-            target = os.path.join(docs, "Multi-Writer Projects")
-            os.makedirs(target, exist_ok=True)
-            return target
+            verified = _probe_writable_dir(os.path.join(docs, "Multi-Writer Projects"))
+            if verified:
+                return verified
     except Exception:
         pass
 
@@ -45,40 +110,56 @@ def get_default_user_projects_dir() -> str:
             if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0:
                 docs = buf.value
                 if docs and os.path.isdir(docs):
-                    target = os.path.join(docs, "Multi-Writer Projects")
-                    os.makedirs(target, exist_ok=True)
-                    return target
+                    verified = _probe_writable_dir(os.path.join(docs, "Multi-Writer Projects"))
+                    if verified:
+                        return verified
         except Exception:
             pass
 
     # 3. Try standard Path.home() / 'Documents'
     try:
-        home_docs = os.path.join(str(Path.home()), "Documents", "Multi-Writer Projects")
-        os.makedirs(home_docs, exist_ok=True)
-        return home_docs
-    except (PermissionError, OSError):
+        verified = _probe_writable_dir(
+            os.path.join(str(Path.home()), "Documents", "Multi-Writer Projects")
+        )
+        if verified:
+            return verified
+    except Exception:
         pass
 
     # 4. Try user home directly
     try:
-        user_home_dir = os.path.join(str(Path.home()), "Multi-Writer Projects")
-        os.makedirs(user_home_dir, exist_ok=True)
-        return user_home_dir
-    except (PermissionError, OSError):
+        verified = _probe_writable_dir(
+            os.path.join(str(Path.home()), "Multi-Writer Projects")
+        )
+        if verified:
+            return verified
+    except Exception:
         pass
 
-    # 5. Try AppData / Local Storage
+    # 5. Try %LOCALAPPDATA%\Multi-Writer\Projects (Windows standard writable app dir) before %TEMP%
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data and (sys.platform == "win32" or os.path.isdir(local_app_data)):
+        verified = _probe_writable_dir(os.path.join(local_app_data, "Multi-Writer", "Projects"))
+        if verified:
+            return verified
+
+    # 6. Try hidden AppData / Local Storage in user home
     try:
-        appdata = os.path.join(str(Path.home()), ".multi_writer", "Projects")
-        os.makedirs(appdata, exist_ok=True)
-        return appdata
-    except (PermissionError, OSError):
+        verified = _probe_writable_dir(
+            os.path.join(str(Path.home()), ".multi_writer", "Projects")
+        )
+        if verified:
+            return verified
+    except Exception:
         pass
 
-    # 6. Fallback to temp directory
-    temp_dir = os.path.join(tempfile.gettempdir(), "Multi-Writer", "Projects")
-    os.makedirs(temp_dir, exist_ok=True)
-    return temp_dir
+    # 7. Fallback to system temp directory (verified writable)
+    verified = _probe_writable_dir(os.path.join(tempfile.gettempdir(), "Multi-Writer", "Projects"))
+    if verified:
+        return verified
+
+    # Final safety net if shared temp path is owned by another user
+    return tempfile.mkdtemp(prefix="multi-writer-projects-")
 
 
 def _coerce_tension_rating(value: Any) -> int:
@@ -228,11 +309,13 @@ class MultiWriterProject:
     @classmethod
     def create_with_fallback(cls, target_dir: str, title: str = "My Manuscript", template: str = "novel") -> "MultiWriterProject":
         """
-        Attempts to initialize a project in target_dir. If target_dir raises PermissionError
-        or OSError (e.g. system directory like C:\\Program Files), falls back safely to
-        a guaranteed writable user directory in Documents or AppData.
+        Attempts to initialize a project in target_dir. If target_dir is inside Program Files
+        or raises PermissionError/OSError, falls back safely to a guaranteed writable user
+        directory in Documents, LocalAppData, or Temp.
         """
         try:
+            if _is_program_files_path(target_dir):
+                raise PermissionError(f"Refusing to create project inside protected directory: {target_dir}")
             proj = cls(target_dir)
             proj.initialize_new(title=title, template=template)
             return proj

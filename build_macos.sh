@@ -22,9 +22,6 @@ if [ ! -f "$ICON_FILE" ]; then
 fi
 
 EXCLUDES=(
-    --exclude-module PyQt6.QtQuick
-    --exclude-module PyQt6.QtQml
-    --exclude-module PyQt6.QtMultimedia
     --exclude-module PyQt6.QtBluetooth
     --exclude-module PyQt6.QtSensors
     --exclude-module PyQt6.QtNfc
@@ -39,6 +36,9 @@ pyinstaller \
     --add-data "multi_writer/ui/assets:multi_writer/ui/assets" \
     --add-data "icon.png:." \
     --collect-all PyQt6 \
+    --collect-all PyQt6.QtWebEngineCore \
+    --collect-all PyQt6.QtWebEngineWidgets \
+    --collect-all PyQt6.QtWebChannel \
     --hidden-import multi_writer \
     --hidden-import multiwriter \
     --hidden-import lxml \

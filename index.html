@@ -1403,8 +1403,19 @@
                 <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('android')" onkeydown="handleKeyActivate(event, () => switchPlatform('android'))">🤖 Android</span>
             </div>
 
-            <!-- Automated 1-Line Terminal Installers (Hidden automatically on Mobile/Tablet PWA) -->
-            <div class="terminal-box" id="terminal-box">
+            <!-- Automated 1-Line Terminal Install / Clean Uninstall Toggle -->
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px;">
+                <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px;">
+                    <button type="button" class="platform-chip active" id="mode-install-btn" onclick="switchTerminalMode('install')">⚡ 1-Line Install</button>
+                    <button type="button" class="platform-chip" id="mode-uninstall-btn" onclick="switchTerminalMode('uninstall')">🧹 Clean Uninstall</button>
+                </div>
+                <span id="terminal-safety-note" style="font-size:0.78rem; color:var(--text-muted);">
+                    Manuscripts in <code>Documents/Multi-Writer Projects</code> are kept safe on uninstall.
+                </span>
+            </div>
+
+            <!-- Automated 1-Line Terminal Installers / Uninstallers -->
+            <div class="terminal-box" id="terminal-box" style="margin-top:10px;">
                 <div class="terminal-code" id="terminal-cmd">
                     irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
                 </div>
@@ -2352,33 +2363,36 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">🪟</div>
                 <h3 class="card-title">Windows</h3>
-                <p class="card-desc">Windows 10 / 11 (64-bit)<br>Includes graphical Setup Wizard with desktop icon & uninstaller.</p>
+                <p class="card-desc">Windows 10 / 11 (64-bit)<br>No-admin per-user Setup Wizard with Desktop icon &amp; clean Windows Settings → Apps removal.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Setup.exe" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Setup Wizard (.exe)
                 </a>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Windows.zip" class="btn-card-dl" style="background: transparent; border-color: rgba(255,255,255,0.1); color: var(--text-muted);">
-                    Portable (.zip)
+                    Portable (.zip + uninstall.ps1)
                 </a>
+                <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex', this)">🧹 Copy Windows Uninstall Command</button>
             </div>
 
             <!-- macOS Card -->
             <div class="download-card">
                 <div class="card-icon">🍎</div>
                 <h3 class="card-title">macOS</h3>
-                <p class="card-desc">macOS 11+ (Desktop .app)<br>Standalone PyInstaller Application bundle (.app) with native .icns icon.</p>
+                <p class="card-desc">macOS 11+ (Desktop .app)<br>Standalone Application bundle (.app) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS.zip" class="btn-card-dl">
                     <span>⬇️</span> Download for macOS (.zip)
                 </a>
+                <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash', this)">🧹 Copy macOS Uninstall Command</button>
             </div>
 
             <!-- Linux Card -->
             <div class="download-card">
                 <div class="card-icon">🐧</div>
                 <h3 class="card-title">Linux / Unix</h3>
-                <p class="card-desc">Ubuntu, Debian, Fedora, Arch<br>Standalone binary + Desktop menu launcher script.</p>
+                <p class="card-desc">Ubuntu, Debian, Fedora, Arch<br>Standalone binary, desktop launcher &amp; <code>uninstall-multi-writer</code> clean removal.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Linux.tar.gz" class="btn-card-dl">
                     <span>⬇️</span> Download for Linux (.tar.gz)
                 </a>
+                <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash', this)">🧹 Copy Linux Uninstall Command</button>
             </div>
 
             <!-- Python & Cross-Platform Source Card -->
@@ -2393,6 +2407,11 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     View Source Repository
                 </a>
             </div>
+        </div>
+
+        <div style="margin-top: 24px; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; text-align: center; font-size: 0.9rem; color: var(--text-muted);">
+            <strong style="color: #f8fafc;">🧹 Clean Uninstall &amp; Manuscript Safety:</strong>
+            Remove Multi-Writer cleanly at any time via <strong>Windows Settings → Apps</strong>, <strong>macOS Trash</strong>, or the 1-line uninstall commands above — leaving zero leftover shortcuts, caches, or registry keys while keeping your manuscripts in <code>Documents/Multi-Writer Projects</code> safe by default.
         </div>
     </section>
 
@@ -2717,6 +2736,9 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         // Operating System Detection & Smart Download Config
         const releaseBase = "https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download";
 
+        let activePlatform = "windows";
+        let activeTerminalMode = "install";
+
         const platforms = {
             windows: {
                 name: "Windows",
@@ -2725,6 +2747,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 sub: "Multi-Writer v1.1.0 • Windows 10 / 11 64-bit • Graphical Wizard .exe",
                 url: `${releaseBase}/Multi-Writer-Setup.exe`,
                 cmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex",
+                uninstallCmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex",
                 isMobilePwa: false
             },
             macos: {
@@ -2734,6 +2757,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 sub: "Multi-Writer v1.1.0 • macOS 11+ Desktop Bundle (.zip)",
                 url: `${releaseBase}/Multi-Writer-macOS.zip`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
+                uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
                 isMobilePwa: false
             },
             linux: {
@@ -2743,6 +2767,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 sub: "Multi-Writer v1.1.0 • Ubuntu, Debian, Fedora, Arch • Desktop launcher script",
                 url: `${releaseBase}/Multi-Writer-Linux.tar.gz`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
+                uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
                 isMobilePwa: false
             },
             ios: {
@@ -2752,6 +2777,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 sub: "iOS & iPadOS • Tap Safari Share → Add to Home Screen • Native Tauri v2 mobile target in nextgen/",
                 url: "#playground",
                 cmd: "Safari → Share → Add to Home Screen (Offline PWA with Local Auto-Save)",
+                uninstallCmd: "Long-press Multi-Writer on Home Screen → Remove App (deletes PWA cleanly)",
                 isMobilePwa: true
             },
             android: {
@@ -2761,6 +2787,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 sub: "Android & ChromeOS • Tap Browser Menu → Install App / Add to Home Screen • Native Tauri v2 mobile target in nextgen/",
                 url: "#playground",
                 cmd: "Chrome / Firefox Menu → Install App (Offline PWA with Local Auto-Save)",
+                uninstallCmd: "Long-press Multi-Writer icon → Uninstall (deletes PWA cleanly)",
                 isMobilePwa: true
             }
         };
@@ -2784,14 +2811,32 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             return "windows";
         }
 
+        function refreshTerminalDisplay() {
+            const cfg = platforms[activePlatform] || platforms.windows;
+            const termEl = document.getElementById("terminal-cmd");
+            if (termEl) {
+                termEl.textContent = activeTerminalMode === "uninstall" ? cfg.uninstallCmd : cfg.cmd;
+            }
+            const installBtn = document.getElementById("mode-install-btn");
+            const uninstallBtn = document.getElementById("mode-uninstall-btn");
+            if (installBtn) installBtn.classList.toggle("active", activeTerminalMode === "install");
+            if (uninstallBtn) uninstallBtn.classList.toggle("active", activeTerminalMode === "uninstall");
+        }
+
+        function switchTerminalMode(mode) {
+            activeTerminalMode = mode === "uninstall" ? "uninstall" : "install";
+            refreshTerminalDisplay();
+        }
+
         function switchPlatform(os) {
-            const cfg = platforms[os] || platforms.windows;
+            activePlatform = platforms[os] ? os : "windows";
+            const cfg = platforms[activePlatform];
             document.getElementById("detected-os-label").textContent = `Detected System: ${cfg.name}`;
             document.getElementById("smart-btn-icon").textContent = cfg.icon;
             document.getElementById("smart-btn-text").textContent = cfg.label;
             document.getElementById("smart-btn-sub").textContent = cfg.sub;
             document.getElementById("smart-download-btn").href = cfg.url;
-            document.getElementById("terminal-cmd").textContent = cfg.cmd;
+            refreshTerminalDisplay();
 
             const copyBtn = document.getElementById("copy-terminal-btn");
             if (copyBtn) {
@@ -2801,8 +2846,8 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             document.querySelectorAll(".other-platforms-bar .platform-chip").forEach(el => el.classList.remove("active"));
             const targetChip = Array.from(document.querySelectorAll(".other-platforms-bar .platform-chip")).find(el => {
                 const txt = el.textContent.toLowerCase();
-                if (os === "ios") return txt.includes("ios");
-                return txt.includes(os);
+                if (activePlatform === "ios") return txt.includes("ios");
+                return txt.includes(activePlatform);
             });
             if (targetChip) targetChip.classList.add("active");
         }
@@ -2817,6 +2862,22 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                         btn.style.background = "#10b981";
                         setTimeout(() => {
                             btn.textContent = "Copy Command";
+                            btn.style.background = "";
+                        }, 2000);
+                    }
+                });
+            }
+        }
+
+        function copyLiteralCmd(cmd, btn) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(cmd).then(() => {
+                    if (btn) {
+                        const prev = btn.textContent;
+                        btn.textContent = "Copied! ✓";
+                        btn.style.background = "#10b981";
+                        setTimeout(() => {
+                            btn.textContent = prev;
                             btn.style.background = "";
                         }, 2000);
                     }

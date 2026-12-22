@@ -105,31 +105,54 @@ except ImportError:
     class QApplication:
         pass
 
-from ..core.project import MultiWriterProject, get_default_user_projects_dir
+from ..core.project import MultiWriterProject, get_default_user_projects_dir, _is_program_files_path
 from ..core.ywriter_io import YWriterIO
-from ..scrivener.binder import BinderTreeWidget
-from ..scrivener.corkboard import CorkboardView
-from ..scrivener.outliner import OutlinerView
-from ..scrivener.inspector import InspectorPanel
-from ..scrivener.characters import CharacterDossierTab
-from ..editors.markdown_editor import OverleafMarkdownEditor
-from ..editors.latex_editor import OverleafLaTeXEditor
-from ..editors.diff_viewer import ManuscriptDiffViewer
-from ..editors.docx_viewer import DocxEditorTab
 from ..references.manager import ReferenceManager
-from ..data_studio.data_viewer_widget import DataStudioWidget
-from ..data_studio.asset_shelf import FigureTableAssetShelfDock
-from ..references.ui_tab import ReferenceLibraryTab
-from ..references.picker import CitationPickerDialog
 from ..plottr.timeline import PlotTimelineData
-from ..plottr.ui_tab import PlottrTimelineTab
 from ..analysis.graphs import ManuscriptAnalytics
 from ..analysis.grammar import OfflineGrammarChecker
 from ..export.exporter import ManuscriptExporter
 from ..core.security import VaultEncryption, SecurityError
 from ..core.recovery import CrashRecoveryJournal
-from .assistant_pane import LocalContextDock, AntigravityDock
 from .theme import LIGHT_THEME, DARK_THEME
+
+if PYQT_AVAILABLE:
+    from ..scrivener.binder import BinderTreeWidget
+    from ..scrivener.corkboard import CorkboardView
+    from ..scrivener.outliner import OutlinerView
+    from ..scrivener.inspector import InspectorPanel
+    from ..scrivener.characters import CharacterDossierTab
+    from ..editors.markdown_editor import OverleafMarkdownEditor
+    from ..editors.latex_editor import OverleafLaTeXEditor
+    from ..editors.diff_viewer import ManuscriptDiffViewer
+    from ..editors.docx_viewer import DocxEditorTab
+    from ..data_studio.data_viewer_widget import DataStudioWidget
+    from ..data_studio.asset_shelf import FigureTableAssetShelfDock
+    from ..references.ui_tab import ReferenceLibraryTab
+    from ..references.picker import CitationPickerDialog
+    from ..plottr.ui_tab import PlottrTimelineTab
+    from .assistant_pane import LocalContextDock, AntigravityDock
+else:
+    class _HeadlessStubWidget:
+        def __init__(self, *a, **k):
+            pass
+
+    BinderTreeWidget = _HeadlessStubWidget
+    CorkboardView = _HeadlessStubWidget
+    OutlinerView = _HeadlessStubWidget
+    InspectorPanel = _HeadlessStubWidget
+    CharacterDossierTab = _HeadlessStubWidget
+    OverleafMarkdownEditor = _HeadlessStubWidget
+    OverleafLaTeXEditor = _HeadlessStubWidget
+    ManuscriptDiffViewer = _HeadlessStubWidget
+    DocxEditorTab = _HeadlessStubWidget
+    DataStudioWidget = _HeadlessStubWidget
+    FigureTableAssetShelfDock = _HeadlessStubWidget
+    ReferenceLibraryTab = _HeadlessStubWidget
+    CitationPickerDialog = _HeadlessStubWidget
+    PlottrTimelineTab = _HeadlessStubWidget
+    LocalContextDock = _HeadlessStubWidget
+    AntigravityDock = _HeadlessStubWidget
 
 
 class MultiWriterApp(QMainWindow):
@@ -157,12 +180,17 @@ class MultiWriterApp(QMainWindow):
         project_loaded = False
         if project_path:
             try:
-                if os.path.isdir(project_path) and os.path.exists(os.path.join(project_path, "project.json")):
-                    self.open_project(project_path)
-                    project_loaded = True
-                elif os.path.isdir(project_path):
-                    self.create_new_project(project_path, title=os.path.basename(project_path) or "My Manuscript", template="novel")
-                    project_loaded = True
+                resolved_project_path = os.path.abspath(os.path.expanduser(project_path))
+                if os.path.isdir(resolved_project_path) and os.path.exists(os.path.join(resolved_project_path, "project.json")):
+                    project_loaded = bool(self.open_project(resolved_project_path))
+                elif os.path.isdir(resolved_project_path):
+                    project_loaded = bool(
+                        self.create_new_project(
+                            resolved_project_path,
+                            title=os.path.basename(resolved_project_path) or "My Manuscript",
+                            template="novel",
+                        )
+                    )
             except (PermissionError, OSError):
                 project_loaded = False
 
@@ -172,13 +200,16 @@ class MultiWriterApp(QMainWindow):
             default_dir = os.path.join(projects_root, "My_Manuscript")
             if os.path.exists(os.path.join(default_dir, "project.json")):
                 try:
-                    self.open_project(default_dir)
-                    project_loaded = True
+                    project_loaded = bool(self.open_project(default_dir))
                 except Exception:
                     project_loaded = False
 
             if not project_loaded:
-                self.create_new_project(default_dir, title="My New Manuscript", template="novel")
+                project_loaded = bool(
+                    self.create_new_project(default_dir, title="My New Manuscript", template="novel")
+                )
+
+        self.project_loaded = project_loaded
 
         self.apply_theme(dark=True)
 
@@ -507,23 +538,60 @@ class MultiWriterApp(QMainWindow):
         act_ai_review.triggered.connect(self._request_ai_review)
         menu_tools.addAction(act_ai_review)
 
-    def create_new_project(self, directory: str, title: str = "My Manuscript", template: str = "novel") -> bool:
+    def create_new_project(
+        self,
+        directory: str,
+        title: str = "My Manuscript",
+        template: str = "novel",
+        _fallback_attempted: bool = False,
+    ) -> bool:
+        safe_dir = os.path.abspath(os.path.join(get_default_user_projects_dir(), "My_Manuscript"))
+        raw_dir = str(directory).strip() if directory is not None else ""
+        redirected_to_safe = False
+
+        if not raw_dir:
+            resolved_dir = safe_dir
+            redirected_to_safe = True
+        else:
+            resolved_dir = os.path.abspath(os.path.expanduser(raw_dir))
+            if _is_program_files_path(raw_dir) or _is_program_files_path(resolved_dir):
+                resolved_dir = safe_dir
+                redirected_to_safe = True
+
+        if redirected_to_safe and os.path.exists(os.path.join(safe_dir, "project.json")):
+            return bool(self.open_project(safe_dir))
+
+        prev_project = self.project
         try:
-            self.project = MultiWriterProject(directory)
-            self.project.initialize_new(title=title, template=template)
+            candidate = MultiWriterProject(resolved_dir)
+            candidate.initialize_new(title=title, template=template)
+            self.project = candidate
         except (PermissionError, OSError) as err:
+            self.project = prev_project
             QMessageBox.critical(
                 self,
                 "Permission Denied",
-                f"Cannot create manuscript in:\n{directory}\n\n"
-                f"Access is denied or insufficient write permissions.\n\n"
+                f"Cannot create manuscript in:\n{resolved_dir}\n\n"
+                f"Access is denied or insufficient write permissions ({err}).\n\n"
                 f"Please choose a folder inside your user Documents or Desktop directory."
             )
-            # If no project is loaded yet, fall back to safe user documents folder
-            if not self.project or not os.path.exists(getattr(self.project, "meta_file", "")):
-                safe_dir = os.path.join(get_default_user_projects_dir(), "My_Manuscript")
-                if safe_dir != directory:
-                    return self.create_new_project(safe_dir, title=title, template=template)
+            # If no project is loaded yet, fall back once to safe user documents folder
+            if not _fallback_attempted and (
+                not self.project or not os.path.exists(getattr(self.project, "meta_file", ""))
+            ):
+                norm_safe = os.path.normcase(os.path.abspath(safe_dir))
+                norm_resolved = os.path.normcase(os.path.abspath(resolved_dir))
+                if norm_safe != norm_resolved:
+                    if os.path.exists(os.path.join(safe_dir, "project.json")):
+                        return bool(self.open_project(safe_dir))
+                    return bool(
+                        self.create_new_project(
+                            safe_dir,
+                            title=title,
+                            template=template,
+                            _fallback_attempted=True,
+                        )
+                    )
             return False
 
         self._doc_editor_modes.clear()
@@ -553,10 +621,13 @@ class MultiWriterApp(QMainWindow):
         return True
 
     def open_project(self, directory: str) -> bool:
+        prev_project = self.project
         try:
-            self.project = MultiWriterProject(directory)
-            self.project.load()
+            candidate = MultiWriterProject(directory)
+            candidate.load()
+            self.project = candidate
         except (PermissionError, OSError) as err:
+            self.project = prev_project
             QMessageBox.critical(
                 self,
                 "Cannot Open Project",

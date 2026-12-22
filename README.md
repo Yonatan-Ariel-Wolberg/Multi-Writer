@@ -111,6 +111,37 @@ multi-writer
 
 ---
 
+### Clean Uninstall / Removal
+Multi-Writer can be completely removed at any time without leaving stray shortcuts, desktop entries, caches, or Windows registry keys. **By default, your manuscripts in `Documents/Multi-Writer Projects` are preserved safely.**
+
+- **Windows (Settings or PowerShell):**
+  - Uninstall cleanly via **Settings → Apps → Installed Apps → Multi-Writer** (or Start Menu → *Uninstall Multi-Writer*), **or** run the 1-line uninstaller:
+  ```powershell
+  irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex
+  # Optional: also remove user manuscripts in Documents\Multi-Writer Projects
+  powershell -ExecutionPolicy Bypass -File uninstall.ps1 -PurgeUserData
+  ```
+- **macOS & Linux (1-line or local command):**
+  ```bash
+  # Local command installed by install.sh:
+  ~/.local/bin/uninstall-multi-writer
+
+  # Or 1-line remote uninstaller:
+  curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash
+
+  # Optional: also delete manuscripts in ~/Documents/Multi-Writer Projects
+  bash uninstall.sh --purge-user-data --yes
+
+  # Linux desktop entry only:
+  ./install_linux_desktop.sh --uninstall
+  ```
+- **Python Setup Wizard CLI:**
+  ```bash
+  python3 installer_gui.py --uninstall --yes
+  ```
+
+---
+
 ## 🧪 Test Suite
 Run the full Python unit test suite:
 ```bash

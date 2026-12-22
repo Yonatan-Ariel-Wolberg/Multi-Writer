@@ -1,16 +1,67 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Multi-Writer Linux Desktop Integration Script
-# Creates system launcher, registers application icon, and binds file associations.
+# Creates or cleanly removes the system launcher, icon, and file associations.
+# Usage:
+#   ./install_linux_desktop.sh             Install desktop launcher and icon
+#   ./install_linux_desktop.sh --uninstall Remove desktop launcher and icon
 # ==============================================================================
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$SCRIPT_DIR"
 ICON_PATH="$APP_DIR/icon.png"
-LAUNCHER_PATH="$HOME/.local/share/applications/multi-writer.desktop"
+APPLICATIONS_DIR="$HOME/.local/share/applications"
+LAUNCHER_PATH="$APPLICATIONS_DIR/multi-writer.desktop"
+DESKTOP_SHORTCUT="$HOME/Desktop/multi-writer.desktop"
+ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+INSTALLED_ICON="$ICON_DIR/multi-writer.png"
 
-mkdir -p "$HOME/.local/share/applications"
+refresh_desktop_caches() {
+    if [ -d "$APPLICATIONS_DIR" ] && command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$APPLICATIONS_DIR" 2>/dev/null || true
+    fi
+    if [ -d "$HOME/.local/share/icons/hicolor" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+    fi
+}
+
+if [ "${1:-}" = "--uninstall" ]; then
+    echo "Removing Multi-Writer Linux Desktop launcher and icon..."
+    rm -f "$LAUNCHER_PATH" "$DESKTOP_SHORTCUT"
+    shopt -s nullglob
+    for icon_file in "$HOME"/.local/share/icons/hicolor/*/apps/multi-writer.png; do
+        rm -f "$icon_file"
+    done
+    shopt -u nullglob
+    refresh_desktop_caches
+    echo "✅ Multi-Writer desktop entry and icons have been cleanly removed."
+    exit 0
+fi
+
+mkdir -p "$APPLICATIONS_DIR"
+
+# Prefer bundled standalone binary, then isolated .venv Python, then system python3
+if [ -x "$APP_DIR/bin/Multi-Writer" ]; then
+    EXEC_LINE="\"$APP_DIR/bin/Multi-Writer\" %F"
+elif [ -x "$APP_DIR/Multi-Writer" ]; then
+    EXEC_LINE="\"$APP_DIR/Multi-Writer\" %F"
+elif [ -x "$APP_DIR/dist/Multi-Writer/Multi-Writer" ]; then
+    EXEC_LINE="\"$APP_DIR/dist/Multi-Writer/Multi-Writer\" %F"
+elif [ -x "$APP_DIR/.venv/bin/python3" ]; then
+    EXEC_LINE="\"$APP_DIR/.venv/bin/python3\" \"$APP_DIR/run.py\" %F"
+elif [ -x "$APP_DIR/.venv/bin/python" ]; then
+    EXEC_LINE="\"$APP_DIR/.venv/bin/python\" \"$APP_DIR/run.py\" %F"
+else
+    EXEC_LINE="python3 \"$APP_DIR/run.py\" %F"
+fi
+
+ICON_VALUE="$ICON_PATH"
+if [ -f "$ICON_PATH" ]; then
+    mkdir -p "$ICON_DIR"
+    cp "$ICON_PATH" "$INSTALLED_ICON"
+    ICON_VALUE="multi-writer"
+fi
 
 echo "Creating Linux Desktop launcher at $LAUNCHER_PATH..."
 
@@ -21,8 +72,8 @@ Type=Application
 Name=Multi-Writer
 GenericName=Offline Writing Studio
 Comment=Offline Academic & Creative Writing Studio (Overleaf, Scrivener, Markdown, DOCX, Zotero, Mendeley, Plottr)
-Exec=python3 "$APP_DIR/run.py" %F
-Icon=$ICON_PATH
+Exec=$EXEC_LINE
+Icon=$ICON_VALUE
 Terminal=false
 Categories=Office;WordProcessor;TextEditor;Publishing;Science;Education;
 MimeType=application/x-multi-writer;text/markdown;text/x-markdown;
@@ -31,11 +82,8 @@ StartupWMClass=Multi-Writer
 EOF
 
 chmod +x "$LAUNCHER_PATH"
-
-# Update desktop database if command exists
-if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-fi
+refresh_desktop_caches
 
 echo "✅ Multi-Writer has been registered in your application menu with icon!"
 echo "You can now launch Multi-Writer from your desktop application launcher."
+echo "To remove the launcher later, run: $SCRIPT_DIR/install_linux_desktop.sh --uninstall"

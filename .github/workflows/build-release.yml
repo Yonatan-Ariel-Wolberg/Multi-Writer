@@ -82,7 +82,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: cmd
         run: |
-          pyinstaller --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer/ui/assets;multi_writer/ui/assets" --add-data "icon.png;." --collect-all PyQt6 --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtMultimedia run.py
+          pyinstaller --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer\ui\assets;multi_writer\ui\assets" --add-data "icon.png;." --collect-all PyQt6 --collect-all PyQt6.QtWebEngineCore --collect-all PyQt6.QtWebEngineWidgets --collect-all PyQt6.QtWebChannel --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --exclude-module PyQt6.QtBluetooth --exclude-module PyQt6.QtSensors --exclude-module PyQt6.QtNfc --exclude-module PyQt6.QtTest run.py
 
       - name: Build Standalone App Bundle (macOS)
         if: matrix.os == 'macos-latest'
@@ -96,20 +96,42 @@ jobs:
         run: |
           bash build_unix.sh
 
+      - name: Verify Standalone Binary
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            test -s "dist/Multi-Writer/Multi-Writer.exe"
+            ls -lh "dist/Multi-Writer/Multi-Writer.exe"
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            test -d "dist/Multi-Writer.app"
+            test -s "dist/Multi-Writer.app/Contents/MacOS/Multi-Writer"
+            ls -lh "dist/Multi-Writer.app/Contents/MacOS/Multi-Writer"
+          else
+            test -s "dist/Multi-Writer/Multi-Writer"
+            test -x "dist/Multi-Writer/Multi-Writer"
+            ls -lh "dist/Multi-Writer/Multi-Writer"
+          fi
+
       - name: Build Windows Install Wizard with Inno Setup
         if: matrix.os == 'windows-latest'
         shell: cmd
         run: |
           "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\setup.iss
+          if not exist "dist\Multi-Writer-Setup.exe" exit /b 1
 
       - name: Package Release Archives
         shell: bash
         run: |
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
-            (cd dist && zip -r "../${{ matrix.artifact_name }}.zip" "Multi-Writer.app")
+            cp uninstall.sh dist/uninstall.sh
+            chmod +x dist/uninstall.sh
+            (cd dist && zip -r "../${{ matrix.artifact_name }}.zip" "Multi-Writer.app" "uninstall.sh")
           elif [ "${{ matrix.os }}" = "windows-latest" ]; then
+            cp uninstall.ps1 dist/Multi-Writer/uninstall.ps1
             (cd dist && python -m zipfile -c "../${{ matrix.artifact_name }}.zip" "Multi-Writer")
           else
+            cp uninstall.sh dist/Multi-Writer/uninstall.sh
+            chmod +x dist/Multi-Writer/uninstall.sh
             (cd dist && tar -czf "../${{ matrix.artifact_name }}.tar.gz" "Multi-Writer")
           fi
 
