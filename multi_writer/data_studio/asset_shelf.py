@@ -140,11 +140,23 @@ class ShelfAssetManager:
     @classmethod
     def save_assets(cls, project_root: str, assets: List[ShelfAsset]):
         file_path = cls.get_shelf_file(project_root)
+        parent_dir = os.path.dirname(os.path.abspath(file_path))
+        os.makedirs(parent_dir, exist_ok=True)
+        tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
         try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump([a.to_dict() for a in assets], f, indent=2)
+            payload = json.dumps([a.to_dict() for a in assets], indent=2)
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, file_path)
         except Exception:
-            pass
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
 
 
 class FigureTableAssetShelfDock(QDockWidget):
@@ -227,8 +239,8 @@ class FigureTableAssetShelfDock(QDockWidget):
 
     def add_asset(self, asset: ShelfAsset):
         """Adds a newly pinned figure or table to the shelf and persists it."""
-        # Check duplicate by id or title
-        existing = [i for i, a in enumerate(self.assets) if a.id == asset.id or a.title == asset.title]
+        # Deduplicate strictly by asset ID so distinct assets sharing a title are preserved
+        existing = [i for i, a in enumerate(self.assets) if a.id == asset.id]
         if existing:
             self.assets[existing[0]] = asset
         else:
@@ -312,11 +324,11 @@ class FigureTableAssetShelfDock(QDockWidget):
                 "🌐 Plotly" if asset.asset_type == "figure_interactive" else "📷 Image"
             )
         )
-        badge_lbl = QLabel(f"<b>{type_badge}</b>")
+        badge_lbl = QLabel(f"<b>{html.escape(type_badge)}</b>")
         badge_lbl.setStyleSheet("background: #eff6ff; color: #2563eb; padding: 2px 6px; border-radius: 4px; font-size: 10px;")
         hdr.addWidget(badge_lbl)
 
-        title_lbl = QLabel(f"<b>{asset.title}</b>")
+        title_lbl = QLabel(f"<b>{html.escape(str(asset.title))}</b>")
         title_lbl.setStyleSheet("color: #0f172a; font-size: 12px;")
         hdr.addWidget(title_lbl)
         hdr.addStretch()
@@ -330,9 +342,9 @@ class FigureTableAssetShelfDock(QDockWidget):
         layout.addLayout(hdr)
 
         # Caption & Label Info
-        info_text = f"<span style='color: #64748b;'>{html.escape(asset.caption or asset.title)}</span>"
+        info_text = f"<span style='color: #64748b;'>{html.escape(str(asset.caption or asset.title))}</span>"
         if asset.label:
-            info_text += f"<br><code style='color: #8b5cf6; font-size: 10px;'>\\ref{{{asset.label}}}</code>"
+            info_text += f"<br><code style='color: #8b5cf6; font-size: 10px;'>\\ref{{{html.escape(str(asset.label))}}}</code>"
         lbl_info = QLabel(info_text)
         lbl_info.setWordWrap(True)
         layout.addWidget(lbl_info)
@@ -419,7 +431,11 @@ class FigureTableAssetShelfDock(QDockWidget):
         dest_dir = os.path.join(self.project_path, "figures")
         os.makedirs(dest_dir, exist_ok=True)
         dest_path = os.path.join(dest_dir, fname)
-        shutil.copyfile(file_path, dest_path)
+        try:
+            if os.path.abspath(file_path) != os.path.abspath(dest_path):
+                shutil.copyfile(file_path, dest_path)
+        except shutil.SameFileError:
+            pass
 
         base_name = os.path.splitext(fname)[0]
         new_asset = ShelfAsset(

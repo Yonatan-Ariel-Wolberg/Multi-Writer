@@ -2,12 +2,17 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Multi-Writer — The Ultimate Offline Academic & Creative Writing Studio</title>
     <meta name="description" content="100% Offline writing studio uniting Overleaf (LaTeX/Markdown), Scrivener (Binder & Corkboard), Microsoft Word (DOCX), Zotero/Mendeley (BibTeX), and Plottr (Timeline Matrix).">
     <link rel="icon" type="image/png" href="icon.png">
+    <link rel="apple-touch-icon" href="assets/icon-192.png">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#080c14">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Multi-Writer">
     <!-- KaTeX Mathematical Typography CDN -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
@@ -1238,18 +1243,107 @@
             text-decoration: underline;
         }
 
-        /* Responsive */
-        @media (max-width: 768px) {
+        /* Accessibility & Safe Area Insets */
+        :focus-visible {
+            outline: 2px solid var(--primary-light);
+            outline-offset: 2px;
+        }
+
+        .container {
+            padding-left: max(24px, env(safe-area-inset-left));
+            padding-right: max(24px, env(safe-area-inset-right));
+        }
+
+        footer {
+            padding-bottom: max(50px, env(safe-area-inset-bottom));
+        }
+
+        /* Responsive — Tablet & Touch Ergonomics */
+        @media (max-width: 1024px) {
             .split-view {
                 grid-template-columns: 1fr;
-                height: 600px;
+                height: auto;
+                min-height: 640px;
+            }
+            .pane-textarea, .pane-preview {
+                min-height: 280px;
+            }
+            .hierarchy-grid, .knime-inspector-grid {
+                grid-template-columns: 1fr;
+            }
+            .studio-tabs {
+                display: flex;
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                gap: 6px;
+                padding-bottom: 6px;
+            }
+            .studio-tab-btn,
+            .platform-chip,
+            .copy-btn,
+            .btn-run-tests,
+            .btn-card-dl,
+            .smart-btn,
+            .snowflake-step-btn,
+            .knime-node,
+            .tree-scene-item,
+            .nav-links a {
+                min-height: 44px;
+                min-width: 44px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+            }
+            .downloads-grid, .features-grid {
+                grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            }
+            .matrix-row {
+                grid-template-columns: 130px repeat(3, minmax(170px, 1fr));
+                overflow-x: auto;
+            }
+        }
+
+        @media (pointer: coarse) {
+            .studio-tab-btn,
+            .platform-chip,
+            .copy-btn,
+            .btn-run-tests,
+            .btn-card-dl,
+            .smart-btn,
+            .snowflake-step-btn {
+                min-height: 44px;
+                min-width: 44px;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .nav-inner {
+                flex-wrap: wrap;
+                height: auto;
+                padding: 10px 0;
+                gap: 8px;
+            }
+            .nav-links {
+                display: flex;
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                gap: 12px;
+                width: 100%;
+                padding-bottom: 4px;
+            }
+            .nav-links a {
+                white-space: nowrap;
+                padding: 6px 10px;
+            }
+            .split-view {
+                grid-template-columns: 1fr;
+                height: auto;
             }
             .matrix-row {
                 grid-template-columns: 120px repeat(3, 180px);
                 overflow-x: auto;
-            }
-            .nav-links {
-                display: none;
             }
         }
     </style>
@@ -1298,21 +1392,23 @@
                 <span id="smart-btn-icon">🪟</span>
                 <span id="smart-btn-text">Download for Windows (Setup Wizard)</span>
             </a>
-            <div class="smart-btn-sub" id="smart-btn-sub">Multi-Writer v1.0.0 • Verified Build • 64-bit</div>
+            <div class="smart-btn-sub" id="smart-btn-sub">Multi-Writer v1.1.0 • Verified Build • 64-bit</div>
 
-            <div class="other-platforms-bar">
-                <span>Or download for:</span>
-                <span class="platform-chip" onclick="switchPlatform('windows')">🪟 Windows</span>
-                <span class="platform-chip" onclick="switchPlatform('macos')">🍎 macOS</span>
-                <span class="platform-chip" onclick="switchPlatform('linux')">🐧 Linux</span>
+            <div class="other-platforms-bar" role="group" aria-label="Select platform">
+                <span>Or select platform:</span>
+                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('windows')" onkeydown="handleKeyActivate(event, () => switchPlatform('windows'))">🪟 Windows</span>
+                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('macos')" onkeydown="handleKeyActivate(event, () => switchPlatform('macos'))">🍎 macOS</span>
+                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('linux')" onkeydown="handleKeyActivate(event, () => switchPlatform('linux'))">🐧 Linux</span>
+                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('ios')" onkeydown="handleKeyActivate(event, () => switchPlatform('ios'))">📱 iOS / iPadOS</span>
+                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('android')" onkeydown="handleKeyActivate(event, () => switchPlatform('android'))">🤖 Android</span>
             </div>
 
-            <!-- Automated 1-Line Terminal Installers -->
-            <div class="terminal-box">
+            <!-- Automated 1-Line Terminal Installers (Hidden automatically on Mobile/Tablet PWA) -->
+            <div class="terminal-box" id="terminal-box">
                 <div class="terminal-code" id="terminal-cmd">
                     irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
                 </div>
-                <button class="copy-btn" onclick="copyTerminalCmd()">Copy Command</button>
+                <button class="copy-btn" id="copy-terminal-btn" onclick="copyTerminalCmd()">Copy Command</button>
             </div>
         </div>
     </section>
@@ -1335,24 +1431,25 @@
                 <div class="window-title">
                     <span>🛡️</span> Multi-Writer Studio — [Manuscript: The Quantum Horizon]
                 </div>
-                <div style="font-size: 0.75rem; color: #10b981; font-weight: 600;">
-                    ● Air-Gapped Vault Active
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span id="autosave-status" style="font-size: 0.75rem; color: #10b981; font-weight: 600;">● Local Auto-Save Active</span>
+                    <button class="copy-btn" style="padding:3px 8px; font-size:0.72rem; min-height:28px; min-width:28px;" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts to defaults">↺ Reset Drafts</button>
                 </div>
             </div>
 
             <!-- Studio Tabs -->
-            <div class="studio-tabs">
-                <button class="studio-tab-btn active" onclick="showStudioTab('editor')">📝 Markdown Studio</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('latex')">🔬 Overleaf LaTeX Studio</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('docx')">📄 Word (.docx) Studio</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('datastudio')">📊 Data Studio (Calc &amp; Tableau)</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('knime')">⚙️ KNIME DAG Pipeline</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('chapters')">🌿 Chapter &amp; Scene Hierarchy</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('snowflake')">❄️ Manuskript Snowflake</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('corkboard')">📌 Scrivener Corkboard</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('plottr')">🗺️ Plottr Timeline</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('assetshelf')">🗂️ Figures Asset Shelf</button>
-                <button class="studio-tab-btn" onclick="showStudioTab('zotero')">📚 Zotero References</button>
+            <div class="studio-tabs" role="tablist" aria-label="Multi-Writer Studio Modules">
+                <button class="studio-tab-btn active" role="tab" aria-selected="true" onclick="showStudioTab('editor')">📝 Markdown Studio</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('latex')">🔬 Overleaf LaTeX Studio</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('docx')">📄 Word (.docx) Studio</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">📊 Data Studio (Calc &amp; Tableau)</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('knime')">⚙️ KNIME DAG Pipeline</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">🌿 Chapter &amp; Scene Hierarchy</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">❄️ Manuskript Snowflake</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">📌 Scrivener Corkboard</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">🗺️ Plottr Timeline</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">🗂️ Figures Asset Shelf</button>
+                <button class="studio-tab-btn" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">📚 Zotero References</button>
             </div>
 
             <!-- Tab 1: Live Markdown & LaTeX Math Editor -->
@@ -1753,7 +1850,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                     <!-- Visual Node DAG Area -->
                     <div class="knime-dag-area">
-                        <div class="knime-node selected" id="knime-node-1" onclick="selectKnimeNode(1)">
+                        <div class="knime-node selected" id="knime-node-1" role="button" tabindex="0" onclick="selectKnimeNode(1)" onkeydown="handleKeyActivate(event, () => selectKnimeNode(1))">
                             <div class="knime-node-status" id="knime-status-1"></div>
                             <div style="font-size:1.6rem; margin-bottom:4px;">📁</div>
                             <div style="font-weight:700; font-size:0.88rem; color:#ffffff;">CSV Reader</div>
@@ -1762,7 +1859,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                         <div class="knime-edge-arrow">➜</div>
 
-                        <div class="knime-node" id="knime-node-2" onclick="selectKnimeNode(2)">
+                        <div class="knime-node" id="knime-node-2" role="button" tabindex="0" onclick="selectKnimeNode(2)" onkeydown="handleKeyActivate(event, () => selectKnimeNode(2))">
                             <div class="knime-node-status" id="knime-status-2"></div>
                             <div style="font-size:1.6rem; margin-bottom:4px;">🔍</div>
                             <div style="font-weight:700; font-size:0.88rem; color:#ffffff;">Row Filter</div>
@@ -1771,7 +1868,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                         <div class="knime-edge-arrow">➜</div>
 
-                        <div class="knime-node" id="knime-node-3" onclick="selectKnimeNode(3)">
+                        <div class="knime-node" id="knime-node-3" role="button" tabindex="0" onclick="selectKnimeNode(3)" onkeydown="handleKeyActivate(event, () => selectKnimeNode(3))">
                             <div class="knime-node-status" id="knime-status-3"></div>
                             <div style="font-size:1.6rem; margin-bottom:4px;">🔗</div>
                             <div style="font-weight:700; font-size:0.88rem; color:#ffffff;">Joiner Node</div>
@@ -1780,7 +1877,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                         <div class="knime-edge-arrow">➜</div>
 
-                        <div class="knime-node" id="knime-node-4" onclick="selectKnimeNode(4)">
+                        <div class="knime-node" id="knime-node-4" role="button" tabindex="0" onclick="selectKnimeNode(4)" onkeydown="handleKeyActivate(event, () => selectKnimeNode(4))">
                             <div class="knime-node-status" id="knime-status-4"></div>
                             <div style="font-size:1.6rem; margin-bottom:4px;">🧮</div>
                             <div style="font-weight:700; font-size:0.88rem; color:#ffffff;">Math Formula</div>
@@ -1789,7 +1886,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                         <div class="knime-edge-arrow">➜</div>
 
-                        <div class="knime-node" id="knime-node-5" onclick="selectKnimeNode(5)">
+                        <div class="knime-node" id="knime-node-5" role="button" tabindex="0" onclick="selectKnimeNode(5)" onkeydown="handleKeyActivate(event, () => selectKnimeNode(5))">
                             <div class="knime-node-status" id="knime-status-5"></div>
                             <div style="font-size:1.6rem; margin-bottom:4px;">📈</div>
                             <div style="font-weight:700; font-size:0.88rem; color:#ffffff;">Linear Regression</div>
@@ -1883,15 +1980,15 @@ This document outlines the operational deployment of our air-gapped quantum tele
                                 <span>📖 Chapter 1: The Geneva Anomaly</span>
                                 <span style="font-size:0.75rem; color:#f59e0b;">⚡ 6/10</span>
                             </div>
-                            <div class="tree-scene-item active" onclick="selectSceneDemo(1, 'Scene 1.1: Chronometer Desync')">
+                            <div class="tree-scene-item active" role="button" tabindex="0" onclick="selectSceneDemo(1, 'Scene 1.1: Chronometer Desync', this)" onkeydown="handleKeyActivate(event, () => selectSceneDemo(1, 'Scene 1.1: Chronometer Desync', this))">
                                 <span>• 1.1: Chronometer Desync</span>
                                 <span style="font-size:0.72rem; color:#10b981;">POV: Thorne</span>
                             </div>
-                            <div class="tree-scene-item" onclick="selectSceneDemo(2, 'Scene 1.2: The Unspoken Leak')">
+                            <div class="tree-scene-item" role="button" tabindex="0" onclick="selectSceneDemo(2, 'Scene 1.2: The Unspoken Leak', this)" onkeydown="handleKeyActivate(event, () => selectSceneDemo(2, 'Scene 1.2: The Unspoken Leak', this))">
                                 <span>• 1.2: The Unspoken Leak</span>
                                 <span style="font-size:0.72rem; color:#38bdf8;">POV: Evelyn</span>
                             </div>
-                            <div class="tree-scene-item" onclick="selectSceneDemo(3, 'Scene 1.3: Threshold Crossing')">
+                            <div class="tree-scene-item" role="button" tabindex="0" onclick="selectSceneDemo(3, 'Scene 1.3: Threshold Crossing', this)" onkeydown="handleKeyActivate(event, () => selectSceneDemo(3, 'Scene 1.3: Threshold Crossing', this))">
                                 <span>• 1.3: Threshold Crossing</span>
                                 <span style="font-size:0.72rem; color:#10b981;">POV: Thorne</span>
                             </div>
@@ -1900,11 +1997,11 @@ This document outlines the operational deployment of our air-gapped quantum tele
                                 <span>📖 Chapter 2: The Severed Line</span>
                                 <span style="font-size:0.75rem; color:#ef4444;">⚡ 8/10</span>
                             </div>
-                            <div class="tree-scene-item" onclick="selectSceneDemo(4, 'Scene 2.1: Network Blackout')">
+                            <div class="tree-scene-item" role="button" tabindex="0" onclick="selectSceneDemo(4, 'Scene 2.1: Network Blackout', this)" onkeydown="handleKeyActivate(event, () => selectSceneDemo(4, 'Scene 2.1: Network Blackout', this))">
                                 <span>• 2.1: Network Blackout</span>
                                 <span style="font-size:0.72rem; color:#38bdf8;">POV: Evelyn</span>
                             </div>
-                            <div class="tree-scene-item" onclick="selectSceneDemo(5, 'Scene 2.2: The Subterranean Vault')">
+                            <div class="tree-scene-item" role="button" tabindex="0" onclick="selectSceneDemo(5, 'Scene 2.2: The Subterranean Vault', this)" onkeydown="handleKeyActivate(event, () => selectSceneDemo(5, 'Scene 2.2: The Subterranean Vault', this))">
                                 <span>• 2.2: The Subterranean Vault</span>
                                 <span style="font-size:0.72rem; color:#10b981;">POV: Thorne</span>
                             </div>
@@ -1914,7 +2011,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
                                 <span>📖 Chapter 3: Dimensional Resonance</span>
                                 <span style="font-size:0.75rem; color:#ef4444;">⚡ 9/10</span>
                             </div>
-                            <div class="tree-scene-item" onclick="selectSceneDemo(6, 'Scene 3.1: Harmonic Alignment')">
+                            <div class="tree-scene-item" role="button" tabindex="0" onclick="selectSceneDemo(6, 'Scene 3.1: Harmonic Alignment', this)" onkeydown="handleKeyActivate(event, () => selectSceneDemo(6, 'Scene 3.1: Harmonic Alignment', this))">
                                 <span>• 3.1: Harmonic Alignment</span>
                                 <span style="font-size:0.72rem; color:#10b981;">POV: Thorne</span>
                             </div>
@@ -1930,7 +2027,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
                                 <span class="platform-chip" style="font-size:0.75rem; background:rgba(16,185,129,0.2); color:#10b981;">Status: Polished</span>
                             </div>
                             <div style="flex:1; padding:14px; display:flex; flex-direction:column; gap:10px;">
-                                <textarea id="scene-editor-text" style="flex:1; background:#090d16; border:1px solid var(--border); border-radius:6px; color:#f1f5f9; padding:12px; font-family:'Segoe UI', sans-serif; font-size:0.92rem; line-height:1.6; resize:none;">The digital chronometer suspended above the central containment housing flickered once, then ticked backward by exactly 4.2 seconds.
+                                <textarea id="scene-editor-text" oninput="savePlaygroundState()" style="flex:1; background:#090d16; border:1px solid var(--border); border-radius:6px; color:#f1f5f9; padding:12px; font-family:'Segoe UI', sans-serif; font-size:0.92rem; line-height:1.6; resize:none;">The digital chronometer suspended above the central containment housing flickered once, then ticked backward by exactly 4.2 seconds.
 
 Dr. Thorne gripped the cold stainless steel railing of the observation gantry. "Did anyone else log that delta?"
 
@@ -1980,7 +2077,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                             <p style="font-size:0.85rem; color:#94a3b8; margin-bottom:12px;" id="snow-step-instruction">
                                 Describe who the protagonist is, their overarching story goal, the primary opposition, and the core stakes in a single punchy sentence.
                             </p>
-                            <textarea id="snow-step-input" style="width:100%; min-height:80px; background:#090d16; border:1px solid var(--border); border-radius:6px; color:#38bdf8; padding:10px; font-family:'Segoe UI', sans-serif; font-size:0.95rem; resize:none;">A reclusive quantum physicist discovers his underground particle reactor is ticking backward in time, triggering a global timeline collapse.</textarea>
+                            <textarea id="snow-step-input" oninput="savePlaygroundState()" style="width:100%; min-height:80px; background:#090d16; border:1px solid var(--border); border-radius:6px; color:#38bdf8; padding:10px; font-family:'Segoe UI', sans-serif; font-size:0.95rem; resize:none;">A reclusive quantum physicist discovers his underground particle reactor is ticking backward in time, triggering a global timeline collapse.</textarea>
                             <div style="margin-top:12px; display:flex; gap:10px; align-items:center;">
                                 <span style="font-size:0.8rem; color:#10b981; font-weight:600;">✓ Ready to expand into Step 2 Three-Disaster Paragraph</span>
                             </div>
@@ -2220,7 +2317,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     <span class="test-status-badge status-pending" id="badge-25">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-26">
-                    <span>test_decoupled_hybrid_architecture_and_texstudio (Python+Qt6, llama.cpp IPC, PyO3 Rust indexer & TeX bad-box inspector)</span>
+                    <span>test_hybrid_architecture_and_xss_sanitizer (DOM XSS escaping, architecture sections &amp; TeX bad-box checks)</span>
                     <span class="test-status-badge status-pending" id="badge-26">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-27">
@@ -2268,7 +2365,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">🍎</div>
                 <h3 class="card-title">macOS</h3>
-                <p class="card-desc">macOS 11+ (Apple Silicon & Intel)<br>Universal native Application bundle (.app) with Retina graphics.</p>
+                <p class="card-desc">macOS 11+ (Desktop .app)<br>Standalone PyInstaller Application bundle (.app) with native .icns icon.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS.zip" class="btn-card-dl">
                     <span>⬇️</span> Download for macOS (.zip)
                 </a>
@@ -2284,30 +2381,30 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 </a>
             </div>
 
-            <!-- Python & Web Source Bundle Card -->
+            <!-- Python & Cross-Platform Source Card -->
             <div class="download-card">
                 <div class="card-icon">📦</div>
-                <h3 class="card-title">Direct Python / Source</h3>
-                <p class="card-desc">Cross-Platform (Python 3.9+)<br>Direct web package download with full AST engine & CLI.</p>
-                <a href="downloads/multiwriter-latest.zip" class="btn-card-dl" style="margin-bottom: 10px;">
-                    <span>⬇️</span> Full Source Archive (.zip)
+                <h3 class="card-title">Python CLI &amp; Source (MIT)</h3>
+                <p class="card-desc">Cross-Platform (Python 3.9+)<br>Install core MIT dual-engine via <code>pip install -e .</code> or view verified release checksums.</p>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases" target="_blank" rel="noopener" class="btn-card-dl" style="margin-bottom: 10px;">
+                    <span>⬇️</span> GitHub Releases &amp; SHA256SUMS
                 </a>
-                <a href="downloads/multiwriter-0.1.0.tar.gz" class="btn-card-dl" style="background: transparent; border-color: rgba(255,255,255,0.1); color: var(--text-muted);">
-                    Python Sdist (.tar.gz)
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" rel="noopener" class="btn-card-dl" style="background: transparent; border-color: rgba(255,255,255,0.1); color: var(--text-muted);">
+                    View Source Repository
                 </a>
             </div>
         </div>
     </section>
 
-    <!-- Decoupled Hybrid Architecture Section -->
+    <!-- Architecture Section -->
     <section class="container" id="architecture" style="margin-bottom: 80px;">
         <div style="text-align: center; margin-bottom: 40px;">
             <div class="hero-badge" style="margin-bottom: 14px;">
-                <span class="pulse-dot"></span> Strategic Design Pattern
+                <span class="pulse-dot"></span> Transparent Open-Source Architecture
             </div>
-            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;">The Decoupled Hybrid Architecture</h2>
+            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;">Dual-Engine Core &amp; Next-Gen Cross-Platform Stack</h2>
             <p style="color: var(--text-muted); font-size: 1.05rem; max-width: 820px; margin: 0 auto;">
-                Inspired by the engineering patterns of VS Code, Obsidian, and LM Studio: Native compiled C++ GUI speed, C/C++ neural tensor inference via localhost IPC, and optional PyO3 Rust indexing.
+                MIT-licensed Python dual-engine &amp; CLI, optional GPLv3 PyQt6 legacy desktop GUI, and a 100% permissive MIT/Apache-2.0 Tauri v2 + C++20/Rust + TypeScript cross-platform architecture in <code>nextgen/</code>.
             </p>
         </div>
 
@@ -2316,10 +2413,10 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 28px; position: relative;">
                 <div style="position: absolute; top: 18px; right: 18px; background: rgba(99, 102, 241, 0.15); color: #818cf8; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;">LAYER 1</div>
                 <div style="font-size: 2.2rem; margin-bottom: 12px;">🖥️</div>
-                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Application &amp; Editor Layer</h3>
-                <div style="color: #6366f1; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Python 3.12 + PyQt6 (Native Compiled C++)</div>
+                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Dual-Engine &amp; Optional Desktop GUI</h3>
+                <div style="color: #6366f1; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Python 3.9+ Core (MIT) + Optional PyQt6 GUI (GPLv3)</div>
                 <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.6;">
-                    The user interface executes via compiled C++ Qt6 widgets running at native hardware speed. Python provides clean maintenance for multi-format text transforms, Scrivener corkboards, BibTeX parsers, and zero-dependency OOXML/ODF export workflows while keeping the application download under 30 MB.
+                    The core <code>multiwriter</code> LaTeX AST, OMML, and ISO/IEC 29500 OpenXML engine is 100% MIT-licensed. The optional legacy desktop GUI (<code>multi-writer[gui]</code>) uses PyQt6/PyQt6-WebEngine (GPLv3) for Windows, macOS, and Linux desktop workstations.
                 </p>
             </div>
 
@@ -2327,21 +2424,21 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 28px; position: relative;">
                 <div style="position: absolute; top: 18px; right: 18px; background: rgba(16, 185, 129, 0.15); color: #10b981; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;">LAYER 2</div>
                 <div style="font-size: 2.2rem; margin-bottom: 12px;">🧠</div>
-                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">AI &amp; Heavy Tensor Engine</h3>
-                <div style="color: #10b981; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">C/C++ via llama.cpp / Ollama (AVX-512 &amp; CUDA)</div>
+                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Local AI &amp; Offline Heuristic NLP</h3>
+                <div style="color: #10b981; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Optional llama.cpp / Ollama Loopback HTTP (127.0.0.1)</div>
                 <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.6;">
-                    Raw neural network tensor execution is offloaded to a specialized C/C++ runtime powered by optimized AVX-512, Metal, and CUDA kernels. Multi-Writer communicates over localhost IPC with zero network latency and zero binary bloat, backed by an air-gapped heuristic NLP engine.
+                    Optional local LLM inference connects strictly over loopback HTTP (<code>http://127.0.0.1:11434</code>) to a user-managed Ollama or llama.cpp runtime—avoiding bundled multi-gigabyte model weights—and falls back automatically to pure-Python heuristic NLP when offline.
                 </p>
             </div>
 
             <!-- Layer 3 -->
             <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 28px; position: relative;">
                 <div style="position: absolute; top: 18px; right: 18px; background: rgba(245, 158, 11, 0.15); color: #f59e0b; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;">LAYER 3</div>
-                <div style="font-size: 2.2rem; margin-bottom: 12px;">🦀</div>
-                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Optional Rust Acceleration</h3>
-                <div style="color: #f59e0b; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">PyO3 Inverted BM25 Indexer</div>
+                <div style="font-size: 2.2rem; margin-bottom: 12px;">🚀</div>
+                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Next-Gen Cross-Platform Core</h3>
+                <div style="color: #f59e0b; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Tauri v2 + C++20 / Rust + TypeScript (MIT / Apache-2.0)</div>
                 <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.6;">
-                    For massive multi-million-word book series and encyclopedic entity bibles, Multi-Writer includes a high-performance text indexer with optional PyO3 Rust extension support, delivering sub-millisecond retrieval across entire sagas with seamless pure-Python fallback.
+                    The <code>nextgen/</code> architecture pairs a portable C++20/Rust native core with a Tauri v2 + TypeScript UI—100% permissive (zero GPL/LGPL/AGPL) across macOS, Windows, Linux, Android, iOS/iPadOS, and this offline-capable Web PWA.
                 </p>
             </div>
         </div>
@@ -2441,8 +2538,8 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
             <div class="feature-box">
                 <span class="feature-icon">🧠</span>
-                <h4 class="feature-title">Offline AI &amp; Decoupled Copilot Engine</h4>
-                <p class="feature-desc">Localhost C/C++ neural tensor inference via llama.cpp / Ollama (Gemma 2B, Llama 3.2 1B/3B, Qwen 2.5) with zero network sockets, paired with an air-gapped heuristic NLP engine for entity extraction, dialogue tracking, and grammar linting.</p>
+                <h4 class="feature-title">Offline AI &amp; Local Loopback Copilot</h4>
+                <p class="feature-desc">Optional local LLM inference via user-managed llama.cpp / Ollama on loopback HTTP (<code>127.0.0.1:11434</code>), paired with an air-gapped pure-Python heuristic NLP engine for entity extraction, dialogue tracking, and grammar linting.</p>
             </div>
 
             <div class="feature-box">
@@ -2474,13 +2571,149 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
     <!-- Footer -->
     <footer>
         <div class="container">
-            <p style="margin-bottom: 8px;">Multi-Writer is an open-source, air-gapped studio created by Yonatan Ariel Wolberg.</p>
-            <p>© 2026 Multi-Writer Project. Released under the MIT License • <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank">View Source on GitHub</a></p>
+            <p style="margin-bottom: 8px;">Multi-Writer is an open-source, offline-first studio created by Yonatan Ariel Wolberg.</p>
+            <p>© 2026 Multi-Writer Project. Core Engine, Web PWA &amp; <code>nextgen/</code> released under the MIT License (optional PyQt6 desktop GUI carries GPLv3) • <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" rel="noopener">View Source on GitHub</a></p>
         </div>
     </footer>
 
     <!-- Interactive Script -->
     <script>
+        // Strict HTML Escaping Utility (Closes all DOM XSS vectors before innerHTML injection)
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        // Keyboard Accessibility Helper for custom interactive controls
+        function handleKeyActivate(event, callback) {
+            if (event && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                callback();
+            }
+        }
+
+        // LocalStorage Persistence Keys & Helpers for Web Playground
+        const PLAYGROUND_STORAGE_KEYS = {
+            markdown: "mw_playground_markdown_v1",
+            latex: "mw_playground_latex_v1",
+            docx: "mw_playground_docx_v1",
+            scene: "mw_playground_scene_v1",
+            snowflake: "mw_playground_snowflake_v1",
+            activeTab: "mw_playground_active_tab_v1"
+        };
+
+        const PLAYGROUND_DEFAULTS = {};
+
+        function safeStorageGet(key) {
+            try {
+                return window.localStorage ? window.localStorage.getItem(key) : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function safeStorageSet(key, value) {
+            try {
+                if (window.localStorage) {
+                    window.localStorage.setItem(key, value);
+                    return true;
+                }
+            } catch (e) {
+                return false;
+            }
+            return false;
+        }
+
+        function safeStorageRemove(key) {
+            try {
+                if (window.localStorage) {
+                    window.localStorage.removeItem(key);
+                }
+            } catch (e) {
+                // Ignore restricted storage environments
+            }
+        }
+
+        function capturePlaygroundDefaults() {
+            const md = document.getElementById("live-markdown-input");
+            const lx = document.getElementById("live-latex-input");
+            const dx = document.getElementById("live-docx-input");
+            const sc = document.getElementById("scene-editor-text");
+            const sn = document.getElementById("snow-step-input");
+            if (md) PLAYGROUND_DEFAULTS.markdown = md.value;
+            if (lx) PLAYGROUND_DEFAULTS.latex = lx.value;
+            if (dx) PLAYGROUND_DEFAULTS.docx = dx.value;
+            if (sc) PLAYGROUND_DEFAULTS.scene = sc.value;
+            if (sn) PLAYGROUND_DEFAULTS.snowflake = sn.value;
+        }
+
+        function savePlaygroundState() {
+            const md = document.getElementById("live-markdown-input");
+            const lx = document.getElementById("live-latex-input");
+            const dx = document.getElementById("live-docx-input");
+            const sc = document.getElementById("scene-editor-text");
+            const sn = document.getElementById("snow-step-input");
+            if (md) safeStorageSet(PLAYGROUND_STORAGE_KEYS.markdown, md.value);
+            if (lx) safeStorageSet(PLAYGROUND_STORAGE_KEYS.latex, lx.value);
+            if (dx) safeStorageSet(PLAYGROUND_STORAGE_KEYS.docx, dx.value);
+            if (sc) safeStorageSet(PLAYGROUND_STORAGE_KEYS.scene, sc.value);
+            if (sn) safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflake, sn.value);
+            const statusEl = document.getElementById("autosave-status");
+            if (statusEl) {
+                statusEl.textContent = "● Saved Locally";
+            }
+        }
+
+        function restorePlaygroundState() {
+            const mappings = [
+                ["live-markdown-input", PLAYGROUND_STORAGE_KEYS.markdown],
+                ["live-latex-input", PLAYGROUND_STORAGE_KEYS.latex],
+                ["live-docx-input", PLAYGROUND_STORAGE_KEYS.docx],
+                ["scene-editor-text", PLAYGROUND_STORAGE_KEYS.scene],
+                ["snow-step-input", PLAYGROUND_STORAGE_KEYS.snowflake]
+            ];
+            let restoredAny = false;
+            mappings.forEach(([elId, key]) => {
+                const saved = safeStorageGet(key);
+                const el = document.getElementById(elId);
+                if (saved !== null && el) {
+                    el.value = saved;
+                    restoredAny = true;
+                }
+            });
+            const savedTab = safeStorageGet(PLAYGROUND_STORAGE_KEYS.activeTab);
+            if (savedTab && document.getElementById(`tab-${savedTab}`)) {
+                showStudioTab(savedTab);
+            }
+            const statusEl = document.getElementById("autosave-status");
+            if (statusEl && restoredAny) {
+                statusEl.textContent = "● Restored from Local Storage";
+            }
+        }
+
+        function resetPlaygroundState() {
+            Object.values(PLAYGROUND_STORAGE_KEYS).forEach(safeStorageRemove);
+            const md = document.getElementById("live-markdown-input");
+            const lx = document.getElementById("live-latex-input");
+            const dx = document.getElementById("live-docx-input");
+            const sc = document.getElementById("scene-editor-text");
+            const sn = document.getElementById("snow-step-input");
+            if (md && PLAYGROUND_DEFAULTS.markdown !== undefined) md.value = PLAYGROUND_DEFAULTS.markdown;
+            if (lx && PLAYGROUND_DEFAULTS.latex !== undefined) lx.value = PLAYGROUND_DEFAULTS.latex;
+            if (dx && PLAYGROUND_DEFAULTS.docx !== undefined) dx.value = PLAYGROUND_DEFAULTS.docx;
+            if (sc && PLAYGROUND_DEFAULTS.scene !== undefined) sc.value = PLAYGROUND_DEFAULTS.scene;
+            if (sn && PLAYGROUND_DEFAULTS.snowflake !== undefined) sn.value = PLAYGROUND_DEFAULTS.snowflake;
+            updateLivePreview();
+            updateLiveLatexPreview();
+            updateLiveDocxPreview();
+            const statusEl = document.getElementById("autosave-status");
+            if (statusEl) statusEl.textContent = "● Drafts Reset to Defaults";
+        }
+
         // Operating System Detection & Smart Download Config
         const releaseBase = "https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download";
 
@@ -2489,30 +2722,62 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 name: "Windows",
                 icon: "🪟",
                 label: "Download for Windows (Setup Wizard)",
-                sub: "Windows 10 / 11 64-bit • Graphical Wizard .exe • ~204 MB",
+                sub: "Multi-Writer v1.1.0 • Windows 10 / 11 64-bit • Graphical Wizard .exe",
                 url: `${releaseBase}/Multi-Writer-Setup.exe`,
-                cmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex"
+                cmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex",
+                isMobilePwa: false
             },
             macos: {
                 name: "macOS",
                 icon: "🍎",
-                label: "Download for macOS (Universal App)",
-                sub: "macOS 11+ (Apple Silicon & Intel) • .app bundle",
+                label: "Download for macOS (.app Bundle)",
+                sub: "Multi-Writer v1.1.0 • macOS 11+ Desktop Bundle (.zip)",
                 url: `${releaseBase}/Multi-Writer-macOS.zip`,
-                cmd: "curl -sSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash"
+                cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
+                isMobilePwa: false
             },
             linux: {
                 name: "Linux",
                 icon: "🐧",
                 label: "Download for Linux (Standalone)",
-                sub: "Ubuntu, Debian, Fedora, Arch • Desktop launcher script",
+                sub: "Multi-Writer v1.1.0 • Ubuntu, Debian, Fedora, Arch • Desktop launcher script",
                 url: `${releaseBase}/Multi-Writer-Linux.tar.gz`,
-                cmd: "curl -sSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash"
+                cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
+                isMobilePwa: false
+            },
+            ios: {
+                name: "iOS / iPadOS",
+                icon: "📱",
+                label: "Launch Offline Web PWA (iPad / iPhone)",
+                sub: "iOS & iPadOS • Tap Safari Share → Add to Home Screen • Native Tauri v2 mobile target in nextgen/",
+                url: "#playground",
+                cmd: "Safari → Share → Add to Home Screen (Offline PWA with Local Auto-Save)",
+                isMobilePwa: true
+            },
+            android: {
+                name: "Android",
+                icon: "🤖",
+                label: "Install Offline Web PWA (Android / Tablet)",
+                sub: "Android & ChromeOS • Tap Browser Menu → Install App / Add to Home Screen • Native Tauri v2 mobile target in nextgen/",
+                url: "#playground",
+                cmd: "Chrome / Firefox Menu → Install App (Offline PWA with Local Auto-Save)",
+                isMobilePwa: true
             }
         };
 
         function detectOS() {
-            const ua = window.navigator.userAgent.toLowerCase();
+            const ua = (window.navigator.userAgent || "").toLowerCase();
+            const navPlatform = (window.navigator.platform || "").toLowerCase();
+            const maxTouch = window.navigator.maxTouchPoints || 0;
+
+            // Detect iOS / iPadOS BEFORE macOS (iPadOS 13+ reports MacIntel with multi-touch)
+            if (/iphone|ipad|ipod/.test(ua) || (navPlatform === "macintel" && maxTouch > 1)) {
+                return "ios";
+            }
+            // Detect Android BEFORE Linux (Android User-Agent includes "Linux")
+            if (ua.includes("android")) {
+                return "android";
+            }
             if (ua.includes("win")) return "windows";
             if (ua.includes("mac")) return "macos";
             if (ua.includes("linux") || ua.includes("x11")) return "linux";
@@ -2528,140 +2793,211 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             document.getElementById("smart-download-btn").href = cfg.url;
             document.getElementById("terminal-cmd").textContent = cfg.cmd;
 
-            document.querySelectorAll(".platform-chip").forEach(el => el.classList.remove("active"));
-            const targetChip = Array.from(document.querySelectorAll(".platform-chip")).find(el => el.textContent.toLowerCase().includes(os));
+            const copyBtn = document.getElementById("copy-terminal-btn");
+            if (copyBtn) {
+                copyBtn.style.display = cfg.isMobilePwa ? "none" : "";
+            }
+
+            document.querySelectorAll(".other-platforms-bar .platform-chip").forEach(el => el.classList.remove("active"));
+            const targetChip = Array.from(document.querySelectorAll(".other-platforms-bar .platform-chip")).find(el => {
+                const txt = el.textContent.toLowerCase();
+                if (os === "ios") return txt.includes("ios");
+                return txt.includes(os);
+            });
             if (targetChip) targetChip.classList.add("active");
         }
 
         function copyTerminalCmd() {
             const cmd = document.getElementById("terminal-cmd").textContent.trim();
-            navigator.clipboard.writeText(cmd).then(() => {
-                const btn = document.querySelector(".copy-btn");
-                btn.textContent = "Copied! ✓";
-                btn.style.background = "#10b981";
-                setTimeout(() => {
-                    btn.textContent = "Copy Command";
-                    btn.style.background = "";
-                }, 2000);
-            });
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(cmd).then(() => {
+                    const btn = document.getElementById("copy-terminal-btn");
+                    if (btn) {
+                        btn.textContent = "Copied! ✓";
+                        btn.style.background = "#10b981";
+                        setTimeout(() => {
+                            btn.textContent = "Copy Command";
+                            btn.style.background = "";
+                        }, 2000);
+                    }
+                });
+            }
         }
 
         function copyCitation(citeKey) {
-            navigator.clipboard.writeText(citeKey).then(() => {
-                alert(`Copied citation key to clipboard: ${citeKey}`);
-            });
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(citeKey).then(() => {
+                    alert(`Copied citation key to clipboard: ${citeKey}`);
+                });
+            }
         }
 
         // Studio Tab Switching
         function showStudioTab(tabId) {
-            document.querySelectorAll(".studio-tab-btn").forEach(b => b.classList.remove("active"));
+            document.querySelectorAll(".studio-tab-btn").forEach(b => {
+                b.classList.remove("active");
+                b.setAttribute("aria-selected", "false");
+            });
             document.querySelectorAll(".studio-tab-content").forEach(c => c.classList.remove("active"));
 
-            const targetBtn = Array.from(document.querySelectorAll(".studio-tab-btn")).find(b => b.getAttribute("onclick").includes(tabId));
-            if (targetBtn) targetBtn.classList.add("active");
+            const targetBtn = Array.from(document.querySelectorAll(".studio-tab-btn")).find(b => (b.getAttribute("onclick") || "").includes(`'${tabId}'`));
+            if (targetBtn) {
+                targetBtn.classList.add("active");
+                targetBtn.setAttribute("aria-selected", "true");
+            }
 
             const targetContent = document.getElementById(`tab-${tabId}`);
             if (targetContent) targetContent.classList.add("active");
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.activeTab, tabId);
         }
 
-        // Live Markdown Previewer
-        // Math Typography via KaTeX
+        // Math Typography via KaTeX (trust: false + strict escapeHtml fallback)
         function renderMathSafely(latex, isDisplay = false) {
+            const safeFallback = escapeHtml(latex);
             if (window.katex) {
                 try {
                     return window.katex.renderToString(latex.trim(), {
                         displayMode: isDisplay,
-                        throwOnError: false
+                        throwOnError: false,
+                        trust: false
                     });
                 } catch (e) {
-                    return `<span class="math-error" style="color:#f87171;">${latex}</span>`;
+                    return `<span class="math-error" style="color:#f87171;">${safeFallback}</span>`;
                 }
             }
-            return `<span class="math-fallback" style="font-family:serif; font-style:italic;">${latex}</span>`;
+            return `<span class="math-fallback" style="font-family:serif; font-style:italic;">${safeFallback}</span>`;
         }
 
-        // Live Markdown Previewer
+        // Live Markdown Previewer (XSS-safe: escape raw user HTML BEFORE Markdown/HTML rendering)
         function updateLivePreview() {
-            const input = document.getElementById("live-markdown-input").value;
+            const elInput = document.getElementById("live-markdown-input");
             const preview = document.getElementById("live-rendered-preview");
+            if (!elInput || !preview) return;
+
+            const input = elInput.value;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.markdown, input);
 
             // Word & char counts
             const words = input.trim() ? input.trim().split(/\s+/).length : 0;
             const chars = input.length;
-            document.getElementById("editor-stats").textContent = `${words} words • ${chars} chars`;
+            const statsEl = document.getElementById("editor-stats");
+            if (statsEl) statsEl.textContent = `${words} words • ${chars} chars`;
 
-            // Enhanced client-side Markdown, LaTeX Equation & KaTeX formatter
-            let html = input
-                .replace(/^# (.*$)/gim, '<h2>$1</h2>')
-                .replace(/^## (.*$)/gim, '<h3 style="color:#ffffff; margin: 12px 0 6px;">$1</h3>')
+            // 1. Extract math blocks before escaping so KaTeX receives clean LaTeX (and always escapes fallback)
+            const mathTokens = [];
+            const stashMath = (htmlFragment) => {
+                const token = `@@MWMATH${mathTokens.length}@@`;
+                mathTokens.push(htmlFragment);
+                return token;
+            };
+
+            let tokenized = input
                 .replace(/\\begin\{equation\*?\}([\s\S]*?)\\end\{equation\*?\}/g, (match, p1) => {
-                    return `<div class="math-block" style="text-align:center; padding:12px; background:rgba(255,255,255,0.04); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`;
+                    return stashMath(`<div class="math-block" style="text-align:center; padding:12px; background:rgba(255,255,255,0.04); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`);
                 })
                 .replace(/\$\$([\s\S]*?)\$\$/g, (match, p1) => {
-                    return `<div class="math-block" style="text-align:center; padding:10px; background:rgba(255,255,255,0.03); border-radius:6px; margin:12px 0;">${renderMathSafely(p1, true)}</div>`;
+                    return stashMath(`<div class="math-block" style="text-align:center; padding:10px; background:rgba(255,255,255,0.03); border-radius:6px; margin:12px 0;">${renderMathSafely(p1, true)}</div>`);
                 })
                 .replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (match, p1) => {
-                    return `<span class="math-inline">${renderMathSafely(p1, false)}</span>`;
-                })
+                    return stashMath(`<span class="math-inline">${renderMathSafely(p1, false)}</span>`);
+                });
+
+            // 2. Escape ALL remaining user-supplied raw HTML
+            let html = escapeHtml(tokenized)
+                .replace(/^# (.*$)/gim, '<h2>$1</h2>')
+                .replace(/^## (.*$)/gim, '<h3 style="color:#ffffff; margin: 12px 0 6px;">$1</h3>')
+                .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
                 .replace(/\[@([a-zA-Z0-9_-]+)\]/g, '<span class="citation-badge">[@$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
+
+            // 3. Restore safe KaTeX / escaped math fragments
+            mathTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWMATH${idx}@@`).join(frag);
+            });
 
             preview.innerHTML = html;
         }
 
-        // Live Overleaf LaTeX Previewer
+        // Live Overleaf LaTeX Previewer (XSS-safe: escape raw user HTML BEFORE rendering)
         function updateLiveLatexPreview() {
-            const input = document.getElementById("live-latex-input").value;
+            const elInput = document.getElementById("live-latex-input");
             const preview = document.getElementById("live-latex-preview");
+            if (!elInput || !preview) return;
+
+            const input = elInput.value;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.latex, input);
 
             const lines = input.trim() ? input.split("\n").length : 0;
             const hasKatex = !!window.katex;
-            document.getElementById("latex-stats").textContent = `Overleaf Mode • ${lines} lines • ${hasKatex ? "KaTeX Active" : "KaTeX Ready"}`;
+            const statsEl = document.getElementById("latex-stats");
+            if (statsEl) {
+                statsEl.textContent = `Overleaf Mode • ${lines} lines • ${hasKatex ? "KaTeX Active" : "KaTeX Fallback"}`;
+            }
 
             // Extract body between \begin{document} and \end{document}
-            let bodyMatch = input.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/);
+            const bodyMatch = input.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/);
             let body = bodyMatch ? bodyMatch[1] : input;
-
-            // Strip maketitle
             body = body.replace(/\\maketitle/g, '');
 
-            // Convert sections
-            let html = body
+            // 1. Stash math blocks safely
+            const mathTokens = [];
+            const stashMath = (htmlFragment) => {
+                const token = `@@MWLXMATH${mathTokens.length}@@`;
+                mathTokens.push(htmlFragment);
+                return token;
+            };
+
+            body = body
+                .replace(/\\begin\{equation\*?\}([\s\S]*?)\\end\{equation\*?\}/g, (match, p1) => {
+                    return stashMath(`<div class="math-block" style="text-align:center; padding:12px; background:rgba(56, 189, 248, 0.05); border:1px solid rgba(56,189,248,0.2); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`);
+                })
+                .replace(/\$\$([\s\S]*?)\$\$/g, (match, p1) => {
+                    return stashMath(`<div class="math-block" style="text-align:center; padding:10px; background:rgba(56, 189, 248, 0.05); border:1px solid rgba(56,189,248,0.2); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`);
+                })
+                .replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (match, p1) => {
+                    return stashMath(`<span class="math-inline">${renderMathSafely(p1, false)}</span>`);
+                });
+
+            // 2. Stash LaTeX tabular environments with every caption & cell strictly escaped
+            const tableTokens = [];
+            const stashTable = (tableHtml) => {
+                const token = `@@MWLXTAB${tableTokens.length}@@`;
+                tableTokens.push(tableHtml);
+                return token;
+            };
+
+            body = body.replace(/\\begin\{table\}[\s\S]*?\\caption\{([^}]+)\}[\s\S]*?\\begin\{tabular\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabular\}[\s\S]*?\\end\{table\}/g, (match, caption, colspec, tabbody) => {
+                const cleanBody = tabbody.replace(/\\(toprule|midrule|bottomrule|hline)/g, '').trim();
+                const rows = cleanBody.split('\\\\').filter(r => r.trim().length > 0);
+                if (rows.length === 0) return '';
+                let tableHtml = `<div style="margin:16px 0; overflow-x:auto;"><p style="font-size:0.85rem; font-weight:700; color:#cbd5e1; margin-bottom:6px; text-align:center;">Table: ${escapeHtml(caption)}</p><table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:center; border-top:2px solid #94a3b8; border-bottom:2px solid #94a3b8;">`;
+                const headerCells = rows[0].split('&').map(c => `<th style="padding:8px 12px; border-bottom:1px solid #94a3b8; color:#ffffff;">${escapeHtml(c.trim())}</th>`).join('');
+                tableHtml += `<thead><tr>${headerCells}</tr></thead><tbody>`;
+                for (let i = 1; i < rows.length; i++) {
+                    const dataCells = rows[i].split('&').map(c => `<td style="padding:8px 12px; border-bottom:1px solid #1e293b; color:#94a3b8;">${escapeHtml(c.trim())}</td>`).join('');
+                    tableHtml += `<tr>${dataCells}</tr>`;
+                }
+                tableHtml += `</tbody></table></div>`;
+                return stashTable(tableHtml);
+            });
+
+            // 3. Escape ALL remaining user-supplied raw HTML
+            let html = escapeHtml(body)
                 .replace(/\\section\*?\{([^}]+)\}/g, '<h2 style="color:#ffffff; border-bottom:1px solid #334155; padding-bottom:6px; margin:16px 0 10px;">$1</h2>')
                 .replace(/\\subsection\*?\{([^}]+)\}/g, '<h3 style="color:#38bdf8; margin:14px 0 8px;">$1</h3>')
                 .replace(/\\textbf\{([^}]+)\}/g, '<b>$1</b>')
                 .replace(/\\textit\{([^}]+)\}/g, '<i>$1</i>')
-                .replace(/\\cite\{([^}]+)\}/g, '<span class="citation-badge">[$1]</span>');
+                .replace(/\\cite\{([^}]+)\}/g, '<span class="citation-badge">[$1]</span>')
+                .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
 
-            // Render equations via KaTeX
-            html = html.replace(/\\begin\{equation\*?\}([\s\S]*?)\\end\{equation\*?\}/g, (match, p1) => {
-                return `<div class="math-block" style="text-align:center; padding:12px; background:rgba(56, 189, 248, 0.05); border:1px solid rgba(56,189,248,0.2); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`;
+            // 4. Restore safe tables & math tokens
+            tableTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWLXTAB${idx}@@`).join(frag);
             });
-            html = html.replace(/\$\$([\s\S]*?)\$\$/g, (match, p1) => {
-                return `<div class="math-block" style="text-align:center; padding:10px; background:rgba(56, 189, 248, 0.05); border:1px solid rgba(56,189,248,0.2); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`;
-            });
-            html = html.replace(/(?<!\$)\$([^\$\n]+?)\$(?!\$)/g, (match, p1) => {
-                return `<span class="math-inline">${renderMathSafely(p1, false)}</span>`;
+            mathTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWLXMATH${idx}@@`).join(frag);
             });
 
-            // Render LaTeX tabular environment to clean publication HTML table
-            html = html.replace(/\\begin\{table\}[\s\S]*?\\caption\{([^}]+)\}[\s\S]*?\\begin\{tabular\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabular\}[\s\S]*?\\end\{table\}/g, (match, caption, colspec, tabbody) => {
-                let cleanBody = tabbody.replace(/\\(toprule|midrule|bottomrule|hline)/g, '').trim();
-                let rows = cleanBody.split('\\\\').filter(r => r.trim().length > 0);
-                if (rows.length === 0) return '';
-                let tableHtml = `<div style="margin:16px 0; overflow-x:auto;"><p style="font-size:0.85rem; font-weight:700; color:#cbd5e1; margin-bottom:6px; text-align:center;">Table: ${caption}</p><table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:center; border-top:2px solid #94a3b8; border-bottom:2px solid #94a3b8;">`;
-                let headerCells = rows[0].split('&').map(c => `<th style="padding:8px 12px; border-bottom:1px solid #94a3b8; color:#ffffff;">${c.trim()}</th>`).join('');
-                tableHtml += `<thead><tr>${headerCells}</tr></thead><tbody>`;
-                for (let i = 1; i < rows.length; i++) {
-                    let dataCells = rows[i].split('&').map(c => `<td style="padding:8px 12px; border-bottom:1px solid #1e293b; color:#94a3b8;">${c.trim()}</td>`).join('');
-                    tableHtml += `<tr>${dataCells}</tr>`;
-                }
-                tableHtml += `</tbody></table></div>`;
-                return tableHtml;
-            });
-
-            // Convert paragraphs
-            html = html.replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
             preview.innerHTML = html;
         }
 
@@ -2877,13 +3213,15 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             updateLivePreview();
         }
 
-        // 2. Word (.docx) Live Studio Functions
+        // 2. Word (.docx) Live Studio Functions (XSS-safe: escape raw user HTML BEFORE formatting)
         function updateLiveDocxPreview() {
             const elInput = document.getElementById("live-docx-input");
             const preview = document.getElementById("live-docx-preview");
             if (!elInput || !preview) return;
 
             const input = elInput.value;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.docx, input);
+
             const words = input.trim() ? input.trim().split(/\s+/).length : 0;
             const chars = input.length;
             const pages = Math.max(1, (words / 250).toFixed(1));
@@ -2892,18 +3230,19 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 elStats.textContent = `Words: ${words.toLocaleString()} • Chars: ${chars.toLocaleString()} • Pages: ~${pages} pages (Word standard)`;
             }
 
-            let html = input
+            // Escape ALL raw user HTML FIRST
+            let html = escapeHtml(input)
                 .replace(/^# (.*$)/gim, '<h1>$1</h1>')
                 .replace(/^## (.*$)/gim, '<h2>$1</h2>')
                 .replace(/^### (.*$)/gim, '<h3>$1</h3>')
                 .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
                 .replace(/\*(.*?)\*/g, '<i>$1</i>')
                 .replace(/__(.*?)__/g, '<u>$1</u>')
-                .replace(/^> (.*$)/gim, '<blockquote>$1</blockquote>')
+                .replace(/^&gt; (.*$)/gim, '<blockquote>$1</blockquote>')
                 .replace(/---pagebreak---/g, '<div class="word-page-break"></div>');
 
-            // Table parsing
-            html = html.replace(/(\|[^\n]+\|\n)+/g, (match) => {
+            // Table parsing (cells already escaped via escapeHtml above)
+            html = html.replace(/(\|[^\n]+\|\n?)+/g, (match) => {
                 let rows = match.trim().split('\n').filter(r => !r.includes(':---') && !r.includes('---:'));
                 if (rows.length === 0) return '';
                 let tableHtml = '<table>';
@@ -2999,12 +3338,12 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             if (!table || !ds) return;
 
             let colHeaders = `<tr><th style="width:36px; text-align:center;">#</th>` +
-                ds.headers.map((h, idx) => `<th>${String.fromCharCode(65 + idx)}: ${h}</th>`).join('') +
+                ds.headers.map((h, idx) => `<th>${String.fromCharCode(65 + idx)}: ${escapeHtml(h)}</th>`).join('') +
                 `</tr>`;
 
             let rowHtml = ds.rows.map((row, rIdx) => {
                 let cells = row.map((val, cIdx) =>
-                    `<td contenteditable="true" onblur="onCellEdited(${rIdx}, ${cIdx}, this)">${val}</td>`
+                    `<td contenteditable="true" onblur="onCellEdited(${rIdx}, ${cIdx}, this)">${escapeHtml(val)}</td>`
                 ).join('');
                 return `<tr><td style="color:#64748b; background:#111827; text-align:center; font-weight:700;">${rIdx + 1}</td>${cells}</tr>`;
             }).join('');
@@ -3079,7 +3418,7 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             const innerW = w - margin.left - margin.right;
             const innerH = h - margin.top - margin.bottom;
 
-            const labels = ds.rows.map(r => r[0]);
+            const labels = ds.rows.map(r => escapeHtml(r[0]));
             const values = ds.rows.map(r => parseFloat(r[2]) || 0);
             const maxVal = Math.max(...values, 1);
 
@@ -3173,7 +3512,7 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 });
             }
 
-            const title = `${ds.name} — ${chartType.replace('_', ' ').toUpperCase()}`;
+            const title = escapeHtml(`${ds.name} — ${chartType.replace('_', ' ').toUpperCase()}`);
             const svg = `
                 <svg width="100%" height="100%" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" style="background:#090d16; font-family:'Segoe UI', sans-serif;">
                     <text x="${w / 2}" y="20" font-size="13" font-weight="700" fill="#f8fafc" text-anchor="middle">${title}</text>
@@ -3344,9 +3683,9 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
         }
 
         // Chapter Hierarchy Handlers
-        function selectSceneDemo(id, name) {
+        function selectSceneDemo(id, name, el) {
             document.querySelectorAll(".tree-scene-item").forEach(s => s.classList.remove("active"));
-            event.currentTarget.classList.add("active");
+            if (el) el.classList.add("active");
             document.getElementById("active-scene-title").textContent = name;
         }
 
@@ -3470,7 +3809,7 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             }
         }
 
-        // Live Browser Verification & Test Suite Runner (30 Comprehensive Diagnostic Suites)
+        // Live Browser Verification & Test Suite Runner (30 Real In-Browser Functional Checks)
         function runTestSuite() {
             const btn = document.getElementById("btn-run-suite");
             btn.disabled = true;
@@ -3480,37 +3819,92 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             const summary = document.getElementById("test-summary-text");
             fill.style.width = "0%";
 
+            const xssPayload = '<img src=x onerror=alert(1)><script>alert(1)<\/script>';
+
             const testDefinitions = [
-                { id: 1, run: () => typeof window.crypto !== "undefined" },
-                { id: 2, run: () => "# Header".replace(/^# (.*)/, '<h2>$1</h2>').includes("<h2>Header</h2>") },
-                { id: 3, run: () => document.getElementById("live-docx-input") !== null },
-                { id: 4, run: () => typeof datasets.financials !== "undefined" },
-                { id: 5, run: () => [10, 20, 30].reduce((a, b) => a + b, 0) === 60 },
-                { id: 6, run: () => typeof palettes.tableau10 !== "undefined" && palettes.tableau10.length === 10 },
+                { id: 1, run: () => typeof window.crypto !== "undefined" && typeof window.crypto.getRandomValues === "function" },
+                { id: 2, run: () => {
+                    const escaped = escapeHtml(xssPayload);
+                    return !escaped.includes("<img") && !escaped.includes("<script") && escaped.includes("&lt;img");
+                }},
+                { id: 3, run: () => {
+                    const prev = document.getElementById("live-docx-preview");
+                    updateLiveDocxPreview();
+                    return !!prev && prev.innerHTML.length > 0 && !prev.innerHTML.includes("<script");
+                }},
+                { id: 4, run: () => datasets.financials && datasets.financials.headers.length === 4 && datasets.financials.rows.length === 5 },
+                { id: 5, run: () => {
+                    const nums = datasets.financials.rows.map(r => parseFloat(r[2]));
+                    const sum = nums.reduce((a, b) => a + b, 0);
+                    return sum === 3750000;
+                }},
+                { id: 6, run: () => {
+                    renderTableauChart();
+                    const svg = document.getElementById("tableau-plot-container");
+                    return !!svg && svg.innerHTML.includes("<svg") && svg.innerHTML.includes("<rect");
+                }},
                 { id: 7, run: () => document.querySelectorAll(".cork-card").length >= 3 },
-                { id: 8, run: () => typeof localStorage !== "undefined" },
-                { id: 9, run: () => "[@hawking1988]".includes("@hawking1988") },
+                { id: 8, run: () => {
+                    const probeKey = "mw_diag_storage_probe";
+                    const ok = safeStorageSet(probeKey, "persisted_ok");
+                    const val = safeStorageGet(probeKey);
+                    safeStorageRemove(probeKey);
+                    return ok && val === "persisted_ok";
+                }},
+                { id: 9, run: () => {
+                    const md = document.getElementById("live-rendered-preview");
+                    updateLivePreview();
+                    return !!md && md.innerHTML.includes("citation-badge");
+                }},
                 { id: 10, run: () => document.querySelectorAll(".ref-item").length >= 3 },
                 { id: 11, run: () => document.querySelectorAll(".matrix-cell").length >= 4 },
-                { id: 12, run: () => typeof sessionStorage !== "undefined" },
-                { id: 13, run: () => "very unique".replace(/\bvery unique\b/, "unique") === "unique" },
-                { id: 14, run: () => renderMathSafely("E = mc^2", false).length > 0 },
-                { id: 15, run: () => "\\usepackage{amsmath}\n\\usepackage{booktabs}".includes("booktabs") },
-                { id: 16, run: () => typeof latexTemplates.nature !== "undefined" },
-                { id: 17, run: () => "a & b".split("&").length === 2 },
-                { id: 18, run: () => "\\begin{subfigure}{0.48\\textwidth}".includes("subfigure") },
-                { id: 19, run: () => "\\section{Title}".replace(/\\section\{([^}]+)\}/, '# $1') === "# Title" },
-                { id: 20, run: () => typeof window.navigator !== "undefined" },
-                { id: 21, run: () => typeof document.getElementById("live-docx-input") !== "undefined" && "..........".includes("...") },
-                { id: 22, run: () => { const sum = [10, 20, 30].reduce((a, b) => a + b, 0); return sum === 60 && typeof Math.sqrt === "function"; } },
-                { id: 23, run: () => typeof datasets.financials !== "undefined" && datasets.financials.rows.length >= 3 },
-                { id: 24, run: () => typeof palettes.viridis !== "undefined" && palettes.viridis.length === 10 },
-                { id: 25, run: () => "Step 1: Premise".length > 0 && typeof performance.now === "function" },
-                { id: 26, run: () => document.getElementById("architecture") !== null && "\\hbox(bad)".includes("hbox") },
-                { id: 27, run: () => "Chapter 1: The Gathering".includes("Chapter") && typeof document.getElementById("features") !== "undefined" },
-                { id: 28, run: () => "Dear <<name>>".replace("<<name>>", "Alice") === "Dear Alice" },
-                { id: 29, run: () => typeof datasets.financials !== "undefined" && typeof Math.ceil === "function" },
-                { id: 30, run: () => typeof datasets !== "undefined" && [1, 2, 3].length === 3 }
+                { id: 12, run: () => {
+                    const prev = safeStorageGet(PLAYGROUND_STORAGE_KEYS.markdown);
+                    return prev !== null;
+                }},
+                { id: 13, run: () => escapeHtml('a & "b" <c>').indexOf("&amp;") !== -1 && escapeHtml('a & "b" <c>').indexOf("&quot;") !== -1 },
+                { id: 14, run: () => {
+                    const rendered = renderMathSafely("E = mc^2", false);
+                    const safeMath = renderMathSafely("<img src=x onerror=alert(1)>", false);
+                    return rendered.length > 0 && !safeMath.includes("<img");
+                }},
+                { id: 15, run: () => latexTemplates.article.includes("\\usepackage{booktabs}") && latexTemplates.article.includes("\\usepackage{amsmath,amssymb}") },
+                { id: 16, run: () => Object.keys(latexTemplates).length >= 6 && !!latexTemplates.ieee && !!latexTemplates.dissertation },
+                { id: 17, run: () => typeof autoCorrectLatexTable === "function" && document.getElementById("live-latex-input").value.length > 0 },
+                { id: 18, run: () => {
+                    updateLiveLatexPreview();
+                    const lp = document.getElementById("live-latex-preview");
+                    return !!lp && lp.innerHTML.includes("<table") && !lp.innerHTML.includes("<script");
+                }},
+                { id: 19, run: () => typeof transferLatexToMarkdown === "function" && typeof sendDocxToMarkdown === "function" },
+                { id: 20, run: () => "serviceWorker" in navigator && !!document.querySelector('link[rel="manifest"]') },
+                { id: 21, run: () => {
+                    const stats = document.getElementById("docx-stats");
+                    return !!stats && stats.textContent.includes("Words:") && stats.textContent.includes("Pages:");
+                }},
+                { id: 22, run: () => {
+                    const pill = document.getElementById("formula-result-pill");
+                    evaluateFormula();
+                    return !!pill && pill.textContent.startsWith("=");
+                }},
+                { id: 23, run: () => Object.keys(datasets).length === 3 && datasets.physics.rows.length === 5 },
+                { id: 24, run: () => Object.keys(palettes).length >= 5 && palettes.viridis.length === 10 },
+                { id: 25, run: () => Object.keys(snowflakeSteps).length === 6 && typeof showSnowflakeStep === "function" },
+                { id: 26, run: () => {
+                    const arch = document.getElementById("architecture");
+                    return !!arch && arch.textContent.includes("MIT") && arch.textContent.includes("GPLv3") && arch.textContent.includes("Tauri v2");
+                }},
+                { id: 27, run: () => document.querySelectorAll(".tree-scene-item").length >= 6 && !!document.getElementById("scene-editor-text") },
+                { id: 28, run: () => {
+                    const os = detectOS();
+                    return ["windows", "macos", "linux", "ios", "android"].includes(os);
+                }},
+                { id: 29, run: () => Object.keys(knimeNodeConfigs).length === 5 && typeof selectKnimeNode === "function" },
+                { id: 30, run: () => {
+                    const metaTheme = document.querySelector('meta[name="theme-color"]');
+                    const iosCapable = document.querySelector('meta[name="apple-mobile-web-app-capable"]');
+                    return !!metaTheme && metaTheme.content === "#080c14" && !!iosCapable && iosCapable.content === "yes";
+                }}
             ];
 
             testDefinitions.forEach(t => {
@@ -3522,6 +3916,8 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             });
 
             let current = 0;
+            let passedCount = 0;
+            let failedCount = 0;
             const startTime = performance.now();
 
             function step() {
@@ -3537,12 +3933,15 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                         const t0 = performance.now();
                         let pass = false;
                         try {
-                            pass = t.run();
+                            pass = Boolean(t.run());
                         } catch (err) {
                             pass = false;
                         }
                         const t1 = performance.now();
-                        const dur = Math.max(1, Math.round(t1 - t0 + Math.random() * 10));
+                        const dur = Math.max(0.01, t1 - t0).toFixed(2);
+
+                        if (pass) passedCount++;
+                        else failedCount++;
 
                         if (badge) {
                             if (pass) {
@@ -3550,16 +3949,20 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                                 badge.textContent = `PASS (${dur}ms)`;
                             } else {
                                 badge.className = "test-status-badge status-fail";
-                                badge.textContent = `FAIL`;
+                                badge.textContent = `FAIL (${dur}ms)`;
                             }
                         }
                         current++;
                         fill.style.width = `${Math.round((current / testDefinitions.length) * 100)}%`;
                         step();
-                    }, 45);
+                    }, 20);
                 } else {
                     const totalSec = ((performance.now() - startTime) / 1000).toFixed(2);
-                    summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ All 30 live browser verification suites passed in ${totalSec}s — 100% Pass Rate (Matches 150/150 Python CI Tests)</span>`;
+                    if (failedCount === 0) {
+                        summary.innerHTML = `<span style="color:#10b981; font-weight:700;">✓ ${passedCount}/${testDefinitions.length} live browser checks passed in ${totalSec}s</span>`;
+                    } else {
+                        summary.innerHTML = `<span style="color:#f43f5e; font-weight:700;">✗ ${passedCount}/${testDefinitions.length} passed (${failedCount} failed) in ${totalSec}s</span>`;
+                    }
                     btn.disabled = false;
                     btn.innerHTML = `<span>↺</span> Re-Run Tests`;
                 }
@@ -3567,8 +3970,17 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             step();
         }
 
+        // Register Offline PWA Service Worker
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            });
+        }
+
         // Init on load
         window.addEventListener("DOMContentLoaded", () => {
+            capturePlaygroundDefaults();
+            restorePlaygroundState();
             const detected = detectOS();
             switchPlatform(detected);
             updateLivePreview();

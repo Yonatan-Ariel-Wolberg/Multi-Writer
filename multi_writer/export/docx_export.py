@@ -34,39 +34,42 @@ class DocxEngine:
         if cls.is_available():
             try:
                 import docx
+                from docx.text.paragraph import Paragraph
+                from docx.table import Table
                 doc = docx.Document(filepath)
                 md_lines = []
-                for p in doc.paragraphs:
-                    text = p.text.strip()
-                    if not text:
-                        md_lines.append("")
-                        continue
+                w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+                for child in doc.element.body:
+                    if child.tag == f"{w_ns}p":
+                        p = Paragraph(child, doc)
+                        text = p.text.strip()
+                        if not text:
+                            md_lines.append("")
+                            continue
 
-                    style_name = p.style.name.lower()
-                    if "heading 1" in style_name:
-                        md_lines.append(f"# {text}\n")
-                    elif "heading 2" in style_name:
-                        md_lines.append(f"## {text}\n")
-                    elif "heading 3" in style_name:
-                        md_lines.append(f"### {text}\n")
-                    elif "title" in style_name:
-                        md_lines.append(f"# {text}\n")
-                    elif "list bullet" in style_name:
-                        md_lines.append(f"- {text}")
-                    elif "list number" in style_name:
-                        md_lines.append(f"1. {text}")
-                    else:
-                        md_lines.append(f"{text}\n")
-
-                for table in doc.tables:
-                    table_md = []
-                    for i, row in enumerate(table.rows):
-                        row_cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-                        table_md.append("| " + " | ".join(row_cells) + " |")
-                        if i == 0:
-                            table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
-                    if table_md:
-                        md_lines.append("\n" + "\n".join(table_md) + "\n")
+                        style_name = (p.style.name or "").lower() if p.style else ""
+                        if "heading 1" in style_name or "title" in style_name:
+                            md_lines.append(f"# {text}\n")
+                        elif "heading 2" in style_name:
+                            md_lines.append(f"## {text}\n")
+                        elif "heading 3" in style_name:
+                            md_lines.append(f"### {text}\n")
+                        elif "list bullet" in style_name:
+                            md_lines.append(f"- {text}")
+                        elif "list number" in style_name:
+                            md_lines.append(f"1. {text}")
+                        else:
+                            md_lines.append(f"{text}\n")
+                    elif child.tag == f"{w_ns}tbl":
+                        table = Table(child, doc)
+                        table_md = []
+                        for i, row in enumerate(table.rows):
+                            row_cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+                            table_md.append("| " + " | ".join(row_cells) + " |")
+                            if i == 0:
+                                table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
+                        if table_md:
+                            md_lines.append("\n" + "\n".join(table_md) + "\n")
 
                 return "\n".join(md_lines)
             except Exception:
@@ -77,68 +80,82 @@ class DocxEngine:
 
     @classmethod
     def _import_via_xml(cls, filepath: str) -> str:
-        """Extracts text, headings, and tables from .docx via standard zipfile & XML."""
+        """Extracts text, headings, and tables from .docx via standard zipfile & XML without duplicating table cells."""
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
 
         with zipfile.ZipFile(filepath, "r") as z:
             if "word/document.xml" not in z.namelist():
                 raise ValueError("Invalid DOCX format: word/document.xml missing")
+            info = z.getinfo("word/document.xml")
+            if info.file_size > 50 * 1024 * 1024:
+                raise ValueError("DOCX document.xml exceeds safe size limit.")
             xml_bytes = z.read("word/document.xml")
 
         root = ET.fromstring(xml_bytes)
         ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        w_ns = f"{{{ns['w']}}}"
+
+        body = root.find("w:body", ns)
+        if body is None:
+            body = root
 
         md_lines = []
-        for p in root.findall(".//w:p", ns):
-            # Check heading style
-            p_style = p.find(".//w:pStyle", ns)
-            style_val = p_style.get(f"{{{ns['w']}}}val", "").lower() if p_style is not None else ""
+        # Iterate direct children of <w:body> so <w:p> inside <w:tbl> are NOT duplicated as loose body paragraphs
+        for child in body:
+            if child.tag == f"{w_ns}p":
+                p = child
+                p_style = p.find(".//w:pStyle", ns)
+                style_val = p_style.get(f"{w_ns}val", "").lower() if p_style is not None else ""
+                is_heading = (
+                    "heading1" in style_val
+                    or "heading2" in style_val
+                    or "heading3" in style_val
+                    or "title" in style_val
+                )
 
-            # Extract run texts
-            runs = []
-            for r in p.findall(".//w:r", ns):
-                t_elem = r.find("w:t", ns)
-                if t_elem is not None and t_elem.text:
-                    t_text = t_elem.text
-                    is_bold = r.find("w:b", ns) is not None
-                    is_italic = r.find("w:i", ns) is not None
-                    if is_bold and is_italic:
-                        t_text = f"***{t_text}***"
-                    elif is_bold:
-                        t_text = f"**{t_text}**"
-                    elif is_italic:
-                        t_text = f"*{t_text}*"
-                    runs.append(t_text)
+                runs = []
+                for r in p.findall(".//w:r", ns):
+                    t_elem = r.find("w:t", ns)
+                    if t_elem is not None and t_elem.text:
+                        t_text = t_elem.text
+                        if not is_heading:
+                            is_bold = r.find("w:rPr/w:b", ns) is not None or r.find("w:b", ns) is not None
+                            is_italic = r.find("w:rPr/w:i", ns) is not None or r.find("w:i", ns) is not None
+                            if is_bold and is_italic:
+                                t_text = f"***{t_text}***"
+                            elif is_bold:
+                                t_text = f"**{t_text}**"
+                            elif is_italic:
+                                t_text = f"*{t_text}*"
+                        runs.append(t_text)
 
-            p_text = "".join(runs).strip()
-            if not p_text:
-                continue
+                p_text = "".join(runs).strip()
+                if not p_text:
+                    continue
 
-            if "heading1" in style_val or "title" in style_val:
-                md_lines.append(f"# {p_text}\n")
-            elif "heading2" in style_val:
-                md_lines.append(f"## {p_text}\n")
-            elif "heading3" in style_val:
-                md_lines.append(f"### {p_text}\n")
-            else:
-                md_lines.append(f"{p_text}\n")
-
-        # Parse tables
-        for tbl in root.findall(".//w:tbl", ns):
-            table_md = []
-            rows = tbl.findall(".//w:tr", ns)
-            for i, tr in enumerate(rows):
-                cells = []
-                for tc in tr.findall(".//w:tc", ns):
-                    c_texts = [t.text for t in tc.findall(".//w:t", ns) if t.text]
-                    cells.append(" ".join(c_texts).strip())
-                if cells:
-                    table_md.append("| " + " | ".join(cells) + " |")
-                    if i == 0:
-                        table_md.append("| " + " | ".join(["---"] * len(cells)) + " |")
-            if table_md:
-                md_lines.append("\n" + "\n".join(table_md) + "\n")
+                if "heading1" in style_val or "title" in style_val:
+                    md_lines.append(f"# {p_text}\n")
+                elif "heading2" in style_val:
+                    md_lines.append(f"## {p_text}\n")
+                elif "heading3" in style_val:
+                    md_lines.append(f"### {p_text}\n")
+                else:
+                    md_lines.append(f"{p_text}\n")
+            elif child.tag == f"{w_ns}tbl":
+                table_md = []
+                rows = child.findall("./w:tr", ns)
+                for i, tr in enumerate(rows):
+                    cells = []
+                    for tc in tr.findall("./w:tc", ns):
+                        c_texts = [t.text for t in tc.findall(".//w:t", ns) if t.text]
+                        cells.append(" ".join(c_texts).strip())
+                    if cells:
+                        table_md.append("| " + " | ".join(cells) + " |")
+                        if i == 0:
+                            table_md.append("| " + " | ".join(["---"] * len(cells)) + " |")
+                if table_md:
+                    md_lines.append("\n" + "\n".join(table_md) + "\n")
 
         return "\n".join(md_lines)
 
@@ -151,16 +168,22 @@ class DocxEngine:
         with zipfile.ZipFile(filepath, "r") as z:
             if "content.xml" not in z.namelist():
                 raise ValueError("Invalid ODT format: content.xml missing")
+            if z.getinfo("content.xml").file_size > 50 * 1024 * 1024:
+                raise ValueError("ODT content.xml exceeds safe size limit.")
             xml_bytes = z.read("content.xml")
 
         root = ET.fromstring(xml_bytes)
         ns = {
+            "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
             "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
             "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
         }
 
+        body_text = root.find(".//office:body/office:text", ns)
+        children = list(body_text) if body_text is not None else list(root.iter())
+
         md_lines = []
-        for elem in root.iter():
+        for elem in children:
             tag = elem.tag
             if tag == f"{{{ns['text']}}}h":
                 level = elem.get(f"{{{ns['text']}}}outline-level", "1")
@@ -172,6 +195,12 @@ class DocxEngine:
                 txt = "".join(elem.itertext()).strip()
                 if txt:
                     md_lines.append(f"{txt}\n")
+            elif tag == f"{{{ns['text']}}}list":
+                for li in elem.findall(f".//{{{ns['text']}}}list-item"):
+                    txt = "".join(li.itertext()).strip()
+                    if txt:
+                        md_lines.append(f"- {txt}")
+                md_lines.append("")
             elif tag == f"{{{ns['table']}}}table":
                 rows = elem.findall(f".//{{{ns['table']}}}table-row")
                 for i, row in enumerate(rows):
@@ -237,10 +266,44 @@ class DocxEngine:
         lines = markdown_text.split("\n")
         in_code_block = False
         code_lines = []
+        in_table = False
+        table_lines = []
+
+        def _flush_table():
+            nonlocal in_table, table_lines
+            if not table_lines:
+                in_table = False
+                return
+            parsed_rows = []
+            for raw_row in table_lines:
+                cells = [c.strip() for c in raw_row.strip()[1:-1].split("|")]
+                if all(re.match(r'^:?-+:?$', c) for c in cells):
+                    continue
+                parsed_rows.append(cells)
+            if parsed_rows:
+                ncols = max(len(r) for r in parsed_rows)
+                if ncols > 0:
+                    tbl = doc.add_table(rows=len(parsed_rows), cols=ncols)
+                    try:
+                        tbl.style = "Table Grid"
+                    except Exception:
+                        pass
+                    for r_idx, row_cells in enumerate(parsed_rows):
+                        for c_idx in range(ncols):
+                            val = row_cells[c_idx] if c_idx < len(row_cells) else ""
+                            cell_p = tbl.cell(r_idx, c_idx).paragraphs[0]
+                            cls._add_styled_runs(cell_p, val)
+                            if r_idx == 0:
+                                for run in cell_p.runs:
+                                    run.bold = True
+            table_lines = []
+            in_table = False
 
         for line in lines:
             stripped = line.strip()
             if stripped.startswith("```"):
+                if in_table:
+                    _flush_table()
                 if in_code_block:
                     in_code_block = False
                     p_code = doc.add_paragraph()
@@ -257,6 +320,14 @@ class DocxEngine:
             if in_code_block:
                 code_lines.append(line)
                 continue
+
+            # Markdown pipe table accumulation
+            if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+                in_table = True
+                table_lines.append(stripped)
+                continue
+            elif in_table:
+                _flush_table()
 
             if not stripped:
                 continue
@@ -291,6 +362,9 @@ class DocxEngine:
                 p = doc.add_paragraph()
                 p.paragraph_format.line_spacing = 1.15
                 cls._add_styled_runs(p, stripped)
+
+        if in_table:
+            _flush_table()
 
         if bibliography:
             doc.add_page_break()
@@ -706,8 +780,11 @@ class DocxEngine:
 
         if num_words == 0:
             return {
-                "words": 0, "sentences": 0, "characters": 0, "characters_no_spaces": 0,
+                "words": 0, "sentences": 0, "characters": num_chars_with_spaces,
+                "characters_no_spaces": num_chars_without_spaces,
+                "avg_words_per_sentence": 0.0,
                 "flesch_reading_ease": 100.0, "flesch_kincaid_grade": 0.0, "gunning_fog": 0.0,
+                "coleman_liau": 0.0, "automated_readability_index": 0.0, "smog_index": 0.0,
                 "reading_time_min": 0.0, "speaking_time_min": 0.0, "syllables": 0, "complex_words": 0
             }
 
@@ -937,12 +1014,26 @@ class DocxEngine:
         Executes mail merge and exports each merged document to disk as .docx or .odt.
         """
         os.makedirs(output_dir, exist_ok=True)
+        out_real = os.path.realpath(output_dir)
         merged_texts = cls.mail_merge(template_text, data_records)
         created_files = []
 
         for idx, (m_text, rec) in enumerate(zip(merged_texts, data_records), 1):
-            fname = filename_pattern.format(i=idx, **rec)
-            fpath = os.path.join(output_dir, fname)
+            # Sanitize interpolated record values so path separators / traversal cannot escape output_dir
+            safe_rec = {
+                k: re.sub(r'[^a-zA-Z0-9._\- ]', '_', str(v))
+                for k, v in rec.items()
+            }
+            raw_fname = filename_pattern.format(i=idx, **safe_rec)
+            # Strip any directory components and disallow '.' / '..' / leading dots
+            fname = os.path.basename(raw_fname.replace("\\", "/")).strip()
+            fname = re.sub(r'[^a-zA-Z0-9._\- ]', '_', fname).lstrip(".")
+            if not fname or fname in (".", ".."):
+                ext = "odt" if format_type.lower() == "odt" else "docx"
+                fname = f"merged_{idx}.{ext}"
+            fpath = os.path.realpath(os.path.join(out_real, fname))
+            if not (fpath == out_real or fpath.startswith(out_real + os.sep)):
+                raise ValueError(f"Unsafe mail merge filename outside output directory: {raw_fname!r}")
             if format_type.lower() == "odt":
                 cls.export_odt(m_text, fpath)
             else:

@@ -4,6 +4,8 @@ Supports modular pipeline nodes for data ingestion, filtering, math transforms,
 imputation, normalization, aggregation, joins, regression, and clustering.
 """
 
+import os
+import csv
 import math
 import copy
 from typing import List, Dict, Any, Optional, Set, Tuple
@@ -30,14 +32,59 @@ class CSVReaderNode(PipelineNode):
     def __init__(self, node_id: str, name: str = "CSV Reader", config: Optional[Dict[str, Any]] = None):
         super().__init__(node_id, name, "CSVReader", config)
 
+    @staticmethod
+    def _coerce_cell(val: str) -> Any:
+        s = val.strip()
+        if s == "":
+            return ""
+        try:
+            if "." not in s and "e" not in s.lower():
+                return int(s)
+            fv = float(s)
+            return fv if math.isfinite(fv) else s
+        except ValueError:
+            return s
+
     def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
-        # Load data either from config 'dataset' or 'filepath'
+        # Load data from in-memory 'dataset', disk 'filepath', or explicit 'columns'/'rows'
         if "dataset" in self.config and isinstance(self.config["dataset"], TabularDataset):
             self.cached_output = self.config["dataset"]
-        else:
-            cols = self.config.get("columns", ["A", "B", "C"])
-            rows = self.config.get("rows", [[1, 2, 3], [4, 5, 6]])
+        elif "filepath" in self.config and self.config["filepath"]:
+            filepath = str(self.config["filepath"])
+            if not os.path.isfile(filepath):
+                raise FileNotFoundError(f"CSVReaderNode file not found: {filepath}")
+            delimiter = self.config.get("delimiter")
+            try:
+                with open(filepath, "r", encoding="utf-8", errors="strict", newline="") as f:
+                    content = f.read()
+            except UnicodeDecodeError:
+                with open(filepath, "r", encoding="latin-1", errors="replace", newline="") as f:
+                    content = f.read()
+            if not content.strip():
+                self.cached_output = TabularDataset(name=os.path.basename(filepath), columns=[], rows=[])
+            else:
+                if delimiter is None:
+                    first_line = content.splitlines()[0]
+                    if "\t" in first_line:
+                        delimiter = "\t"
+                    elif ";" in first_line and first_line.count(";") > first_line.count(","):
+                        delimiter = ";"
+                    else:
+                        delimiter = ","
+                rows_raw = list(csv.reader(content.splitlines(), delimiter=delimiter))
+                headers = [h.strip() or f"Col_{i+1}" for i, h in enumerate(rows_raw[0])]
+                parsed_rows = [[self._coerce_cell(cell) for cell in r] for r in rows_raw[1:]]
+                self.cached_output = TabularDataset(
+                    name=os.path.basename(filepath),
+                    columns=headers,
+                    rows=parsed_rows,
+                )
+        elif "columns" in self.config or "rows" in self.config:
+            cols = self.config.get("columns", [])
+            rows = self.config.get("rows", [])
             self.cached_output = TabularDataset(name=self.name, columns=cols, rows=rows)
+        else:
+            raise ValueError("CSVReaderNode requires 'dataset', 'filepath', or 'columns'/'rows' in config")
         self.status = "EXECUTED"
         return self.cached_output
 
@@ -133,29 +180,42 @@ class NormalizerNode(PipelineNode):
         target_col = self.config.get("column")
         norm_type = self.config.get("type", "min_max")  # 'min_max' or 'z_score'
 
-        if not target_col or target_col not in ds.columns:
+        if not target_col or target_col not in ds.columns or not ds.rows:
             self.cached_output = ds
+            self.status = "EXECUTED"
             return ds
 
         c_idx = ds.columns.index(target_col)
-        vals = []
-        for r in ds.rows:
-            try: vals.append(float(r[c_idx]))
-            except (ValueError, TypeError): vals.append(0.0)
+        numeric_entries: List[Tuple[int, float]] = []
+        for r_idx, r in enumerate(ds.rows):
+            if c_idx < len(r) and r[c_idx] is not None and not isinstance(r[c_idx], bool):
+                try:
+                    fv = float(r[c_idx])
+                    if math.isfinite(fv):
+                        numeric_entries.append((r_idx, fv))
+                except (ValueError, TypeError):
+                    pass
 
+        if not numeric_entries:
+            self.cached_output = ds
+            self.status = "EXECUTED"
+            return ds
+
+        vals = [v for _, v in numeric_entries]
         if norm_type == "min_max":
             min_v, max_v = min(vals), max(vals)
             span = max(1e-9, max_v - min_v)
-            scaled = [(v - min_v) / span for v in vals]
+            scaled_map = {r_idx: (v - min_v) / span for r_idx, v in numeric_entries}
         else:
             mean = sum(vals) / len(vals)
-            std = math.sqrt(sum((v - mean)**2 for v in vals) / max(1, len(vals) - 1)) or 1e-9
-            scaled = [(v - mean) / std for v in vals]
+            std = math.sqrt(sum((v - mean) ** 2 for v in vals) / max(1, len(vals) - 1)) or 1e-9
+            scaled_map = {r_idx: (v - mean) / std for r_idx, v in numeric_entries}
 
         new_rows = []
         for r_idx, r in enumerate(ds.rows):
             new_r = list(r)
-            new_r[c_idx] = round(scaled[r_idx], 4)
+            if r_idx in scaled_map:
+                new_r[c_idx] = round(scaled_map[r_idx], 4)
             new_rows.append(new_r)
 
         self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=new_rows)
@@ -317,12 +377,13 @@ class JoinerNode(PipelineNode):
                 out_rows.append(list(l_row) + empty_r)
 
         if join_type in ("right", "full", "outer"):
-            empty_l = [None] * len(left_ds.columns)
             for r_key, r_rows in right_map.items():
                 if r_key not in matched_right_keys:
                     for r_unmatched in r_rows:
+                        empty_l = [None] * len(left_ds.columns)
+                        empty_l[lk_idx] = r_unmatched[rk_idx]
                         r_part = [r_unmatched[i] for i in range(len(right_ds.columns)) if i != rk_idx]
-                        out_rows.append(list(empty_l) + r_part)
+                        out_rows.append(empty_l + r_part)
 
         self.cached_output = TabularDataset(name=f"{left_ds.name}_joined", columns=out_cols, rows=out_rows)
         self.status = "EXECUTED"
@@ -336,30 +397,50 @@ class MissingValueHandlerNode(PipelineNode):
 
     def execute(self, inputs: List[TabularDataset]) -> TabularDataset:
         ds = inputs[0]
-        strategy = self.config.get("strategy", "drop").lower()  # 'drop', 'mean', 'constant'
+        strategy = self.config.get("strategy", "drop").lower()  # 'drop', 'mean', 'median', 'constant'
         fill_val = self.config.get("fill_value", 0)
 
+        def _is_missing(val: Any) -> bool:
+            if val is None:
+                return True
+            if isinstance(val, float) and math.isnan(val):
+                return True
+            return isinstance(val, str) and val.strip() in ("", "None", "NaN", "null")
+
         if strategy == "drop":
-            cleaned = [r for r in ds.rows if not any(c is None or str(c).strip() in ("", "None", "NaN", "null") for c in r)]
+            cleaned = [r for r in ds.rows if not any(_is_missing(c) for c in r)]
             self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=cleaned)
-        elif strategy == "mean":
-            # Compute column means
-            col_means: Dict[int, float] = {}
-            for c_i in range(len(ds.columns)):
-                nums = []
+        elif strategy in ("mean", "median"):
+            # Compute column statistics strictly for numeric columns (skip text/non-numeric columns)
+            col_fill: Dict[int, float] = {}
+            for c_i, col_name in enumerate(ds.columns):
+                if ds.col_types.get(col_name) != "numeric":
+                    continue
+                nums: List[float] = []
                 for r in ds.rows:
-                    if c_i < len(r) and r[c_i] is not None:
-                        try: nums.append(float(r[c_i]))
-                        except (ValueError, TypeError): pass
-                col_means[c_i] = round(sum(nums) / len(nums), 2) if nums else 0.0
+                    if c_i < len(r) and not _is_missing(r[c_i]) and not isinstance(r[c_i], bool):
+                        try:
+                            fv = float(r[c_i])
+                            if math.isfinite(fv):
+                                nums.append(fv)
+                        except (ValueError, TypeError):
+                            pass
+                if nums:
+                    if strategy == "mean":
+                        col_fill[c_i] = round(sum(nums) / len(nums), 4)
+                    else:
+                        s_nums = sorted(nums)
+                        n_s = len(s_nums)
+                        med = s_nums[n_s // 2] if n_s % 2 == 1 else (s_nums[n_s // 2 - 1] + s_nums[n_s // 2]) / 2.0
+                        col_fill[c_i] = round(med, 4)
 
             imputed = []
             for r in ds.rows:
                 new_r = []
                 for c_i in range(len(ds.columns)):
                     val = r[c_i] if c_i < len(r) else None
-                    if val is None or str(val).strip() in ("", "None", "NaN", "null"):
-                        new_r.append(col_means.get(c_i, 0.0))
+                    if _is_missing(val) and c_i in col_fill:
+                        new_r.append(col_fill[c_i])
                     else:
                         new_r.append(val)
                 imputed.append(new_r)
@@ -368,7 +449,7 @@ class MissingValueHandlerNode(PipelineNode):
             # Constant fill
             filled = []
             for r in ds.rows:
-                filled.append([fill_val if (c is None or str(c).strip() in ("", "None", "NaN", "null")) else c for c in r])
+                filled.append([fill_val if _is_missing(c) else c for c in r])
             self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=filled)
 
         self.status = "EXECUTED"
@@ -456,10 +537,19 @@ class LinearRegressionNode(PipelineNode):
 
         xs, ys = [], []
         for r in ds.rows:
+            if x_idx >= len(r) or y_idx >= len(r):
+                continue
+            rx, ry = r[x_idx], r[y_idx]
+            if rx is None or ry is None or isinstance(rx, bool) or isinstance(ry, bool):
+                continue
             try:
-                xs.append(float(r[x_idx]))
-                ys.append(float(r[y_idx]))
-            except (ValueError, TypeError): pass
+                xv = float(rx)
+                yv = float(ry)
+            except (ValueError, TypeError):
+                continue
+            if math.isfinite(xv) and math.isfinite(yv):
+                xs.append(xv)
+                ys.append(yv)
 
         n = len(xs)
         if n < 2:

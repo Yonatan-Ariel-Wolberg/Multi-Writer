@@ -1,9 +1,9 @@
 """
-Offline Grammar, Style, and Spell Checker (ProWritingAid & Grammarly Style).
-Runs 100% locally with zero cloud or network dependencies.
-Combines open-source language_tool_python (if available) with an extensive,
-pure-Python manuscript linter for grammar, passive voice, wordiness, clichés,
-sticky sentences, commonly confused words, and academic tone.
+Offline Grammar, Style, and Prose Linter (ProWritingAid & Grammarly Style).
+Runs 100% locally with zero surprise network downloads (offline_only=True by default).
+Combines an extensive pure-Python markup-aware manuscript linter for grammar, passive voice,
+wordiness, clichés, sticky sentences, and commonly confused words with optional opt-in
+LanguageTool integration.
 """
 
 import re
@@ -44,7 +44,23 @@ class OfflineGrammarChecker:
         "as", "if", "that", "this", "these", "those", "it", "its", "there"
     }
 
-    # Redundancies and wordiness replacements (ProWritingAid / Grammarly style)
+    # Common adjectives ending in -ed that are NOT passive participles
+    NON_PASSIVE_ED_ADJECTIVES = {
+        "tired", "excited", "bored", "worried", "scared", "interested",
+        "confused", "surprised", "pleased", "delighted", "annoyed",
+        "disappointed", "frustrated", "exhausted", "relaxed", "amazed",
+        "ashamed", "crowded", "married", "divorced", "engaged", "wicked",
+        "naked", "sacred", "red", "bed", "led", "fed", "shed", "wed",
+    }
+
+    IRREGULAR_PARTICIPLES = (
+        "written|built|taken|given|seen|made|found|shown|known|done|gone|"
+        "broken|chosen|driven|eaten|fallen|forgotten|hidden|spoken|stolen|"
+        "thrown|worn|drawn|grown|held|kept|left|lost|paid|put|read|run|"
+        "said|sent|set|sold|spent|taught|told|thought|understood|won"
+    )
+
+    # Redundancies and wordiness replacements
     WORDINESS_RULES = [
         (r'\bin order to\b', "to", "Use concise phrasing: 'to' instead of 'in order to'."),
         (r'\bdue to the fact that\b', "because", "Replace with 'because' for clarity."),
@@ -79,11 +95,10 @@ class OfflineGrammarChecker:
         (r'\brather\s+then\b', "rather than", "Use 'than' for comparisons."),
         (r'\bthe\s+affect\s+of\b', "the effect of", "'Effect' is usually the noun meaning result."),
         (r'\bto\s+effect\s+the\b', "to affect the", "'Affect' is usually the verb meaning to influence."),
-        (r'\bloose\s+(the\s+game|weight|control|sight)\b', "lose", "Use 'lose' (verb) instead of 'loose' (adjective)."),
+        (r'\bloose\s+(the\s+game|the\s+match|weight|control|sight)\b', "lose", "Use 'lose' (verb) instead of 'loose' (adjective)."),
         (r'\bhe\s+lead\b', "he led", "'Led' is the past tense of 'lead'.")
     ]
 
-    # Popular clichés that weaken manuscript voice
     CLICHES = [
         "at the end of the day", "think outside the box", "crystal clear",
         "bite the bullet", "avoid like the plague", "matter of time",
@@ -91,29 +106,72 @@ class OfflineGrammarChecker:
         "read between the lines", "in the nick of time", "easier said than done"
     ]
 
-    # Weak filler / hedge words
     WEASEL_WORDS = [
         "very", "really", "literally", "basically", "actually",
         "quite", "somewhat", "rather", "fairly", "virtually"
     ]
 
-    def __init__(self):
+    def __init__(self, offline_only: bool = True, language: str = "en-GB"):
+        self.offline_only: bool = bool(offline_only)
+        self.language: str = language
         self._tool = None
         self._tried_lt = False
 
+    def close(self) -> None:
+        """Cleanly terminates any external LanguageTool Java subprocess if started."""
+        if self._tool is not None:
+            try:
+                self._tool.close()
+            except Exception:
+                pass
+            self._tool = None
+
+    def __del__(self):
+        self.close()
+
     def _get_language_tool(self):
+        # Strictly offline by default: NEVER trigger surprise 250 MB JAR downloads or Java daemons!
+        if self.offline_only:
+            return None
         if not self._tried_lt:
             self._tried_lt = True
             try:
                 import language_tool_python
-                self._tool = language_tool_python.LanguageTool('en-US', config={'cacheSize': 1000, 'pipelineCaching': True})
+                self._tool = language_tool_python.LanguageTool(
+                    self.language,
+                    config={'cacheSize': 1000, 'pipelineCaching': True}
+                )
             except Exception:
                 self._tool = None
         return self._tool
 
+    @staticmethod
+    def _mask_markup_preserving_offsets(text: str) -> str:
+        """
+        Replaces Markdown fenced code, inline code, LaTeX math, and LaTeX commands
+        with same-length spaces (preserving newlines) so character offsets stay exact.
+        """
+        def _blank(match: re.Match) -> str:
+            return re.sub(r'[^\n]', ' ', match.group(0))
+
+        masked = text
+        # Fenced code blocks
+        masked = re.sub(r'```[\s\S]*?```', _blank, masked)
+        # Display & inline math
+        masked = re.sub(r'\$\$[\s\S]*?\$\$', _blank, masked)
+        masked = re.sub(r'\\\[[\s\S]*?\\\]', _blank, masked)
+        masked = re.sub(r'(?<!\\)\$[^$\n]+\$', _blank, masked)
+        # Inline code
+        masked = re.sub(r'`[^`\n]+`', _blank, masked)
+        # LaTeX commands like \cite{...}, \ref{...}, \label{...}, \usepackage{...}, \begin{...}, \end{...}
+        masked = re.sub(r'\\(?:cite[a-z]*|ref|eqref|label|usepackage|documentclass|begin|end|input|include)(?:\[[^\]]*\])?\{[^}]*\}', _blank, masked)
+        # Bare LaTeX control sequences (preserve braced text inside \textbf{...} by masking only the command)
+        masked = re.sub(r'\\[A-Za-z]+\*?', _blank, masked)
+        return masked
+
     def check(self, text: str) -> List[GrammarIssue]:
-        issues = []
-        if not text.strip():
+        issues: List[GrammarIssue] = []
+        if not text or not text.strip():
             return issues
 
         tool = self._get_language_tool()
@@ -130,22 +188,20 @@ class OfflineGrammarChecker:
                         category="Grammar",
                         explanation=m.message
                     ))
-                # Also supplement with style linting
                 issues.extend(self._style_lint(text))
                 return issues
             except Exception:
                 pass
 
-        # Robust Offline Pure-Python Linter
         return self._rule_based_check(text)
 
     def _rule_based_check(self, text: str) -> List[GrammarIssue]:
-        issues = []
+        issues: List[GrammarIssue] = []
+        scan_text = self._mask_markup_preserving_offsets(text)
 
         # 1. Repeated consecutive words (e.g. "the the")
-        for match in re.finditer(r'\b([a-zA-Z]+)\s+\1\b', text, re.IGNORECASE):
+        for match in re.finditer(r'\b([a-zA-Z]+)\s+\1\b', scan_text, re.IGNORECASE):
             word = match.group(1)
-            # Allow legitimate repetitions like "that that" or "had had"
             if word.lower() not in {"that", "had"}:
                 issues.append(GrammarIssue(
                     message=f"Duplicated word '{word}'.",
@@ -157,8 +213,8 @@ class OfflineGrammarChecker:
                     explanation="Accidental duplicate words commonly occur during editing."
                 ))
 
-        # 2. Double punctuation (e.g. ",," or "..")
-        for match in re.finditer(r'([,;:])\1+', text):
+        # 2. Double punctuation (e.g. ",,")
+        for match in re.finditer(r'([,;:])\1+', scan_text):
             issues.append(GrammarIssue(
                 message=f"Repeated punctuation '{match.group(0)}'.",
                 offset=match.start(),
@@ -169,18 +225,27 @@ class OfflineGrammarChecker:
             ))
 
         # 3. Spacing before punctuation (e.g. "word ,")
-        for match in re.finditer(r'\s+([,.;?!])', text):
-            issues.append(GrammarIssue(
-                message=f"Unnecessary space before punctuation '{match.group(1)}'.",
-                offset=match.start(),
-                length=match.end() - match.start(),
-                replacements=[match.group(1)],
-                rule_id="SPACE_BEFORE_PUNCT",
-                category="Punctuation"
-            ))
+        for match in re.finditer(r'[ \t]+([,.;?!])', scan_text):
+            # Ignore spaces that came solely from masked markup
+            if match.start() > 0 and text[match.start() - 1] != " ":
+                issues.append(GrammarIssue(
+                    message=f"Unnecessary space before punctuation '{match.group(1)}'.",
+                    offset=match.start(),
+                    length=match.end() - match.start(),
+                    replacements=[match.group(1)],
+                    rule_id="SPACE_BEFORE_PUNCT",
+                    category="Punctuation"
+                ))
 
-        # 4. Passive voice indicators (was/were/been/being/is/are + past participle ending in -ed)
-        for match in re.finditer(r'\b(was|were|been|being|is|are)\s+([a-zA-Z]+ed)\b', text, re.IGNORECASE):
+        # 4. Passive voice indicators (regular -ed participles excluding common adjectives + irregular participles)
+        passive_re = re.compile(
+            rf'\b(was|were|been|being|is|are)\s+([a-zA-Z]+ed|{self.IRREGULAR_PARTICIPLES})\b',
+            re.IGNORECASE,
+        )
+        for match in passive_re.finditer(scan_text):
+            participle = match.group(2).lower()
+            if participle in self.NON_PASSIVE_ED_ADJECTIVES:
+                continue
             issues.append(GrammarIssue(
                 message=f"Possible passive voice construction: '{match.group(0)}'. Consider active voice.",
                 offset=match.start(),
@@ -193,7 +258,7 @@ class OfflineGrammarChecker:
 
         # 5. Weasel / filler words
         for w in self.WEASEL_WORDS:
-            for match in re.finditer(r'\b' + re.escape(w) + r'\b', text, re.IGNORECASE):
+            for match in re.finditer(r'\b' + re.escape(w) + r'\b', scan_text, re.IGNORECASE):
                 issues.append(GrammarIssue(
                     message=f"Filler word '{w}'. Manuscript is often punchier without it.",
                     offset=match.start(),
@@ -206,7 +271,7 @@ class OfflineGrammarChecker:
 
         # 6. Wordiness and Redundancies
         for pattern, replacement, explanation in self.WORDINESS_RULES:
-            for match in re.finditer(pattern, text, re.IGNORECASE):
+            for match in re.finditer(pattern, scan_text, re.IGNORECASE):
                 issues.append(GrammarIssue(
                     message=f"Wordy phrase '{match.group(0)}'. Suggestion: '{replacement}'.",
                     offset=match.start(),
@@ -219,7 +284,7 @@ class OfflineGrammarChecker:
 
         # 7. Commonly Confused Words
         for pattern, replacement, explanation in self.CONFUSED_WORDS_PATTERNS:
-            for match in re.finditer(pattern, text, re.IGNORECASE):
+            for match in re.finditer(pattern, scan_text, re.IGNORECASE):
                 issues.append(GrammarIssue(
                     message=f"Possible word confusion in '{match.group(0)}'.",
                     offset=match.start(),
@@ -232,7 +297,7 @@ class OfflineGrammarChecker:
 
         # 8. Clichés Detection
         for cliche in self.CLICHES:
-            for match in re.finditer(r'\b' + re.escape(cliche) + r'\b', text, re.IGNORECASE):
+            for match in re.finditer(r'\b' + re.escape(cliche) + r'\b', scan_text, re.IGNORECASE):
                 issues.append(GrammarIssue(
                     message=f"Cliché '{cliche}'. Consider rephrasing with fresh imagery.",
                     offset=match.start(),
@@ -244,7 +309,7 @@ class OfflineGrammarChecker:
                 ))
 
         # 9. Sticky Sentences (>50% glue words in sentences >= 12 words) & 10. Overly Long Sentences
-        for sent_match in re.finditer(r'[^.!?\n]+(?:[.!?]|\n|$)', text):
+        for sent_match in re.finditer(r'[^.!?\n]+(?:[.!?]|\n|$)', scan_text):
             sent_raw = sent_match.group(0)
             sent_clean = sent_raw.strip()
             if not sent_clean:
@@ -282,39 +347,20 @@ class OfflineGrammarChecker:
         return issues
 
     def _style_lint(self, text: str) -> List[GrammarIssue]:
-        """Additional style checks run in parallel when external LanguageTool is active."""
-        style_issues = []
-        for pattern, replacement, explanation in self.WORDINESS_RULES:
-            for match in re.finditer(pattern, text, re.IGNORECASE):
-                style_issues.append(GrammarIssue(
-                    message=f"Wordy phrase '{match.group(0)}'. Suggestion: '{replacement}'.",
-                    offset=match.start(),
-                    length=match.end() - match.start(),
-                    replacements=[replacement],
-                    rule_id="WORDINESS",
-                    category="Clarity",
-                    explanation=explanation
-                ))
-        for cliche in self.CLICHES:
-            for match in re.finditer(r'\b' + re.escape(cliche) + r'\b', text, re.IGNORECASE):
-                style_issues.append(GrammarIssue(
-                    message=f"Cliché '{cliche}'. Consider rephrasing with fresh imagery.",
-                    offset=match.start(),
-                    length=match.end() - match.start(),
-                    replacements=[],
-                    rule_id="CLICHE",
-                    category="Style",
-                    explanation="Original expressions strengthen voice."
-                ))
-        return style_issues
+        """Additional style checks run in parallel when opt-in external LanguageTool is active."""
+        return [
+            i for i in self._rule_based_check(text)
+            if i.rule_id in ("WORDINESS", "CLICHE", "PASSIVE_VOICE", "WEASEL_WORD", "STICKY_SENTENCE", "OVERLONG_SENTENCE")
+        ]
 
     def generate_manuscript_report(self, text: str) -> Dict[str, Any]:
         """Generates a ProWritingAid-style manuscript score report."""
         issues = self.check(text)
-        words = re.findall(r'\b\w+\b', text)
+        plain = self._mask_markup_preserving_offsets(text)
+        words = re.findall(r'\b\w+\b', plain)
         total_words = len(words) or 1
 
-        category_counts = {}
+        category_counts: Dict[str, int] = {}
         for issue in issues:
             cat = issue.category
             category_counts[cat] = category_counts.get(cat, 0) + 1
@@ -324,7 +370,6 @@ class OfflineGrammarChecker:
         wordiness_count = sum(1 for i in issues if i.rule_id == "WORDINESS")
         cliche_count = sum(1 for i in issues if i.rule_id == "CLICHE")
 
-        # Clarity index: baseline 100 minus penalty per issue normalized to text length
         penalty = min(90, (len(issues) / max(total_words / 100, 1)) * 12)
         clarity_score = max(10, int(100 - penalty))
 

@@ -1,83 +1,100 @@
 """
 Multi-Writer Command-Line Interface (CLI).
-Provides unified commands to build, audit, and certify academic manuscripts.
+Provides unified commands to build, dual-compile (Overleaf PDF + Word DOCX),
+audit ISO/IEC 29500 compliance, and certify PDF <-> DOCX parity.
 """
 
-import sys
-import os
 import argparse
+import os
+import re
+import sys
 from typing import List, Optional
 
-from multiwriter.parser.latex_ast import parse_latex_document, parse_latex_table_block
-from multiwriter.parser.bib_resolver import parse_bib_file
-from multiwriter.docx_engine.builder import DocxBuilder
+from multiwriter.compiler import compile_overleaf_docx, dual_compile_and_certify
 from multiwriter.auditor.openxml_compliance import audit_openxml_compliance
 from multiwriter.auditor.pdf_docx_parity import audit_pdf_docx_parity
 
 
 def build_command(args: argparse.Namespace) -> int:
-    """Compile LaTeX document into native Microsoft Word (.docx)."""
+    """Compile Overleaf .zip, modular project directory, or .tex file into native .docx."""
     input_path = args.input
-    output_path = args.output or os.path.splitext(input_path)[0] + ".docx"
-
     if not os.path.exists(input_path):
-        print(f"[ERROR] Input file not found: {input_path}", file=sys.stderr)
+        print(f"[ERROR] Input path not found: {input_path}", file=sys.stderr)
         return 1
 
-    print(f"[*] Parsing LaTeX: {input_path}")
-    with open(input_path, "r", encoding="utf-8", errors="ignore") as fh:
-        content = fh.read()
+    if args.output:
+        output_path = args.output
+    elif os.path.isdir(input_path):
+        output_path = os.path.join(input_path, "output.docx")
+    else:
+        output_path = os.path.splitext(input_path)[0] + ".docx"
 
-    bib_db = {}
-    if args.bib and os.path.exists(args.bib):
-        print(f"[*] Loading BibTeX database: {args.bib}")
-        bib_db = parse_bib_file(args.bib)
+    print(f"[*] Building native Word OpenXML (.docx) from: {input_path}")
+    res = compile_overleaf_docx(
+        source_path=input_path,
+        output_docx=output_path,
+        aux_path=getattr(args, "aux", None),
+        extra_bib=getattr(args, "bib", None),
+        title_override=getattr(args, "title", None),
+        render_dpi=getattr(args, "dpi", 300),
+    )
 
-    elements = parse_latex_document(content)
-    print(f"[*] Extracted {len(elements)} structural elements.")
-
-    builder = DocxBuilder(title=args.title or os.path.basename(input_path))
-    cited_keys = []
-
-    for el in elements:
-        t = el["type"]
-        c = el.get("content", "")
-
-        if t == "landscape_start":
-            builder.start_landscape()
-        elif t == "landscape_end":
-            builder.end_landscape()
-        elif t == "pagebreak":
-            builder.add_page_break()
-        elif t == "heading":
-            # Determine level
-            lvl = 1
-            if c.startswith(r"\section"):
-                lvl = 2
-            elif c.startswith(r"\subsection"):
-                lvl = 3
-            elif c.startswith(r"\subsubsection"):
-                lvl = 4
-            # Extract heading text
-            clean_head = c
-            m = re.search(r"\\(?:chapter|section|subsection|subsubsection)\*?\{([^}]+)\}", c)
-            if m:
-                clean_head = m.group(1)
-            builder.add_heading(clean_head, level=lvl, bib_db=bib_db, cited_keys=cited_keys)
-        elif t == "text":
-            paras = [p.strip() for p in c.split("\n\n") if p.strip()]
-            for p in paras:
-                builder.add_paragraph(p, bib_db=bib_db, cited_keys=cited_keys)
-        elif t == "table":
-            cap, rows = parse_latex_table_block(c, bib_db=bib_db, cited_keys=cited_keys)
-            builder.add_table(cap, rows, bib_db=bib_db, cited_keys=cited_keys)
-        elif t == "code_block":
-            builder.add_code_block(c)
-
-    print(f"[*] Saving Word OpenXML document: {output_path}")
-    builder.save(output_path)
+    st = res.get("stats", {})
+    print("-" * 60)
+    print(f"Document Title       : {res.get('title')}")
+    print(f"Elements Parsed      : {st.get('elements_parsed', 0)}")
+    print(f"Headings             : {st.get('headings', 0)}")
+    print(f"Native Tables        : {st.get('tables', 0)}")
+    print(f"Figures Embedded     : {st.get('embedded_images', 0)} (blocks: {st.get('figures', 0)})")
+    print(f"Equations (OMML)     : {st.get('omml_equations', 0)} / {st.get('equations', 0)}")
+    print(f"Callout Boxes        : {st.get('callouts', 0)}")
+    print(f"Nomenclature Entries : {st.get('nomenclature_entries', 0)}")
+    print(f"Unique Citations     : {st.get('unique_citations', 0)} (bib DB: {st.get('bib_entries_loaded', 0)})")
+    print(f"Labels Resolved      : {st.get('labels_resolved', 0)}")
+    print("-" * 60)
     print(f"[SUCCESS] Generated: {output_path}")
     return 0
+
+
+def dual_command(args: argparse.Namespace) -> int:
+    """Compile BOTH Overleaf LaTeX PDF and native Word DOCX from the same source and certify parity."""
+    input_path = args.input
+    if not os.path.exists(input_path):
+        print(f"[ERROR] Input path not found: {input_path}", file=sys.stderr)
+        return 1
+
+    out_dir = args.output_dir or os.path.join(os.getcwd(), "multiwriter_dual_output")
+    print(f"[*] Dual-Engine Compilation (LaTeX Overleaf PDF + Native Word DOCX)")
+    print(f"    Source     : {input_path}")
+    print(f"    Output Dir : {out_dir}")
+
+    summary = dual_compile_and_certify(
+        source_path=input_path,
+        output_dir=out_dir,
+        stem=args.stem,
+        render_dpi=args.dpi,
+        timeout_sec=args.timeout,
+    )
+
+    pdf_r = summary["pdf_compile"]
+    ox_r = summary["openxml_audit"]
+    pa_r = summary["parity_audit"]
+
+    print("=" * 72)
+    print("MULTI-WRITER DUAL-ENGINE CERTIFICATION SUMMARY")
+    print("=" * 72)
+    print(f"LaTeX PDF    : {'PASS' if pdf_r.get('passed') else 'FAIL'} ({pdf_r.get('pages', 0)} pp, {pdf_r.get('latex_errors', 0)} errors, {pdf_r.get('undefined_refs', 0)} undef refs)")
+    print(f"Word DOCX    : {'PASS' if ox_r.get('passed') else 'FAIL'} ({ox_r.get('total_tables', 0)} tables, {ox_r.get('media_assets', 0)} media, {ox_r.get('omml_math_blocks', 0)} OMML, 0 frames={ox_r.get('floating_frames_detected', 0) == 0})")
+    print(f"Body Font #38: {'PASS' if ox_r.get('body_font_consistent') else 'DRIFT'} ({ox_r.get('dominant_body_font')} @ {ox_r.get('dominant_body_size_pt')} pt)")
+    print(f"PDF<->DOCX   : {'PASS' if pa_r.get('passed') else 'FAIL'} (words {pa_r.get('docx_word_count', 0):,}/{pa_r.get('pdf_word_count', 0):,} = {pa_r.get('word_count_ratio', 0):.3f}, vocab recall {pa_r.get('word_vocab_recall_pct', 0):.1f}%, figs {pa_r.get('docx_figures_matched', 0)}/{pa_r.get('pdf_figures_referenced', 0)}, tabs {pa_r.get('docx_tables_matched', 0)}/{pa_r.get('pdf_tables_referenced', 0)}, leaks={len(pa_r.get('leaked_latex_tokens', []))})")
+    print(f"Report JSON  : {summary.get('report_json')}")
+    print("=" * 72)
+
+    if summary["certified"]:
+        print("[CERTIFIED] Identical multi-modal output verified across LaTeX PDF and Microsoft Word DOCX.")
+        return 0
+    print("[ATTENTION] Review findings in parity report.", file=sys.stderr)
+    return 1
 
 
 def audit_command(args: argparse.Namespace) -> int:
@@ -87,42 +104,49 @@ def audit_command(args: argparse.Namespace) -> int:
     res = audit_openxml_compliance(docx_path)
 
     print("-" * 60)
-    print(f"Total Paragraphs             : {res['total_paragraphs']}")
-    print(f"Total Tables                 : {res['total_tables']}")
-    print(f"Tables with Header Repeat    : {res['tables_with_header_repeat']}")
-    print(f"Rows with CantSplit          : {res['rows_with_cantsplit']}")
-    print(f"Headings with KeepNext       : {res['headings_with_keepnext']}")
-    print(f"Widow Control Paragraphs     : {res['paragraphs_with_widow_control']}")
-    print(f"Floating Frames Detected     : {res['floating_frames_detected']}")
-    print(f"Outline Levels Detected      : {res['outline_levels_detected']}")
+    print(f"Total Paragraphs             : {res.get('total_paragraphs', 0):,}")
+    print(f"Total Tables                 : {res.get('total_tables', 0)}")
+    print(f"Tables with Header Repeat    : {res.get('tables_with_header_repeat', 0)}")
+    print(f"Rows with CantSplit          : {res.get('rows_with_cantsplit', 0)} / {res.get('total_rows', 0)}")
+    print(f"Headings with KeepNext       : {res.get('headings_with_keepnext', 0)} / {res.get('headings_total', 0)}")
+    print(f"Widow Control Paragraphs     : {res.get('paragraphs_with_widow_control', 0):,}")
+    print(f"Floating Frames Detected     : {res.get('floating_frames_detected', 0)}")
+    print(f"Outline Levels Detected      : {res.get('outline_levels_detected', 0)}")
+    print(f"OMML Math Equations          : {res.get('omml_math_blocks', 0)}")
+    print(f"Embedded Media Assets        : {res.get('media_assets', 0)}")
+    print(f"Body Font Consistency (#38)  : {'PASS' if res.get('body_font_consistent') else 'DRIFT'} ({res.get('dominant_body_font')} @ {res.get('dominant_body_size_pt')} pt)")
     print("-" * 60)
 
-    if res["findings"]:
+    if res.get("findings"):
         print("Findings / Notices:")
         for f in res["findings"]:
             print(f"  • {f}")
 
-    if res["passed"]:
+    if res.get("passed"):
         print("[PASSED] Document strictly conforms to native OpenXML standards.")
         return 0
-    else:
-        print("[FAILED] OpenXML defects detected.", file=sys.stderr)
-        return 1
+    print("[FAILED] OpenXML defects detected.", file=sys.stderr)
+    return 1
 
 
 def parity_command(args: argparse.Namespace) -> int:
-    """Verify structural parity between LaTeX PDF and Word DOCX."""
+    """Verify structural, numerical, and textual parity between LaTeX PDF and Word DOCX."""
     pdf_path = args.pdf
     docx_path = args.docx
     print(f"[*] Auditing Parity between:\n    PDF : {pdf_path}\n    DOCX: {docx_path}")
     res = audit_pdf_docx_parity(pdf_path, docx_path)
 
     print("-" * 60)
-    print(f"PDF Pages          : {res['pdf_pages']}")
-    print(f"PDF Word Count     : {res['pdf_word_count']}")
-    print(f"DOCX Word Count    : {res['docx_word_count']}")
-    print(f"DOCX Tables        : {res['docx_tables']}")
-    print(f"DOCX Headings      : {res['docx_headings']}")
+    print(f"PDF Pages             : {res['pdf_pages']}")
+    print(f"PDF Word Count        : {res['pdf_word_count']:,}")
+    print(f"DOCX Word Count       : {res['docx_word_count']:,} (ratio: {res['word_count_ratio']:.3f})")
+    print(f"Word Vocab Recall     : {res['word_vocab_recall_pct']:.2f}%")
+    print(f"DOCX Tables           : {res['docx_tables']} (matched labels: {res['docx_tables_matched']}/{res['pdf_tables_referenced']})")
+    print(f"DOCX Images           : {res['docx_images']} (matched labels: {res['docx_figures_matched']}/{res['pdf_figures_referenced']})")
+    print(f"DOCX Headings         : {res['docx_headings']}")
+    print(f"DOCX OMML Equations   : {res['docx_omml_blocks']}")
+    print(f"Numeric Token Parity  : {res['numeric_tokens_matched']}/{res['numeric_tokens_pdf']} ({res['numeric_parity_pct']:.2f}%)")
+    print(f"Leaked LaTeX Patterns : {len(res['leaked_latex_tokens'])}")
     print("-" * 60)
 
     if res["findings"]:
@@ -133,9 +157,8 @@ def parity_command(args: argparse.Namespace) -> int:
     if res["passed"]:
         print("[PASSED] Full structural and textual parity confirmed.")
         return 0
-    else:
-        print("[FAILED] Discrepancies detected.", file=sys.stderr)
-        return 1
+    print("[FAILED] Discrepancies detected.", file=sys.stderr)
+    return 1
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -146,20 +169,31 @@ def main(argv: Optional[List[str]] = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # Build subparser
-    build_p = subparsers.add_parser("build", help="Compile LaTeX into native Microsoft Word (.docx)")
-    build_p.add_argument("input", help="Path to input .tex file")
+    build_p = subparsers.add_parser("build", help="Compile Overleaf .zip / project dir / .tex into native Word (.docx)")
+    build_p.add_argument("input", help="Path to Overleaf .zip, LaTeX project directory, or .tex file")
     build_p.add_argument("-o", "--output", help="Path to output .docx file")
-    build_p.add_argument("--bib", help="Path to .bib bibliography database")
-    build_p.add_argument("--title", help="Running header title")
+    build_p.add_argument("--bib", help="Optional extra .bib bibliography database")
+    build_p.add_argument("--aux", help="Optional compiled LaTeX .aux file for exact label/number sync")
+    build_p.add_argument("--title", help="Running header title override")
+    build_p.add_argument("--dpi", type=int, default=300, help="Ghostscript PDF figure render DPI (default: 300)")
     build_p.set_defaults(func=build_command)
 
+    # Dual subparser
+    dual_p = subparsers.add_parser("dual", help="Compile BOTH Overleaf PDF and native Word DOCX and certify parity")
+    dual_p.add_argument("input", help="Path to Overleaf .zip, LaTeX project directory, or .tex file")
+    dual_p.add_argument("-o", "--output-dir", help="Output directory for PDF, DOCX, and parity JSON report")
+    dual_p.add_argument("--stem", help="Output filename stem (default: input filename stem)")
+    dual_p.add_argument("--dpi", type=int, default=300, help="Ghostscript PDF figure render DPI (default: 300)")
+    dual_p.add_argument("--timeout", type=int, default=300, help="LaTeX compilation timeout in seconds (default: 300)")
+    dual_p.set_defaults(func=dual_command)
+
     # Audit subparser
-    audit_p = subparsers.add_parser("audit", help="Audit OpenXML schema and style compliance of a .docx file")
+    audit_p = subparsers.add_parser("audit", help="Audit OpenXML schema, style, and font consistency of a .docx file")
     audit_p.add_argument("docx", help="Path to .docx file to audit")
     audit_p.set_defaults(func=audit_command)
 
     # Parity subparser
-    parity_p = subparsers.add_parser("parity", help="Verify structural parity between PDF and DOCX")
+    parity_p = subparsers.add_parser("parity", help="Verify structural, numerical, and textual parity between PDF and DOCX")
     parity_p.add_argument("pdf", help="Path to compiled PDF")
     parity_p.add_argument("docx", help="Path to generated DOCX")
     parity_p.set_defaults(func=parity_command)
@@ -169,5 +203,4 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    import re
     sys.exit(main())

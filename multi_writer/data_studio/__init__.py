@@ -1,7 +1,17 @@
 """
 Multi-Writer Data Studio & Advanced Statistical / Mathematical Programming Studio.
 Offline Excel/TSV/CSV dataset viewer, editor integration, Tableau-style visual analytics,
-and complete R, Excel, Tableau, Stata, and Statistica capabilities with mathematical programming.
+and R, Excel, Stata, and Statistica utilities with mathematical programming.
+
+Deprecation & Production Analytics Notice:
+    The pure-Python analytical, spreadsheet, and visual-pipeline modules in this package
+    (``calc_workbook``, ``knime_pipeline``, ``dashboard_engine``, ``plotly_engine``,
+    ``math_prog``, and ``stat_engine``) are retained for lightweight offline use and
+    backward compatibility with existing APIs. For large-scale, reproducible, or
+    publication-critical production analytics, prefer industry-standard open-source
+    tooling such as DuckDB / Polars (tabular SQL & Arrow), SciPy / statsmodels
+    (statistics & optimization), Matplotlib / Vega-Lite (publication vector plots),
+    and Quarto / Jupyter (reproducible literate notebooks).
 """
 
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata

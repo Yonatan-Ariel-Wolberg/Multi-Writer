@@ -84,9 +84,14 @@ class ReactiveDashboard:
                   current_value: Any = None, options: Optional[List[Any]] = None,
                   min_val: float = 0.0, max_val: float = 100.0) -> ControlSlice:
         if options is None and column in self.base_dataset.columns:
-            # Extract unique values
+            # Extract unique non-null values safely across mixed types
             col_idx = self.base_dataset.columns.index(column)
-            uniq = sorted(list(set(row[col_idx] for row in self.base_dataset.rows if col_idx < len(row))))
+            uniq_raw = set(
+                row[col_idx]
+                for row in self.base_dataset.rows
+                if col_idx < len(row) and row[col_idx] is not None
+            )
+            uniq = sorted(uniq_raw, key=lambda v: str(v))
             options = ["(All)"] + uniq
             if current_value is None and options:
                 current_value = options[0]
@@ -117,8 +122,29 @@ class ReactiveDashboard:
                     rows = [r for r in rows if col_idx < len(r) and str(r[col_idx]) == str(s.current_value)]
             elif s.slice_type == "slider":
                 if s.current_value is not None:
-                    thresh = float(s.current_value)
-                    rows = [r for r in rows if col_idx < len(r) and float(r[col_idx]) >= thresh]
+                    try:
+                        thresh = float(s.current_value)
+                    except (ValueError, TypeError):
+                        continue
+                    filtered_rows = []
+                    for r in rows:
+                        if col_idx < len(r) and r[col_idx] is not None and not isinstance(r[col_idx], bool):
+                            try:
+                                if float(r[col_idx]) >= thresh:
+                                    filtered_rows.append(r)
+                            except (ValueError, TypeError):
+                                pass
+                    rows = filtered_rows
+            elif s.slice_type == "toggle":
+                if s.current_value is not None:
+                    want = bool(s.current_value)
+                    truthy = ("true", "1", "yes")
+                    falsy = ("false", "0", "no")
+                    rows = [
+                        r for r in rows
+                        if col_idx < len(r) and r[col_idx] is not None
+                        and str(r[col_idx]).strip().lower() in (truthy if want else falsy)
+                    ]
 
         self.filtered_dataset = TabularDataset(name=self.base_dataset.name, columns=cols, rows=rows)
         for card in self.kpi_cards:
@@ -138,14 +164,14 @@ class ReactiveDashboard:
             cards_html.append(f"""
             <div style="background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; min-width: 200px; flex: 1;">
                 <div style="color: #94a3b8; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;">
-                    {html.escape(card.title)}
+                    {html.escape(str(card.title))}
                 </div>
                 <div style="color: #f8fafc; font-size: 26px; font-weight: 700; margin-bottom: 6px;">
-                    {card.formatted_value()}
+                    {html.escape(str(card.formatted_value()))}
                 </div>
                 <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11px;">
                     <span style="color: {delta_color}; font-weight: 600;">
-                        {arrow} {delta_prefix}{card.delta_percent}%
+                        {arrow} {delta_prefix}{html.escape(str(card.delta_percent))}%
                     </span>
                     <span style="color: #64748b;">{html.escape(target_str)}</span>
                 </div>

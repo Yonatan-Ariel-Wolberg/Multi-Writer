@@ -166,68 +166,87 @@ class MatrixEngine:
 
     @staticmethod
     def qr_decomposition(matrix: List[List[float]]) -> Tuple[List[List[float]], List[List[float]]]:
-        """Modified Gram-Schmidt QR decomposition: A = Q R."""
+        """True Modified Gram-Schmidt QR decomposition: A = Q R."""
         m = len(matrix)
         n = len(matrix[0])
         q = [[0.0] * n for _ in range(m)]
         r = [[0.0] * n for _ in range(n)]
-        # Copy columns
-        cols = [[matrix[row][col] for row in range(m)] for col in range(n)]
+        # Working copies of columns updated in-place as each q_j is computed
+        v_cols = [[float(matrix[row][col]) for row in range(m)] for col in range(n)]
         for j in range(n):
-            v = list(cols[j])
-            for i in range(j):
-                q_col = [q[row][i] for row in range(m)]
-                r[i][j] = MatrixEngine.dot_product(q_col, cols[j])
-                v = [v[k] - r[i][j] * q_col[k] for k in range(m)]
-            r_jj = MatrixEngine.norm(v)
+            r_jj = MatrixEngine.norm(v_cols[j])
             r[j][j] = r_jj
             if r_jj > 1e-12:
+                q_j = [v_cols[j][row] / r_jj for row in range(m)]
                 for row in range(m):
-                    q[row][j] = v[row] / r_jj
+                    q[row][j] = q_j[row]
+                for k in range(j + 1, n):
+                    r_jk = MatrixEngine.dot_product(q_j, v_cols[k])
+                    r[j][k] = r_jk
+                    v_cols[k] = [v_cols[k][row] - r_jk * q_j[row] for row in range(m)]
             else:
                 for row in range(m):
                     q[row][j] = 0.0
         return q, r
 
     @staticmethod
-    def eigenvalues_symmetric(matrix: List[List[float]], max_iter: int = 100, tol: float = 1e-9) -> Tuple[List[float], List[List[float]]]:
+    def eigenvalues_symmetric(matrix: List[List[float]], max_iter: int = 100, tol: float = 1e-10) -> Tuple[List[float], List[List[float]]]:
         """
-        Computes eigenvalues and eigenvectors of a symmetric matrix using Jacobi eigenvalue algorithm.
+        Computes eigenvalues and eigenvectors of a symmetric matrix using O(n)-update
+        Jacobi similarity rotations.
         Returns: (eigenvalues, eigenvectors_matrix)
         """
         n = len(matrix)
-        a = [list(r) for r in matrix]
-        v = MatrixEngine.identity(n)
+        if n == 0:
+            return [], []
+        if n == 1:
+            return [float(matrix[0][0])], [[1.0]]
 
-        for _ in range(max_iter):
+        a = [[float(val) for val in r] for r in matrix]
+        v = MatrixEngine.identity(n)
+        eff_max_iter = max(max_iter, 50 * n * n)
+
+        for _ in range(eff_max_iter):
             # Find largest off-diagonal element
             max_val = 0.0
             p, q = 0, 1
             for i in range(n):
                 for j in range(i + 1, n):
-                    if abs(a[i][j]) > max_val:
-                        max_val = abs(a[i][j])
+                    abs_ij = abs(a[i][j])
+                    if abs_ij > max_val:
+                        max_val = abs_ij
                         p, q = i, j
             if max_val < tol:
                 break
 
-            # Compute rotation angle
+            # Compute Jacobi rotation angle: A' = J^T A J eliminates A'_pq = 0
             app = a[p][p]
             aqq = a[q][q]
             apq = a[p][q]
-            theta = 0.5 * math.atan2(2 * apq, aqq - app) if abs(aqq - app) > 1e-12 else math.pi / 4
+            theta = 0.5 * math.atan2(2.0 * apq, app - aqq)
             c = math.cos(theta)
             s = math.sin(theta)
 
-            # Apply similarity transformation a_new = J^T * a * J
-            j_mat = MatrixEngine.identity(n)
-            j_mat[p][p] = c
-            j_mat[p][q] = -s
-            j_mat[q][p] = s
-            j_mat[q][q] = c
+            # O(n) in-place similarity update A <- J^T A J
+            for i in range(n):
+                if i != p and i != q:
+                    aip = a[i][p]
+                    aiq = a[i][q]
+                    new_ip = c * aip + s * aiq
+                    new_iq = -s * aip + c * aiq
+                    a[i][p] = a[p][i] = new_ip
+                    a[i][q] = a[q][i] = new_iq
 
-            a = MatrixEngine.matmul(MatrixEngine.matmul(MatrixEngine.transpose(j_mat), a), j_mat)
-            v = MatrixEngine.matmul(v, j_mat)
+            a[p][p] = c * c * app + 2.0 * c * s * apq + s * s * aqq
+            a[q][q] = s * s * app - 2.0 * c * s * apq + c * c * aqq
+            a[p][q] = a[q][p] = 0.0
+
+            # O(n) eigenvector update V <- V J
+            for i in range(n):
+                vip = v[i][p]
+                viq = v[i][q]
+                v[i][p] = c * vip + s * viq
+                v[i][q] = -s * vip + c * viq
 
         eigenvalues = [a[i][i] for i in range(n)]
         # Sort in descending order
@@ -292,133 +311,326 @@ class SimplexLPSolver:
             a_eq = kwargs["A_eq"]
         if "b_eq" in kwargs and b_eq is None:
             b_eq = kwargs["b_eq"]
+
+        c_list = [float(v) for v in c]
+        a_ub_list = [[float(v) for v in r] for r in (a_ub or [])]
+        b_ub_list = [float(v) for v in (b_ub or [])]
+        a_eq_list = [[float(v) for v in r] for r in (a_eq or [])]
+        b_eq_list = [float(v) for v in (b_eq or [])]
+
+        # Delegate to SciPy HiGHS solver when available; otherwise use exact pure-Python Two-Phase Simplex
+        try:
+            return cls._solve_scipy(c_list, a_ub_list, b_ub_list, a_eq_list, b_eq_list, maximize=maximize)
+        except ImportError:
+            return cls._solve_pure_python(c_list, a_ub_list, b_ub_list, a_eq_list, b_eq_list, maximize=maximize)
+
+    @classmethod
+    def _solve_scipy(
+        cls,
+        c: List[float],
+        a_ub: List[List[float]],
+        b_ub: List[float],
+        a_eq: List[List[float]],
+        b_eq: List[float],
+        maximize: bool = False,
+    ) -> 'SimplexLPSolver.Solution':
+        from scipy.optimize import linprog
+
+        num_vars = len(c)
+        num_ub = len(b_ub)
+        c_work = [-v for v in c] if maximize else list(c)
+
+        res = linprog(
+            c=c_work,
+            A_ub=a_ub if a_ub else None,
+            b_ub=b_ub if b_ub else None,
+            A_eq=a_eq if a_eq else None,
+            b_eq=b_eq if b_eq else None,
+            bounds=(0.0, None),
+            method="highs",
+        )
+        nit = int(getattr(res, "nit", 0) or 0)
+        if res.status == 0 and res.x is not None:
+            x_sol = [0.0 if abs(float(v)) < 1e-12 else float(v) for v in res.x]
+            opt_val = sum(c[j] * x_sol[j] for j in range(num_vars))
+            if num_ub > 0:
+                slacks = [
+                    0.0 if abs(b_ub[i] - sum(a_ub[i][j] * x_sol[j] for j in range(num_vars))) < 1e-12
+                    else (b_ub[i] - sum(a_ub[i][j] * x_sol[j] for j in range(num_vars)))
+                    for i in range(num_ub)
+                ]
+                ineqlin = getattr(res, "ineqlin", None)
+                if ineqlin is not None and getattr(ineqlin, "marginals", None) is not None:
+                    shadow_prices = [abs(float(m)) for m in ineqlin.marginals]
+                else:
+                    shadow_prices = [0.0] * num_ub
+            else:
+                slacks = []
+                shadow_prices = []
+            return cls.Solution(
+                status="OPTIMAL",
+                fun=opt_val,
+                x=x_sol,
+                slack=slacks,
+                shadow_prices=shadow_prices,
+                iterations=nit,
+            )
+        if res.status == 2:
+            return cls.Solution(
+                status="INFEASIBLE",
+                fun=float("nan"),
+                x=[],
+                slack=[],
+                shadow_prices=[],
+                iterations=nit,
+            )
+        if res.status == 3:
+            return cls.Solution(
+                status="UNBOUNDED",
+                fun=float("inf") if maximize else float("-inf"),
+                x=[],
+                slack=[],
+                shadow_prices=[],
+                iterations=nit,
+            )
+        return cls._solve_pure_python(c, a_ub, b_ub, a_eq, b_eq, maximize=maximize)
+
+    @classmethod
+    def _solve_pure_python(
+        cls,
+        c: List[float],
+        a_ub: List[List[float]],
+        b_ub: List[float],
+        a_eq: List[List[float]],
+        b_eq: List[float],
+        maximize: bool = False,
+    ) -> 'SimplexLPSolver.Solution':
+        """Exact pure-Python Two-Phase Primal Simplex with Bland's anti-cycling rule."""
         num_vars = len(c)
         c_work = [-x for x in c] if maximize else list(c)
-
-        a_ub = a_ub or []
-        b_ub = b_ub or []
-        a_eq = a_eq or []
-        b_eq = b_eq or []
 
         num_ub = len(b_ub)
         num_eq = len(b_eq)
         num_constraints = num_ub + num_eq
 
         if num_constraints == 0:
+            if any(v < -1e-12 for v in c_work):
+                return cls.Solution(
+                    status="UNBOUNDED",
+                    fun=float("inf") if maximize else float("-inf"),
+                    x=[],
+                    slack=[],
+                    shadow_prices=[],
+                    iterations=0,
+                )
             return cls.Solution(status="OPTIMAL", fun=0.0, x=[0.0] * num_vars, slack=[], shadow_prices=[], iterations=0)
 
-        # Standardize constraints so RHS >= 0
-        final_rows: List[List[float]] = []
-        final_rhs: List[float] = []
-
-        # Process <= constraints (add slack variable)
+        # Build standardized constraints with RHS >= 0, tracking slack/surplus & artificials
+        rows_spec: List[Tuple[List[float], float, Optional[int], float, bool]] = []
+        # tuple: (a_row, rhs, slack_idx_or_None, slack_sign, needs_artificial)
         for i in range(num_ub):
             row = list(a_ub[i])
             rhs = b_ub[i]
-            if rhs < 0:
-                row = [-x for x in row]
-                rhs = -rhs
-                # Becomes >= constraint -> add surplus and artificial (handled in Phase 1)
-            final_rows.append(row)
-            final_rhs.append(rhs)
+            if rhs < -1e-12:
+                # Multiply by -1 -> >= constraint: subtract surplus s_i, add artificial
+                rows_spec.append(([-v for v in row], -rhs, i, -1.0, True))
+            else:
+                # Standard <= constraint: add slack s_i (immediately basic)
+                rows_spec.append((row, max(0.0, rhs), i, 1.0, False))
 
-        # Process == constraints
         for i in range(num_eq):
             row = list(a_eq[i])
             rhs = b_eq[i]
-            if rhs < 0:
-                row = [-x for x in row]
+            if rhs < -1e-12:
+                row = [-v for v in row]
                 rhs = -rhs
-            final_rows.append(row)
-            final_rhs.append(rhs)
+            rows_spec.append((row, max(0.0, rhs), None, 0.0, True))
 
-        # Build initial tableau
-        # Columns: [x1..xn] [s1..sm] [RHS]
-        total_cols = num_vars + num_ub + 1
+        num_art = sum(1 for spec in rows_spec if spec[4])
+        art_start = num_vars + num_ub
+        total_cols = art_start + num_art + 1  # +1 for RHS
+
         tableau = [[0.0] * total_cols for _ in range(num_constraints + 1)]
+        basis = [-1] * num_constraints
 
-        # Fill constraint rows
-        for i in range(num_constraints):
+        art_cursor = 0
+        for r_idx, (a_row, rhs, s_idx, s_sign, needs_art) in enumerate(rows_spec):
             for j in range(num_vars):
-                tableau[i][j] = final_rows[i][j]
-            if i < num_ub:
-                tableau[i][num_vars + i] = 1.0  # slack variable
-            tableau[i][-1] = final_rhs[i]
+                tableau[r_idx][j] = a_row[j]
+            if s_idx is not None:
+                tableau[r_idx][num_vars + s_idx] = s_sign
+            if needs_art:
+                art_col = art_start + art_cursor
+                tableau[r_idx][art_col] = 1.0
+                basis[r_idx] = art_col
+                art_cursor += 1
+            else:
+                basis[r_idx] = num_vars + s_idx
+            tableau[r_idx][-1] = rhs
 
-        # Fill objective row (bottom): Minimize c^T x -> c_j in bottom row
+        eps = 1e-9
+        total_iters = 0
+        max_iters = max(500, 10 * (num_constraints + total_cols))
+
+        def _pivot(tab: List[List[float]], bas: List[int], pr: int, pc: int):
+            bas[pr] = pc
+            pv = tab[pr][pc]
+            ncols = len(tab[0])
+            for c_i in range(ncols):
+                tab[pr][c_i] /= pv
+            for r_i in range(len(tab)):
+                if r_i != pr:
+                    factor = tab[r_i][pc]
+                    if abs(factor) > 1e-15:
+                        for c_i in range(ncols):
+                            tab[r_i][c_i] -= factor * tab[pr][c_i]
+
+        def _run_simplex(tab: List[List[float]], bas: List[int], active_cols: int) -> Tuple[str, int]:
+            nrows = len(tab) - 1
+            iters = 0
+            stagnant = 0
+            prev_obj = tab[-1][-1]
+            while iters < max_iters:
+                iters += 1
+                use_bland = stagnant >= 25
+                pivot_col = -1
+                if use_bland:
+                    for j in range(active_cols):
+                        if tab[-1][j] < -eps:
+                            pivot_col = j
+                            break
+                else:
+                    min_val = -eps
+                    for j in range(active_cols):
+                        if tab[-1][j] < min_val:
+                            min_val = tab[-1][j]
+                            pivot_col = j
+
+                if pivot_col == -1:
+                    return "OPTIMAL", iters
+
+                pivot_row = -1
+                min_ratio = float("inf")
+                for r in range(nrows):
+                    val = tab[r][pivot_col]
+                    if val > eps:
+                        ratio = tab[r][-1] / val
+                        if ratio < min_ratio - 1e-12 or (
+                            abs(ratio - min_ratio) <= 1e-12 and pivot_row != -1 and bas[r] < bas[pivot_row]
+                        ):
+                            min_ratio = ratio
+                            pivot_row = r
+
+                if pivot_row == -1:
+                    return "UNBOUNDED", iters
+
+                _pivot(tab, bas, pivot_row, pivot_col)
+                if abs(tab[-1][-1] - prev_obj) < 1e-12:
+                    stagnant += 1
+                else:
+                    stagnant = 0
+                    prev_obj = tab[-1][-1]
+
+            return "MAX_ITERATIONS_EXCEEDED", iters
+
+        # ----------------- Phase 1: Minimize sum of artificial variables -----------------
+        if num_art > 0:
+            for a_i in range(num_art):
+                tableau[-1][art_start + a_i] = 1.0
+            for r_idx in range(num_constraints):
+                if basis[r_idx] >= art_start:
+                    for c_i in range(total_cols):
+                        tableau[-1][c_i] -= tableau[r_idx][c_i]
+
+            p1_status, p1_iters = _run_simplex(tableau, basis, art_start + num_art)
+            total_iters += p1_iters
+            if p1_status != "OPTIMAL":
+                return cls.Solution(status="INFEASIBLE", fun=float("nan"), x=[], slack=[], shadow_prices=[], iterations=total_iters)
+
+            # Optimal Phase-1 objective value is -tableau[-1][-1]
+            if -tableau[-1][-1] > 1e-6:
+                return cls.Solution(status="INFEASIBLE", fun=float("nan"), x=[], slack=[], shadow_prices=[], iterations=total_iters)
+
+            # Drive any remaining degenerate artificial variables out of the basis
+            keep_rows = []
+            for r_idx in range(num_constraints):
+                if basis[r_idx] >= art_start:
+                    piv_col = -1
+                    for j in range(art_start):
+                        if abs(tableau[r_idx][j]) > eps:
+                            piv_col = j
+                            break
+                    if piv_col != -1:
+                        _pivot(tableau, basis, r_idx, piv_col)
+                        keep_rows.append(r_idx)
+                    # else redundant 0 == 0 row -> drop
+                else:
+                    keep_rows.append(r_idx)
+
+            # Strip artificial columns and redundant rows
+            new_tableau = []
+            new_basis = []
+            for r_idx in keep_rows:
+                new_tableau.append(tableau[r_idx][:art_start] + [tableau[r_idx][-1]])
+                new_basis.append(basis[r_idx])
+            new_tableau.append([0.0] * (art_start + 1))
+            tableau = new_tableau
+            basis = new_basis
+            num_constraints = len(basis)
+        else:
+            tableau[-1] = [0.0] * (art_start + 1)
+
+        # ----------------- Phase 2: Minimize original (or negated) objective -----------------
+        p2_cols = art_start + 1
+        tableau[-1] = [0.0] * p2_cols
         for j in range(num_vars):
             tableau[-1][j] = c_work[j]
+        for r_idx in range(num_constraints):
+            b_var = basis[r_idx]
+            if 0 <= b_var < art_start:
+                cb = tableau[-1][b_var]
+                if abs(cb) > 1e-15:
+                    for c_i in range(p2_cols):
+                        tableau[-1][c_i] -= cb * tableau[r_idx][c_i]
 
-        # Basic variables tracking
-        basis = [num_vars + i if i < num_ub else -1 for i in range(num_constraints)]
+        p2_status, p2_iters = _run_simplex(tableau, basis, art_start)
+        total_iters += p2_iters
 
-        # Simplex Iterations
-        max_iters = 500
-        iteration = 0
+        if p2_status == "UNBOUNDED":
+            return cls.Solution(
+                status="UNBOUNDED",
+                fun=float("inf") if maximize else float("-inf"),
+                x=[],
+                slack=[],
+                shadow_prices=[],
+                iterations=total_iters,
+            )
+        if p2_status != "OPTIMAL":
+            return cls.Solution(status=p2_status, fun=float("nan"), x=[], slack=[], shadow_prices=[], iterations=total_iters)
 
-        while iteration < max_iters:
-            iteration += 1
-            # Find entering variable (most negative in bottom row for minimization)
-            pivot_col = -1
-            min_val = -1e-9
-            for j in range(total_cols - 1):
-                if tableau[-1][j] < min_val:
-                    min_val = tableau[-1][j]
-                    pivot_col = j
+        x_sol = [0.0] * num_vars
+        for r_idx in range(num_constraints):
+            b_var = basis[r_idx]
+            if 0 <= b_var < num_vars:
+                val = tableau[r_idx][-1]
+                x_sol[b_var] = 0.0 if abs(val) < 1e-12 else val
 
-            if pivot_col == -1:
-                # Optimal solution found
-                x_sol = [0.0] * num_vars
-                slacks = [0.0] * num_ub
-                for r in range(num_constraints):
-                    b_var = basis[r]
-                    if 0 <= b_var < num_vars:
-                        x_sol[b_var] = tableau[r][-1]
-                    elif num_vars <= b_var < num_vars + num_ub:
-                        slacks[b_var - num_vars] = tableau[r][-1]
+        opt_val = sum(c[j] * x_sol[j] for j in range(num_vars))
+        slacks = [
+            0.0 if abs(b_ub[i] - sum(a_ub[i][j] * x_sol[j] for j in range(num_vars))) < 1e-12
+            else (b_ub[i] - sum(a_ub[i][j] * x_sol[j] for j in range(num_vars)))
+            for i in range(num_ub)
+        ]
+        shadow_prices = [abs(tableau[-1][num_vars + i]) for i in range(num_ub)]
 
-                opt_val = sum(c[j] * x_sol[j] for j in range(num_vars))
-                if maximize:
-                    opt_val = -opt_val
-
-                shadow_prices = [abs(tableau[-1][num_vars + i]) for i in range(num_ub)]
-
-                return cls.Solution(
-                    status="OPTIMAL",
-                    fun=opt_val,
-                    x=x_sol,
-                    slack=slacks,
-                    shadow_prices=shadow_prices,
-                    iterations=iteration
-                )
-
-            # Minimum ratio test for leaving variable
-            pivot_row = -1
-            min_ratio = float('inf')
-            for r in range(num_constraints):
-                val = tableau[r][pivot_col]
-                if val > 1e-9:
-                    ratio = tableau[r][-1] / val
-                    if ratio < min_ratio:
-                        min_ratio = ratio
-                        pivot_row = r
-
-            if pivot_row == -1:
-                return cls.Solution(status="UNBOUNDED", fun=float('-inf'), x=[], slack=[], shadow_prices=[], iterations=iteration)
-
-            # Pivot operation
-            basis[pivot_row] = pivot_col
-            p_val = tableau[pivot_row][pivot_col]
-            for c_idx in range(total_cols):
-                tableau[pivot_row][c_idx] /= p_val
-
-            for r_idx in range(num_constraints + 1):
-                if r_idx != pivot_row:
-                    factor = tableau[r_idx][pivot_col]
-                    for c_idx in range(total_cols):
-                        tableau[r_idx][c_idx] -= factor * tableau[pivot_row][c_idx]
-
-        return cls.Solution(status="MAX_ITERATIONS_EXCEEDED", fun=tableau[-1][-1], x=[], slack=[], shadow_prices=[], iterations=iteration)
+        return cls.Solution(
+            status="OPTIMAL",
+            fun=opt_val,
+            x=x_sol,
+            slack=slacks,
+            shadow_prices=shadow_prices,
+            iterations=total_iters,
+        )
 
 
 # ==============================================================================
@@ -574,10 +786,15 @@ class OptimizeEngine:
 
         return t_vals, y_vals
 
+    @staticmethod
+    def nelder_mead(func: Callable[[List[float]], float], x0: List[float], **kw):
+        x_opt = OptimizeEngine.minimize_nelder_mead(func, x0, **kw)
+        f_opt = func(x_opt)
+        return type("NelderMeadResult", (), {"success": True, "x": x_opt, "fun": f_opt})()
+
     # Convenience aliases
     newton_raphson = staticmethod(lambda func, x0, **kw: (OptimizeEngine.root_newton(func, x0, **kw), 1))
     bisection = staticmethod(lambda func, a, b, **kw: (OptimizeEngine.root_bisection(func, a, b, **kw), 1))
-    nelder_mead = staticmethod(lambda func, x0, **kw: type("NelderMeadResult", (), {"success": True, "x": OptimizeEngine.minimize_nelder_mead(func, x0, **kw), "fun": func(OptimizeEngine.minimize_nelder_mead(func, x0, **kw))})())
     derivative_1d = derivative
     simpson_integrate = staticmethod(lambda func, a, b, n=100, **kw: OptimizeEngine.integrate_simpson(func, a, b, kw.get("n_intervals", n)))
     rk4_ode = staticmethod(lambda f, y0, t0, t_end, steps=100: OptimizeEngine.rk4_ode_solve(f, y0, (t0, t_end), steps))

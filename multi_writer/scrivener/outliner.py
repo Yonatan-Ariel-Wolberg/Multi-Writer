@@ -6,7 +6,7 @@ Multi-column tabular overview of document hierarchy, word targets, progress bars
 from typing import Optional, List, Dict, Any
 
 try:
-    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QTableWidget, QTableWidgetItem, 
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QTableWidget, QTableWidgetItem,
                                  QHeaderView, QProgressBar, QLabel, QHBoxLayout)
     from PyQt6.QtCore import Qt, pyqtSignal
     PYQT_AVAILABLE = True
@@ -46,12 +46,14 @@ except ImportError:
         def setItem(self, *a): pass
         def setCellWidget(self, *a): pass
     class QTableWidgetItem:
-        def __init__(self, text=""): self._text = str(text)
+        def __init__(self, text=""):
+            self._text = str(text)
+            self._flags = 1
         def text(self): return self._text
         def row(self): return 0
         def column(self): return 0
-        def flags(self): return 0
-        def setFlags(self, *a): pass
+        def flags(self): return self._flags
+        def setFlags(self, f): self._flags = f
         def setTextAlignment(self, *a): pass
     class Qt:
         class ItemFlag:
@@ -136,6 +138,7 @@ class OutlinerView(QWidget):
             stat_item = QTableWidgetItem(item.status)
             lbl_item = QTableWidgetItem(item.label)
             w_item = QTableWidgetItem(str(words) if item.type != "folder" else "-")
+            w_item.setFlags(w_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             w_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
             self.table.setItem(row, 0, t_item)
@@ -152,6 +155,7 @@ class OutlinerView(QWidget):
                 self.table.setCellWidget(row, 5, prog_bar)
             else:
                 p_item = QTableWidgetItem("-")
+                p_item.setFlags(p_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 p_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table.setItem(row, 5, p_item)
 
@@ -186,11 +190,13 @@ class OutlinerView(QWidget):
             self.item_changed.emit(item_id, "label", val)
         else:
             return
-        self.project._dirty = True
+        self.project.mark_dirty()
         self.project.save()
 
     def _on_double_click(self, table_item):
         row = table_item.row()
         if 0 <= row < len(self.item_id_map):
             doc_id = self.item_id_map[row]
+            if self.project and doc_id in self.project.items and self.project.items[doc_id].type == "folder":
+                return
             self.open_document_requested.emit(doc_id)

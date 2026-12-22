@@ -1,113 +1,118 @@
 # Multi-Writer 🖋️📄
-> **The All-in-One Offline Academic & Creative Writing Studio**
-> *Uniting Overleaf (LaTeX), Scrivener (Binder & Corkboard), Plottr (Visual Timeline), yWriter 7/8 (Dramatic Scene Metadata), Microsoft Word (.docx, ISO/IEC 29500), and Zotero / Mendeley.*
+> **Offline Academic & Creative Writing Studio and Dual-Engine LaTeX PDF ↔ Native Microsoft Word (DOCX) Framework**
+> *Uniting Overleaf (LaTeX), Scrivener (Binder & Corkboard), Plottr (Visual Timeline), yWriter 7/8 (Scene Metadata), ISO/IEC 29500 Microsoft Word (`.docx`), and Zotero / Mendeley BibTeX.*
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![OpenXML ISO/IEC 29500](https://img.shields.io/badge/OpenXML-ISO%2FIEC%2029500-green.svg)](https://www.iso.org/standard/71691.html)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Core License: MIT](https://img.shields.io/badge/Core%20License-MIT-yellow.svg)](LICENSE)
 [![GitHub Pages](https://img.shields.io/badge/Web%20Studio-Live%20PWA-indigo.svg)](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)
 
-Multi-Writer is an enterprise-grade, high-performance writing and compiling framework designed for novelists, screenwriters, academics, and doctoral researchers who demand deep-focus writing, complete data privacy, and mathematically certified output formatting across both LaTeX PDF and native Microsoft Word (`.docx`).
+Multi-Writer is an offline-first writing, compilation, and auditing framework designed for doctoral researchers, academics, and long-form authors who require reproducible, mathematically verified formatting across both LaTeX PDF and native Microsoft Word (`.docx`) alongside local project management.
 
 ---
 
-## 🏛️ The Multi-Writer Ecosystem
+## 🏛️ Repository Architecture & Licensing
 
-Multi-Writer synthesizes the strengths of five industry-standard tools into a unified application:
+Multi-Writer consists of three cleanly bounded components:
 
+1. **Core Dual-Engine Framework (`multiwriter/`, MIT License):**
+   - Balanced-brace LaTeX AST parser, math extractor, BibTeX resolver, and hardened TeX compiler (`-norc`, `-no-shell-escape`, `--`).
+   - Native ISO/IEC 29500 Microsoft Word `.docx` generator (`python-docx` + `lxml`) with native OMML equations (`<m:oMath>`), repeating booktabs table headers (`<w:tblHeader/>`), anti-row-split (`<w:cantSplit/>`), and automatic landscape sections for wide tables.
+   - Automated OpenXML compliance and LaTeX PDF ↔ Word DOCX parity auditors (`multiwriter audit`, `multiwriter parity`, `multiwriter dual`).
+2. **Legacy Python Desktop Studio (`multi_writer/`, MIT core + optional GPLv3 PyQt6 GUI):**
+   - Scrivener-style hierarchical Binder, Corkboard, Outliner, and Scrivenings views; Plottr timeline matrix; yWriter 7/8 `.yw7` XML I/O; Zotero/Mendeley read-only SQLite + BibTeX reference manager; AES-256-GCM encrypted project vaults; and offline statistical/spreadsheet analytics.
+   - **License Notice:** The optional desktop GUI extra (`pip install -e ".[gui]"`) depends on `PyQt6` and `PyQt6-WebEngine`, which are distributed by Riverbank Computing under **GPLv3** (not MIT/LGPLv3). Frozen PyInstaller desktop packages therefore carry GPLv3 terms and are desktop-only (Windows, macOS, Linux).
+3. **Next-Gen Cross-Platform Architecture (`nextgen/` + `docs/` Web PWA — 100% Permissive MIT / Apache-2.0):**
+   - Built on **Tauri v2 + C++20/Rust native core + TypeScript UI** with zero GPL/LGPL/AGPL dependencies, cleanly targeting **macOS, Windows, Linux, Android, iOS / iPadOS, and Web PWA**.
+   - See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full technical details.
+
+---
+
+## 🌟 Core Capabilities
+
+### 1. Precision Academic Dual-Engine (`multiwriter`)
+- **Strict ISO/IEC 29500 OpenXML:** Emits clean native Word XML without fragile floating frames (`<w:framePr>`).
+- **Academic Booktabs Tables:** Repeating headers across page breaks (`<w:tblHeader/>`), anti-row-split (`<w:cantSplit/>`), and automatic landscape orientation for wide tables.
+- **Native OMML Equations:** Converts LaTeX math into native Word OMML (`<m:oMath>` / `<m:oMathPara>`).
+- **Hardened Dual Compilation:** Runs `latexmk`/`pdflatex` safely (`-norc -no-shell-escape --`) alongside OpenXML and PDF-vs-DOCX parity certification.
+
+### 2. Creative & Long-Form Manuscript Studio (`multi_writer`)
+- **Scrivener Mode:** Hierarchical Binder tree, Corkboard index cards, Outliner, Inspector metadata, and snapshot diffs.
+- **Plottr Narrative Matrix:** Multi-track chapter-vs-plotline timeline matrix with structural templates and persistent JSON storage.
+- **yWriter 7/8 Interoperability:** Import and export `.yw7` XML project files with Goal, Conflict, Outcome, and POV tracking.
+- **Reference & Vault Security:** Read-only Zotero/Mendeley SQLite integration, BibTeX formatting, and AES-256-GCM `.mwvault` encryption.
+- **Offline Data Studio:** Calc-compatible spreadsheet engine, statistical tests, Simplex LP, matrix algebra, and KNIME-style DAG nodes.
+
+---
+
+## 💻 Cross-Platform Distribution & Web PWA
+
+### Web Studio (PWA — Desktop, iPadOS, iOS, Android)
+Visit **[yonatan-ariel-wolberg.github.io/Multi-Writer/](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)** to use the interactive browser playground with local auto-save persistence (`localStorage`) and registered Service Worker offline caching. On iOS/iPadOS and Android, use **Add to Home Screen** to install the Web PWA directly.
+
+### Desktop Releases (Windows, macOS, Linux)
+Pre-built PyInstaller desktop packages and `SHA256SUMS.txt` checksums are published on [GitHub Releases](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases):
+- **Windows (x64):** `Multi-Writer-Setup.exe` (Inno Setup wizard) or `Multi-Writer-Windows.zip`
+- **macOS:** `Multi-Writer-macOS.zip` (`.app` bundle built for runner architecture)
+- **Linux (x64):** `Multi-Writer-Linux.tar.gz` or automated installer (`install.sh`)
+
+One-line installers (PEP 668 isolated `.venv` fallback + `SHA256SUMS.txt` verification):
+```bash
+# macOS / Linux
+curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
 ```
-+---------------------------------------------------------------------------------------------------------+
-|                                        MULTI-WRITER ARCHITECTURE                                        |
-+------------------------------------+------------------------------------+-------------------------------+
-| 1. SCRIVENER STUDIO                | 2. PLOTTR TIMELINE MATRIX          | 3. YWRITER 7/8 METADATA       |
-|    • Hierarchical Binder Tree      |    • 2D Visual Beat Matrix         |    • Goal, Conflict, Outcome  |
-|    • Corkboard with Index Cards    |    • Multiple Parallel Plotlines   |    • POV Character Tracking   |
-|    • Scrivenings Continuous View   |    • Save the Cat! & 3-Act Beats   |    • Pacing & Scene Analytics |
-|    • Inspector & Snapshot Diffs    |    • 1-Click Sync to Binder        |    • Native .yw7 / .yw8 I/O   |
-+------------------------------------+------------------------------------+-------------------------------+
-| 4. OVERLEAF & LATEX STUDIO         | 5. ACADEMIC OPENXML DOCX ENGINE    | 6. DATA STUDIO & ANALYTICS    |
-|    • Live Sync Split-Pane Editor   |    • 100% ISO/IEC 29500 Compliance |    • Tableau Visual Analytics |
-|    • Offline Math (KaTeX/Display)  |    • Repeating w:tblHeader         |    • KNIME Pipeline DAG       |
-|    • Native BibTeX Harvard Engine  |    • Anti-Row Split (w:cantSplit)  |    • LibreOffice Calc Sheets  |
-|    • 40+ Scientific Macro Catalog  |    • Auto Landscape for Wide Tables|    • Story Arc Tension Plots  |
-+------------------------------------+------------------------------------+-------------------------------+
+```powershell
+# Windows (PowerShell)
+irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
 ```
 
 ---
 
-## 🌟 Major Capabilities
+## 🚀 Quick Start (Python CLI & Studio)
 
-### 1. Scrivener Mode
-- **Hierarchical Binder**: Full document tree organizing Frontmatter, Chapters, Scenes, Research Notes, and Trash.
-- **Corkboard View**: Interactive index cards displaying synopses, status badges (Idea, Draft, 1st Edit, Final), and color-coded labels.
-- **Scrivenings Mode**: Edit individual scenes or view the entire manuscript stitched together seamlessly.
-- **Inspector Dock**: Contextual scene metadata, synopsis, character tags, and point-in-time snapshot diffs.
-
-### 2. Plottr Narrative Matrix
-- **Visual Multi-Track Timeline**: Tracks chapters along the horizontal axis against parallel narrative tracks (Main Plot, Subplots, Theoretical Arguments, Empirical Results).
-- **Preloaded Structural Templates**: *Save the Cat! (15 Beats)*, *Hero's Journey (12 Stages)*, *Three-Act Structure*, and *Academic IMRaD (4-Objective PhD Outline)*.
-- **Character & World Bible**: Detailed dossiers tracking motivations, arcs, locations, and experimental variables.
-
-### 3. yWriter 7/8 Integration
-- **Dramatic Scene Decomposition**: Dedicated tracking for scene **Goal**, **Conflict / Obstacle**, and **Outcome**.
-- **POV & Perspective Tracking**: Viewpoint character allocation and occurrence distribution analytics.
-- **Native File Compatibility**: Seamless import and export of Spacejock yWriter `.yw7` and `.yw8` project XML files.
-
-### 4. Precision Academic OpenXML Engine (`multiwriter build / audit / parity`)
-Multi-Writer solves the fatal flaw of pandoc, Adobe Acrobat, and Scrivener: **corrupted Word formatting**.
-- **Strict ISO/IEC 29500**: Emits native Word XML without fragile floating frames (`<w:framePr>`).
-- **Academic Booktabs Tables**: Repeating headers across page splits (`<w:tblHeader/>`) and anti-row splitting (`<w:cantSplit/>`).
-- **Automatic Landscape Sections**: Tables with $\ge 6$ columns automatically switch to A4 landscape (`<w:orient="landscape"/>`) and restore portrait immediately after.
-- **Formula Unwrapper**: Recursive parsing of nested LaTeX formulas (`\frac`, `\sqrt`, `^`, `_`, Greek letters) into clean Unicode and native OpenXML sub/superscript runs.
-- **Harvard Citation Resolver**: Dynamic author-year citation compilation and styled reference list generation from `.bib` files.
-
----
-
-## 💻 Cross-Platform Desktop App & Web Studio
-
-### Native Desktop Binaries (Windows, macOS, Linux)
-Download pre-built standalone binaries from [GitHub Releases](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases):
-- **Windows**: `Multi-Writer-Setup.exe` or standalone `.zip`
-- **macOS**: `Multi-Writer-macOS.zip` (Universal Retina `.app`)
-- **Linux**: `Multi-Writer-Linux.tar.gz` or run `bash install_linux_desktop.sh`
-
-### Web Studio & PWA
-Visit the live web app at **[yonatan-ariel-wolberg.github.io/Multi-Writer/](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)** to use the interactive multi-tab studio directly in your browser or install it offline as a Progressive Web App (PWA).
-
----
-
-## 🚀 Quick Start (CLI & Python)
-
-### Installation
+### Installation (PEP 517 / `pyproject.toml`)
 ```bash
 git clone https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer.git
 cd Multi-Writer
 python3 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+
+# Core MIT dual-engine CLI (python-docx, pypdf, Pillow, lxml)
 pip install -e .
+
+# Optional: legacy desktop GUI (NOTE: installs GPLv3 PyQt6 / PyQt6-WebEngine)
+pip install -e ".[gui]"
+
+# Optional: numerical analytics (numpy, scipy, duckdb, plotly) or dev tools
+pip install -e ".[analytics,dev]"
 ```
 
-### 1. Launch the Desktop GUI
+### 1. Academic LaTeX ↔ Word DOCX CLI
 ```bash
-python3 run.py
-```
-
-### 2. Academic LaTeX to Word DOCX CLI
-```bash
-# Compile LaTeX into ISO/IEC 29500 Word Document
+# Build native ISO/IEC 29500 Word DOCX from LaTeX
 multiwriter build main.tex -o output.docx --bib references.bib --title "Doctoral Thesis"
 
-# Audit OpenXML Compliance (tables, headers, outline levels, floating frames)
+# Compile Overleaf ZIP to both PDF and DOCX + run strict audits
+multiwriter dual thesis_overleaf.zip -o build_out --stem Thesis --dpi 300
+
+# Audit OpenXML compliance
 multiwriter audit output.docx
 
-# Verify Structural Parity between LaTeX PDF and Word DOCX
+# Verify structural & textual parity between LaTeX PDF and Word DOCX
 multiwriter parity main.pdf output.docx
+```
+
+### 2. Launch the Optional Desktop GUI
+```bash
+python3 run.py
+# or after `pip install -e ".[gui]"`:
+multi-writer
 ```
 
 ---
 
-## 🧪 Comprehensive Test Suite
-Execute the full test suite covering all modules:
+## 🧪 Test Suite
+Run the full Python unit test suite:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
@@ -115,4 +120,6 @@ python3 -m unittest discover -s tests -v
 ---
 
 ## 📄 License
-MIT License. Created by **Yonatan Ariel Wolberg**.
+Core `multiwriter`, `multi_writer` Python modules, Web PWA, and the `nextgen/` Tauri v2 + C++20/Rust + TypeScript architecture are released under the **MIT License** — see [LICENSE](LICENSE). Optional `[gui]` dependencies (`PyQt6` / `PyQt6-WebEngine`) are licensed by Riverbank Computing under **GPLv3**.
+
+Created by **Yonatan Ariel Wolberg**.

@@ -1,60 +1,294 @@
 """
 LaTeX Abstract Syntax Tree (AST) & Document Tokenizer for Multi-Writer.
-Parses modular LaTeX source documents, environments, citations, and table blocks.
+Parses modular LaTeX source documents, nested formatting, BibLaTeX & natbib
+citations, clickable cross-references & hyperlinks, booktabs/xltabular/longtable
+blocks with spans & footnotes, subfigure-aware figures, equations, lists,
+callouts, code listings, refsegments, and nomenclature into structured tokens.
 """
 
+import hashlib
 import re
-from typing import List, Dict, Tuple, Any, Optional
-from multiwriter.parser.bib_resolver import format_citation_short
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+from multiwriter.parser.bib_resolver import (
+    clean_latex_accents,
+    extract_balanced_arg,
+    format_citation_alt,
+    format_citation_author,
+    format_citation_narrative,
+    format_citation_short,
+    format_citation_year,
+)
 from multiwriter.parser.math_extractor import parse_math_to_runs
 
 
-def clean_plain_text(
-    text: str,
-    bib_db: Optional[Dict[str, Dict[str, str]]] = None,
-    cited_keys: Optional[List[str]] = None,
-    label_map: Optional[Dict[str, str]] = None,
-) -> str:
-    """Strip LaTeX markup into clean plain text for headings and table summaries."""
-    if not text:
+@dataclass
+class TableBlock:
+    """Rich parsed LaTeX table representation preserving spans, panels, and footnotes."""
+
+    caption: str = ""
+    raw_caption: str = ""
+    rows: List[Any] = field(default_factory=list)
+    footnotes: List[str] = field(default_factory=list)
+    labels: List[str] = field(default_factory=list)
+    is_landscape: bool = False
+
+
+def sanitize_bookmark_name(label: str) -> str:
+    """Convert any LaTeX `\\label{...}` into a valid ISO/IEC 29500 Word bookmark name (<=40 chars)."""
+    raw = (label or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", raw)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    name = f"ref_{cleaned}" if cleaned else "ref_target"
+    if len(name) > 40:
+        digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+        name = f"{name[:31]}_{digest}"
+    return name
+
+
+def _strip_line_comments(text: str) -> str:
+    out_lines = []
+    for line in text.splitlines():
+        i = 0
+        n = len(line)
+        cut = n
+        while i < n:
+            if line[i] == "\\":
+                i += 2
+                continue
+            if line[i] == "%":
+                cut = i
+                break
+            i += 1
+        out_lines.append(line[:cut])
+    return "\n".join(out_lines)
+
+
+def _format_num(raw_num: str) -> str:
+    s = raw_num.strip()
+    if s.isdigit() and len(s) > 3:
+        return f"{int(s):,}"
+    if re.match(r"^\d+\.\d+$", s):
+        ip, fp = s.split(".", 1)
+        if len(ip) > 3:
+            return f"{int(ip):,}.{fp}"
+    return s
+
+
+_CITATION_COMMANDS = {
+    # BibLaTeX
+    "parencite", "parencites", "cite", "cites", "autocite", "autocites",
+    "textcite", "textcites",
+    # natbib
+    "citep", "citeP", "citet", "citeT", "citealp", "citealt",
+    "citeauthor", "citeyear", "citeyearpar",
+}
+
+
+def _parse_citation_groups(
+    s: str,
+    start_idx: int,
+    cmd: str,
+    bib_db: Dict[str, Dict[str, str]],
+    cited_keys: List[str],
+) -> Tuple[str, int]:
+    """Parse BibLaTeX and natbib citation commands including optional [pre][post] and multi-group commands."""
+    n = len(s)
+    pos = start_idx
+    is_multi = cmd in ("parencites", "cites", "autocites", "textcites")
+    is_narrative = cmd in ("textcite", "textcites", "citet", "citeT")
+    is_alp = cmd == "citealp"
+    is_alt = cmd == "citealt"
+    is_author_only = cmd == "citeauthor"
+    is_year_only = cmd == "citeyear"
+    is_year_par = cmd == "citeyearpar"
+
+    groups: List[Tuple[str, str, List[str]]] = []
+
+    while pos < n:
+        save_pos = pos
+        while pos < n and s[pos].isspace():
+            pos += 1
+
+        opt_args: List[str] = []
+        while pos < n and s[pos] == "[":
+            inner, next_p = extract_balanced_arg(s, pos, "[", "]")
+            if inner is None:
+                break
+            opt_args.append(inner.strip())
+            pos = next_p
+            while pos < n and s[pos].isspace():
+                pos += 1
+
+        if pos < n and s[pos] == "{":
+            keys_str, next_p = extract_balanced_arg(s, pos, "{", "}")
+            if keys_str is None:
+                pos = save_pos
+                break
+            keys = [k.strip() for k in keys_str.split(",") if k.strip()]
+            pre = _clean_plain_chunk(opt_args[0]) if len(opt_args) >= 2 else ""
+            post = _clean_plain_chunk(opt_args[1]) if len(opt_args) >= 2 else (_clean_plain_chunk(opt_args[0]) if len(opt_args) == 1 else "")
+            groups.append((pre, post, keys))
+            pos = next_p
+            if not is_multi:
+                break
+        else:
+            pos = save_pos
+            break
+
+    if not groups:
+        return "", start_idx
+
+    formatted_parts: List[str] = []
+    for pre, post, keys in groups:
+        for k in keys:
+            if k not in cited_keys:
+                cited_keys.append(k)
+        if is_narrative:
+            for k in keys:
+                item = format_citation_narrative(k, bib_db)
+                if post:
+                    item = item[:-1] + f", {post})" if item.endswith(")") else f"{item} ({post})"
+                if pre:
+                    item = f"{pre} {item}"
+                formatted_parts.append(item)
+        elif is_alt:
+            for idx_k, k in enumerate(keys):
+                item = format_citation_alt(k, bib_db)
+                if idx_k == 0 and pre:
+                    item = f"{pre} {item}"
+                if idx_k == len(keys) - 1 and post:
+                    item = f"{item}, {post}"
+                formatted_parts.append(item)
+        elif is_author_only:
+            for k in keys:
+                formatted_parts.append(format_citation_author(k, bib_db))
+        elif is_year_only or is_year_par:
+            for idx_k, k in enumerate(keys):
+                item = format_citation_year(k, bib_db)
+                if idx_k == 0 and pre:
+                    item = f"{pre} {item}"
+                if idx_k == len(keys) - 1 and post:
+                    item = f"{item}, {post}"
+                formatted_parts.append(item)
+        else:
+            # parencite / cite / autocite / citep / citealp
+            for idx_k, k in enumerate(keys):
+                item = format_citation_short(k, bib_db)
+                if idx_k == 0 and pre:
+                    item = f"{pre} {item}"
+                if idx_k == len(keys) - 1 and post:
+                    item = f"{item}, {post}"
+                formatted_parts.append(item)
+
+    if is_narrative or is_author_only:
+        if len(formatted_parts) == 2:
+            return f"{formatted_parts[0]} and {formatted_parts[1]}", pos
+        return ", ".join(formatted_parts), pos
+
+    if is_alp or is_alt or is_year_only:
+        sep = "; " if is_alp else ", "
+        return sep.join(formatted_parts), pos
+
+    if is_year_par:
+        return "(" + "; ".join(formatted_parts) + ")", pos
+
+    return "(" + "; ".join(formatted_parts) + ")", pos
+
+
+_CREF_PREFIX_MAP: Dict[str, Tuple[str, str, bool]] = {
+    "fig": ("figure", "figures", False),
+    "figure": ("figure", "figures", False),
+    "tab": ("table", "tables", False),
+    "table": ("table", "tables", False),
+    "sec": ("section", "sections", False),
+    "subsec": ("section", "sections", False),
+    "subsubsec": ("section", "sections", False),
+    "section": ("section", "sections", False),
+    "ch": ("chapter", "chapters", False),
+    "chap": ("chapter", "chapters", False),
+    "chapter": ("chapter", "chapters", False),
+    "app": ("appendix", "appendices", False),
+    "appendix": ("appendix", "appendices", False),
+    "eq": ("equation", "equations", True),
+    "eqn": ("equation", "equations", True),
+    "equation": ("equation", "equations", True),
+    "lst": ("listing", "listings", False),
+    "listing": ("listing", "listings", False),
+}
+
+
+def _cref_type_info(lbl: str) -> Tuple[str, str, bool]:
+    if ":" in lbl:
+        pfx = lbl.split(":", 1)[0].strip().lower()
+        if pfx in _CREF_PREFIX_MAP:
+            return _CREF_PREFIX_MAP[pfx]
+    return ("", "", False)
+
+
+def _clean_plain_chunk(t: str) -> str:
+    """Clean a plain-text chunk (outside macros/math) into crisp Unicode text."""
+    if not t:
         return ""
-    bib_db = bib_db or {}
-    cited_keys = cited_keys if cited_keys is not None else []
-    label_map = label_map or {}
-
-    s = text.replace("\n", " ")
-    s = re.sub(r"\\texorpdfstring\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\{([^{}]*)\}", r"\2", s)
-
-    def repl_cite(m):
-        keys = [k.strip() for k in m.group(1).split(",") if k.strip()]
-        shorts = [format_citation_short(k, bib_db) for k in keys]
-        return "(" + "; ".join(shorts) + ")"
-
-    s = re.sub(r"\\(?:parencite|cite|parencites|cites)\*?\{([^}]+)\}", repl_cite, s)
-    s = re.sub(r"\\textcites?\*?\{([^}]+)\}", repl_cite, s)
-
-    s = re.sub(r"\\num\{([^}]+)\}", lambda m: f"{int(m.group(1)):,}" if m.group(1).isdigit() and len(m.group(1)) > 3 else m.group(1), s)
-    s = re.sub(r"\\enquote\{([^}]+)\}", r'"\1"', s)
-    s = re.sub(r"\\(?:ref|nameref)\{([^}]+)\}", lambda m: label_map.get(m.group(1).strip(), f"[{m.group(1).strip()}]"), s)
-    s = re.sub(r"\\label\{[^}]+\}", "", s)
-
-    # Math replacements
-    math_repls = [
-        (r"\geq", "≥"), (r"\ge\b", "≥"), (r"\leq", "≤"), (r"\le\b", "≤"),
-        (r"\neq", "≠"), (r"\neg", "¬"), (r"\pm", "±"), (r"\times", "×"),
-        (r"\cdot", "·"), (r"\approx", "≈"), (r"\equiv", "≡"), (r"\sim", "~"),
-        (r"\to", "→"), (r"\in", "∈"), (r"\Delta", "Δ"), (r"\Sigma", "Σ"),
-        (r"\chi^2", "χ²"), (r"\chi", "χ"),
+    out = clean_latex_accents(t)
+    out = out.replace(r"\%", "%").replace(r"\_", "_").replace(r"\&", "&")
+    out = out.replace(r"\#", "#").replace(r"\$", "$").replace(r"\{", "{").replace(r"\}", "}")
+    out = out.replace(r"\textbackslash", "\\").replace(r"\textasciitilde", "~")
+    out = out.replace(r"\textunderscore", "_").replace(r"\textendash", "–").replace(r"\textemdash", "—")
+    out = out.replace(r"\quad", "  ").replace(r"\qquad", "    ").replace(r"\,", " ").replace(r"\;", " ").replace(r"\!", "")
+    out = out.replace(r"\ ", " ").replace(r"\-", "")
+    out = out.replace("---", "—").replace("--", "–").replace("~", " ")
+    out = out.replace("``", "“").replace("''", "”")
+    sym_map = [
+        (r"\\geq(?![a-zA-Z])", "≥"), (r"\\ge(?![a-zA-Z])", "≥"),
+        (r"\\leq(?![a-zA-Z])", "≤"), (r"\\le(?![a-zA-Z])", "≤"),
+        (r"\\neq(?![a-zA-Z])", "≠"), (r"\\ne(?![a-zA-Z])", "≠"),
+        (r"\\neg(?![a-zA-Z])", "¬"), (r"\\pm(?![a-zA-Z])", "±"),
+        (r"\\times(?![a-zA-Z])", "×"), (r"\\cdot(?![a-zA-Z])", "·"),
+        (r"\\approx(?![a-zA-Z])", "≈"), (r"\\equiv(?![a-zA-Z])", "≡"),
+        (r"\\simeq(?![a-zA-Z])", "≃"), (r"\\sim(?![a-zA-Z])", "~"),
+        (r"\\to(?![a-zA-Z])", "→"), (r"\\rightarrow(?![a-zA-Z])", "→"), (r"\\leftarrow(?![a-zA-Z])", "←"),
+        (r"\\in(?![a-zA-Z])", "∈"), (r"\\Delta(?![a-zA-Z])", "Δ"),
+        (r"\\Sigma(?![a-zA-Z])", "Σ"), (r"\\Omega(?![a-zA-Z])", "Ω"),
+        (r"\\alpha(?![a-zA-Z])", "α"), (r"\\beta(?![a-zA-Z])", "β"),
+        (r"\\gamma(?![a-zA-Z])", "γ"), (r"\\mu(?![a-zA-Z])", "μ"),
+        (r"\\sigma(?![a-zA-Z])", "σ"), (r"\\phi(?![a-zA-Z])", "φ"),
+        (r"\\chi(?![a-zA-Z])", "χ"), (r"\\pi(?![a-zA-Z])", "π"),
+        (r"\\partial(?![a-zA-Z])", "∂"), (r"\\nabla(?![a-zA-Z])", "∇"),
+        (r"\\dagger(?![a-zA-Z])", "†"), (r"\\ddagger(?![a-zA-Z])", "‡"),
+        (r"\\mathsection(?![a-zA-Z])", "§"), (r"\\S(?![a-zA-Z])", "§"),
+        (r"\\bullet(?![a-zA-Z])", "•"), (r"\\ast(?![a-zA-Z])", "*"),
+        (r"\\sum(?![a-zA-Z])", "∑"), (r"\\prod(?![a-zA-Z])", "∏"),
+        (r"\\infty(?![a-zA-Z])", "∞"), (r"\\ldots(?![a-zA-Z])", "…"),
+        (r"\\dots(?![a-zA-Z])", "…"), (r"\\cdots(?![a-zA-Z])", "⋯"),
     ]
-    for pat, rep in math_repls:
-        s = s.replace(pat, rep)
+    for pat, rep in sym_map:
+        out = re.sub(pat, rep, out)
+    return out
 
-    s = s.replace(r"\%", "%").replace(r"\_", "_").replace(r"\&", "&").replace(r"\#", "#").replace(r"\$", "$")
-    s = s.replace("---", "—").replace("--", "–").replace("~", " ")
-    s = re.sub(r"\$([^$]+)\$", r"\1", s)
-    s = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", s)
-    s = s.replace("{", "").replace("}", "")
-    return re.sub(r"\s+", " ", s).strip()
+
+_LAYOUT_NOOP_ZERO_ARG = {
+    "noindent", "centering", "raggedright", "raggedleft", "par", "hfill", "vfill",
+    "smallskip", "medskip", "bigskip", "tiny", "scriptsize", "footnotesize", "small",
+    "normalsize", "large", "Large", "LARGE", "huge", "Huge", "bfseries", "itshape",
+    "scshape", "sffamily", "rmfamily", "ttfamily", "normalfont", "selectfont", "relax",
+    "hline", "toprule", "midrule", "bottomrule", "arraybackslash", "protect", "strut",
+    "tableofcontents", "listoffigures", "listoftables", "printnomenclature", "clearpage",
+    "cleardoublepage", "newpage", "pagebreak", "allowbreak", "sloppy", "fussy", "UrlFont",
+    "newline",
+}
+
+_LAYOUT_NOOP_ONE_ARG = {
+    "label", "vspace", "hspace", "setstretch", "thispagestyle", "pagestyle",
+    "pagenumbering", "color", "rowcolor", "cellcolor", "captionsetup", "hypersetup",
+    "phantom", "hphantom", "vphantom", "cline", "cmidrule",
+}
+
+_LAYOUT_NOOP_TWO_ARG = {
+    "setlength", "addtolength", "renewcommand", "newcommand", "providecommand",
+    "setcounter", "addtocounter", "fontsize", "definecolor",
+}
 
 
 def parse_latex_to_runs(
@@ -62,169 +296,1009 @@ def parse_latex_to_runs(
     bib_db: Optional[Dict[str, Dict[str, str]]] = None,
     cited_keys: Optional[List[str]] = None,
     label_map: Optional[Dict[str, str]] = None,
+    nameref_map: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Parse LaTeX formatted text into rich character runs for OpenXML paragraphs."""
+    """Recursively parse LaTeX text into rich OpenXML runs preserving nested formatting and links."""
     if not text:
         return []
 
     bib_db = bib_db or {}
     cited_keys = cited_keys if cited_keys is not None else []
     label_map = label_map or {}
+    nameref_map = nameref_map or {}
 
-    lines = [re.sub(r"(?<!\\)%.*$", "", l) for l in text.splitlines()]
-    raw = " ".join(lines)
-    raw = re.sub(r"\\texorpdfstring\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\{([^{}]*)\}", r"\2", raw)
+    cleaned_raw = _strip_line_comments(text)
+    raw = re.sub(r"\s*\n\s*", " ", cleaned_raw)
 
-    def repl_cite(m):
-        keys = [k.strip() for k in m.group(1).split(",") if k.strip()]
-        shorts = []
-        for k in keys:
-            if k not in cited_keys:
-                cited_keys.append(k)
-            shorts.append(format_citation_short(k, bib_db))
-        return "(" + "; ".join(shorts) + ")"
+    runs: List[Dict[str, Any]] = []
 
-    def repl_textcite(m):
-        keys = [k.strip() for k in m.group(1).split(",") if k.strip()]
-        shorts = []
-        for k in keys:
-            if k not in cited_keys:
-                cited_keys.append(k)
-            shorts.append(format_citation_short(k, bib_db))
-        return ", ".join(shorts)
+    def _emit(
+        chunk: str,
+        bold: bool = False,
+        italic: bool = False,
+        mono: bool = False,
+        sub: bool = False,
+        sup: bool = False,
+        underline: bool = False,
+        uppercase: bool = False,
+        anchor: Optional[str] = None,
+        url: Optional[str] = None,
+    ) -> None:
+        if not chunk:
+            return
+        if uppercase:
+            chunk = chunk.upper()
+        if runs:
+            prev = runs[-1]
+            if (
+                prev.get("bold") == bold
+                and prev.get("italic") == italic
+                and prev.get("mono") == mono
+                and prev.get("sub") == sub
+                and prev.get("sup") == sup
+                and prev.get("underline", False) == underline
+                and prev.get("anchor") == anchor
+                and prev.get("url") == url
+            ):
+                prev["text"] += chunk
+                return
+        entry: Dict[str, Any] = dict(
+            text=chunk,
+            bold=bold,
+            italic=italic,
+            mono=mono,
+            sub=sub,
+            sup=sup,
+            underline=underline,
+        )
+        if anchor:
+            entry["anchor"] = anchor
+        if url:
+            entry["url"] = url
+        runs.append(entry)
 
-    raw = re.sub(r"\\parencites?\{([^}]+)\}", repl_cite, raw)
-    raw = re.sub(r"\\cites?\{([^}]+)\}", repl_cite, raw)
-    raw = re.sub(r"\\textcites?\{([^}]+)\}", repl_textcite, raw)
+    def _parse(
+        s: str,
+        bold: bool = False,
+        italic: bool = False,
+        mono: bool = False,
+        sub: bool = False,
+        sup: bool = False,
+        underline: bool = False,
+        uppercase: bool = False,
+        url: Optional[str] = None,
+    ) -> None:
+        i = 0
+        n = len(s)
+        plain_buf: List[str] = []
 
-    raw = re.sub(r"\\num\{([^}]+)\}", lambda m: f"{int(m.group(1).strip()):,}" if m.group(1).strip().isdigit() and len(m.group(1).strip()) > 3 else m.group(1).strip(), raw)
-    raw = re.sub(r"\\enquote\{([^}]+)\}", r'"\1"', raw)
-    raw = re.sub(r"\\nameref\{([^}]+)\}", lambda m: label_map.get(m.group(1).strip(), f"[{m.group(1).strip()}]"), raw)
-    raw = re.sub(r"\\ref\{([^}]+)\}", lambda m: label_map.get(m.group(1).strip(), f"[{m.group(1).strip()}]"), raw)
-    raw = re.sub(r"\\label\{[^}]+\}", "", raw)
+        def _flush_plain() -> None:
+            if plain_buf:
+                txt = _clean_plain_chunk("".join(plain_buf))
+                plain_buf.clear()
+                if txt:
+                    _emit(
+                        txt,
+                        bold=bold,
+                        italic=italic,
+                        mono=mono,
+                        sub=sub,
+                        sup=sup,
+                        underline=underline,
+                        uppercase=uppercase,
+                        url=url,
+                    )
 
-    token_pat = re.compile(
-        r"\\textbf\{(?P<bold>(?:[^{}]|\{[^{}]*\})*)\}|"
-        r"\\textit\{(?P<italic>(?:[^{}]|\{[^{}]*\})*)\}|"
-        r"\\emph\{(?P<emph>(?:[^{}]|\{[^{}]*\})*)\}|"
-        r"\\(?:code|texttt)\{(?P<code>(?:[^{}]|\{[^{}]*\})*)\}|"
-        r"\$(?P<math>[^$]+)\$"
+        while i < n:
+            ch = s[i]
+
+            # Inline math $...$
+            if ch == "$":
+                _flush_plain()
+                if i + 1 < n and s[i + 1] == "$":
+                    end_m = s.find("$$", i + 2)
+                    if end_m != -1:
+                        m_runs = parse_math_to_runs(s[i + 2 : end_m])
+                        for mr in m_runs:
+                            _emit(
+                                mr.get("text", ""),
+                                bold=bold or mr.get("bold", False),
+                                italic=italic or mr.get("italic", False),
+                                mono=mono or mr.get("mono", False),
+                                sub=sub or mr.get("sub", False),
+                                sup=sup or mr.get("sup", False),
+                                underline=underline,
+                                uppercase=uppercase,
+                                url=url,
+                            )
+                        i = end_m + 2
+                        continue
+                j = i + 1
+                while j < n:
+                    if s[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if s[j] == "$":
+                        break
+                    j += 1
+                if j < n:
+                    m_runs = parse_math_to_runs(s[i + 1 : j])
+                    for mr in m_runs:
+                        _emit(
+                            mr.get("text", ""),
+                            bold=bold or mr.get("bold", False),
+                            italic=italic or mr.get("italic", False),
+                            mono=mono or mr.get("mono", False),
+                            sub=sub or mr.get("sub", False),
+                            sup=sup or mr.get("sup", False),
+                            underline=underline,
+                            uppercase=uppercase,
+                            url=url,
+                        )
+                    i = j + 1
+                    continue
+                plain_buf.append("$")
+                i += 1
+                continue
+
+            # Scoped group { ... }
+            if ch == "{":
+                inner, end_pos = extract_balanced_arg(s, i)
+                if inner is not None:
+                    _flush_plain()
+                    grp_bold = bold
+                    grp_italic = italic
+                    grp_mono = mono
+                    inner_s = inner.lstrip()
+                    while True:
+                        sw_m = re.match(
+                            r"^\\(bfseries|itshape|ttfamily|UrlFont|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|sffamily|rmfamily|normalfont|raggedright|centering|color\{[^}]*\})\b\s*",
+                            inner_s,
+                        )
+                        if not sw_m:
+                            break
+                        sw = sw_m.group(1)
+                        if sw == "bfseries":
+                            grp_bold = True
+                        elif sw == "itshape":
+                            grp_italic = True
+                        elif sw in ("ttfamily", "UrlFont"):
+                            grp_mono = True
+                        inner_s = inner_s[sw_m.end() :]
+                    _parse(
+                        inner_s,
+                        bold=grp_bold,
+                        italic=grp_italic,
+                        mono=grp_mono,
+                        sub=sub,
+                        sup=sup,
+                        underline=underline,
+                        uppercase=uppercase,
+                        url=url,
+                    )
+                    i = end_pos
+                    continue
+                i += 1
+                continue
+
+            if ch == "}":
+                i += 1
+                continue
+
+            # Backslash commands
+            if ch == "\\":
+                if i + 1 >= n:
+                    break
+                nxt = s[i + 1]
+
+                # Inline math \( ... \)
+                if nxt == "(":
+                    end_m = s.find(r"\)", i + 2)
+                    if end_m != -1:
+                        _flush_plain()
+                        for mr in parse_math_to_runs(s[i + 2 : end_m]):
+                            _emit(
+                                mr.get("text", ""),
+                                bold=bold or mr.get("bold", False),
+                                italic=italic or mr.get("italic", False),
+                                mono=mono or mr.get("mono", False),
+                                sub=sub or mr.get("sub", False),
+                                sup=sup or mr.get("sup", False),
+                                underline=underline,
+                                uppercase=uppercase,
+                                url=url,
+                            )
+                        i = end_m + 2
+                        continue
+
+                # Line break \\ or \\[0.4em]
+                if nxt == "\\":
+                    _flush_plain()
+                    i += 2
+                    if i < n and s[i] == "*":
+                        i += 1
+                    while i < n and s[i].isspace():
+                        i += 1
+                    if i < n and s[i] == "[":
+                        _, end_sq = extract_balanced_arg(s, i, "[", "]")
+                        i = end_sq if end_sq > i else i + 1
+                    _emit("\n", bold=bold, italic=italic, mono=mono)
+                    continue
+
+                # Escaped single characters & accents like \'e, \"o, \%, \_, \&, \#, \$
+                if not nxt.isalpha():
+                    if nxt in ("'", '"', "`", "^", "~", "="):
+                        if i + 2 < n and s[i + 2] == "{":
+                            _, end_a = extract_balanced_arg(s, i + 2)
+                            plain_buf.append(s[i:end_a])
+                            i = end_a
+                            continue
+                        elif i + 2 < n:
+                            plain_buf.append(s[i : i + 3])
+                            i += 3
+                            continue
+                    plain_buf.append(s[i : i + 2])
+                    i += 2
+                    continue
+
+                m_cmd = re.match(r"\\([a-zA-Z]+)(\*?)", s[i:])
+                if not m_cmd:
+                    i += 1
+                    continue
+                cmd = m_cmd.group(1)
+                after_cmd = i + m_cmd.end()
+
+                # Single-letter accent commands \c{c}, \v{s}, \u{g}, \H{o}, \k{a}
+                if cmd in ("c", "v", "u", "H", "k") and after_cmd < n and s[after_cmd] == "{":
+                    _, end_a = extract_balanced_arg(s, after_cmd)
+                    plain_buf.append(s[i:end_a])
+                    i = end_a
+                    continue
+
+                # Special character commands
+                if cmd in ("l", "L", "o", "O", "aa", "AA", "ss", "ae", "AE", "oe", "OE"):
+                    plain_buf.append(s[i:after_cmd])
+                    i = after_cmd
+                    continue
+
+                # Citations (BibLaTeX + natbib)
+                if cmd in _CITATION_COMMANDS:
+                    _flush_plain()
+                    cite_str, new_pos = _parse_citation_groups(s, after_cmd, cmd, bib_db, cited_keys)
+                    if cite_str:
+                        _emit(cite_str, bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                        i = new_pos
+                        continue
+                    i = after_cmd
+                    continue
+
+                # Cross-references (with clickable bookmark anchors and multi-label \cref/\Cref support)
+                if cmd in ("ref", "eqref", "nameref", "pageref", "autoref", "cref", "Cref"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        raw_labels = [lb.strip() for lb in arg.split(",") if lb.strip()]
+                        if cmd in ("cref", "Cref") and raw_labels:
+                            capitalize = cmd == "Cref"
+                            # Group labels by cleveref type while preserving order
+                            grouped: List[Tuple[Tuple[str, str, bool], List[str]]] = []
+                            for lb in raw_labels:
+                                tinfo = _cref_type_info(lb)
+                                if grouped and grouped[-1][0] == tinfo:
+                                    grouped[-1][1].append(lb)
+                                else:
+                                    grouped.append((tinfo, [lb]))
+
+                            for g_idx, ((sing, plur, is_eq), g_lbls) in enumerate(grouped):
+                                if g_idx > 0:
+                                    _emit(" and " if g_idx == len(grouped) - 1 else ", ", bold=bold, italic=italic, uppercase=uppercase)
+                                word = plur if len(g_lbls) > 1 else sing
+                                if word:
+                                    if capitalize and g_idx == 0:
+                                        word = word[0].upper() + word[1:]
+                                    _emit(f"{word} ", bold=bold, italic=italic, uppercase=uppercase)
+                                for l_idx, lb in enumerate(g_lbls):
+                                    if l_idx > 0:
+                                        if len(g_lbls) == 2:
+                                            _emit(" and ", bold=bold, italic=italic, uppercase=uppercase)
+                                        elif l_idx == len(g_lbls) - 1:
+                                            _emit(", and ", bold=bold, italic=italic, uppercase=uppercase)
+                                        else:
+                                            _emit(", ", bold=bold, italic=italic, uppercase=uppercase)
+                                    val = label_map.get(lb, lb)
+                                    disp = f"({val})" if is_eq else val
+                                    _emit(
+                                        disp,
+                                        bold=bold,
+                                        italic=italic,
+                                        uppercase=uppercase,
+                                        anchor=sanitize_bookmark_name(lb),
+                                    )
+                        elif cmd == "autoref" and raw_labels:
+                            lb = raw_labels[0]
+                            sing, _, is_eq = _cref_type_info(lb)
+                            val = label_map.get(lb, lb)
+                            if sing:
+                                word = sing[0].upper() + sing[1:]
+                                _emit(f"{word} ", bold=bold, italic=italic, uppercase=uppercase)
+                            disp = f"({val})" if is_eq else val
+                            _emit(
+                                disp,
+                                bold=bold,
+                                italic=italic,
+                                uppercase=uppercase,
+                                anchor=sanitize_bookmark_name(lb),
+                            )
+                        elif cmd == "nameref" and raw_labels:
+                            lb = raw_labels[0]
+                            val = nameref_map.get(lb) or label_map.get(lb) or lb
+                            _emit(
+                                val,
+                                bold=bold,
+                                italic=italic,
+                                uppercase=uppercase,
+                                anchor=sanitize_bookmark_name(lb),
+                            )
+                        elif cmd == "eqref" and raw_labels:
+                            for l_idx, lb in enumerate(raw_labels):
+                                if l_idx > 0:
+                                    _emit(", ", bold=bold, italic=italic, uppercase=uppercase)
+                                val = label_map.get(lb, lb)
+                                _emit(
+                                    f"({val})",
+                                    bold=bold,
+                                    italic=italic,
+                                    uppercase=uppercase,
+                                    anchor=sanitize_bookmark_name(lb),
+                                )
+                        elif raw_labels:
+                            for l_idx, lb in enumerate(raw_labels):
+                                if l_idx > 0:
+                                    _emit(", ", bold=bold, italic=italic, uppercase=uppercase)
+                                val = label_map.get(lb, lb)
+                                _emit(
+                                    val,
+                                    bold=bold,
+                                    italic=italic,
+                                    uppercase=uppercase,
+                                    anchor=sanitize_bookmark_name(lb),
+                                )
+                        i = end_p
+                        continue
+
+                # \texorpdfstring{tex}{pdf}
+                if cmd == "texorpdfstring":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    a1, p1 = extract_balanced_arg(s, cur)
+                    if a1 is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        a2, p2 = extract_balanced_arg(s, cur)
+                        if a2 is not None:
+                            _flush_plain()
+                            _parse(a1, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # Formatting macros
+                if cmd in ("textbf", "textit", "emph", "underline", "MakeUppercase", "textsuperscript", "textsubscript", "textsc", "textrm", "textsf", "mbox", "fbox"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        _parse(
+                            arg,
+                            bold=bold or (cmd == "textbf"),
+                            italic=italic or (cmd in ("textit", "emph")),
+                            mono=mono,
+                            sub=sub or (cmd == "textsubscript"),
+                            sup=sup or (cmd == "textsuperscript"),
+                            underline=underline or (cmd == "underline"),
+                            uppercase=uppercase or (cmd == "MakeUppercase"),
+                            url=url,
+                        )
+                        i = end_p
+                        continue
+
+                # \code{...}, \texttt{...}, \path{...}, \url{...}
+                if cmd in ("code", "texttt", "path", "url", "nolinkurl"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        c_txt = (
+                            arg.replace(r"\_", "_")
+                            .replace(r"\%", "%")
+                            .replace(r"\&", "&")
+                            .replace(r"\#", "#")
+                            .replace(r"\$", "$")
+                            .replace(r"\{", "{")
+                            .replace(r"\}", "}")
+                            .replace("~", "~")
+                        )
+                        link_url = url
+                        if cmd == "url" and re.match(r"^(?:https?|ftp|mailto):", c_txt.strip(), re.IGNORECASE):
+                            link_url = c_txt.strip()
+                        _emit(c_txt, bold=bold, italic=italic, mono=True, sub=sub, sup=sup, uppercase=uppercase, url=link_url)
+                        i = end_p
+                        continue
+
+                # \href{url}{text} -> clickable external hyperlink preserving URL!
+                if cmd == "href":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    url_arg, p1 = extract_balanced_arg(s, cur)
+                    cur = p1
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    txt_arg, p2 = extract_balanced_arg(s, cur)
+                    if txt_arg is not None:
+                        _flush_plain()
+                        clean_url = (
+                            (url_arg or "")
+                            .replace(r"\_", "_")
+                            .replace(r"\%", "%")
+                            .replace(r"\&", "&")
+                            .replace(r"\#", "#")
+                            .strip()
+                        )
+                        _parse(
+                            txt_arg,
+                            bold=bold,
+                            italic=italic,
+                            mono=mono,
+                            sub=sub,
+                            sup=sup,
+                            underline=underline,
+                            uppercase=uppercase,
+                            url=clean_url or url,
+                        )
+                        i = p2
+                        continue
+
+                # \textcolor{color}{text}
+                if cmd == "textcolor":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    _, p1 = extract_balanced_arg(s, cur)
+                    cur = p1
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    txt_arg, p2 = extract_balanced_arg(s, cur)
+                    if txt_arg is not None:
+                        _flush_plain()
+                        _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        i = p2
+                        continue
+
+                # \enquote{...}
+                if cmd == "enquote":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        _emit("‘", bold=bold, italic=italic, uppercase=uppercase, url=url)
+                        _parse(arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        _emit("’", bold=bold, italic=italic, uppercase=uppercase, url=url)
+                        i = end_p
+                        continue
+
+                # \num{12345}
+                if cmd == "num":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        _emit(_format_num(arg), bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                        i = end_p
+                        continue
+
+                # \SI{val}{unit} / \qty{val}{unit}
+                if cmd in ("SI", "qty"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    val_a, p1 = extract_balanced_arg(s, cur)
+                    if val_a is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        unit_a, p2 = extract_balanced_arg(s, cur)
+                        if unit_a is not None:
+                            _flush_plain()
+                            u_clean = re.sub(r"\\([a-zA-Z]+)", r"\1", unit_a).strip()
+                            _emit(f"{_format_num(val_a)} {u_clean}", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \rule{width}{height}
+                if cmd == "rule":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                    w_a, p1 = extract_balanced_arg(s, cur)
+                    if w_a is not None:
+                        _, p2 = extract_balanced_arg(s, p1)
+                        _flush_plain()
+                        _emit("________________________", bold=bold, italic=italic)
+                        i = p2
+                        continue
+
+                # \footnote{...}
+                if cmd == "footnote":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        _emit(" (", bold=bold, italic=italic)
+                        _parse(arg, bold=bold, italic=italic, mono=mono)
+                        _emit(")", bold=bold, italic=italic)
+                        i = end_p
+                        continue
+
+                # \shortstack[align]{a \\ b} / \makecell[align]{a \\ b}
+                if cmd in ("shortstack", "makecell"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                    arg, end_p = extract_balanced_arg(s, cur)
+                    if arg is not None:
+                        _flush_plain()
+                        joined = re.sub(r"\\\\(?:\[[^\]]*\])?", " ", arg)
+                        _parse(joined, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        i = end_p
+                        continue
+
+                # \addcontentsline{toc}{chapter}{Title}
+                if cmd == "addcontentsline":
+                    cur = after_cmd
+                    for _ in range(3):
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        _, cur = extract_balanced_arg(s, cur)
+                    i = cur
+                    continue
+
+                # \resizebox{w}{h}{body}
+                if cmd == "resizebox":
+                    cur = after_cmd
+                    for _ in range(2):
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        _, cur = extract_balanced_arg(s, cur)
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    body_a, end_p = extract_balanced_arg(s, cur)
+                    if body_a is not None:
+                        _flush_plain()
+                        _parse(body_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        i = end_p
+                        continue
+
+                # Layout-only commands with 2 braced args
+                if cmd in _LAYOUT_NOOP_TWO_ARG:
+                    cur = after_cmd
+                    for _ in range(2):
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        if cur < n and s[cur] == "{":
+                            _, cur = extract_balanced_arg(s, cur)
+                    i = cur
+                    continue
+
+                # Layout-only commands with 1 braced arg (plus optional [...])
+                if cmd in _LAYOUT_NOOP_ONE_ARG:
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "(":
+                        end_p = s.find(")", cur)
+                        if end_p != -1:
+                            cur = end_p + 1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "{":
+                        _, cur = extract_balanced_arg(s, cur)
+                    i = cur
+                    continue
+
+                # Zero-arg layout commands
+                if cmd in _LAYOUT_NOOP_ZERO_ARG:
+                    if cmd == "newline":
+                        _flush_plain()
+                        _emit("\n", bold=bold, italic=italic, mono=mono)
+                    i = after_cmd
+                    continue
+
+                # Known symbol macro outside math mode
+                if cmd in (
+                    "ge", "geq", "le", "leq", "neq", "ne", "neg", "pm", "times", "cdot",
+                    "approx", "equiv", "simeq", "sim", "to", "rightarrow", "leftarrow", "in",
+                    "Delta", "Sigma", "Omega", "alpha", "beta", "gamma", "mu", "sigma",
+                    "phi", "chi", "pi", "partial", "nabla", "dagger", "ddagger", "mathsection", "S",
+                    "bullet", "ast", "sum", "prod", "infty", "ldots", "dots", "cdots",
+                    "quad", "qquad", "textbackslash", "textasciitilde", "textunderscore",
+                    "textendash", "textemdash",
+                ):
+                    plain_buf.append(s[i:after_cmd])
+                    i = after_cmd
+                    continue
+
+                # Unknown macro: skip optional [...]
+                cur = after_cmd
+                while cur < n and s[cur].isspace():
+                    cur += 1
+                if cur < n and s[cur] == "[":
+                    _, cur = extract_balanced_arg(s, cur, "[", "]")
+                i = cur
+                continue
+
+            plain_buf.append(ch)
+            i += 1
+
+        _flush_plain()
+
+    _parse(raw)
+
+    cleaned_runs: List[Dict[str, Any]] = []
+    for r in runs:
+        t = r["text"]
+        if not r.get("mono"):
+            t = re.sub(r"[ \t]{2,}", " ", t)
+            t = re.sub(r" *\n *", "\n", t)
+        if t:
+            r["text"] = t
+            cleaned_runs.append(r)
+
+    if cleaned_runs:
+        cleaned_runs[0]["text"] = cleaned_runs[0]["text"].lstrip(" ")
+        cleaned_runs[-1]["text"] = cleaned_runs[-1]["text"].rstrip(" ")
+    return [r for r in cleaned_runs if r["text"]]
+
+
+def clean_plain_text(
+    text: str,
+    bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+    cited_keys: Optional[List[str]] = None,
+    label_map: Optional[Dict[str, str]] = None,
+    nameref_map: Optional[Dict[str, str]] = None,
+) -> str:
+    """Strip LaTeX markup into clean plain text using the recursive run parser."""
+    if not text:
+        return ""
+    runs = parse_latex_to_runs(
+        text,
+        bib_db=bib_db,
+        cited_keys=cited_keys,
+        label_map=label_map,
+        nameref_map=nameref_map,
     )
-
-    def clean_plain_run(t: str) -> str:
-        if not t:
-            return ""
-        math_map = [
-            (r"\\ge\b", "≥"), (r"\\geq\b", "≥"), (r"\\le\b", "≤"), (r"\\leq\b", "≤"),
-            (r"\\neq\b", "≠"), (r"\\neg\b", "¬"), (r"\\pm\b", "±"), (r"\\times\b", "×"),
-            (r"\\cdot\b", "·"), (r"\\approx\b", "≈"), (r"\\equiv\b", "≡"), (r"\\sim\b", "~"),
-            (r"\\to\b", "→"), (r"\\in\b", "∈"), (r"\\Delta\b", "Δ"), (r"\\Sigma\b", "Σ"),
-            (r"\\alpha\b", "α"), (r"\\beta\b", "β"), (r"\\mu\b", "μ"), (r"\\sigma\b", "σ"),
-            (r"\\phi\b", "φ"), (r"\\Omega\b", "Ω"), (r"\\chi\b", "χ"),
-            (r"\\dagger\b", "†"), (r"\\ddagger\b", "‡"), (r"\\bullet\b", "•"), (r"\\ast\b", "*"),
-            (r"\\sum\b", "∑"), (r"\\prod\b", "∏"),
-        ]
-        for pat, rep in math_map:
-            t = re.sub(pat, rep, t)
-        t = re.sub(r"\\bar\{([a-zA-Z0-9]+)\}", r"\1̄", t)
-        t = t.replace(r"\%", "%").replace(r"\_", "_").replace(r"\&", "&").replace(r"\#", "#").replace(r"\$", "$")
-        t = t.replace("---", "—").replace("--", "–").replace("~", " ")
-        t = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?", " ", t)
-        t = t.replace("{", "").replace("}", "")
-        return t
-
-    runs = []
-    last_idx = 0
-    for match in token_pat.finditer(raw):
-        if match.start() > last_idx:
-            chunk = clean_plain_run(raw[last_idx : match.start()])
-            if chunk:
-                runs.append(dict(text=chunk, bold=False, italic=False, mono=False, sub=False, sup=False))
-
-        gd = match.groupdict()
-        if gd.get("bold"):
-            b_txt = clean_plain_run(gd["bold"])
-            if b_txt:
-                runs.append(dict(text=b_txt, bold=True, italic=False, mono=False, sub=False, sup=False))
-        elif gd.get("italic") or gd.get("emph"):
-            i_txt = clean_plain_run(gd.get("italic") or gd.get("emph"))
-            if i_txt:
-                runs.append(dict(text=i_txt, bold=False, italic=True, mono=False, sub=False, sup=False))
-        elif gd.get("code"):
-            c_txt = gd["code"].replace(r"\_", "_").replace(r"\%", "%")
-            if c_txt:
-                runs.append(dict(text=c_txt, bold=False, italic=False, mono=True, sub=False, sup=False))
-        elif gd.get("math"):
-            math_runs = parse_math_to_runs(gd["math"])
-            runs.extend(math_runs)
-
-        last_idx = match.end()
-
-    if last_idx < len(raw):
-        tail = clean_plain_run(raw[last_idx:])
-        if tail:
-            runs.append(dict(text=tail, bold=False, italic=False, mono=False, sub=False, sup=False))
-
-    return runs
+    joined = "".join(r.get("text", "") for r in runs)
+    return re.sub(r"\s+", " ", joined).strip()
 
 
-def parse_latex_table_block(
+def _find_matching_env_end(content: str, env_name: str, search_start: int) -> int:
+    """Find matching `\\end{env_name}` handling nested same-name environments."""
+    open_tag = f"\\begin{{{env_name}}}"
+    close_tag = f"\\end{{{env_name}}}"
+    depth = 1
+    pos = search_start
+    n = len(content)
+    while pos < n and depth > 0:
+        next_open = content.find(open_tag, pos)
+        next_close = content.find(close_tag, pos)
+        if next_close == -1:
+            return -1
+        if next_open != -1 and next_open < next_close:
+            depth += 1
+            pos = next_open + len(open_tag)
+        else:
+            depth -= 1
+            if depth == 0:
+                return next_close + len(close_tag)
+            pos = next_close + len(close_tag)
+    return -1
+
+
+def strip_nested_subfloats(block: str) -> str:
+    """Remove nested `subfigure`/`subtable` environments so parent caption/label queries stay accurate."""
+    out_parts: List[str] = []
+    pat = re.compile(r"\\begin\{(subfigure\*?|subtable\*?)\}")
+    pos = 0
+    n = len(block)
+    while pos < n:
+        m = pat.search(block, pos)
+        if not m:
+            out_parts.append(block[pos:])
+            break
+        out_parts.append(block[pos : m.start()])
+        env = m.group(1)
+        end_pos = _find_matching_env_end(block, env, m.end())
+        if end_pos == -1:
+            out_parts.append(block[m.start() :])
+            break
+        pos = end_pos
+    return "".join(out_parts)
+
+
+def extract_subfigures(block: str) -> List[Dict[str, Any]]:
+    """Extract nested `\\begin{subfigure}...\\end{subfigure}` blocks with image, caption, and labels."""
+    subfigs: List[Dict[str, Any]] = []
+    pat = re.compile(r"\\begin\{(subfigure\*?)\}")
+    pos = 0
+    n = len(block)
+    while pos < n:
+        m = pat.search(block, pos)
+        if not m:
+            break
+        env = m.group(1)
+        end_pos = _find_matching_env_end(block, env, m.end())
+        if end_pos == -1:
+            break
+        sblk = block[m.start() : end_pos]
+        pos = end_pos
+
+        cap_m = re.search(r"\\caption(?:\[[^\]]*\])?\s*\{", sblk, flags=re.DOTALL)
+        sub_cap = ""
+        if cap_m:
+            c_in, _ = extract_balanced_arg(sblk, cap_m.end() - 1)
+            sub_cap = (c_in or "").strip()
+        inc_m = re.search(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}", sblk)
+        labels = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", sblk)]
+        subfigs.append(
+            {
+                "image": inc_m.group(2).strip() if inc_m else "",
+                "inc_opts": (inc_m.group(1) or "") if inc_m else "",
+                "raw_caption": sub_cap,
+                "labels": labels,
+            }
+        )
+    return subfigs
+
+
+def extract_latex_caption(block: str) -> str:
+    """Extract parent float's balanced-brace `\\caption[short]{long}` ignoring nested subfigure/subtable captions."""
+    parent_only = strip_nested_subfloats(block)
+    m = re.search(r"\\caption(?:\[[^\]]*\])?\s*\{", parent_only, flags=re.DOTALL)
+    if not m:
+        return ""
+    inner, _ = extract_balanced_arg(parent_only, m.end() - 1)
+    return (inner or "").strip()
+
+
+def _parse_multicolumn(text: str) -> Tuple[Optional[int], Optional[str]]:
+    m = re.search(r"\\multicolumn\{(\d+)\}", text)
+    if not m:
+        return None, None
+    span = int(m.group(1))
+    pos = m.end()
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    _, p1 = extract_balanced_arg(text, pos)
+    if p1 == pos:
+        return None, None
+    pos = p1
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    content, p2 = extract_balanced_arg(text, pos)
+    if content is None:
+        return None, None
+    return span, content.strip()
+
+
+def _extract_multirow(text: str) -> Tuple[int, str]:
+    m = re.search(r"\\multirow\{([0-9\-]+)\}", text)
+    if not m:
+        return 1, text
+    try:
+        vspan = abs(int(m.group(1)))
+    except ValueError:
+        vspan = 1
+    pos = m.end()
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    if pos < len(text) and text[pos] == "[":
+        _, pos = extract_balanced_arg(text, pos, "[", "]")
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    _, pos = extract_balanced_arg(text, pos)  # width arg
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    if pos < len(text) and text[pos] == "[":
+        _, pos = extract_balanced_arg(text, pos, "[", "]")
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+    inner, end_p = extract_balanced_arg(text, pos)
+    if inner is None:
+        return 1, text
+    replaced = text[: m.start()] + inner.strip() + text[end_p:]
+    return max(1, vspan), replaced.strip()
+
+
+def _unwrap_shortstack(text: str) -> str:
+    out = text
+    while True:
+        m = re.search(r"\\(?:shortstack|makecell)(?:\[[^\]]*\])?\s*\{", out)
+        if not m:
+            break
+        inner, end_p = extract_balanced_arg(out, m.end() - 1)
+        if inner is None:
+            break
+        joined = re.sub(r"\\\\(?:\[[^\]]*\])?", " ", inner).strip()
+        out = out[: m.start()] + joined + out[end_p:]
+    return out
+
+
+def _extract_post_tabular_footnotes(tail_text: str) -> List[str]:
+    """Extract post-tabular `minipage` and `tablenotes` footnotes."""
+    out: List[str] = []
+    if not tail_text:
+        return out
+    env_pat = re.compile(
+        r"\\begin\{(minipage|tablenotes)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?(.*?)\\end\{\1\}",
+        re.DOTALL,
+    )
+    layout_pat = re.compile(
+        r"\\(?:tiny|scriptsize|footnotesize|small|normalsize|raggedright|raggedleft|centering|"
+        r"noindent|par|smallskip|medskip|bigskip|flushleft|flushright|selectfont)(?![a-zA-Z])|"
+        r"\\(?:vspace|hspace)\*?\{[^}]*\}|\\setlength\{[^}]*\}\{[^}]*\}|\\fontsize\{[^}]*\}\{[^}]*\}",
+    )
+    for m in env_pat.finditer(tail_text):
+        env_name = m.group(1)
+        body = m.group(2)
+        if env_name == "tablenotes":
+            raw_items = re.split(r"\\item(?:\[([^\]]*)\])?", body)
+            idx = 1
+            while idx < len(raw_items):
+                opt_lbl = (raw_items[idx] or "").strip()
+                item_body = (raw_items[idx + 1] if idx + 1 < len(raw_items) else "").strip()
+                idx += 2
+                cleaned = re.sub(r"\s+", " ", layout_pat.sub(" ", item_body)).strip()
+                if opt_lbl and cleaned:
+                    cleaned = f"{opt_lbl} {cleaned}"
+                if cleaned:
+                    out.append(cleaned)
+            continue
+        for para in re.split(r"\n\s*\n|\\par(?![a-zA-Z])", body):
+            cleaned = re.sub(r"\s+", " ", layout_pat.sub(" ", para)).strip()
+            if cleaned:
+                out.append(cleaned)
+    return out
+
+
+def parse_latex_table_block_rich(
     block: str,
     bib_db: Optional[Dict[str, Dict[str, str]]] = None,
     cited_keys: Optional[List[str]] = None,
     label_map: Optional[Dict[str, str]] = None,
-) -> Tuple[str, List[List[str]]]:
-    """Parse a LaTeX table environment (tabular, tabularx, longtable, xltabular) into (caption, rows)."""
-    cap_m = re.search(r"\\caption(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", block, re.DOTALL)
-    caption = clean_plain_text(cap_m.group(1), bib_db, cited_keys, label_map) if cap_m else ""
+    nameref_map: Optional[Dict[str, str]] = None,
+) -> TableBlock:
+    """Parse a full LaTeX table block into a `TableBlock` with spans, panels, and footnotes."""
+    raw_caption = extract_latex_caption(block)
+    caption = clean_plain_text(raw_caption, bib_db, cited_keys, label_map, nameref_map) if raw_caption else ""
+    parent_block = strip_nested_subfloats(block)
+    labels = [m.group(1).strip() for m in re.finditer(r"\\label\{([^}]+)\}", parent_block)]
+    is_landscape = ("sidewaystable" in block) or (r"\begin{landscape}" in block)
 
-    tab_m = re.search(r"\\begin\{(tabularx|tabular|xltabular|longtable)\*?\}(.*?)\\end\{\1\*?\}", block, re.DOTALL)
+    tab_m = re.search(
+        r"\\begin\{(tabularx|tabular|xltabular|longtable)\*?\}(.*?)\\end\{\1\*?\}",
+        block,
+        re.DOTALL,
+    )
     if not tab_m:
-        return caption, []
+        return TableBlock(caption=caption, raw_caption=raw_caption, rows=[], footnotes=[], labels=labels, is_landscape=is_landscape)
 
     env = tab_m.group(1)
     tab_inner = tab_m.group(2).strip()
+    post_tab_tail = block[tab_m.end() :]
 
-    # Skip col spec args like {\textwidth}{col_spec} or {col_spec}
     idx = 0
     col_spec_blocks = []
     while idx < len(tab_inner):
         if tab_inner[idx].isspace():
             idx += 1
             continue
+        if tab_inner[idx] == "[" and not col_spec_blocks:
+            _, idx = extract_balanced_arg(tab_inner, idx, "[", "]")
+            continue
         if tab_inner[idx] == "{":
-            start = idx + 1
-            depth = 1
-            idx += 1
-            while idx < len(tab_inner) and depth > 0:
-                if tab_inner[idx] == "{":
-                    depth += 1
-                elif tab_inner[idx] == "}":
-                    depth -= 1
-                idx += 1
-            col_spec_blocks.append(tab_inner[start : idx - 1])
-            if env in ["tabularx", "xltabular"] and len(col_spec_blocks) == 2:
+            blk, idx = extract_balanced_arg(tab_inner, idx)
+            if blk is None:
                 break
-            elif env in ["tabular", "longtable"] and len(col_spec_blocks) == 1:
+            col_spec_blocks.append(blk)
+            if env in ("tabularx", "xltabular") and len(col_spec_blocks) == 2:
+                break
+            if env in ("tabular", "longtable") and len(col_spec_blocks) == 1:
                 break
         else:
             break
 
-    table_body = tab_inner[idx:].strip()
-    table_body = re.sub(r"\\endfirsthead.*?\\endhead", "", table_body, flags=re.DOTALL)
-    table_body = re.sub(r"\\endfirsthead.*?\\endlastfoot", "", table_body, flags=re.DOTALL)
-    table_body = re.sub(r"\\endhead", "", table_body)
-    table_body = re.sub(r"\\endfoot", "", table_body)
-    table_body = re.sub(r"\\endlastfoot", "", table_body)
+    raw_table_body = tab_inner[idx:].strip()
+    footnotes: List[str] = []
 
-    rows_raw = []
-    cur_row = []
-    cur_cell = []
+    if r"\endlastfoot" in raw_table_body:
+        idx_lastfoot = raw_table_body.find(r"\endlastfoot")
+        idx_endfoot = raw_table_body.rfind(r"\endfoot", 0, idx_lastfoot)
+        foot_region = (
+            raw_table_body[idx_endfoot + len(r"\endfoot") : idx_lastfoot]
+            if idx_endfoot != -1
+            else raw_table_body[:idx_lastfoot]
+        )
+        for fline in re.split(r"\\\\", foot_region):
+            fline = re.sub(r"\\(?:toprule|midrule|bottomrule|hline)", "", fline).strip()
+            if not fline:
+                continue
+            _, content = _parse_multicolumn(fline)
+            fn_text = content if content else fline
+            fn_text = re.sub(r"^\\(?:tiny|scriptsize|footnotesize|small)\s*", "", fn_text).strip()
+            if fn_text:
+                footnotes.append(fn_text)
+        header_part = ""
+        if r"\endfirsthead" in raw_table_body:
+            header_part = raw_table_body[: raw_table_body.find(r"\endfirsthead")].strip()
+        body_part = raw_table_body[idx_lastfoot + len(r"\endlastfoot") :].strip()
+        table_body = (header_part + "\n" + body_part).strip() if header_part else body_part
+    elif r"\endfirsthead" in raw_table_body:
+        idx_fh = raw_table_body.find(r"\endfirsthead")
+        idx_eh = raw_table_body.find(r"\endhead")
+        header_part = raw_table_body[:idx_fh]
+        after_head = (
+            raw_table_body[idx_eh + len(r"\endhead") :].strip()
+            if idx_eh != -1
+            else raw_table_body[idx_fh + len(r"\endfirsthead") :].strip()
+        )
+        table_body = header_part + "\n" + after_head
+    else:
+        table_body = raw_table_body
+
+    table_body = re.sub(r"\\endfirsthead.*?\\endhead", "", table_body, flags=re.DOTALL)
+    for marker in (r"\endhead", r"\endfoot", r"\endlastfoot"):
+        table_body = table_body.replace(marker, "")
+
+    rows_raw: List[List[str]] = []
+    cur_row: List[str] = []
+    cur_cell: List[str] = []
     depth = 0
     i = 0
-    while i < len(table_body):
+    tlen = len(table_body)
+    while i < tlen:
         c = table_body[i]
-        if c == "{":
+        if c == "\\" and i + 1 < tlen and table_body[i + 1] in ("{", "}"):
+            cur_cell.append(table_body[i : i + 2])
+            i += 2
+        elif c == "{":
             depth += 1
             cur_cell.append(c)
             i += 1
@@ -232,19 +1306,18 @@ def parse_latex_table_block(
             depth = max(0, depth - 1)
             cur_cell.append(c)
             i += 1
-        elif c == "\\" and i + 1 < len(table_body) and table_body[i + 1] == "\\" and depth == 0:
+        elif c == "\\" and i + 1 < tlen and table_body[i + 1] == "\\" and depth == 0:
             cur_row.append("".join(cur_cell).strip())
             rows_raw.append(cur_row)
             cur_row = []
             cur_cell = []
             i += 2
-            if i < len(table_body) and table_body[i] == "[":
-                while i < len(table_body) and table_body[i] != "]":
-                    i += 1
-                if i < len(table_body):
-                    i += 1
-        elif c == "\\" and i + 1 < len(table_body) and table_body[i + 1] == "&":
-            cur_cell.append("&")
+            while i < tlen and table_body[i].isspace():
+                i += 1
+            if i < tlen and table_body[i] == "[":
+                _, i = extract_balanced_arg(table_body, i, "[", "]")
+        elif c == "\\" and i + 1 < tlen and table_body[i + 1] == "&":
+            cur_cell.append(r"\&")
             i += 2
         elif c == "&" and depth == 0:
             cur_row.append("".join(cur_cell).strip())
@@ -253,82 +1326,251 @@ def parse_latex_table_block(
         else:
             cur_cell.append(c)
             i += 1
-
     if cur_cell or cur_row:
         cur_row.append("".join(cur_cell).strip())
         rows_raw.append(cur_row)
 
-    # Clean rows: remove \toprule, \midrule, \bottomrule, \hline
-    cleaned_rows = []
-    for r in rows_raw:
-        row_cells = []
-        for cell in r:
-            cl = re.sub(r"\\(?:toprule|midrule|bottomrule|hline)\b", "", cell).strip()
-            cl = re.sub(r"\\multicolumn\{[0-9]+\}\{[^}]*\}\{(.*?)\}", r"\1", cl)
-            cl = re.sub(r"\\multirow\{[0-9*]+\}(?:\[[^\]]*\])?\{[^}]*\}\{(.*?)\}", r"\1", cl)
-            cl = re.sub(r"\\rowcolor\{[^}]+\}", "", cl).strip()
-            row_cells.append(cl)
-        if any(c for c in row_cells):
-            cleaned_rows.append(row_cells)
+    rows: List[Any] = []
+    rule_pat = re.compile(
+        r"\\(?:toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|cline\{[^}]*\}|cmidrule(?:\([^)]*\))?\{[^}]*\})"
+    )
 
-    return caption, cleaned_rows
+    for r in rows_raw:
+        joined_row = " ".join(r)
+        if r"\caption" in joined_row:
+            if not raw_caption:
+                raw_caption = extract_latex_caption(joined_row)
+                caption = clean_plain_text(raw_caption, bib_db, cited_keys, label_map, nameref_map)
+            for lm in re.finditer(r"\\label\{([^}]+)\}", joined_row):
+                lb = lm.group(1).strip()
+                if lb not in labels:
+                    labels.append(lb)
+            continue
+
+        if any(
+            w in joined_row
+            for w in ("Continued on next page", "continued on next page", "Continued from previous page", "Table continued")
+        ):
+            continue
+
+        is_highlighted = any(r"\rowcolor{" in cell for cell in r)
+        cleaned_r: List[Tuple[str, int, int]] = []
+        is_panel = False
+        panel_text = ""
+        panel_span = 0
+
+        for cell in r:
+            c_clean = rule_pat.sub("", cell).strip()
+            c_clean = re.sub(r"\\(?:rowcolor|cellcolor)\{[^}]*\}", "", c_clean).strip()
+            vspan, c_clean = _extract_multirow(c_clean)
+            c_clean = _unwrap_shortstack(c_clean)
+            span, content = _parse_multicolumn(c_clean)
+            if span is not None and content is not None:
+                mc_vspan, mc_unwrapped = _extract_multirow(content)
+                vspan = max(vspan, mc_vspan)
+                c_txt = _unwrap_shortstack(mc_unwrapped)
+                if len(r) == 1 and (
+                    c_txt.startswith((r"\tiny", r"\scriptsize", r"\footnotesize", "$^{\\dagger", "$^{\\ddagger", "$^{*", "$^{\\mathsection"))
+                    or r"\tiny" in cell
+                    or r"\scriptsize" in cell
+                ):
+                    fn_txt = re.sub(r"^\\(?:tiny|scriptsize|footnotesize|small)\s*", "", c_txt).strip()
+                    if fn_txt:
+                        footnotes.append(fn_txt)
+                    cleaned_r = []
+                    is_panel = False
+                    break
+                if len(r) == 1 and len(rows) > 0 and ("Panel " in c_txt or (span >= 3 and r"\textbf" in cell)):
+                    is_panel = True
+                    panel_text = c_txt
+                    panel_span = span
+                else:
+                    cleaned_r.append((c_txt, span, vspan))
+            else:
+                cleaned_r.append((c_clean, 1, vspan))
+
+        if is_panel:
+            rows.append({"is_panel": True, "text": panel_text, "span": panel_span})
+        elif any(c[0].strip() for c in cleaned_r):
+            if is_highlighted:
+                rows.append({"is_highlighted": True, "cells": cleaned_r})
+            else:
+                rows.append(cleaned_r)
+
+    footnotes.extend(_extract_post_tabular_footnotes(post_tab_tail))
+
+    return TableBlock(
+        caption=caption,
+        raw_caption=raw_caption,
+        rows=rows,
+        footnotes=footnotes,
+        labels=labels,
+        is_landscape=is_landscape,
+    )
+
+
+def parse_latex_table_block(
+    block: str,
+    bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+    cited_keys: Optional[List[str]] = None,
+    label_map: Optional[Dict[str, str]] = None,
+) -> Tuple[str, List[List[str]]]:
+    """Backward-compatible table parser returning `(caption, simple_rows)`."""
+    tb = parse_latex_table_block_rich(block, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map)
+    simple_rows: List[List[str]] = []
+    for r in tb.rows:
+        if isinstance(r, dict):
+            if r.get("is_panel"):
+                simple_rows.append([r.get("text", "")])
+            elif r.get("is_highlighted"):
+                simple_rows.append([c[0] for c in r.get("cells", [])])
+        else:
+            simple_rows.append([c[0] if isinstance(c, tuple) else str(c) for c in r])
+    return tb.caption, simple_rows
 
 
 def parse_latex_document(content: str) -> List[Dict[str, Any]]:
-    """Parse complete LaTeX document text into structured sequential tokens."""
-    token_pattern = re.compile(
-        r"(\\begin\{landscape\}|"
-        r"\\end\{landscape\}|"
-        r"\\newpage|"
-        r"\\clearpage|"
-        r"\\cleardoublepage|"
-        r"\\pagebreak|"
-        r"\\begin\{(?:figure|sidewaysfigure)\*?\}(?:\[[^\]]*\])?.*?\\end\{(?:figure|sidewaysfigure)\*?\}|"
-        r"\\begin\{(?:table|sidewaystable|longtable|xltabular)\*?\}(?:\[[^\]]*\])?.*?\\end\{(?:table|sidewaystable|longtable|xltabular)\*?\}|"
-        r"\\begin\{lstlisting\}(?:\[[^\]]*\])?.*?\\end\{lstlisting\}|"
-        r"\\begin\{tcolorbox\}(?:\[[^\]]*\])?.*?\\end\{tcolorbox\}|"
-        r"\\begin\{displaymath\}.*?\\end\{displaymath\}|"
-        r"\\begin\{equation\*?\}.*?\\end\{equation\*?\}|"
-        r"\\begin\{align\*?\}.*?\\end\{align\*?\}|"
-        r"\\\[.*?\\\]|"
-        r"\\(?:chapter|section|subsection|subsubsection|paragraph)\*?\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})",
+    """Parse a complete LaTeX document body into ordered structural AST elements."""
+    cleaned = _strip_line_comments(content)
+    elements: List[Dict[str, Any]] = []
+
+    top_pat = re.compile(
+        r"\\begin\{(titlepage|landscape|refsegment|figure\*?|sidewaysfigure\*?|"
+        r"table\*?|sidewaystable\*?|longtable\*?|xltabular\*?|tabularx\*?|tabular\*?|"
+        r"lstlisting\*?|verbatim|tcolorbox|subequations|equation\*?|align\*?|gather\*?|"
+        r"displaymath|itemize|enumerate|description)\}|"
+        r"\\end\{(landscape|refsegment)\}|"
+        r"\\\[|"
+        r"\\(newpage|clearpage|cleardoublepage|pagebreak|appendix|tableofcontents|"
+        r"listoffigures|listoftables|printnomenclature)(?![a-zA-Z])|"
+        r"\\printbibliography(?:\[([^\]]*)\])?|"
+        r"\\includepdf(?:\[([^\]]*)\])?\{([^}]+)\}|"
+        r"\\setcounter\{(figure|table|equation)\}\{(-?\d+)\}|"
+        r"\\(chapter|section|subsection|subsubsection|paragraph)(\*?)(?:\[[^\]]*\])?\s*\{",
         re.DOTALL,
     )
 
-    elements = []
     pos = 0
-    while pos < len(content):
-        m = token_pattern.search(content, pos)
+    n = len(cleaned)
+    while pos < n:
+        m = top_pat.search(cleaned, pos)
         if not m:
-            tail = content[pos:].strip()
+            tail = cleaned[pos:].strip()
             if tail:
-                elements.append(dict(type="text", content=tail))
+                elements.append({"type": "text", "content": tail})
             break
 
         if m.start() > pos:
-            chunk = content[pos : m.start()].strip()
+            chunk = cleaned[pos : m.start()].strip()
             if chunk:
-                elements.append(dict(type="text", content=chunk))
+                elements.append({"type": "text", "content": chunk})
 
-        tok_text = m.group(1).strip()
-        if tok_text.startswith(r"\begin{table") or tok_text.startswith(r"\begin{sidewaystable") or tok_text.startswith(r"\begin{longtable") or tok_text.startswith(r"\begin{xltabular"):
-            elements.append(dict(type="table", content=tok_text))
-        elif tok_text.startswith(r"\begin{figure") or tok_text.startswith(r"\begin{sidewaysfigure"):
-            elements.append(dict(type="figure", content=tok_text))
-        elif tok_text.startswith(r"\begin{landscape"):
-            elements.append(dict(type="landscape_start"))
-        elif tok_text.startswith(r"\end{landscape"):
-            elements.append(dict(type="landscape_end"))
-        elif tok_text in [r"\newpage", r"\clearpage", r"\cleardoublepage", r"\pagebreak"]:
-            elements.append(dict(type="pagebreak"))
-        elif tok_text.startswith(r"\begin{lstlisting}"):
-            elements.append(dict(type="code_block", content=tok_text))
-        elif tok_text.startswith(r"\begin{tcolorbox}"):
-            elements.append(dict(type="callout_box", content=tok_text))
-        elif tok_text.startswith((r"\begin{equation", r"\begin{align", r"\begin{displaymath", r"\[")):
-            elements.append(dict(type="equation", content=tok_text))
-        elif tok_text.startswith(("\\chapter", "\\section", "\\subsection", "\\subsubsection", "\\paragraph")):
-            elements.append(dict(type="heading", content=tok_text))
+        if m.group(1):  # \begin{env}
+            env = m.group(1)
+            if env == "landscape":
+                elements.append({"type": "landscape_start"})
+                pos = m.end()
+                continue
+            if env == "refsegment":
+                elements.append({"type": "refsegment_start"})
+                pos = m.end()
+                continue
+
+            end_pos = _find_matching_env_end(cleaned, env, m.end())
+            if end_pos == -1:
+                pos = m.end()
+                continue
+            block = cleaned[m.start() : end_pos]
+            pos = end_pos
+
+            base_env = env.rstrip("*")
+            if base_env == "titlepage":
+                elements.append({"type": "titlepage", "content": block})
+            elif base_env in ("figure", "sidewaysfigure"):
+                elements.append({"type": "figure", "content": block})
+            elif base_env in ("table", "sidewaystable", "longtable", "xltabular", "tabularx", "tabular"):
+                elements.append({"type": "table", "content": block, "standalone_tabular": base_env in ("tabularx", "tabular")})
+            elif base_env in ("lstlisting", "verbatim"):
+                elements.append({"type": "code_block", "content": block})
+            elif base_env == "tcolorbox":
+                elements.append({"type": "callout_box", "content": block})
+            elif base_env in ("subequations", "equation", "align", "gather", "displaymath"):
+                elements.append({"type": "equation", "content": block, "starred": env.endswith("*") or base_env == "displaymath"})
+            elif base_env in ("itemize", "enumerate", "description"):
+                elements.append({"type": "list", "list_type": base_env, "content": block})
+            continue
+
+        if m.group(2):  # \end{landscape|refsegment}
+            end_env = m.group(2)
+            elements.append({"type": f"{end_env}_end"})
+            pos = m.end()
+            continue
+
+        if m.group(0) == r"\[":
+            end_eq = cleaned.find(r"\]", m.end())
+            if end_eq != -1:
+                elements.append({"type": "equation", "content": cleaned[m.start() : end_eq + 2], "starred": True})
+                pos = end_eq + 2
+            else:
+                pos = m.end()
+            continue
+
+        if m.group(3):  # Zero-arg directive
+            d = m.group(3)
+            if d in ("newpage", "clearpage", "cleardoublepage", "pagebreak"):
+                elements.append({"type": "pagebreak"})
+            else:
+                elements.append({"type": d})
+            pos = m.end()
+            continue
+
+        if m.group(0).startswith(r"\printbibliography"):
+            elements.append({"type": "printbibliography", "options": (m.group(4) or "").strip()})
+            pos = m.end()
+            continue
+
+        if m.group(0).startswith(r"\includepdf"):
+            elements.append({"type": "includepdf", "options": (m.group(5) or "").strip(), "path": m.group(6).strip()})
+            pos = m.end()
+            continue
+
+        if m.group(7):  # \setcounter
+            elements.append({"type": "setcounter", "counter": m.group(7), "value": int(m.group(8))})
+            pos = m.end()
+            continue
+
+        if m.group(9):  # Heading
+            cmd = m.group(9)
+            starred = bool(m.group(10))
+            title_raw, end_pos = extract_balanced_arg(cleaned, m.end() - 1)
+            if title_raw is None:
+                pos = m.end()
+                continue
+
+            # Capture any \label{...} inside the heading title or immediately following it
+            heading_labels = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", title_raw)]
+            look_pos = end_pos
+            while True:
+                lm_after = re.match(r"\s*\\label\{([^}]+)\}", cleaned[look_pos:])
+                if not lm_after:
+                    break
+                lb = lm_after.group(1).strip()
+                if lb and lb not in heading_labels:
+                    heading_labels.append(lb)
+                look_pos += lm_after.end()
+
+            elements.append(
+                {
+                    "type": "heading",
+                    "command": cmd,
+                    "starred": starred,
+                    "title": title_raw.strip(),
+                    "labels": heading_labels,
+                    "content": cleaned[m.start() : look_pos],
+                }
+            )
+            pos = look_pos
+            continue
 
         pos = m.end()
 

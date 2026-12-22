@@ -191,12 +191,14 @@ class TestYWriterAndStoryAnalytics(unittest.TestCase):
         scene_text = imported_proj.get_text(sc.id)
         self.assertIn("The red emergency beacons", scene_text)
 
-        # Export back to XML
+        # Export back to XML (authentic yWriter 7 tags: <Tension>, <Unused>, <LastsMinutes>)
         exported_xml = YWriterIO.export_to_xml(imported_proj, version="yw7")
         self.assertIn("<YWRITER7>", exported_xml)
         self.assertIn("<Title>Nebula Protocol</Title>", exported_xml)
         self.assertIn("<Goal>Seal the pressure hatch</Goal>", exported_xml)
-        self.assertIn("<Rating1>9</Rating1>", exported_xml)
+        self.assertIn("<Tension>9</Tension>", exported_xml)
+        self.assertIn("<LastsMinutes>25</LastsMinutes>", exported_xml)
+        self.assertIn("<Unused>0</Unused>", exported_xml)
         self.assertIn("Commander Chen", exported_xml)
 
     def test_story_analytics_extractor_scene_arc_and_pov(self):

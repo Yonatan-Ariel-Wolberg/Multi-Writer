@@ -13,23 +13,29 @@ from .dataset import TabularDataset
 class TableExporter:
     """Exports tabular datasets into academic Markdown and LaTeX formats."""
 
+    _LATEX_SPECIAL_MAP = {
+        '\\': r'\textbackslash{}',
+        '&': r'\&',
+        '%': r'\%',
+        '$': r'\$',
+        '#': r'\#',
+        '_': r'\_',
+        '{': r'\{',
+        '}': r'\}',
+        '~': r'\textasciitilde{}',
+        '^': r'\textasciicircum{}',
+    }
+    _LATEX_ESCAPE_RE = re.compile(r'[\\&%$#_{}~^]')
+
     @staticmethod
     def escape_latex(text: str) -> str:
-        """Escapes LaTeX special characters in tabular cells."""
-        if not text:
+        """Escapes LaTeX special characters in tabular cells in a single pass."""
+        if text is None or text == "":
             return ""
-        s = str(text)
-        s = s.replace('\\', r'\textbackslash{}')
-        s = s.replace('&', r'\&')
-        s = s.replace('%', r'\%')
-        s = s.replace('$', r'\$')
-        s = s.replace('#', r'\#')
-        s = s.replace('_', r'\_')
-        s = s.replace('{', r'\{')
-        s = s.replace('}', r'\}')
-        s = s.replace('~', r'\textasciitilde{}')
-        s = s.replace('^', r'\textasciicircum{}')
-        return s
+        s = str(text).replace('\r\n', ' ').replace('\n', ' ').replace('\r', ' ')
+        return TableExporter._LATEX_ESCAPE_RE.sub(
+            lambda m: TableExporter._LATEX_SPECIAL_MAP[m.group(0)], s
+        )
 
     @classmethod
     def to_markdown(

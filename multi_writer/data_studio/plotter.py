@@ -10,6 +10,7 @@ import os
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from .dataset import TabularDataset
+from .table_exporter import TableExporter
 
 
 @dataclass
@@ -114,9 +115,10 @@ class TableauPlotterEngine:
 
         categories = list(agg_data.keys())[:25]  # Limit to 25 bars for readability
         values = [agg_data[c] for c in categories]
-        max_val = max(values) if values else 1.0
+        max_val = max(0.0, max(values)) if values else 1.0
         min_val = min(0.0, min(values)) if values else 0.0
         val_range = (max_val - min_val) if (max_val - min_val) > 0 else 1.0
+        zero_y = margin_top + plot_h * (max_val / val_range)
 
         colors = cls.get_colors(config.palette, len(categories))
         bar_slot = plot_w / len(categories)
@@ -133,9 +135,9 @@ class TableauPlotterEngine:
             x = margin_left + idx * bar_slot + (bar_slot - bar_w) / 2
             norm_h = (abs(val) / val_range) * plot_h
             if val >= 0:
-                y = margin_top + plot_h * (max_val / val_range) - norm_h
+                y = zero_y - norm_h
             else:
-                y = margin_top + plot_h * (max_val / val_range)
+                y = zero_y
 
             col = colors[idx]
             svg_parts.append(
@@ -146,7 +148,7 @@ class TableauPlotterEngine:
 
             # Bar Label
             if config.show_labels:
-                lbl_y = y - 5 if val >= 0 else y + norm_h + 12
+                lbl_y = max(margin_top + 10, y - 5) if val >= 0 else min(margin_top + plot_h + 12, y + norm_h + 12)
                 svg_parts.append(
                     f'<text x="{x + bar_w/2:.1f}" y="{lbl_y:.1f}" font-size="10" '
                     f'text-anchor="middle" fill="#475569">{val:,.1f}</text>'
@@ -160,8 +162,10 @@ class TableauPlotterEngine:
                 f'text-anchor="middle" fill="#64748b"{rot}>{html.escape(lbl_cat)}</text>'
             )
 
-        # Axis lines & titles
-        svg_parts.append(f'<line x1="{margin_left}" y1="{margin_top + plot_h}" x2="{margin_left + plot_w}" y2="{margin_top + plot_h}" stroke="#94a3b8" stroke-width="1.5"/>')
+        # Axis lines & titles (zero baseline + bottom axis)
+        svg_parts.append(f'<line x1="{margin_left}" y1="{zero_y:.1f}" x2="{margin_left + plot_w}" y2="{zero_y:.1f}" stroke="#94a3b8" stroke-width="1.5"/>')
+        if abs(zero_y - (margin_top + plot_h)) > 1.0:
+            svg_parts.append(f'<line x1="{margin_left}" y1="{margin_top + plot_h}" x2="{margin_left + plot_w}" y2="{margin_top + plot_h}" stroke="#cbd5e1" stroke-width="1"/>')
         x_title = config.x_label or x_col
         y_title = config.y_label or f"{config.agg_func.capitalize()}({y_col})"
         svg_parts.append(f'<text x="{margin_left + plot_w/2}" y="{h - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(x_title)}</text>')
@@ -185,8 +189,13 @@ class TableauPlotterEngine:
 
         agg_data = dataset.aggregate(x_col, y_col, config.agg_func)
         categories = list(agg_data.keys())[:15]
+        if not categories:
+            return cls._empty_svg(w, h, "No data available for Horizontal Bar Chart")
         values = [agg_data[c] for c in categories]
-        max_val = max(values) if values else 1.0
+        max_val = max(0.0, max(values))
+        min_val = min(0.0, min(values))
+        val_range = (max_val - min_val) if (max_val - min_val) > 0 else 1.0
+        zero_x = margin_left + ((-min_val) / val_range) * plot_w
 
         colors = cls.get_colors(config.palette, len(categories))
         slot_h = plot_h / len(categories)
@@ -197,17 +206,18 @@ class TableauPlotterEngine:
         for i in range(5):
             pct = i / 4.0
             gx = margin_left + pct * plot_w
-            g_val = max_val * pct
+            g_val = min_val + val_range * pct
             svg_parts.append(f'<line x1="{gx:.1f}" y1="{margin_top}" x2="{gx:.1f}" y2="{margin_top + plot_h}" stroke="#e2e8f0" stroke-dasharray="3,3"/>')
             svg_parts.append(f'<text x="{gx:.1f}" y="{margin_top + plot_h + 16}" font-size="10" text-anchor="middle" fill="#94a3b8">{g_val:,.1f}</text>')
 
         for idx, (cat, val) in enumerate(zip(categories, values)):
             y = margin_top + idx * slot_h + (slot_h - bar_h) / 2
-            bw = (val / max_val) * plot_w if max_val > 0 else 0
+            bw = (abs(val) / val_range) * plot_w
+            bx = zero_x if val >= 0 else (zero_x - bw)
             col = colors[idx]
 
             svg_parts.append(
-                f'<rect x="{margin_left}" y="{y:.1f}" width="{bw:.1f}" height="{bar_h:.1f}" '
+                f'<rect x="{bx:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bar_h:.1f}" '
                 f'fill="{col}" rx="3" opacity="0.9">'
                 f'<title>{html.escape(cat)}: {val:,.2f}</title></rect>'
             )
@@ -217,12 +227,13 @@ class TableauPlotterEngine:
                 f'text-anchor="end" fill="#475569">{html.escape(cat_short)}</text>'
             )
             if config.show_labels:
+                lbl_x = (bx + bw + 6) if val >= 0 else max(margin_left + 4, bx - 6)
                 svg_parts.append(
-                    f'<text x="{margin_left + bw + 6:.1f}" y="{y + bar_h/2 + 4:.1f}" font-size="10" '
+                    f'<text x="{lbl_x:.1f}" y="{y + bar_h/2 + 4:.1f}" font-size="10" '
                     f'fill="#64748b">{val:,.1f}</text>'
                 )
 
-        svg_parts.append(f'<line x1="{margin_left}" y1="{margin_top}" x2="{margin_left}" y2="{margin_top + plot_h}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append(f'<line x1="{zero_x:.1f}" y1="{margin_top}" x2="{zero_x:.1f}" y2="{margin_top + plot_h}" stroke="#94a3b8" stroke-width="1.5"/>')
         svg_parts.append('</svg>')
         return "\n".join(svg_parts)
 
@@ -292,7 +303,12 @@ class TableauPlotterEngine:
         y_col = config.y_col or x_col
         hue_col = config.color_col
 
-        x_vals = sorted(list(set(str(v) for v in dataset.get_column_values(x_col) if v is not None)))[:20]
+        raw_x_vals = list(dict.fromkeys(str(v) for v in dataset.get_column_values(x_col) if v is not None))
+        try:
+            x_vals = sorted(raw_x_vals, key=lambda s: float(s.replace(",", "")))
+        except ValueError:
+            x_vals = sorted(raw_x_vals)
+        x_vals = x_vals[:30]
         hues = sorted(list(set(str(v) for v in dataset.get_column_values(hue_col) if v is not None)))[:6]
 
         series_data: Dict[str, Dict[str, float]] = {hue: {} for hue in hues}
@@ -303,8 +319,11 @@ class TableauPlotterEngine:
             series_data[hue] = agg
             all_vals.extend(agg.values())
 
-        max_val = max(all_vals) if all_vals else 1.0
-        min_val = min(0.0, min(all_vals)) if all_vals else 0.0
+        if not all_vals or not x_vals:
+            return cls._empty_svg(w, h, "No data for Multi-Line Chart")
+
+        max_val = max(all_vals)
+        min_val = min(0.0, min(all_vals))
         val_range = (max_val - min_val) if (max_val - min_val) > 0 else 1.0
         step_x = plot_w / (len(x_vals) - 1 if len(x_vals) > 1 else 1)
 
@@ -313,21 +332,39 @@ class TableauPlotterEngine:
         if config.show_grid:
             svg_parts.append(cls._render_y_grid(margin_left, margin_top, plot_w, plot_h, min_val, max_val))
 
-        # Render lines per hue
+        # Render lines per hue without imputing missing (hue, x) points as 0.0
         for h_idx, hue in enumerate(hues):
             col = colors[h_idx]
             pts = []
             for i, xv in enumerate(x_vals):
-                val = series_data[hue].get(xv, 0.0)
+                if xv not in series_data[hue]:
+                    continue
+                val = series_data[hue][xv]
                 px = margin_left + i * step_x
                 py = margin_top + plot_h - ((val - min_val) / val_range) * plot_h
-                pts.append(f"{px:.1f},{py:.1f}")
+                pts.append((px, py, xv, val))
 
-            svg_parts.append(f'<polyline points="{" ".join(pts)}" fill="none" stroke="{col}" stroke-width="2.5"/>')
+            if len(pts) >= 2:
+                pts_str = " ".join(f"{p[0]:.1f},{p[1]:.1f}" for p in pts)
+                svg_parts.append(f'<polyline points="{pts_str}" fill="none" stroke="{col}" stroke-width="2.5"/>')
+            for px, py, xv, val in pts:
+                svg_parts.append(
+                    f'<circle cx="{px:.1f}" cy="{py:.1f}" r="3.5" fill="#ffffff" stroke="{col}" stroke-width="2">'
+                    f'<title>{html.escape(hue)} ({html.escape(xv)}): {val:,.2f}</title></circle>'
+                )
             # Legend item
             leg_y = margin_top + h_idx * 22
             svg_parts.append(f'<rect x="{w - 125}" y="{leg_y}" width="12" height="12" fill="{col}" rx="2"/>')
             svg_parts.append(f'<text x="{w - 105}" y="{leg_y + 10}" font-size="11" fill="#334155">{html.escape(hue[:12])}</text>')
+
+        # X-axis ticks
+        tick_step = max(1, len(x_vals) // 10)
+        for i, xv in enumerate(x_vals):
+            if i % tick_step == 0 or i == len(x_vals) - 1:
+                px = margin_left + i * step_x
+                lbl_x = xv if len(xv) <= 10 else xv[:8] + "…"
+                svg_parts.append(f'<text x="{px:.1f}" y="{margin_top + plot_h + 18}" font-size="10" text-anchor="middle" fill="#64748b">{html.escape(lbl_x)}</text>')
+        svg_parts.append(f'<line x1="{margin_left}" y1="{margin_top + plot_h}" x2="{margin_left + plot_w}" y2="{margin_top + plot_h}" stroke="#94a3b8" stroke-width="1.5"/>')
 
         svg_parts.append('</svg>')
         return "\n".join(svg_parts)
@@ -391,16 +428,48 @@ class TableauPlotterEngine:
 
         x_col = config.x_col
         y_col = config.y_col
-        y_nums = dataset.get_numeric_values(y_col)
-        if not y_nums:
+        if not x_col or not y_col or x_col not in dataset.columns or y_col not in dataset.columns:
+            return cls._empty_svg(w, h, "Valid X and Y columns required for Scatter Plot")
+
+        x_idx = dataset.columns.index(x_col)
+        y_idx = dataset.columns.index(y_col)
+
+        def _parse_num(val: Any) -> Optional[float]:
+            if val is None or isinstance(val, bool):
+                return None
+            try:
+                fv = float(str(val).replace(",", "").strip()) if isinstance(val, str) else float(val)
+                return fv if math.isfinite(fv) else None
+            except (ValueError, TypeError):
+                return None
+
+        # Pair-align (x, y) on each row so missing/bad entries never desynchronize coordinates
+        is_x_num = dataset.col_types.get(x_col) == "numeric"
+        num_pairs: List[Tuple[float, float]] = []
+        cat_pairs: List[Tuple[str, float]] = []
+
+        for r in dataset.rows:
+            if x_idx >= len(r) or y_idx >= len(r):
+                continue
+            yv = _parse_num(r[y_idx])
+            if yv is None:
+                continue
+            rx = r[x_idx]
+            if rx is None or rx == "":
+                continue
+            if is_x_num:
+                xv = _parse_num(rx)
+                if xv is not None:
+                    num_pairs.append((xv, yv))
+            else:
+                cat_pairs.append((str(rx), yv))
+
+        active_ys = [p[1] for p in (num_pairs if is_x_num else cat_pairs)]
+        if not active_ys:
             return cls._empty_svg(w, h, "Numeric Y measure required for Scatter Plot")
 
-        x_nums = dataset.get_numeric_values(x_col)
-        is_x_num = (len(x_nums) == len(y_nums) and len(x_nums) > 0)
-        x_raw = dataset.get_column_values(x_col)
-
         color = cls.get_colors(config.palette, 1)[0]
-        y_min, y_max = min(y_nums), max(y_nums)
+        y_min, y_max = min(active_ys), max(active_ys)
         y_range = (y_max - y_min) if (y_max - y_min) > 0 else 1.0
 
         svg_parts = [cls._svg_header(w, h, config.title)]
@@ -408,25 +477,26 @@ class TableauPlotterEngine:
             svg_parts.append(cls._render_y_grid(margin_left, margin_top, plot_w, plot_h, y_min, y_max))
 
         if is_x_num:
-            count = min(len(x_nums), len(y_nums))
-            x_min, x_max = min(x_nums[:count]), max(x_nums[:count])
+            x_min = min(p[0] for p in num_pairs)
+            x_max = max(p[0] for p in num_pairs)
             x_range = (x_max - x_min) if (x_max - x_min) > 0 else 1.0
-            for i in range(count):
-                xv, yv = x_nums[i], y_nums[i]
+            for xv, yv in num_pairs:
                 cx = margin_left + ((xv - x_min) / x_range) * plot_w
                 cy = margin_top + plot_h - ((yv - y_min) / y_range) * plot_h
                 svg_parts.append(
                     f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.5" fill="{color}" fill-opacity="0.75" '
                     f'stroke="#ffffff" stroke-width="1"><title>({xv:,.2f}, {yv:,.2f})</title></circle>'
                 )
+            for i in range(5):
+                pct = i / 4.0
+                tx = margin_left + pct * plot_w
+                tv = x_min + pct * (x_max - x_min)
+                svg_parts.append(f'<text x="{tx:.1f}" y="{margin_top + plot_h + 18}" font-size="10" text-anchor="middle" fill="#64748b">{tv:,.1f}</text>')
         else:
-            cats = list(dict.fromkeys(str(v) for v in x_raw if v is not None))
+            cats = list(dict.fromkeys(p[0] for p in cat_pairs))
             cat_map = {c: i for i, c in enumerate(cats)}
             slot_w = plot_w / (len(cats) if cats else 1)
-            count = min(len(x_raw), len(y_nums))
-            for i in range(count):
-                c_val = str(x_raw[i])
-                yv = y_nums[i]
+            for c_val, yv in cat_pairs:
                 c_idx = cat_map.get(c_val, 0)
                 cx = margin_left + c_idx * slot_w + slot_w / 2
                 cy = margin_top + plot_h - ((yv - y_min) / y_range) * plot_h
@@ -745,14 +815,35 @@ class TableauPlotterEngine:
         return f"\n![{caption}]({image_path})\n*{caption}*\n"
 
     @classmethod
-    def to_latex_figure(cls, image_path: str, caption: str = "Analytics Plot", label: str = "fig:plot", width_ratio: float = 0.85) -> str:
-        """Generates Overleaf LaTeX figure environment snippet."""
+    def escape_latex(cls, text: str) -> str:
+        """Escapes LaTeX special characters cleanly (delegates to TableExporter.escape_latex)."""
+        return TableExporter.escape_latex(text)
+
+    @classmethod
+    def to_latex_figure(
+        cls,
+        image_path: str,
+        caption: str = "Analytics Plot",
+        label: str = "fig:plot",
+        width_ratio: float = 0.85,
+        prefer_pdf: bool = True,
+    ) -> str:
+        """Generates Overleaf LaTeX figure environment snippet with proper LaTeX escaping."""
         clean_path = image_path.replace('\\', '/')
+        svg_note = ""
+        if clean_path.lower().endswith(".svg"):
+            if prefer_pdf:
+                clean_path = clean_path[:-4] + ".pdf"
+            else:
+                svg_note = "  % Note: convert .svg to .pdf or .png (or use \\includesvg) for pdflatex/Overleaf compatibility\n"
+        safe_caption = cls.escape_latex(caption)
+        safe_label = str(label).replace("\n", " ").replace("\r", " ").strip()
         return (
             f"\n\\begin{{figure}}[htbp]\n"
             f"  \\centering\n"
+            f"{svg_note}"
             f"  \\includegraphics[width={width_ratio:.2f}\\linewidth]{{{clean_path}}}\n"
-            f"  \\caption{{{html.escape(caption)}}}\n"
-            f"  \\label{{{label}}}\n"
+            f"  \\caption{{{safe_caption}}}\n"
+            f"  \\label{{{safe_label}}}\n"
             f"\\end{{figure}}\n"
         )

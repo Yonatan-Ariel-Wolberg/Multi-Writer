@@ -3,8 +3,10 @@ Plottr-style visual story plotting, timeline matrix, and narrative beats engine.
 Connects plotlines and story arcs to chapters, scene cards, and binder items.
 """
 
+import json
 import uuid
 from typing import Dict, List, Optional, Any
+from ..core.recovery import atomic_write
 
 
 class SceneCard:
@@ -17,10 +19,10 @@ class SceneCard:
         self.title = title
         self.description = description
         self.color = color
-        self.characters = characters or []
-        self.places = places or []
+        self.characters = list(characters) if characters else []
+        self.places = list(places) if places else []
         self.binder_item_id = binder_item_id
-        self.tags = tags or []
+        self.tags = list(tags) if tags else []
         self.act = act
         self.completed = completed
         self.word_count_estimate = word_count_estimate
@@ -112,7 +114,7 @@ class PlotTimelineData:
     def __init__(self):
         self.plotlines: List[Plotline] = []
         self.columns: List[StoryBeatColumn] = []
-        # Key: (plotline_id, column_id) -> SceneCard
+        # Key: "plotline_id::column_id" -> SceneCard
         self.cards: Dict[str, SceneCard] = {}
 
     def add_plotline(self, title: str, color: str = "#2563eb") -> Plotline:
@@ -144,16 +146,21 @@ class PlotTimelineData:
                      tag: Optional[str] = None,
                      act: Optional[str] = None,
                      completed: Optional[bool] = None) -> List[SceneCard]:
-        """Filters scene cards across the matrix by arbitrary criteria."""
+        """Filters scene cards across the matrix using case-insensitive matching."""
+        char_q = character.strip().lower() if character else None
+        place_q = place.strip().lower() if place else None
+        tag_q = tag.strip().lower() if tag else None
+        act_q = act.strip().lower() if act else None
+
         res = []
         for card in self.cards.values():
-            if character and character not in card.characters:
+            if char_q and not any(c.strip().lower() == char_q for c in card.characters):
                 continue
-            if place and place not in card.places:
+            if place_q and not any(p.strip().lower() == place_q for p in card.places):
                 continue
-            if tag and tag not in card.tags:
+            if tag_q and not any(t.strip().lower() == tag_q for t in card.tags):
                 continue
-            if act and card.act.lower() != act.lower():
+            if act_q and card.act.strip().lower() != act_q:
                 continue
             if completed is not None and card.completed != completed:
                 continue
@@ -240,6 +247,16 @@ class PlotTimelineData:
         inst.columns = [StoryBeatColumn.from_dict(c) for c in data.get("columns", [])]
         inst.cards = {k: SceneCard.from_dict(v) for k, v in data.get("cards", {}).items()}
         return inst
+
+    def save_to_file(self, filepath: str) -> None:
+        """Atomically persists timeline data to JSON on disk."""
+        atomic_write(filepath, json.dumps(self.to_dict(), indent=2))
+
+    @classmethod
+    def load_from_file(cls, filepath: str) -> "PlotTimelineData":
+        """Loads timeline data from a JSON file on disk."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            return cls.from_dict(json.load(f))
 
     @classmethod
     def create_template(cls, template_name: str = "save_the_cat") -> "PlotTimelineData":

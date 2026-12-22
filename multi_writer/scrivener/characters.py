@@ -5,18 +5,129 @@ Structured character sheets, role tracking, and world bible integrated with Scri
 
 import re
 from typing import Optional, Dict, Any, List
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget, 
-                             QListWidgetItem, QFormLayout, QLineEdit, QTextEdit, 
-                             QComboBox, QPushButton, QSplitter, QLabel, QMessageBox)
-from PyQt6.QtCore import Qt, pyqtSignal
+try:
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
+                                 QListWidgetItem, QFormLayout, QLineEdit, QTextEdit,
+                                 QComboBox, QPushButton, QSplitter, QLabel, QMessageBox)
+    from PyQt6.QtCore import Qt, pyqtSignal
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+
+    class _DummySignal:
+        def __init__(self): self._cbs = []
+        def connect(self, cb): self._cbs.append(cb)
+        def emit(self, *a, **k):
+            for cb in list(self._cbs): cb(*a, **k)
+
+    def pyqtSignal(*args, **kwargs):
+        return _DummySignal()
+
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._text = ""
+            self._blocked = False
+            self._items = []
+            self._idx = 0
+            self._row = -1
+            self.textChanged = _DummySignal()
+            self.currentIndexChanged = _DummySignal()
+            self.itemSelectionChanged = _DummySignal()
+            self.clicked = _DummySignal()
+        def addWidget(self, *a): pass
+        def addLayout(self, *a): pass
+        def addStretch(self, *a): pass
+        def addRow(self, *a): pass
+        def setSizes(self, *a): pass
+        def setPlaceholderText(self, *a): pass
+        def blockSignals(self, b): self._blocked = bool(b)
+        def setText(self, txt):
+            self._text = str(txt)
+            if not self._blocked:
+                self.textChanged.emit(self._text)
+        def text(self): return self._text
+        def setPlainText(self, txt):
+            self._text = str(txt)
+            if not self._blocked:
+                self.textChanged.emit()
+        def toPlainText(self): return self._text
+        def addItems(self, items):
+            self._items.extend(items)
+        def findText(self, txt):
+            try:
+                return self._items.index(txt)
+            except ValueError:
+                return -1
+        def setCurrentIndex(self, idx):
+            if 0 <= idx < len(self._items):
+                self._idx = idx
+                if not self._blocked:
+                    self.currentIndexChanged.emit(idx)
+        def currentText(self):
+            if 0 <= self._idx < len(self._items):
+                return self._items[self._idx]
+            return ""
+        def clear(self):
+            self._items.clear()
+            self._row = -1
+        def addItem(self, it): self._items.append(it)
+        def count(self): return len(self._items)
+        def setCurrentRow(self, row):
+            if 0 <= row < len(self._items):
+                self._row = row
+                if not self._blocked:
+                    self.itemSelectionChanged.emit()
+        def currentItem(self):
+            if 0 <= self._row < len(self._items):
+                return self._items[self._row]
+            return None
+
+    class QListWidgetItem:
+        def __init__(self, text=""):
+            self._text = text
+            self._data = {}
+        def setData(self, role, val): self._data[role] = val
+        def data(self, role): return self._data.get(role)
+
+    class QWidget(_DummyWidget): pass
+    class QVBoxLayout(_DummyWidget): pass
+    class QHBoxLayout(_DummyWidget): pass
+    class QListWidget(_DummyWidget): pass
+    class QFormLayout(_DummyWidget): pass
+    class QLineEdit(_DummyWidget): pass
+    class QTextEdit(_DummyWidget): pass
+    class QComboBox(_DummyWidget): pass
+    class QPushButton(_DummyWidget): pass
+    class QSplitter(_DummyWidget): pass
+    class QLabel(_DummyWidget): pass
+    class QMessageBox:
+        class StandardButton:
+            Save = 1
+            Discard = 2
+            Yes = 1
+            No = 2
+        @staticmethod
+        def information(*a, **k): pass
+        @staticmethod
+        def question(*a, **k): return 1
+    class Qt:
+        class Orientation:
+            Horizontal = 1
+        class ItemDataRole:
+            UserRole = 256
+
 from ..core.project import MultiWriterProject
 
 
 class CharacterDossierTab(QWidget):
-    def __init__(self, parent=None):
+    binder_changed = pyqtSignal()
+
+    def __init__(self, parent=None, auto_save_on_switch: bool = True):
         super().__init__(parent)
         self.project: Optional[MultiWriterProject] = None
         self.current_char_id: Optional[str] = None
+        self._dirty_form: bool = False
+        self.auto_save_on_switch: bool = auto_save_on_switch
 
         layout = QVBoxLayout(self)
 
@@ -50,20 +161,31 @@ class CharacterDossierTab(QWidget):
         form_layout = QFormLayout(form_widget)
 
         self.name_in = QLineEdit()
+        self.name_in.textChanged.connect(self._mark_form_dirty)
+
         self.role_in = QComboBox()
-        self.role_in.addItems(["Protagonist", "Antagonist", "Mentor", "Sidekick", "Love Interest", "Foil", "Minor", "Location / Setting"])
+        self.role_in.addItems([
+            "Protagonist", "Antagonist", "Mentor", "Sidekick",
+            "Love Interest", "Foil", "Minor", "Major", "Supporting",
+            "Location / Setting"
+        ])
+        self.role_in.currentIndexChanged.connect(self._mark_form_dirty)
 
         self.goal_in = QLineEdit()
         self.goal_in.setPlaceholderText("External Want (Tangible objective)")
+        self.goal_in.textChanged.connect(self._mark_form_dirty)
 
         self.flaw_in = QLineEdit()
         self.flaw_in.setPlaceholderText("Internal Need / Fatal Flaw / Fear")
+        self.flaw_in.textChanged.connect(self._mark_form_dirty)
 
         self.bio_in = QTextEdit()
         self.bio_in.setPlaceholderText("Physical appearance, backstory, personality, voice...")
+        self.bio_in.textChanged.connect(self._mark_form_dirty)
 
         self.relations_in = QTextEdit()
         self.relations_in.setPlaceholderText("Key relationships, conflicts, and dynamic...")
+        self.relations_in.textChanged.connect(self._mark_form_dirty)
 
         form_layout.addRow("Entity Name:", self.name_in)
         form_layout.addRow("Narrative Role:", self.role_in)
@@ -76,87 +198,178 @@ class CharacterDossierTab(QWidget):
         splitter.setSizes([260, 640])
         layout.addWidget(splitter)
 
-    def load_project(self, project: MultiWriterProject):
+    def _mark_form_dirty(self, *args):
+        self._dirty_form = True
+
+    @staticmethod
+    def parse_dossier_markdown(text: str, item_type: str = "character") -> Dict[str, str]:
+        """
+        Parses structured fields across Novel template (- **Flaw**:),
+        yWriter import (**Role**: Major), and CharacterDossierTab (- **Flaw/Need**:) formats.
+        """
+        m_role = re.search(r'(?:^|\n)\s*(?:-\s+)?\*\*Role\*\*:\s*([^\n]+)', text, re.IGNORECASE)
+        if m_role:
+            role = m_role.group(1).strip()
+        elif item_type == "location":
+            role = "Location / Setting"
+        else:
+            role = "Protagonist"
+
+        m_goal = re.search(r'(?:^|\n)\s*(?:-\s+)?\*\*Goal(?:/Want)?\*\*:\s*([^\n]+)', text, re.IGNORECASE)
+        goal = m_goal.group(1).strip() if m_goal else ""
+
+        m_flaw = re.search(
+            r'(?:^|\n)\s*(?:-\s+)?\*\*(?:Flaw/Need|Need/Flaw|Flaw|Need)\*\*:\s*([^\n]+)',
+            text,
+            re.IGNORECASE,
+        )
+        flaw = m_flaw.group(1).strip() if m_flaw else ""
+
+        m_rel = re.search(r'##\s*Relationships\s*\n\n?(.*)$', text, flags=re.DOTALL | re.IGNORECASE)
+        relations = m_rel.group(1).strip() if m_rel else ""
+
+        m_bio = re.search(
+            r'##\s*Description & Notes\s*\n\n?(.*?)(?=\n##\s*Relationships|\Z)',
+            text,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        if m_bio:
+            bio = m_bio.group(1).strip()
+        else:
+            cleaned_bio = re.sub(r'^#\s+[^\n]+\n*', '', text)
+            bio = cleaned_bio.strip()
+
+        return {
+            "role": role,
+            "goal": goal,
+            "flaw": flaw,
+            "bio": bio,
+            "relations": relations,
+        }
+
+    def load_project(self, project: MultiWriterProject, select_id: Optional[str] = None):
         self.project = project
+        self._dirty_form = False
+        self.current_char_id = None
+        self.list_entities.blockSignals(True)
         self.list_entities.clear()
+        select_row = 0
+        row_idx = 0
         for item_id, item in project.items.items():
             if item.type in ["character", "location"]:
                 icon = "👤 " if item.type == "character" else "🏰 "
                 list_item = QListWidgetItem(f"{icon}{item.title}")
                 list_item.setData(Qt.ItemDataRole.UserRole, item_id)
                 self.list_entities.addItem(list_item)
+                if select_id and item_id == select_id:
+                    select_row = row_idx
+                row_idx += 1
+        self.list_entities.blockSignals(False)
 
         if self.list_entities.count() > 0:
-            self.list_entities.setCurrentRow(0)
+            self.list_entities.setCurrentRow(select_row)
+            if not PYQT_AVAILABLE:
+                self._on_item_selected()
+
+    def _handle_unsaved_edits_before_switch(self) -> None:
+        """Autosaves or prompts to save unsaved edits before switching away from current entity."""
+        if not self._dirty_form or not self.current_char_id or not self.project:
+            return
+        if self.auto_save_on_switch:
+            self._save_sheet(show_popup=False, reload_list=False)
+        else:
+            resp = QMessageBox.question(
+                self,
+                "Unsaved Dossier Changes",
+                "Save changes to the current character/location dossier before switching?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if resp == QMessageBox.StandardButton.Yes:
+                self._save_sheet(show_popup=False, reload_list=False)
+            else:
+                self._dirty_form = False
 
     def _on_item_selected(self):
         item = self.list_entities.currentItem()
         if not item or not self.project:
             return
         item_id = item.data(Qt.ItemDataRole.UserRole)
-        self.current_char_id = item_id
 
+        # Preserve unsaved edits before loading a different entity
+        if self.current_char_id and self.current_char_id != item_id:
+            self._handle_unsaved_edits_before_switch()
+
+        self.current_char_id = item_id
         doc_item = self.project.items.get(item_id)
         if not doc_item:
             return
 
         text = self.project.get_text(item_id)
+        parsed = self.parse_dossier_markdown(text, item_type=doc_item.type)
+
+        widgets = (self.name_in, self.role_in, self.goal_in, self.flaw_in, self.bio_in, self.relations_in)
+        for w in widgets:
+            w.blockSignals(True)
+
         self.name_in.setText(doc_item.title)
 
-        # Parse structured fields if present
-        m_role = re.search(r'-\s+\*\*Role\*\*:\s*([^\n]+)', text)
-        if m_role:
-            role_txt = m_role.group(1).strip()
-            idx = self.role_in.findText(role_txt)
-            if idx >= 0:
-                self.role_in.setCurrentIndex(idx)
-
-        m_goal = re.search(r'-\s+\*\*Goal\*\*:\s*([^\n]+)', text)
-        self.goal_in.setText(m_goal.group(1).strip() if m_goal else "")
-
-        m_flaw = re.search(r'-\s+\*\*Flaw/Need\*\*:\s*([^\n]+)', text)
-        self.flaw_in.setText(m_flaw.group(1).strip() if m_flaw else "")
-
-        m_rel = re.search(r'## Relationships\s*\n\n?(.*)$', text, flags=re.DOTALL)
-        self.relations_in.setPlainText(m_rel.group(1).strip() if m_rel else "")
-
-        m_bio = re.search(r'## Description & Notes\s*\n\n?(.*?)(?=\n## Relationships|\Z)', text, flags=re.DOTALL)
-        if m_bio:
-            self.bio_in.setPlainText(m_bio.group(1).strip())
+        # Always reset role_in cleanly so previous character's role never leaks onto Locations
+        idx = self.role_in.findText(parsed["role"])
+        if idx >= 0:
+            self.role_in.setCurrentIndex(idx)
+        elif doc_item.type == "location":
+            loc_idx = self.role_in.findText("Location / Setting")
+            if loc_idx >= 0:
+                self.role_in.setCurrentIndex(loc_idx)
         else:
-            cleaned_bio = re.sub(r'^#\s+[^\n]+\n\n?', '', text)
-            self.bio_in.setPlainText(cleaned_bio.strip())
+            self.role_in.setCurrentIndex(0)
+
+        self.goal_in.setText(parsed["goal"])
+        self.flaw_in.setText(parsed["flaw"])
+        self.relations_in.setPlainText(parsed["relations"])
+        self.bio_in.setPlainText(parsed["bio"])
+
+        for w in widgets:
+            w.blockSignals(False)
+
+        self._dirty_form = False
 
     def _add_character(self):
         if not self.project:
             return
-        # Find characters folder
+        self._handle_unsaved_edits_before_switch()
         folder_id = None
         for i_id, it in self.project.items.items():
             if it.title == "Characters":
                 folder_id = i_id
                 break
         doc = self.project.add_item("New Character", item_type="character", parent_id=folder_id)
-        self.load_project(self.project)
+        self.project.save()
+        self.load_project(self.project, select_id=doc.id)
+        self.binder_changed.emit()
 
     def _add_location(self):
         if not self.project:
             return
+        self._handle_unsaved_edits_before_switch()
         folder_id = None
         for i_id, it in self.project.items.items():
             if "Location" in it.title or "World" in it.title:
                 folder_id = i_id
                 break
         doc = self.project.add_item("New Location", item_type="location", parent_id=folder_id)
-        self.load_project(self.project)
+        self.project.save()
+        self.load_project(self.project, select_id=doc.id)
+        self.binder_changed.emit()
 
-    def _save_sheet(self):
+    def _save_sheet(self, show_popup: bool = True, reload_list: bool = True):
         if not self.project or not self.current_char_id:
             return
         item = self.project.items.get(self.current_char_id)
         if not item:
             return
 
+        saved_id = self.current_char_id
         item.title = self.name_in.text().strip() or item.title
         content = f"# {item.title}\n\n"
         content += f"- **Role**: {self.role_in.currentText()}\n"
@@ -168,7 +381,12 @@ class CharacterDossierTab(QWidget):
         if self.relations_in.toPlainText().strip():
             content += f"## Relationships\n\n{self.relations_in.toPlainText().strip()}\n"
 
-        self.project.save_text(self.current_char_id, content)
+        self.project.save_text(saved_id, content)
+        self.project.mark_dirty()
         self.project.save()
-        self.load_project(self.project)
-        QMessageBox.information(self, "Saved", f"Sheet for '{item.title}' successfully saved!")
+        self._dirty_form = False
+        if reload_list:
+            self.load_project(self.project, select_id=saved_id)
+            self.binder_changed.emit()
+        if show_popup:
+            QMessageBox.information(self, "Saved", f"Sheet for '{item.title}' successfully saved!")

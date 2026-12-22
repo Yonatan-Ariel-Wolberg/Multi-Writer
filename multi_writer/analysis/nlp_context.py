@@ -1,7 +1,7 @@
 """
 Offline Entity & Character Extraction (Scrivener / Creative Context Tracking).
 Extracts characters, places, and organizations present in scene drafts.
-Works with spaCy if installed, or fallback rule-based NER without network.
+Works with spaCy if installed, or frequency-ranked rule-based NER without network.
 """
 
 import re
@@ -25,7 +25,7 @@ class LocalEntityTracker:
 
     def analyze(self, text: str) -> Dict[str, List[str]]:
         """Extracts entities classified as Characters (PERSON), Locations (GPE/LOC), and Organizations (ORG)."""
-        if not text.strip():
+        if not text or not text.strip():
             return {"characters": [], "locations": [], "organizations": []}
 
         nlp = self._get_spacy()
@@ -55,31 +55,43 @@ class LocalEntityTracker:
             except Exception:
                 pass
 
-        # Intelligent Fallback: Capitalized proper noun patterns
         return self._fallback_ner(text)
 
     def _fallback_ner(self, text: str) -> Dict[str, List[str]]:
         # Remove markdown headers and links
-        cleaned = re.sub(r'#+\s+[^\n]+', '', text)
+        cleaned = re.sub(r'(?m)^#+\s+[^\n]+', '', text)
         cleaned = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', cleaned)
 
-        # Extract consecutive capitalized words not at start of sentence
-        words = re.findall(r'(?<!\.\s)(?<!\?\s)(?<!\!\s)\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\b', cleaned)
+        # Extract consecutive capitalized words not immediately starting a sentence/quote
+        words = re.findall(
+            r'(?<!\.\s)(?<!\?\s)(?<!\!\s)(?<!["“\'\n])\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\b',
+            cleaned,
+        )
         freq: Dict[str, int] = {}
-        stop_words = {"The", "This", "That", "When", "Then", "After", "Before", "There", "Here",
-                      "Chapter", "Scene", "Figure", "Table", "Section", "Title", "Draft"}
+        stop_words = {
+            "The", "This", "That", "When", "Then", "After", "Before", "There", "Here",
+            "Chapter", "Scene", "Figure", "Table", "Section", "Title", "Draft",
+            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+            "January", "February", "March", "April", "May", "June", "July",
+            "August", "September", "October", "November", "December",
+        }
         for w in words:
             w = w.strip()
             if w not in stop_words and len(w) > 2:
                 freq[w] = freq.get(w, 0) + 1
 
-        # Classify based on common keywords
-        characters = []
-        locations = []
-        organizations = []
+        characters: List[str] = []
+        locations: List[str] = []
+        organizations: List[str] = []
 
-        loc_indicators = {"City", "Town", "River", "Street", "Tower", "Castle", "Sea", "Mountain", "Forest", "Road", "Valley"}
-        org_indicators = {"Corp", "Inc", "Institute", "University", "Archive", "Order", "Guild", "Council", "Lab"}
+        loc_indicators = {
+            "City", "Town", "River", "Street", "Tower", "Castle", "Sea",
+            "Mountain", "Forest", "Road", "Valley", "Island", "Bay", "Harbor", "Square"
+        }
+        org_indicators = {
+            "Corp", "Inc", "Institute", "University", "Archive", "Order",
+            "Guild", "Council", "Lab", "Agency", "Ministry", "Foundation", "Society"
+        }
 
         for entity, count in freq.items():
             if any(ind in entity for ind in loc_indicators):
@@ -89,8 +101,13 @@ class LocalEntityTracker:
             elif count >= 1 and len(entity.split()) <= 2:
                 characters.append(entity)
 
+        # Sort by descending frequency (deterministic alphabetical tie-break) BEFORE truncating!
+        top_chars = sorted(characters, key=lambda e: (-freq[e], e))[:15]
+        top_locs = sorted(locations, key=lambda e: (-freq[e], e))[:10]
+        top_orgs = sorted(organizations, key=lambda e: (-freq[e], e))[:10]
+
         return {
-            "characters": sorted(characters[:15]),
-            "locations": sorted(locations[:10]),
-            "organizations": sorted(organizations[:10]),
+            "characters": sorted(top_chars),
+            "locations": sorted(top_locs),
+            "organizations": sorted(top_orgs),
         }

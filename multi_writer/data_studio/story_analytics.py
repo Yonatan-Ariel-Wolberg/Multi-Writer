@@ -15,6 +15,95 @@ class StoryAnalyticsExtractor:
     Enables automatic generation of Dramatic Pacing Arcs and POV Balance Charts in Tableau Plotter.
     """
 
+    _EXCLUDED_FOLDERS = frozenset({"trash", "research"})
+    _MANUSCRIPT_FOLDERS = frozenset({"manuscript", "draft", "novel", "paper draft"})
+
+    @classmethod
+    def _is_in_excluded_folder(cls, project: MultiWriterProject, item: BinderItem) -> bool:
+        """Returns True if item or any of its ancestors is a Trash or Research container."""
+        visited = set()
+        curr: Optional[BinderItem] = item
+        while curr is not None and curr.id not in visited:
+            visited.add(curr.id)
+            if curr.type == "trash":
+                return True
+            if curr.type == "folder" and (curr.title or "").strip().lower() in cls._EXCLUDED_FOLDERS:
+                return True
+            parent_id = getattr(curr, "parent_id", None)
+            curr = project.items.get(parent_id) if parent_id else None
+        return False
+
+    @staticmethod
+    def _safe_pov(item: BinderItem) -> str:
+        raw_pov = getattr(item, "pov_character", None)
+        if raw_pov is None:
+            return "Unassigned"
+        cleaned = str(raw_pov).strip()
+        return cleaned or "Unassigned"
+
+    @classmethod
+    def _collect_manuscript_scenes(
+        cls, project: MultiWriterProject, include_unused: bool = False
+    ) -> List[tuple]:
+        """Collects ordered (chapter_name, BinderItem) pairs, excluding Trash and Research."""
+        collected: List[tuple] = []
+
+        manuscript_roots = [
+            item for item in project.items.values()
+            if item.type == "folder" and (item.title or "").strip().lower() in cls._MANUSCRIPT_FOLDERS
+        ]
+
+        visited_ids = set()
+
+        def walk_container(container: BinderItem, chapter_name: str):
+            for child_id in getattr(container, "children", []):
+                if child_id not in project.items or child_id in visited_ids:
+                    continue
+                child = project.items[child_id]
+                visited_ids.add(child_id)
+                if cls._is_in_excluded_folder(project, child):
+                    continue
+                if child.type == "folder":
+                    next_name = f"{chapter_name} / {child.title}" if chapter_name else child.title
+                    walk_container(child, next_name)
+                elif child.type == "text":
+                    if not include_unused and getattr(child, "is_unused", False):
+                        continue
+                    collected.append((chapter_name or "General", child))
+
+        if manuscript_roots:
+            for child_id in getattr(manuscript_roots[0], "children", []):
+                if child_id not in project.items or child_id in visited_ids:
+                    continue
+                child = project.items[child_id]
+                visited_ids.add(child_id)
+                if cls._is_in_excluded_folder(project, child):
+                    continue
+                if child.type == "folder":
+                    walk_container(child, child.title)
+                elif child.type == "text":
+                    if not include_unused and getattr(child, "is_unused", False):
+                        continue
+                    collected.append((manuscript_roots[0].title, child))
+        else:
+            root_folders = [
+                item for item in project.items.values()
+                if item.type == "folder"
+                and not getattr(item, "parent_id", None)
+                and not cls._is_in_excluded_folder(project, item)
+            ]
+            for folder in root_folders:
+                walk_container(folder, folder.title)
+
+        if not collected:
+            for item in project.items.values():
+                if item.type == "text" and not cls._is_in_excluded_folder(project, item):
+                    if not include_unused and getattr(item, "is_unused", False):
+                        continue
+                    collected.append(("General", item))
+
+        return collected
+
     @classmethod
     def extract_scene_arc_dataset(cls, project: MultiWriterProject, include_unused: bool = False) -> TabularDataset:
         """
@@ -27,76 +116,28 @@ class StoryAnalyticsExtractor:
         ]
         rows: List[List[Any]] = []
 
-        # Find manuscript folders
-        manuscript_roots = [
-            item for item in project.items.values()
-            if item.type == "folder" and item.title.lower() in ("manuscript", "draft", "novel", "paper draft")
-        ]
-        if manuscript_roots:
-            ch_candidates = [project.items[cid] for cid in manuscript_roots[0].children if cid in project.items]
-        else:
-            ch_candidates = [
-                item for item in project.items.values()
-                if item.type == "folder" and not item.parent_id and item.type != "trash"
-            ]
+        scenes = cls._collect_manuscript_scenes(project, include_unused=include_unused)
+        for scene_counter, (chapter_name, child) in enumerate(scenes, 1):
+            pov = cls._safe_pov(child)
+            words = project.get_word_count(child.id)
+            tension = getattr(child, "tension_rating", 5)
+            day = getattr(child, "in_universe_day", 1)
+            duration = getattr(child, "duration_minutes", 0)
 
-        scene_counter = 1
-
-        def process_chapter(ch_item: BinderItem, chapter_name: str):
-            nonlocal scene_counter
-            for child_id in ch_item.children:
-                if child_id not in project.items:
-                    continue
-                child = project.items[child_id]
-                if child.type == "folder":
-                    process_chapter(child, f"{chapter_name} / {child.title}")
-                elif child.type == "text":
-                    if not include_unused and getattr(child, "is_unused", False):
-                        continue
-                    pov = child.pov_character.strip() or "Unassigned"
-                    words = project.get_word_count(child.id)
-                    tension = getattr(child, "tension_rating", 5)
-                    day = getattr(child, "in_universe_day", 1)
-                    duration = getattr(child, "duration_minutes", 0)
-
-                    rows.append([
-                        scene_counter,
-                        chapter_name,
-                        child.title,
-                        pov,
-                        tension,
-                        words,
-                        day,
-                        duration,
-                        getattr(child, "goal", ""),
-                        getattr(child, "conflict", ""),
-                        getattr(child, "outcome", ""),
-                        child.status
-                    ])
-                    scene_counter += 1
-
-        for ch in ch_candidates:
-            process_chapter(ch, ch.title)
-
-        # If no scenes found via chapters, fallback to all text items
-        if not rows:
-            for item in project.items.values():
-                if item.type == "text" and (include_unused or not getattr(item, "is_unused", False)):
-                    rows.append([
-                        scene_counter,
-                        "General",
-                        item.title,
-                        item.pov_character or "Unassigned",
-                        getattr(item, "tension_rating", 5),
-                        project.get_word_count(item.id),
-                        getattr(item, "in_universe_day", 1),
-                        getattr(item, "duration_minutes", 0),
-                        getattr(item, "goal", ""),
-                        getattr(item, "conflict", ""),
-                        getattr(item, "outcome", ""),
-                        item.status
-                    ])
-                    scene_counter += 1
+            rows.append([
+                scene_counter,
+                chapter_name,
+                child.title,
+                pov,
+                tension,
+                words,
+                day,
+                duration,
+                getattr(child, "goal", ""),
+                getattr(child, "conflict", ""),
+                getattr(child, "outcome", ""),
+                child.status
+            ])
 
         return TabularDataset(
             name=f"{project.title} - Dramatic Pacing Arc",
@@ -107,7 +148,7 @@ class StoryAnalyticsExtractor:
     @classmethod
     def extract_pov_balance_dataset(cls, project: MultiWriterProject, include_unused: bool = False) -> TabularDataset:
         """
-        Extracts aggregate metrics grouped by POV Character.
+        Extracts aggregate metrics grouped by POV Character (excluding Trash and Research items).
         Columns: POV_Character, Scene_Count, Total_Words, Avg_Tension, Pct_Words
         """
         columns = ["POV_Character", "Scene_Count", "Total_Words", "Avg_Tension", "Pct_Words"]
@@ -118,18 +159,16 @@ class StoryAnalyticsExtractor:
 
         total_all_words = 0
 
-        for item in project.items.values():
-            if item.type == "text":
-                if not include_unused and getattr(item, "is_unused", False):
-                    continue
-                pov = item.pov_character.strip() or "Unassigned"
-                words = project.get_word_count(item.id)
-                tension = getattr(item, "tension_rating", 5)
+        scenes = cls._collect_manuscript_scenes(project, include_unused=include_unused)
+        for _, item in scenes:
+            pov = cls._safe_pov(item)
+            words = project.get_word_count(item.id)
+            tension = getattr(item, "tension_rating", 5)
 
-                pov_scenes[pov] = pov_scenes.get(pov, 0) + 1
-                pov_words[pov] = pov_words.get(pov, 0) + words
-                pov_tensions.setdefault(pov, []).append(tension)
-                total_all_words += words
+            pov_scenes[pov] = pov_scenes.get(pov, 0) + 1
+            pov_words[pov] = pov_words.get(pov, 0) + words
+            pov_tensions.setdefault(pov, []).append(tension)
+            total_all_words += words
 
         rows: List[List[Any]] = []
         for pov in sorted(pov_scenes.keys()):

@@ -6,6 +6,8 @@ Provides 100% two-way Overleaf compatibility (package import/export with BibTeX 
 
 import os
 import re
+import shutil
+import tempfile
 import zipfile
 import subprocess
 from typing import Optional, List, Dict, Any
@@ -13,6 +15,10 @@ from .docx_export import DocxEngine
 
 
 class ManuscriptExporter:
+    ALLOWED_QUARTO_FORMATS = frozenset({"pdf", "docx", "html", "epub", "odt", "rtf"})
+    MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024  # 50 MB per member
+    MAX_ZIP_TOTAL_BYTES = 250 * 1024 * 1024  # 250 MB total
+
     @staticmethod
     def export_markdown(content: str, output_path: str):
         with open(output_path, "w", encoding="utf-8") as f:
@@ -25,10 +31,29 @@ class ManuscriptExporter:
         """
         Generates clean Overleaf-compatible LaTeX document.
         Converts Markdown headings, bold/italics, lists, and citations [@key] -> \\cite{key}.
-        Preserves LaTeX math environments (equation, align, matrices, brackets).
+        Preserves fenced code blocks as \\begin{verbatim}...\\end{verbatim} and
+        LaTeX math environments (equation, align, matrices, brackets).
         Integrates BibTeX bibliography if references or citation keys are present.
         """
-        # Protect math blocks from markdown alterations
+        # 1. Protect fenced code blocks FIRST (before math or inline Markdown regexes!)
+        code_placeholders = []
+        def save_fenced_code(match):
+            idx = len(code_placeholders)
+            code_body = match.group(1)
+            if code_body.endswith("\n"):
+                code_body = code_body[:-1]
+            code_placeholders.append(code_body)
+            return f"\n%%MW_CODE_EXP_{idx}%%\n"
+
+        normalized_input = content.replace("\r\n", "\n")
+        content_safe = re.sub(
+            r'^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$',
+            save_fenced_code,
+            normalized_input,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+
+        # 2. Protect math blocks from markdown alterations
         math_placeholders = []
         def save_math(match):
             idx = len(math_placeholders)
@@ -36,12 +61,12 @@ class ManuscriptExporter:
             return f"%%MW_MATH_EXP_{idx}%%"
 
         # Protect environments, $$, \[, \(, $
-        env_pat = r'\\begin\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}'
-        content_safe = re.sub(env_pat, save_math, content, flags=re.DOTALL)
+        env_pat = r'\\begin\{(equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{\1\}'
+        content_safe = re.sub(env_pat, save_math, content_safe, flags=re.DOTALL)
         content_safe = re.sub(r'\$\$.*?\$\$', save_math, content_safe, flags=re.DOTALL)
         content_safe = re.sub(r'\\\[.*?\\\]', save_math, content_safe, flags=re.DOTALL)
         content_safe = re.sub(r'\\\(.*?\\\)', save_math, content_safe, flags=re.DOTALL)
-        content_safe = re.sub(r'(?<!\$)\$[^\$\n]+?\$(?!\$)', save_math, content_safe)
+        content_safe = re.sub(r'(?<![\\\$])\$[^\$\n]+?(?<!\\)\$(?!\$)', save_math, content_safe)
 
         # Convert citations: [@key1; @key2] or [@key] -> \cite{key}
         def convert_citations(match):
@@ -99,6 +124,20 @@ class ManuscriptExporter:
 
         for line in content_safe.split("\n"):
             stripped = line.strip()
+
+            m_code = re.fullmatch(r'%%MW_CODE_EXP_(\d+)%%', stripped)
+            if m_code:
+                if in_itemize:
+                    tex_lines.append("\\end{itemize}")
+                    in_itemize = False
+                if in_enumerate:
+                    tex_lines.append("\\end{enumerate}")
+                    in_enumerate = False
+                code_idx = int(m_code.group(1))
+                tex_lines.append("\\begin{verbatim}")
+                tex_lines.append(code_placeholders[code_idx])
+                tex_lines.append("\\end{verbatim}")
+                continue
 
             if stripped.startswith("```"):
                 if in_code:
@@ -210,9 +249,14 @@ class ManuscriptExporter:
         """
         Creates a complete Overleaf-ready project .zip package containing main.tex and references.bib.
         Uploadable directly into Overleaf via 'Upload Project'.
+        If `content` is already a complete LaTeX document (contains \\documentclass and
+        \\begin{document}), writes it directly without double-wrapping.
         """
-        tex_content = cls.export_latex(content, None, title=title, author=author,
-                                       ref_manager=ref_manager, bib_filename="references.bib")
+        if r"\documentclass" in content and r"\begin{document}" in content:
+            tex_content = content
+        else:
+            tex_content = cls.export_latex(content, None, title=title, author=author,
+                                           ref_manager=ref_manager, bib_filename="references.bib")
 
         with zipfile.ZipFile(output_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("main.tex", tex_content)
@@ -255,7 +299,7 @@ class ManuscriptExporter:
             math_blocks.append(match.group(0))
             return f"%%MW_LATEX_MATH_{idx}%%"
 
-        env_pat = r'\\begin\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{(?:equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}'
+        env_pat = r'\\begin\{(equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{\1\}'
         body = re.sub(env_pat, save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\$\$.*?\$\$', save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\\\[.*?\\\]', save_latex_math, body, flags=re.DOTALL)
@@ -363,10 +407,17 @@ class ManuscriptExporter:
         tex_files = {}
         bib_files = {}
 
+        total_bytes = 0
         with zipfile.ZipFile(zip_path, "r") as zf:
-            for name in zf.namelist():
+            for info in zf.infolist():
+                name = info.filename
                 if name.startswith("__MACOSX") or name.endswith("/"):
                     continue
+                if info.file_size > cls.MAX_ZIP_MEMBER_BYTES:
+                    raise ValueError(f"Archive member exceeds size limit: {name}")
+                total_bytes += info.file_size
+                if total_bytes > cls.MAX_ZIP_TOTAL_BYTES:
+                    raise ValueError("Archive uncompressed size exceeds safety limit.")
                 lower = name.lower()
                 if lower.endswith(".tex"):
                     tex_files[name] = zf.read(name).decode("utf-8", errors="replace")
@@ -376,19 +427,34 @@ class ManuscriptExporter:
         if not tex_files:
             raise ValueError("No .tex files found inside Overleaf zip archive.")
 
-        # Determine main .tex file
+        # Determine main .tex file (ignore .texmf internals)
+        user_tex_files = {k: v for k, v in tex_files.items() if not k.startswith(".texmf/")} or tex_files
         chosen_tex = None
-        if "main.tex" in tex_files:
+        if "main.tex" in user_tex_files:
             chosen_tex = "main.tex"
         else:
-            for name, content in tex_files.items():
+            for name, content in user_tex_files.items():
                 if r"\begin{document}" in content:
                     chosen_tex = name
                     break
             if not chosen_tex:
-                chosen_tex = next(iter(tex_files.keys()))
+                chosen_tex = next(iter(user_tex_files.keys()))
 
-        parsed = cls.import_latex(tex_files[chosen_tex])
+        # Recursively expand \input{...} and \include{...} across bundled .tex files
+        def _expand_zip_inputs(tex_str: str, depth: int = 0) -> str:
+            if depth > 10:
+                return tex_str
+            def _sub(match):
+                rel = match.group(2).strip()
+                cands = [rel, f"{rel}.tex"]
+                for c in cands:
+                    if c in user_tex_files:
+                        return "\n" + _expand_zip_inputs(user_tex_files[c], depth + 1) + "\n"
+                return ""
+            return re.sub(r"\\(input|include)\s*\{([^}]+)\}", _sub, tex_str)
+
+        expanded_tex = _expand_zip_inputs(user_tex_files[chosen_tex])
+        parsed = cls.import_latex(expanded_tex)
 
         # Import references if manager provided
         refs_count = 0
@@ -410,19 +476,37 @@ class ManuscriptExporter:
 
     @classmethod
     def export_quarto(cls, content: str, output_path: str) -> bool:
-        """Invokes Quarto CLI if installed on the host system."""
-        ext = output_path.split(".")[-1]
-        temp_qmd = output_path + ".temp.qmd"
-        with open(temp_qmd, "w", encoding="utf-8") as f:
-            f.write(content)
+        """Invokes Quarto CLI safely with --no-execute and format allowlist."""
+        _, raw_ext = os.path.splitext(output_path)
+        ext = raw_ext.lstrip(".").lower()
+        if ext not in cls.ALLOWED_QUARTO_FORMATS:
+            raise ValueError(f"Unsupported Quarto output format: {ext!r}")
 
-        try:
-            subprocess.run(["quarto", "render", temp_qmd, "--to", ext, "--output", os.path.basename(output_path)],
-                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if os.path.exists(temp_qmd):
-                os.remove(temp_qmd)
-            return True
-        except Exception:
-            if os.path.exists(temp_qmd):
-                os.remove(temp_qmd)
-            return False
+        safe_out_name = re.sub(r'[^a-zA-Z0-9._\-]', '_', os.path.basename(output_path)).lstrip("-") or f"output.{ext}"
+
+        with tempfile.TemporaryDirectory(prefix="multiwriter_quarto_") as tmp_dir:
+            temp_qmd = os.path.join(tmp_dir, "manuscript.qmd")
+            with open(temp_qmd, "w", encoding="utf-8") as f:
+                f.write(content)
+
+            try:
+                subprocess.run(
+                    [
+                        "quarto", "render",
+                        "--no-execute",
+                        "--to", ext,
+                        "--output", safe_out_name,
+                        "--",
+                        temp_qmd,
+                    ],
+                    cwd=tmp_dir,
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                rendered = os.path.join(tmp_dir, safe_out_name)
+                if os.path.isfile(rendered):
+                    shutil.copy2(rendered, output_path)
+                return True
+            except Exception:
+                return False

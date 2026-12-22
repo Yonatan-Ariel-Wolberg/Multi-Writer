@@ -72,6 +72,7 @@ class LaTeXMathRenderer:
         """
         text = text.replace('\r\n', '\n')
         math_entries = []
+        eq_counter = [0]
 
         # 1. LaTeX Environments: \begin{env} ... \end{env}
         env_pattern = r'\\begin\{(equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}(.*?)\\end\{\1\}'
@@ -79,13 +80,17 @@ class LaTeXMathRenderer:
             idx = len(math_entries)
             env_name = match.group(1)
             raw_code = match.group(2).strip()
-            math_entries.append({
+            entry = {
                 "type": "env",
                 "env": env_name,
                 "code": raw_code,
                 "full_tex": match.group(0),
                 "is_display": True
-            })
+            }
+            if env_name == "equation":
+                eq_counter[0] += 1
+                entry["eq_number"] = eq_counter[0]
+            math_entries.append(entry)
             return f"\n\n<!--MW_MATH_BLOCK_{idx}-->\n\n"
 
         text = re.sub(env_pattern, save_env, text, flags=re.DOTALL)
@@ -148,12 +153,12 @@ class LaTeXMathRenderer:
             })
             return f"<!--MW_MATH_INLINE_{idx}-->"
 
-        text = re.sub(r'(?<!\$)\$([^\$\n]+?)\$(?!\$)', save_dollar_inline, text)
+        text = re.sub(r'(?<![\\\$])\$([^\$\n]+?)(?<!\\)\$(?!\$)', save_dollar_inline, text)
 
         return text, math_entries
 
     @classmethod
-    def render_to_html(cls, entry: Dict) -> str:
+    def render_to_html(cls, entry: Dict, eq_number: Optional[int] = None) -> str:
         """
         Converts a math entry into styled HTML that looks like rendered math,
         with KaTeX class names for progressive enhancement.
@@ -161,7 +166,7 @@ class LaTeXMathRenderer:
         code = entry["code"]
         is_display = entry["is_display"]
         env = entry.get("env", "")
-        escaped_tex = html.escape(entry["full_tex"])
+        escaped_tex = html.escape(entry["full_tex"], quote=True)
 
         if env.startswith("align") or env in ("gathered", "split"):
             inner_html = cls._render_align_env(code)
@@ -175,7 +180,8 @@ class LaTeXMathRenderer:
         if is_display:
             number_badge = ""
             if env in ("equation",):
-                number_badge = '<span class="eq-number" style="float: right; color: #64748b; font-size: 0.9em; font-family: serif;">(1)</span>'
+                num = eq_number if eq_number is not None else entry.get("eq_number", 1)
+                number_badge = f'<span class="eq-number" style="float: right; color: #64748b; font-size: 0.9em; font-family: serif;">({num})</span>'
             return (
                 f'<div class="katex-display-math math-display-wrapper" data-tex="{escaped_tex}" '
                 f'style="text-align: center; margin: 1.2em 0; padding: 12px; '
@@ -254,31 +260,35 @@ class LaTeXMathRenderer:
         return table
 
     @classmethod
-    def _convert_tex_math(cls, tex: str, is_root: bool = True) -> str:
+    def _convert_tex_math(cls, tex: str, is_root: bool = True, _already_escaped: bool = False) -> str:
         """Core recursive converter for LaTeX math syntax into HTML."""
         s = tex.strip()
         if not s:
             return ""
+
+        # Escape all untrusted HTML characters up front before emitting any HTML tags
+        if not _already_escaped:
+            s = html.escape(s, quote=True)
 
         # 1. Clean delimiters and sizing commands
         s = re.sub(r'\\left\s*([(\[{|])', r'\1', s)
         s = re.sub(r'\\right\s*([)\]}|])', r'\1', s)
         s = re.sub(r'\\(?:displaystyle|textstyle|scriptstyle)', '', s)
 
-        # 2. Text / font commands
+        # 2. Text / font commands (content is already HTML-escaped above)
         def replace_text_cmd(match):
             content = match.group(2)
             cmd = match.group(1)
             if cmd in ("text", "mathrm", "operatorname"):
-                return f'<span style="font-style: normal; font-family: serif;">{html.escape(content)}</span>'
+                return f'<span style="font-style: normal; font-family: serif;">{content}</span>'
             elif cmd == "mathbf":
-                return f'<b style="font-family: serif;">{html.escape(content)}</b>'
+                return f'<b style="font-family: serif;">{content}</b>'
             elif cmd == "mathit":
-                return f'<i style="font-family: serif;">{html.escape(content)}</i>'
+                return f'<i style="font-family: serif;">{content}</i>'
             elif cmd == "mathbb":
                 bb_map = {'R': '&#8477;', 'N': '&#8469;', 'Z': '&#8484;', 'C': '&#8450;', 'Q': '&#8474;', 'P': '&#8473;'}
                 return bb_map.get(content, f'<b>{content}</b>')
-            return html.escape(content)
+            return content
 
         s = re.sub(r'\\(text|mathrm|mathbf|mathit|mathbb|operatorname)\{([^}]+)\}', replace_text_cmd, s)
 
@@ -331,7 +341,8 @@ class LaTeXMathRenderer:
             while "</i></i>" in s:
                 s = s.replace("</i></i>", "</i>")
 
-        # 12. Cleanup remaining braces
+        # 12. Preserve escaped literal braces \{ \} and cleanup grouping braces
+        s = s.replace(r"\{", "&#123;").replace(r"\}", "&#125;")
         s = s.replace("{", "").replace("}", "")
 
         return s
@@ -361,8 +372,8 @@ class LaTeXMathRenderer:
 
             den, b2_close = cls._extract_brace_content(s, b2_open)
 
-            rendered_num = cls._convert_tex_math(num)
-            rendered_den = cls._convert_tex_math(den)
+            rendered_num = cls._convert_tex_math(num, is_root=False, _already_escaped=True)
+            rendered_den = cls._convert_tex_math(den, is_root=False, _already_escaped=True)
 
             frac_html = (
                 f'<table class="mw-frac" style="display: inline-table; vertical-align: middle; '
@@ -391,8 +402,8 @@ class LaTeXMathRenderer:
             if b2_open == -1 or b2_open - b1_close > 2:
                 break
             k_val, b2_close = cls._extract_brace_content(s, b2_open)
-            ren_n = cls._convert_tex_math(n_val)
-            ren_k = cls._convert_tex_math(k_val)
+            ren_n = cls._convert_tex_math(n_val, is_root=False, _already_escaped=True)
+            ren_k = cls._convert_tex_math(k_val, is_root=False, _already_escaped=True)
             binom_html = (
                 f'<table class="mw-binom" style="display: inline-table; vertical-align: middle; '
                 f'text-align: center; border-collapse: collapse; margin: 0 3px; border: none;" border="0" cellpadding="0" cellspacing="0">'
@@ -416,9 +427,9 @@ class LaTeXMathRenderer:
             degree = m.group(1)
             brace_open = m.end() - 1
             content, brace_close = cls._extract_brace_content(s, brace_open)
-            rendered_content = cls._convert_tex_math(content)
+            rendered_content = cls._convert_tex_math(content, is_root=False, _already_escaped=True)
 
-            deg_html = f'<sup>{cls._convert_tex_math(degree)}</sup>' if degree else ''
+            deg_html = f'<sup>{cls._convert_tex_math(degree, is_root=False, _already_escaped=True)}</sup>' if degree else ''
             root_html = (
                 f'<span class="mw-root" style="display: inline; white-space: nowrap;">'
                 f'{deg_html}&radic;<span style="border-top: 1px solid currentColor; padding: 0 2px 0 1px;">{rendered_content}</span>'
@@ -436,7 +447,7 @@ class LaTeXMathRenderer:
             if idx == -1:
                 break
             content, close_idx = cls._extract_brace_content(s, idx + 1)
-            rendered = cls._convert_tex_math(content)
+            rendered = cls._convert_tex_math(content, is_root=False, _already_escaped=True)
             s = s[:idx] + f'<sup>{rendered}</sup>' + s[close_idx:]
 
         # Single char or symbol: ^x
@@ -455,7 +466,7 @@ class LaTeXMathRenderer:
             if idx == -1:
                 break
             content, close_idx = cls._extract_brace_content(s, idx + 1)
-            rendered = cls._convert_tex_math(content)
+            rendered = cls._convert_tex_math(content, is_root=False, _already_escaped=True)
             s = s[:idx] + f'<sub>{rendered}</sub>' + s[close_idx:]
 
         # Single char: _x

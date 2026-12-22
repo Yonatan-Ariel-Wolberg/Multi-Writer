@@ -1,15 +1,101 @@
 """
 Text analytics, word metrics, reading estimates, and readability scores.
-Runs completely offline with zero external network or model requirements.
+Runs completely offline with Markdown/LaTeX markup stripping and abbreviation-aware sentence splitting.
 """
 
 import re
 from typing import Dict, Any
 
 
+_ABBREV_PATTERN = re.compile(
+    r'\b(Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|vs|etc|Fig|Figs|Eq|Eqs|No|Vol|Ch|Sec|Ref|Refs|cf|al|p|pp|Inc|Ltd|Co|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.',
+    re.IGNORECASE,
+)
+
+
+def strip_markup_for_readability(text: str) -> str:
+    """
+    Strips Markdown and LaTeX markup (code blocks, math, commands, citations, links, headings)
+    while preserving natural-language prose so readability & sentence counts stay accurate.
+    """
+    if not text:
+        return ""
+
+    s = text
+
+    # 1. Remove fenced code blocks and inline code
+    s = re.sub(r'```[\s\S]*?```', ' ', s)
+    s = re.sub(r'`[^`\n]+`', ' ', s)
+
+    # 2. Remove HTML comments and tags
+    s = re.sub(r'<!--[\s\S]*?-->', ' ', s)
+    s = re.sub(r'<[^>]+>', ' ', s)
+
+    # 3. Remove LaTeX comments (unescaped % to end of line)
+    s = re.sub(r'(?<!\\)%[^\n]*', '', s)
+
+    # 4. Remove LaTeX display & inline math environments
+    s = re.sub(r'\\begin\{(?:equation|align|gather|multline|eqnarray|math|displaymath)\*?\}[\s\S]*?\\end\{(?:equation|align|gather|multline|eqnarray|math|displaymath)\*?\}', ' ', s)
+    s = re.sub(r'\$\$[\s\S]*?\$\$', ' ', s)
+    s = re.sub(r'\\\[[\s\S]*?\\\]', ' ', s)
+    s = re.sub(r'(?<!\\)\$[^$\n]+\$', ' ', s)
+
+    # 5. Remove non-prose LaTeX preamble/meta commands & arguments
+    s = re.sub(
+        r'\\(?:documentclass|usepackage|bibliography|bibliographystyle|label|ref|eqref|pageref|cite[a-z]*|input|include|graphicspath|includegraphics|hspace|vspace|setlength|newcommand|renewcommand|begin|end)\*?(?:\[[^\]]*\])?(?:\{[^}]*\})*',
+        ' ',
+        s,
+    )
+
+    # 6. Unwrap prose-bearing LaTeX commands (\textbf{word}, \emph{word}, \section{Title}, \title{...}, etc.)
+    for _ in range(3):
+        prev = s
+        s = re.sub(r'\\[A-Za-z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}', r' \1 ', s)
+        if s == prev:
+            break
+
+    # 7. Strip remaining bare LaTeX commands and stray braces
+    s = re.sub(r'\\[A-Za-z]+\*?', ' ', s)
+    s = re.sub(r'\\\\', ' ', s)
+    s = s.replace('{', ' ').replace('}', ' ')
+
+    # 8. Strip Markdown formatting while keeping link text and prose
+    s = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', s)           # images
+    s = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', s)        # links -> anchor text
+    s = re.sub(r'\[@[^\]]+\]', '', s)                     # pandoc citations [@key]
+    s = re.sub(r'(?m)^\s*#{1,6}\s+', '', s)               # heading hashes
+    s = re.sub(r'(?m)^\s*>\s?', '', s)                    # blockquotes
+    s = re.sub(r'(?m)^\s*(?:[-*_]\s*){3,}$', ' ', s)      # horizontal rules
+    s = re.sub(r'\*\*([^*]+)\*\*', r'\1', s)
+    s = re.sub(r'__([^_]+)__', r'\1', s)
+    s = re.sub(r'\*([^*]+)\*', r'\1', s)
+    s = re.sub(r'~~([^~]+)~~', r'\1', s)
+
+    # Collapse excess spaces while preserving paragraph breaks
+    s = re.sub(r'[ \t]+', ' ', s)
+    s = re.sub(r'\n{3,}', '\n\n', s)
+    return s.strip()
+
+
+def _split_sentences(plain_text: str):
+    """Splits prose into sentences without breaking on abbreviations (e.g., Dr., et al., Fig. 1) or decimals."""
+    protected = plain_text
+    # Protect e.g. and i.e.
+    protected = re.sub(r'\b(e\.g|i\.e)\.', lambda m: m.group(1).replace('.', '<DOT>') + '<DOT>', protected, flags=re.IGNORECASE)
+    # Protect common abbreviations
+    protected = _ABBREV_PATTERN.sub(lambda m: m.group(1) + '<DOT>', protected)
+    # Protect single-letter initials (e.g. "A. M. Turing")
+    protected = re.sub(r'\b([A-Z])\.', r'\1<DOT>', protected)
+    # Protect decimal numbers (e.g. 3.14)
+    protected = re.sub(r'(\d)\.(\d)', r'\1<DOT>\2', protected)
+
+    raw_sentences = re.split(r'[.!?]+(?:\s+|$)|\n{2,}', protected)
+    return [s.replace('<DOT>', '.').strip() for s in raw_sentences if s.strip() and re.search(r'[A-Za-z0-9]', s)]
+
+
 def compute_text_statistics(text: str) -> Dict[str, Any]:
-    """Computes comprehensive readability and volumetric metrics for a draft."""
-    clean_text = text.strip()
+    """Computes comprehensive readability and volumetric metrics on markup-stripped prose."""
+    clean_text = strip_markup_for_readability(text)
     if not clean_text:
         return {
             "words": 0,
@@ -28,30 +114,51 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
             "avg_sentence_length": 0.0,
         }
 
-    # Volumetrics
-    words = re.findall(r'\b\w+\b', clean_text)
+    # Volumetrics (keep contractions/hyphenated words intact rather than splitting "don't" into 2 words)
+    words = re.findall(r"[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*", clean_text)
     word_count = len(words)
+    if word_count == 0:
+        return {
+            "words": 0,
+            "characters": len(clean_text),
+            "characters_no_spaces": len(re.sub(r'\s+', '', clean_text)),
+            "sentences": 0,
+            "paragraphs": 0,
+            "reading_time_min": 0.0,
+            "speaking_time_min": 0.0,
+            "flesch_reading_ease": 100.0,
+            "flesch_kincaid_grade": 0.0,
+            "coleman_liau_index": 0.0,
+            "gunning_fog": 0.0,
+            "automated_readability_index": 0.0,
+            "avg_word_length": 0.0,
+            "avg_sentence_length": 0.0,
+        }
+
     char_count = len(clean_text)
     char_no_spaces = len(re.sub(r'\s+', '', clean_text))
+    letter_chars = sum(len(re.sub(r'[^A-Za-z0-9]', '', w)) for w in words)
 
     paragraphs = [p for p in clean_text.split("\n\n") if p.strip()]
     paragraph_count = max(1, len(paragraphs))
 
-    sentences = [s for s in re.split(r'[.!?]+(?:\s+|$)', clean_text) if s.strip()]
+    sentences = _split_sentences(clean_text)
     sentence_count = max(1, len(sentences))
 
     # Syllables estimation
     def count_syllables(word: str) -> int:
-        w = word.lower()
+        w = re.sub(r'[^a-z]', '', word.lower())
+        if not w:
+            return 1
         if len(w) <= 3:
             return 1
-        w = re.sub(r'(?:[^laeiouy]|ed|es|e)$', '', w)
+        w = re.sub(r'(?:[^laeiouy]es|ed|[^laeiouy]e)$', '', w)
         w = re.sub(r'^y', '', w)
         matches = re.findall(r'[aeiouy]{1,2}', w)
         return max(1, len(matches))
 
     syllable_counts = [count_syllables(w) for w in words]
-    syllable_count = sum(syllable_counts) if words else 0
+    syllable_count = sum(syllable_counts)
     complex_word_count = sum(1 for c in syllable_counts if c >= 3)
 
     # Readability Formulas
@@ -66,26 +173,26 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
     flesch_kincaid_grade = (0.39 * words_per_sentence) + (11.8 * syllables_per_word) - 15.59
     flesch_kincaid_grade = max(0.0, round(flesch_kincaid_grade, 1))
 
-    # Coleman-Liau Index: 0.0588 * L - 0.296 * S - 15.8 (L = chars per 100 words, S = sentences per 100 words)
-    L = (char_no_spaces / max(1, word_count)) * 100
+    # Coleman-Liau Index: uses letter/alphanumeric characters (excluding punctuation)
+    L = (letter_chars / max(1, word_count)) * 100
     S = (sentence_count / max(1, word_count)) * 100
     coleman_liau = 0.0588 * L - 0.296 * S - 15.8
     coleman_liau = max(0.0, round(coleman_liau, 1))
 
-    # Gunning Fog Index: 0.4 * ((words / sentences) + 100 * (complex_words / words))
+    # Gunning Fog Index
     pct_complex = (complex_word_count / max(1, word_count)) * 100
     gunning_fog = 0.4 * (words_per_sentence + pct_complex)
     gunning_fog = max(0.0, round(gunning_fog, 1))
 
-    # Automated Readability Index (ARI): 4.71 * (chars / words) + 0.5 * (words / sentences) - 21.43
-    ari = 4.71 * (char_no_spaces / max(1, word_count)) + 0.5 * words_per_sentence - 21.43
+    # Automated Readability Index (ARI): uses alphanumeric characters (excluding punctuation)
+    ari = 4.71 * (letter_chars / max(1, word_count)) + 0.5 * words_per_sentence - 21.43
     ari = max(0.0, round(ari, 1))
 
     # Timing estimates
-    reading_time = round(word_count / 225.0, 1)  # ~225 wpm average adult reading
-    speaking_time = round(word_count / 135.0, 1) # ~135 wpm speech speed
+    reading_time = round(word_count / 225.0, 1)
+    speaking_time = round(word_count / 135.0, 1)
 
-    avg_word_len = round(char_no_spaces / max(1, word_count), 1)
+    avg_word_len = round(letter_chars / max(1, word_count), 1)
 
     return {
         "words": word_count,

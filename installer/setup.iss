@@ -1,10 +1,10 @@
 ; ==============================================================================
 ; Multi-Writer Windows Inno Setup Script
-; Builds a professional Windows Setup Wizard with Desktop & Start Menu Shortcuts.
+; Builds a Windows Setup Wizard with Desktop & Start Menu Shortcuts.
 ; ==============================================================================
 
 #define MyAppName "Multi-Writer"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Yonatan Ariel Wolberg"
 #define MyAppURL "https://yonatan-ariel-wolberg.github.io/Multi-Writer/"
 #define MyAppExeName "Multi-Writer.exe"
@@ -18,6 +18,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
+LicenseFile=..\LICENSE
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
@@ -40,6 +41,8 @@ Name: "quicklaunchicon"; Description: "{cm:CreateQuickLaunchIcon}"; GroupDescrip
 [Files]
 Source: "..\dist\Multi-Writer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\icon.png"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{userdocs}"; IconFilename: "{app}\icon.ico"

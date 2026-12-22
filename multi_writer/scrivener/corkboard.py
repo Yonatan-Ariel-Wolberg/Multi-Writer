@@ -3,9 +3,10 @@ Scrivener-style Corkboard View.
 Renders child documents as visual index cards with synopses, status pins, and word counts.
 """
 
+import html
 from typing import List, Callable, Optional
 try:
-    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                  QScrollArea, QFrame, QTextEdit, QGridLayout,
                                  QPushButton, QComboBox)
     from PyQt6.QtCore import Qt, pyqtSignal, QTimer
@@ -14,11 +15,14 @@ except ImportError:
     PYQT_AVAILABLE = False
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
+            self._text = str(args[0]) if args and isinstance(args[0], str) else ""
             self.textChanged = self._sig()
         def _sig(self):
             class _Sig:
-                def connect(self, *a, **k): pass
-                def emit(self, *a, **k): pass
+                def __init__(self): self._cbs = []
+                def connect(self, cb): self._cbs.append(cb)
+                def emit(self, *a, **k):
+                    for cb in self._cbs: cb(*a, **k)
             return _Sig()
         def setContentsMargins(self, *a, **k): pass
         def addWidget(self, *a, **k): pass
@@ -29,14 +33,16 @@ except ImportError:
         def setCursor(self, *a, **k): pass
         def setFrameShape(self, *a, **k): pass
         def setWordWrap(self, *a, **k): pass
-        def setText(self, *a, **k): pass
+        def setText(self, txt): self._text = str(txt)
+        def text(self): return self._text
+        def setToolTip(self, txt): self._tooltip = str(txt)
         def setWidgetResizable(self, *a, **k): pass
         def setAlignment(self, *a, **k): pass
         def setSpacing(self, *a, **k): pass
         def setWidget(self, *a, **k): pass
         def setPlaceholderText(self, *a, **k): pass
-        def setPlainText(self, *a, **k): pass
-        def toPlainText(self): return ""
+        def setPlainText(self, txt): self._text = str(txt)
+        def toPlainText(self): return self._text
         def count(self): return 0
         def takeAt(self, *a, **k): return None
         def deleteLater(self): pass
@@ -124,17 +130,19 @@ class IndexCardWidget(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
 
-        # Header
+        # Header (strictly HTML-escaped title to prevent rich-text/HTML injection in QLabel)
         header = QHBoxLayout()
-        self.lbl_title = QLabel(f"<b>{item.title}</b>")
+        safe_title = html.escape(item.title or "Untitled")
+        self.lbl_title = QLabel(f"<b>{safe_title}</b>")
         self.lbl_title.setWordWrap(True)
         header.addWidget(self.lbl_title)
         layout.addLayout(header)
 
-        # Synopsis Editor
+        # Synopsis Editor (plain text mode prevents HTML rendering in synopsis)
         self.txt_synopsis = QTextEdit()
         self.txt_synopsis.setPlaceholderText("Synopsis / Scene Goal...")
-        self.txt_synopsis.setPlainText(item.synopsis)
+        self.txt_synopsis.setPlainText(item.synopsis or "")
+        self.txt_synopsis.setToolTip(html.escape(item.synopsis or ""))
         self.txt_synopsis.setStyleSheet("""
             QTextEdit {
                 background: transparent;
@@ -146,13 +154,14 @@ class IndexCardWidget(QFrame):
         self.txt_synopsis.textChanged.connect(self._on_synopsis_edit)
         layout.addWidget(self.txt_synopsis)
 
-        # Footer (Word count & Status)
+        # Footer (Word count & HTML-escaped Status)
         footer = QHBoxLayout()
         target_str = f" / {item.target_words}" if item.target_words > 0 else ""
         self.lbl_words = QLabel(f"<small>{word_count}{target_str} words</small>")
         self.lbl_words.setStyleSheet("color: #6b7280;")
 
-        self.lbl_status = QLabel(f"<small><b>{item.status}</b></small>")
+        safe_status = html.escape(item.status or "To Do")
+        self.lbl_status = QLabel(f"<small><b>{safe_status}</b></small>")
         self.lbl_status.setStyleSheet(f"color: {status_color};")
 
         footer.addWidget(self.lbl_words)
@@ -224,7 +233,8 @@ class CorkboardView(QWidget):
             return
 
         folder = project.items[folder_id]
-        self.lbl_folder.setText(f"<b>Corkboard: {folder.title}</b> ({len(folder.children)} items)")
+        safe_folder_title = html.escape(folder.title or "Folder")
+        self.lbl_folder.setText(f"<b>Corkboard: {safe_folder_title}</b> ({len(folder.children)} items)")
 
         cols = 3
         for idx, child_id in enumerate(folder.children):
@@ -241,7 +251,7 @@ class CorkboardView(QWidget):
     def _on_card_synopsis_changed(self, item_id: str, new_text: str):
         if self.project and item_id in self.project.items:
             self.project.items[item_id].synopsis = new_text
-            self.project._dirty = True
+            self.project.mark_dirty()
             self.save_timer.start(400)
         self.synopsis_changed.emit(item_id, new_text)
 

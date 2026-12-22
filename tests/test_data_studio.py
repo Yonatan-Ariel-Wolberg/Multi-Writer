@@ -262,7 +262,7 @@ class TestDataStudio(unittest.TestCase):
 
         tex_fig = TableauPlotterEngine.to_latex_figure("figures/revenue.svg", "Quarterly Revenue", "fig:rev")
         self.assertIn(r"\begin{figure}[htbp]", tex_fig)
-        self.assertIn(r"\includegraphics[width=0.85\linewidth]{figures/revenue.svg}", tex_fig)
+        self.assertIn(r"\includegraphics[width=0.85\linewidth]{figures/revenue.pdf}", tex_fig)
         self.assertIn(r"\caption{Quarterly Revenue}", tex_fig)
         self.assertIn(r"\label{fig:rev}", tex_fig)
 

@@ -5,15 +5,94 @@ Provides statistical profiling, column type inference, filtering, and aggregatio
 """
 
 import os
+import ast
 import csv
 import io
 import math
+import operator
+import posixpath
 import re
 import html
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from dataclasses import dataclass
+
+
+_SAFE_ARITH_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+}
+_SAFE_ARITH_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def safe_eval_arithmetic(expr: str, max_depth: int = 64) -> float:
+    """
+    Safely evaluates a pure numeric arithmetic expression using ast.parse(mode='eval').
+    Strictly permits numeric literals, +, -, *, /, unary +, unary -, and parentheses.
+    Explicitly blocks exponentiation (** / ast.Pow), names, calls, attributes, and deep ASTs.
+    """
+    if not isinstance(expr, str):
+        raise ValueError("Expression must be a string")
+    expr_s = expr.strip()
+    if not expr_s or len(expr_s) > 4096:
+        raise ValueError("Expression is empty or exceeds maximum length")
+    if "**" in expr_s:
+        raise ValueError("Exponentiation operator '**' is disallowed")
+
+    # Guard parenthesis nesting before invoking Python's parser
+    paren_depth = 0
+    for ch in expr_s:
+        if ch == "(":
+            paren_depth += 1
+            if paren_depth > max_depth:
+                raise ValueError("Expression exceeds maximum parenthesis depth")
+        elif ch == ")":
+            paren_depth -= 1
+            if paren_depth < 0:
+                raise ValueError("Unbalanced parentheses in expression")
+    if paren_depth != 0:
+        raise ValueError("Unbalanced parentheses in expression")
+
+    tree = ast.parse(expr_s, mode="eval")
+
+    def _eval_node(node: ast.AST, depth: int) -> float:
+        if depth > max_depth:
+            raise ValueError("Arithmetic expression exceeds maximum AST depth")
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body, depth + 1)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+                raise ValueError(f"Unsupported literal type: {type(node.value).__name__}")
+            val = float(node.value)
+            if not math.isfinite(val):
+                raise ValueError("Non-finite numeric literal")
+            return val
+        if isinstance(node, ast.UnaryOp):
+            op_fn = _SAFE_ARITH_UNARY_OPS.get(type(node.op))
+            if op_fn is None:
+                raise ValueError(f"Unsupported unary operator: {type(node.op).__name__}")
+            return op_fn(_eval_node(node.operand, depth + 1))
+        if isinstance(node, ast.BinOp):
+            op_fn = _SAFE_ARITH_BIN_OPS.get(type(node.op))
+            if op_fn is None:
+                raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
+            left = _eval_node(node.left, depth + 1)
+            right = _eval_node(node.right, depth + 1)
+            if isinstance(node.op, ast.Div) and right == 0.0:
+                raise ZeroDivisionError("Division by zero in formula")
+            res = op_fn(left, right)
+            if not math.isfinite(res):
+                raise OverflowError("Arithmetic result overflowed")
+            return res
+        raise ValueError(f"Disallowed AST node: {type(node).__name__}")
+
+    return _eval_node(tree, 0)
 
 
 @dataclass
@@ -73,10 +152,10 @@ class TabularDataset:
             num_bool = 0
             num_date = 0
             for v in sample_vals:
-                if isinstance(v, (int, float)):
-                    num_numeric += 1
-                elif isinstance(v, bool):
+                if isinstance(v, bool):
                     num_bool += 1
+                elif isinstance(v, (int, float)):
+                    num_numeric += 1
                 elif isinstance(v, str):
                     clean = v.strip()
                     if clean.lower() in ("true", "false", "yes", "no"):
@@ -125,13 +204,17 @@ class TabularDataset:
         raw_vals = self.get_column_values(col_name)
         nums = []
         for v in raw_vals:
-            if v is None:
+            if v is None or isinstance(v, bool):
                 continue
             if isinstance(v, (int, float)):
-                nums.append(float(v))
+                fv = float(v)
+                if math.isfinite(fv):
+                    nums.append(fv)
             elif isinstance(v, str):
                 try:
-                    nums.append(float(v.replace(",", "").strip()))
+                    fv = float(v.replace(",", "").strip())
+                    if math.isfinite(fv):
+                        nums.append(fv)
                 except ValueError:
                     pass
         return nums
@@ -189,20 +272,26 @@ class TabularDataset:
         idx = self.columns.index(col_name)
         is_num = self.col_types.get(col_name) == "numeric"
 
-        def sort_key(row):
-            if idx >= len(row):
-                return (1, 0)
+        non_null_rows = []
+        null_rows = []
+        for row in self.rows:
+            if idx >= len(row) or row[idx] is None or row[idx] == "":
+                null_rows.append(row)
+                continue
             v = row[idx]
-            if v is None or v == "":
-                return (1, 0)
             if is_num:
+                if isinstance(v, bool):
+                    null_rows.append(row)
+                    continue
                 try:
-                    return (0, float(str(v).replace(",", "")))
+                    non_null_rows.append((float(str(v).replace(",", "")), row))
                 except ValueError:
-                    return (1, 0)
-            return (0, str(v).lower())
+                    null_rows.append(row)
+            else:
+                non_null_rows.append((str(v).lower(), row))
 
-        sorted_rows = sorted(self.rows, key=sort_key, reverse=not ascending)
+        non_null_rows.sort(key=lambda item: item[0], reverse=not ascending)
+        sorted_rows = [item[1] for item in non_null_rows] + null_rows
         return TabularDataset(self.name, self.columns, sorted_rows)
 
     def filter_rows(self, predicate: Callable[[Dict[str, Any]], bool]) -> 'TabularDataset':
@@ -269,8 +358,14 @@ class TabularDataset:
         c_idx = self.columns.index(col_dim)
         m_idx = self.columns.index(measure_col) if measure_col and measure_col in self.columns else -1
 
-        row_headers = sorted(list(set(str(r[r_idx]) for r in self.rows if r_idx < len(r) and r[r_idx] is not None)))
-        col_headers = sorted(list(set(str(r[c_idx]) for r in self.rows if c_idx < len(r) and r[c_idx] is not None)))
+        row_headers = sorted(list(set(
+            str(r[r_idx]) if r_idx < len(r) and r[r_idx] is not None else "(Blank)"
+            for r in self.rows
+        )))
+        col_headers = sorted(list(set(
+            str(r[c_idx]) if c_idx < len(r) and r[c_idx] is not None else "(Blank)"
+            for r in self.rows
+        )))
 
         cell_buckets: Dict[Tuple[str, str], List[float]] = {}
         for r in self.rows:
@@ -377,18 +472,25 @@ class TabularDataset:
         return False
 
     def evaluate_cell_formula(self, formula: str) -> Any:
-        """Evaluates spreadsheet formulas like =SUM(A1:A5) or =AVERAGE(B1:B10)."""
+        """Evaluates spreadsheet formulas like =SUM(A1:A5) or =AVERAGE(B1:B10) safely via AST."""
         if not str(formula).startswith("="):
             return formula
 
         f = str(formula)[1:].strip()
         # Handle functions: SUM, AVERAGE, MEAN, MIN, MAX, COUNT
-        m = re.match(r'^(SUM|AVERAGE|MEAN|MIN|MAX|COUNT)\(([A-Za-z0-9:]+)\)$', f, re.IGNORECASE)
+        m = re.match(r'^(SUM|AVERAGE|MEAN|MIN|MAX|COUNT)\(([A-Za-z0-9:$]+)\)$', f, re.IGNORECASE)
         if m:
             func_name = m.group(1).upper()
             range_str = m.group(2)
             vals = self._get_cell_range_values(range_str)
-            nums = [float(v) for v in vals if isinstance(v, (int, float)) or (isinstance(v, str) and TabularDataset._is_numeric_str(v))]
+            nums = []
+            for v in vals:
+                if isinstance(v, bool) or v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    nums.append(float(v))
+                elif isinstance(v, str) and TabularDataset._is_numeric_str(v):
+                    nums.append(float(v.replace(",", "").strip()))
             if not nums:
                 return 0.0 if func_name in ("SUM", "COUNT") else "N/A"
             if func_name == "SUM":
@@ -402,25 +504,24 @@ class TabularDataset:
             elif func_name == "COUNT":
                 return float(len(nums))
 
-        # Handle arithmetic formulas e.g. =A1 + B1
+        # Handle arithmetic formulas e.g. =A1 + B1 using bounded AST evaluator (blocks ** DoS)
         try:
             def repl_ref(match):
                 coord = match.group(0)
                 val = self._get_cell_by_coord(coord)
+                if isinstance(val, bool) or val is None:
+                    return "(0.0)"
                 try:
-                    return str(float(val))
+                    return f"({float(val)})"
                 except (ValueError, TypeError):
-                    return "0.0"
-            eval_expr = re.sub(r'[A-Za-z]+[0-9]+', repl_ref, f)
-            if re.match(r'^[0-9\.\s\+\-\*\/\(\)]+$', eval_expr):
-                return eval(eval_expr, {"__builtins__": None}, {})
-        except Exception:
-            pass
-
-        return formula
+                    return "(0.0)"
+            arith_expr = re.sub(r'\$?[A-Za-z]+\$?[0-9]+', repl_ref, f)
+            return safe_eval_arithmetic(arith_expr)
+        except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
+            return "#ERROR!"
 
     def _get_cell_by_coord(self, coord: str) -> Any:
-        m = re.match(r'^([A-Za-z]+)([0-9]+)$', coord)
+        m = re.match(r'^\$?([A-Za-z]+)\$?([0-9]+)$', coord.strip())
         if not m:
             return None
         col_letters = m.group(1).upper()
@@ -433,8 +534,8 @@ class TabularDataset:
     def _get_cell_range_values(self, range_str: str) -> List[Any]:
         if ":" in range_str:
             start_c, end_c = range_str.split(":", 1)
-            m1 = re.match(r'^([A-Za-z]+)([0-9]+)$', start_c.strip())
-            m2 = re.match(r'^([A-Za-z]+)([0-9]+)$', end_c.strip())
+            m1 = re.match(r'^\$?([A-Za-z]+)\$?([0-9]+)$', start_c.strip())
+            m2 = re.match(r'^\$?([A-Za-z]+)\$?([0-9]+)$', end_c.strip())
             if m1 and m2:
                 c1 = TabularDataLoader._col_letters_to_index(m1.group(1).upper())
                 r1 = int(m1.group(2)) - 1
@@ -514,15 +615,50 @@ class TabularDataLoader:
             raise FileNotFoundError(f"File not found: {path}")
 
         name = name or os.path.basename(path)
-        # Try UTF-8 first, fallback to latin-1
+        # Try strict UTF-8 first, fallback to latin-1
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
+            with open(path, "r", encoding="utf-8", errors="strict") as f:
                 content = f.read()
-        except Exception:
+        except UnicodeDecodeError:
             with open(path, "r", encoding="latin-1", errors="replace") as f:
                 content = f.read()
 
         return cls.load_csv_string(content, delimiter=delimiter, name=name)
+
+    _MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024  # 50 MiB per XML member
+    _MAX_ZIP_RATIO = 200.0
+
+    @classmethod
+    def _validate_zip_member_path(cls, member: str, required_prefix: Optional[str] = None) -> str:
+        """Validates a zip member path against path traversal ('..', absolute paths, backslashes)."""
+        if not member or "\x00" in member or "\\" in member:
+            raise ValueError(f"Unsafe zip member path: {member!r}")
+        raw_parts = member.split("/")
+        if ".." in raw_parts:
+            raise ValueError(f"Path traversal detected in zip member: {member!r}")
+        norm = posixpath.normpath(member.lstrip("/"))
+        if norm.startswith("..") or norm.startswith("/") or ".." in norm.split("/"):
+            raise ValueError(f"Normalized zip path escapes archive root: {member!r}")
+        if required_prefix and not norm.startswith(required_prefix):
+            raise ValueError(f"Zip member {norm!r} outside expected prefix {required_prefix!r}")
+        return norm
+
+    @classmethod
+    def _safe_read_zip_member(cls, z: zipfile.ZipFile, member: str, max_bytes: Optional[int] = None) -> bytes:
+        """Safely reads a single zip archive member with path-traversal and Zip Bomb guards."""
+        limit = max_bytes or cls._MAX_ZIP_MEMBER_BYTES
+        norm = cls._validate_zip_member_path(member)
+        info = z.getinfo(norm)
+        if info.file_size > limit:
+            raise ValueError(f"Zip member {norm!r} exceeds size limit ({info.file_size} > {limit} bytes)")
+        if info.compress_size > 0 and info.file_size > 1024 * 1024:
+            if (info.file_size / info.compress_size) > cls._MAX_ZIP_RATIO:
+                raise ValueError(f"Zip Bomb detected in member {norm!r} (extreme compression ratio)")
+        with z.open(info, "r") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError(f"Zip member {norm!r} expanded beyond {limit} bytes")
+        return data
 
     @classmethod
     def get_sheet_names(cls, excel_path: str) -> List[str]:
@@ -534,7 +670,7 @@ class TabularDataLoader:
             with zipfile.ZipFile(excel_path, 'r') as z:
                 if 'xl/workbook.xml' not in z.namelist():
                     return []
-                wb_xml = z.read('xl/workbook.xml')
+                wb_xml = cls._safe_read_zip_member(z, 'xl/workbook.xml')
                 root = ET.fromstring(wb_xml)
                 ns = {'main': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
                 sheets = root.findall('.//main:sheet', ns) or root.findall('.//{*}sheet')
@@ -557,43 +693,46 @@ class TabularDataLoader:
         target_sheet = sheet_name if sheet_name and sheet_name in sheet_names else (sheet_names[0] if sheet_names else "Sheet1")
 
         with zipfile.ZipFile(excel_path, 'r') as z:
+            namelist = set(z.namelist())
             # 1. Parse Shared Strings table
             shared_strings: List[str] = []
-            if 'xl/sharedStrings.xml' in z.namelist():
-                ss_root = ET.fromstring(z.read('xl/sharedStrings.xml'))
+            if 'xl/sharedStrings.xml' in namelist:
+                ss_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/sharedStrings.xml'))
                 for si in ss_root.findall('.//{*}si'):
                     # Accumulate text from all <t> children (handles formatted runs)
                     text_parts = [t.text or "" for t in si.findall('.//{*}t')]
                     shared_strings.append("".join(text_parts))
 
-            # 2. Map sheet name to XML file
+            # 2. Map sheet name to XML file (validating xl/_rels/workbook.xml.rels against traversal)
             sheet_file = 'xl/worksheets/sheet1.xml'
-            try:
-                wb_root = ET.fromstring(z.read('xl/workbook.xml'))
-                rel_root = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
-                rel_map = {r.attrib['Id']: r.attrib['Target'] for r in rel_root.findall('.//{*}Relationship')}
+            if 'xl/workbook.xml' in namelist and 'xl/_rels/workbook.xml.rels' in namelist:
+                wb_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/workbook.xml'))
+                rel_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/_rels/workbook.xml.rels'))
+                rel_map = {
+                    r.attrib['Id']: r.attrib['Target']
+                    for r in rel_root.findall('.//{*}Relationship')
+                    if 'Id' in r.attrib and 'Target' in r.attrib
+                }
                 for s in wb_root.findall('.//{*}sheet'):
                     if s.attrib.get('name') == target_sheet:
                         r_id = s.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')
                         if r_id and r_id in rel_map:
                             target = rel_map[r_id]
-                            if not target.startswith('xl/'):
-                                sheet_file = f"xl/{target.lstrip('/')}"
-                            else:
-                                sheet_file = target
+                            if "\\" in target or "\x00" in target or ".." in target.split("/"):
+                                raise ValueError(f"Unsafe worksheet relationship target: {target!r}")
+                            candidate = target.lstrip("/") if target.lstrip("/").startswith("xl/") else posixpath.join("xl", target.lstrip("/"))
+                            sheet_file = cls._validate_zip_member_path(candidate, required_prefix="xl/")
                         break
-            except Exception:
-                pass
 
-            if sheet_file not in z.namelist():
+            if sheet_file not in namelist:
                 # Fallback to sheet1.xml or first available sheet XML
                 for n in z.namelist():
                     if n.startswith('xl/worksheets/sheet') and n.endswith('.xml'):
-                        sheet_file = n
+                        sheet_file = cls._validate_zip_member_path(n, required_prefix="xl/")
                         break
 
             # 3. Parse Worksheet data
-            ws_root = ET.fromstring(z.read(sheet_file))
+            ws_root = ET.fromstring(cls._safe_read_zip_member(z, sheet_file))
             raw_rows: List[Dict[int, Any]] = []
             max_col_idx = 0
 
@@ -761,12 +900,12 @@ class TabularDataLoader:
                     if val is None or val == "":
                         continue
                     c_ref = f"{cls._col_index_to_letters(c_i)}{row_num}"
-                    if isinstance(val, (int, float)):
+                    if isinstance(val, bool):
+                        cells.append(f'<c r="{c_ref}" t="b"><v>{1 if val else 0}</v></c>')
+                    elif isinstance(val, (int, float)) and math.isfinite(float(val)):
                         cells.append(f'<c r="{c_ref}"><v>{val}</v></c>')
                     elif isinstance(val, str) and TabularDataset._is_numeric_str(val):
                         cells.append(f'<c r="{c_ref}"><v>{val.replace(",", "").strip()}</v></c>')
-                    elif isinstance(val, bool):
-                        cells.append(f'<c r="{c_ref}" t="b"><v>{1 if val else 0}</v></c>')
                     else:
                         s_id = get_str_id(str(val))
                         cells.append(f'<c r="{c_ref}" t="s"><v>{s_id}</v></c>')

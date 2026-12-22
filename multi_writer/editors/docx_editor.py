@@ -954,9 +954,10 @@ class DocxEditorTab(QWidget):
     def _insert_footnote(self):
         cursor = self.editor.textCursor()
         txt = self.get_text()
-        count = len(re.findall(r'\[\^[0-9]+\]', txt)) + 1
-        cursor.insertText(f"[^{count}]")
-        self.editor.append(f"\n[^{count}]: Footnote text here.")
+        existing_nums = [int(n) for n in re.findall(r'\[\^([0-9]+)\]', txt)]
+        next_num = (max(existing_nums) + 1) if existing_nums else 1
+        cursor.insertText(f"[^{next_num}]")
+        self.editor.append(f"\n[^{next_num}]: Footnote text here.")
 
     def _insert_citation(self):
         cursor = self.editor.textCursor()
@@ -1127,10 +1128,10 @@ class DocxEditorTab(QWidget):
             f"• <b>Estimated Reading Time:</b> ~{r_time} min (@ 200 wpm)<br>"
             f"• <b>Estimated Speaking Time:</b> ~{s_time} min (@ 130 wpm)<br><br>"
             f"<b>Metrics:</b><br>"
-            f"• Words: {stats['words']:,} | Sentences: {stats['sentences']:,}<br>"
-            f"• Avg Words/Sentence: {stats['avg_words_per_sentence']}<br>"
-            f"• Syllables: {stats['syllables']:,} | Complex Words: {stats['complex_words']:,}<br>"
-            f"• Characters: {stats['characters']:,} (without spaces: {stats['characters_no_spaces']:,})"
+            f"• Words: {stats.get('words', 0):,} | Sentences: {stats.get('sentences', 0):,}<br>"
+            f"• Avg Words/Sentence: {stats.get('avg_words_per_sentence', 0.0)}<br>"
+            f"• Syllables: {stats.get('syllables', 0):,} | Complex Words: {stats.get('complex_words', 0):,}<br>"
+            f"• Characters: {stats.get('characters', 0):,} (without spaces: {stats.get('characters_no_spaces', 0):,})"
         )
         if hasattr(self, "isVisible") and self.isVisible():
             QMessageBox.information(self, "Readability Inspector", msg)

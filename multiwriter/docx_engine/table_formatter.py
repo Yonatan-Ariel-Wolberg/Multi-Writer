@@ -1,11 +1,13 @@
 """
 Professional Academic Table Formatter (OpenXML ISO/IEC 29500).
-Enforces w:tblHeader (repeat across pages), w:cantSplit (anti-row split),
-proportional column widths, and rich in-table equation/code formatting.
+Enforces w:tblHeader (including multi-row grouped headers), w:cantSplit (anti-row split),
+real horizontal/vertical cell merging (\\multicolumn / \\multirow), native bookmarks,
+clickable hyperlinks, panel banners, highlighted rows, proportional column widths,
+and TableNote footnotes.
 """
 
 import re
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -13,53 +15,163 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 
+from multiwriter.docx_engine.styles import add_bookmarks_to_paragraph, append_styled_run_or_hyperlink
 from multiwriter.parser.latex_ast import parse_latex_to_runs, clean_plain_text
+
+
+def _normalize_row_entry(row: Any) -> Tuple[str, List[Tuple[str, int, int]]]:
+    """Normalize a simple or rich row into `(kind, [(text, colspan, rowspan), ...])`."""
+    if isinstance(row, dict):
+        if row.get("is_panel"):
+            return "panel", [(str(row.get("text", "")), int(row.get("span", 1)), 1)]
+        if row.get("is_highlighted"):
+            cells = row.get("cells", [])
+            norm = [
+                (str(c[0]), max(1, int(c[1])), max(1, int(c[2])))
+                if isinstance(c, tuple)
+                else (str(c), 1, 1)
+                for c in cells
+            ]
+            return "highlighted", norm
+    if isinstance(row, list):
+        norm = [
+            (str(c[0]), max(1, int(c[1])), max(1, int(c[2])))
+            if isinstance(c, tuple)
+            else (str(c), 1, 1)
+            for c in row
+        ]
+        return "normal", norm
+    return "normal", [(str(row), 1, 1)]
+
+
+def _compute_row_width(kind: str, cells: List[Tuple[str, int, int]]) -> int:
+    if kind == "panel":
+        return cells[0][1] if cells else 1
+    return sum(c[1] for c in cells)
 
 
 def format_docx_table(
     doc: Document,
-    caption: str,
-    rows: List[List[str]],
+    caption: Optional[str],
+    rows: List[Any],
     is_landscape: bool = False,
     bib_db: Optional[Dict[str, Dict[str, str]]] = None,
     cited_keys: Optional[List[str]] = None,
     label_map: Optional[Dict[str, str]] = None,
+    nameref_map: Optional[Dict[str, str]] = None,
+    footnotes: Optional[List[str]] = None,
+    tab_num: Optional[str] = None,
+    raw_caption: Optional[str] = None,
+    labels: Optional[List[str]] = None,
+    bookmark_state: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Format and append a fully styled OpenXML table to the document."""
+    """Format and append a fully styled native OpenXML table to the document."""
     if not rows:
         return
 
-    # Caption paragraph (with keep_with_next to keep table with caption)
-    if caption:
-        p_cap = doc.add_paragraph()
-        p_cap.style = "Caption"
+    norm_rows = [_normalize_row_entry(r) for r in rows]
+    target_cols = max((_compute_row_width(k, c) for k, c in norm_rows), default=1)
+    target_cols = max(1, target_cols)
+
+    bookmarks_placed = False
+
+    # Caption paragraph (with keep_with_next so table never detaches from caption)
+    cap_source = raw_caption if raw_caption is not None else caption
+    if cap_source:
+        p_cap = doc.add_paragraph(style="Caption")
         p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p_cap.paragraph_format.space_before = Pt(8)
         p_cap.paragraph_format.space_after = Pt(4)
         p_cap.paragraph_format.keep_with_next = True
-        runs_cap = parse_latex_to_runs(caption, bib_db, cited_keys, label_map)
+        pPr = p_cap._p.get_or_add_pPr()
+        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+
+        if tab_num:
+            r_pre = p_cap.add_run(f"Table {tab_num}: ")
+            r_pre.bold = True
+            r_pre.font.name = "Calibri"
+            r_pre.font.size = Pt(9.5)
+            r_pre.font.color.rgb = RGBColor(30, 58, 138)
+
+        runs_cap = parse_latex_to_runs(
+            cap_source,
+            bib_db=bib_db,
+            cited_keys=cited_keys,
+            label_map=label_map,
+            nameref_map=nameref_map,
+        )
         for cr in runs_cap:
-            r = p_cap.add_run(cr.get("text", ""))
-            if cr.get("bold"):
-                r.bold = True
-            if cr.get("italic"):
-                r.italic = True
-            if cr.get("sub"):
-                r.font.subscript = True
-            if cr.get("sup"):
-                r.font.superscript = True
-            r.font.name = "Calibri"
-            r.font.size = Pt(9.5)
-            r.font.color.rgb = RGBColor(71, 85, 105)
+            append_styled_run_or_hyperlink(
+                p_cap,
+                cr,
+                font_name="Calibri",
+                font_size_pt=9.5,
+                mono_size_pt=9.0,
+                color_rgb=(71, 85, 105),
+            )
+        if labels:
+            add_bookmarks_to_paragraph(p_cap, labels, bookmark_state)
+            bookmarks_placed = True
 
-    target_cols = max(len(r) for r in rows)
-    normalized_rows = [r + [""] * (target_cols - len(r)) for r in rows]
+    # Build expanded logical grid
+    num_rows = len(norm_rows)
+    grid: List[List[Optional[Dict[str, Any]]]] = [[None] * target_cols for _ in range(num_rows)]
 
-    tbl = doc.add_table(rows=len(normalized_rows), cols=target_cols)
+    for r_idx, (kind, cells) in enumerate(norm_rows):
+        if kind == "panel":
+            txt = cells[0][0] if cells else ""
+            grid[r_idx][0] = {"text": txt, "colspan": target_cols, "rowspan": 1, "kind": "panel"}
+            for c_skip in range(1, target_cols):
+                grid[r_idx][c_skip] = {"skip": True}
+            continue
+
+        c_cursor = 0
+        for txt, cspan, rspan in cells:
+            while c_cursor < target_cols and grid[r_idx][c_cursor] is not None:
+                c_cursor += 1
+            if c_cursor >= target_cols:
+                break
+            eff_cspan = min(cspan, target_cols - c_cursor)
+            eff_rspan = min(rspan, num_rows - r_idx)
+            grid[r_idx][c_cursor] = {
+                "text": txt,
+                "colspan": eff_cspan,
+                "rowspan": eff_rspan,
+                "kind": kind,
+            }
+            for dr in range(eff_rspan):
+                for dc in range(eff_cspan):
+                    if dr == 0 and dc == 0:
+                        continue
+                    if r_idx + dr < num_rows and c_cursor + dc < target_cols:
+                        if grid[r_idx + dr][c_cursor + dc] is None:
+                            grid[r_idx + dr][c_cursor + dc] = {"skip": True}
+            c_cursor += eff_cspan
+
+        for c_fill in range(target_cols):
+            if grid[r_idx][c_fill] is None:
+                grid[r_idx][c_fill] = {"text": "", "colspan": 1, "rowspan": 1, "kind": kind}
+
+    # Detect multi-row grouped headers (when row 0 contains cells with rowspan > 1)
+    header_row_count = 1
+    if num_rows > 1:
+        row0_max_rspan = max(
+            (
+                int(cell.get("rowspan", 1))
+                for cell in grid[0]
+                if cell and not cell.get("skip")
+            ),
+            default=1,
+        )
+        if 1 < row0_max_rspan < num_rows and row0_max_rspan <= 3:
+            header_row_count = row0_max_rspan
+
+    tbl = doc.add_table(rows=num_rows, cols=target_cols)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
 
-    # Booktabs executive border schema
-    borders = parse_xml(r"""
+    # Booktabs executive border schema (zero vertical borders)
+    borders = parse_xml(
+        r"""
         <w:tblBorders %s>
             <w:top w:val="single" w:sz="12" w:space="0" w:color="1E3A8A"/>
             <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
@@ -68,30 +180,41 @@ def format_docx_table(
             <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>
             <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
         </w:tblBorders>
-    """ % nsdecls("w"))
+    """
+        % nsdecls("w")
+    )
     tbl._tbl.tblPr.append(borders)
 
     # Cell padding
-    tbl_mar = parse_xml(r"""
+    pad_lr = "90" if target_cols >= 8 else "130"
+    tbl_mar = parse_xml(
+        r"""
         <w:tblCellMar %s>
-            <w:top w:w="100" w:type="dxa"/>
-            <w:bottom w:w="100" w:type="dxa"/>
-            <w:left w:w="140" w:type="dxa"/>
-            <w:right w:w="140" w:type="dxa"/>
+            <w:top w:w="80" w:type="dxa"/>
+            <w:bottom w:w="80" w:type="dxa"/>
+            <w:left w:w="%s" w:type="dxa"/>
+            <w:right w:w="%s" w:type="dxa"/>
         </w:tblCellMar>
-    """ % nsdecls("w"))
+    """
+        % (nsdecls("w"), pad_lr, pad_lr)
+    )
     tbl._tbl.tblPr.append(tbl_mar)
 
-    avail_width_in = 9.2 if is_landscape else 6.5
-    col_max_lens = [
-        max(len(clean_plain_text(str(r[i]), bib_db, cited_keys, label_map)) if i < len(r) else 0 for r in normalized_rows)
-        for i in range(target_cols)
-    ]
+    # Proportional column widths
+    avail_width_in = 9.4 if is_landscape else 6.4
+    col_max_lens = []
+    for c_idx in range(target_cols):
+        max_l = 4
+        for r_idx in range(num_rows):
+            cell_info = grid[r_idx][c_idx]
+            if cell_info and not cell_info.get("skip") and cell_info.get("colspan", 1) == 1:
+                plain = clean_plain_text(cell_info.get("text", ""), bib_db, None, label_map, nameref_map)
+                max_l = max(max_l, min(len(plain), 60))
+        col_max_lens.append(max_l)
+
     total_len = max(sum(col_max_lens), 1)
-    col_widths_in = []
-    for cl in col_max_lens:
-        w = max(cl, 4) / float(max(total_len, 4 * target_cols)) * avail_width_in
-        col_widths_in.append(max(w, 0.5))
+    min_col_w = 0.45 if target_cols >= 8 else 0.55
+    col_widths_in = [max(min_col_w, (cl / float(total_len)) * avail_width_in) for cl in col_max_lens]
     scale_w = avail_width_in / float(max(sum(col_widths_in), 0.1))
     col_widths_in = [w * scale_w for w in col_widths_in]
 
@@ -101,86 +224,158 @@ def format_docx_table(
             grid_cols[i].set(qn("w:w"), str(int(w_in * 1440)))
         tbl.columns[i].width = Inches(w_in)
 
-    # Alignment detection
-    num_re = re.compile(r"^[-+]?[0-9,]+(\.[0-9]+)?(%|x|bp|kb|mb|e[-+]?[0-9]+)?$", re.IGNORECASE)
-    col_is_num = []
-    col_is_short = []
+    # Numeric & short-token column alignment heuristic
+    num_re = re.compile(r"^[-+−±<>≤≥]?[0-9,]+(\.[0-9]+)?(%|x|×|bp|kb|mb|gb|s|m|h|e[-+]?[0-9]+)?$", re.IGNORECASE)
+    col_is_num: List[bool] = []
+    col_is_short: List[bool] = []
     for c_idx in range(target_cols):
         num_hits = 0
         val_count = 0
         max_char_len = 0
-        for r_idx in range(1, len(normalized_rows)):
-            val = clean_plain_text(normalized_rows[r_idx][c_idx], bib_db, cited_keys, label_map).strip()
-            if val and val not in ["—", "-"]:
+        for r_idx in range(header_row_count, num_rows):
+            info = grid[r_idx][c_idx]
+            if not info or info.get("skip") or info.get("colspan", 1) > 1:
+                continue
+            val = clean_plain_text(info.get("text", ""), bib_db, None, label_map, nameref_map).strip()
+            if val and val not in ("—", "-", "–", "n/a", "N/A"):
                 val_count += 1
                 max_char_len = max(max_char_len, len(val))
-                if num_re.match(val) or "<" in val or ">" in val:
+                if num_re.match(val) or re.match(r"^\d[\d,\.\s/%×x\-–±\(\)\[\]]+$", val):
                     num_hits += 1
         col_is_num.append(val_count > 0 and (num_hits / float(val_count)) >= 0.55)
-        col_is_short.append(max_char_len <= 8)
+        col_is_short.append(max_char_len <= 9)
 
-    for r_idx, row in enumerate(normalized_rows):
-        is_header = (r_idx == 0)
+    if target_cols >= 10:
+        body_pt = 7.5
+        mono_pt = 7.0
+    elif target_cols >= 7 or is_landscape:
+        body_pt = 8.0
+        mono_pt = 7.5
+    else:
+        body_pt = 9.0
+        mono_pt = 8.5
+
+    # Populate & merge cells
+    for r_idx in range(num_rows):
+        is_header = r_idx < header_row_count
+        row_kind = norm_rows[r_idx][0]
         trPr = tbl.rows[r_idx]._tr.get_or_add_trPr()
 
-        # Anti-row-split
+        # Anti-row split on every row
         trPr.append(parse_xml(r'<w:cantSplit %s/>' % nsdecls("w")))
-        # Repeating header on subsequent pages
         if is_header:
             trPr.append(parse_xml(r'<w:tblHeader %s/>' % nsdecls("w")))
 
-        shd_col = "1E3A8A" if is_header else ("F8FAFC" if r_idx % 2 == 1 else "FFFFFF")
+        if is_header:
+            shd_col = "1E3A8A"
+        elif row_kind == "panel":
+            shd_col = "E2E8F0"
+        elif row_kind == "highlighted":
+            shd_col = "E8F5E9"
+        else:
+            shd_col = "F8FAFC" if (r_idx - header_row_count) % 2 == 0 else "FFFFFF"
 
-        for c_idx, cell_txt in enumerate(row):
+        for c_idx in range(target_cols):
+            info = grid[r_idx][c_idx]
+            if not info or info.get("skip"):
+                continue
+
+            cspan = info.get("colspan", 1)
+            rspan = info.get("rowspan", 1)
             cell = tbl.rows[r_idx].cells[c_idx]
-            cell.width = Inches(col_widths_in[c_idx])
 
+            if cspan > 1 or rspan > 1:
+                end_r = min(num_rows - 1, r_idx + rspan - 1)
+                end_c = min(target_cols - 1, c_idx + cspan - 1)
+                try:
+                    cell.merge(tbl.rows[end_r].cells[end_c])
+                except Exception:
+                    pass
+
+            span_w = sum(col_widths_in[c_idx : min(target_cols, c_idx + cspan)])
+            cell.width = Inches(span_w)
+
+            tcPr = cell._tc.get_or_add_tcPr()
             if shd_col != "FFFFFF":
-                cell_shd = parse_xml(r'<w:shd %s w:fill="%s"/>' % (nsdecls("w"), shd_col))
-                cell._tc.get_or_add_tcPr().append(cell_shd)
-
-            vAlign = parse_xml(r'<w:vAlign %s w:val="center"/>' % nsdecls("w"))
-            cell._tc.get_or_add_tcPr().append(vAlign)
+                tcPr.append(parse_xml(r'<w:shd %s w:fill="%s"/>' % (nsdecls("w"), shd_col)))
+            tcPr.append(parse_xml(r'<w:vAlign %s w:val="center"/>' % nsdecls("w")))
 
             cell_p = cell.paragraphs[0]
             cell_p.paragraph_format.space_before = Pt(1)
             cell_p.paragraph_format.space_after = Pt(1)
+            cell_p.paragraph_format.line_spacing = 1.1
 
-            if is_header:
-                cell_p.alignment = WD_ALIGN_PARAGRAPH.CENTER if (col_is_num[c_idx] or col_is_short[c_idx]) else WD_ALIGN_PARAGRAPH.LEFT
-            elif col_is_num[c_idx]:
+            if row_kind == "panel":
+                cell_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            elif is_header:
+                cell_p.alignment = (
+                    WD_ALIGN_PARAGRAPH.CENTER
+                    if (cspan > 1 or col_is_num[c_idx] or col_is_short[c_idx])
+                    else WD_ALIGN_PARAGRAPH.LEFT
+                )
+            elif col_is_num[c_idx] and cspan == 1:
                 cell_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            elif col_is_short[c_idx]:
+            elif col_is_short[c_idx] and cspan == 1:
                 cell_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             else:
                 cell_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
-            runs = parse_latex_to_runs(cell_txt, bib_db, cited_keys, label_map)
+            if is_header:
+                rgb_tuple = (255, 255, 255)
+            elif row_kind == "panel":
+                rgb_tuple = (15, 23, 42)
+            else:
+                rgb_tuple = (31, 41, 55)
+
+            runs = parse_latex_to_runs(
+                info.get("text", ""),
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+            )
             for cr in runs:
-                t = cr.get("text", "")
-                if not t:
-                    continue
-                r = cell_p.add_run(t)
-                if is_header or cr.get("bold"):
-                    r.bold = True
-                if cr.get("italic"):
-                    r.italic = True
-                if cr.get("sub"):
-                    r.font.subscript = True
-                if cr.get("sup"):
-                    r.font.superscript = True
-                if cr.get("mono"):
-                    r.font.name = "Consolas"
-                    r.font.size = Pt(8.0 if is_landscape else 8.5)
-                else:
-                    r.font.name = "Calibri"
-                    r.font.size = Pt(8.5 if is_landscape else 9.0)
+                append_styled_run_or_hyperlink(
+                    cell_p,
+                    cr,
+                    font_name="Calibri",
+                    font_size_pt=body_pt,
+                    mono_size_pt=mono_pt,
+                    color_rgb=rgb_tuple,
+                    force_bold=(is_header or row_kind == "panel"),
+                )
 
-                if is_header:
-                    r.font.color.rgb = RGBColor(255, 255, 255)
-                else:
-                    r.font.color.rgb = RGBColor(31, 41, 55)
+            if not bookmarks_placed and labels and r_idx == 0 and c_idx == 0:
+                add_bookmarks_to_paragraph(cell_p, labels, bookmark_state)
+                bookmarks_placed = True
 
-    p_after = doc.add_paragraph()
-    p_after.paragraph_format.space_before = Pt(0)
-    p_after.paragraph_format.space_after = Pt(6)
+    # Render post-tabular footnotes using dedicated TableNote style (zero #38 body font drift!)
+    if footnotes:
+        for fn in footnotes:
+            fn_s = (fn or "").strip()
+            if not fn_s:
+                continue
+            p_fn = doc.add_paragraph(style="TableNote")
+            p_fn.paragraph_format.space_before = Pt(2)
+            p_fn.paragraph_format.space_after = Pt(3)
+            pPr = p_fn._p.get_or_add_pPr()
+            pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+            for cr in parse_latex_to_runs(
+                fn_s,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+            ):
+                append_styled_run_or_hyperlink(
+                    p_fn,
+                    cr,
+                    font_name="Calibri",
+                    font_size_pt=8.5,
+                    mono_size_pt=8.0,
+                    color_rgb=(71, 85, 105),
+                )
+    else:
+        p_after = doc.add_paragraph(style="TableNote")
+        p_after.paragraph_format.space_before = Pt(0)
+        p_after.paragraph_format.space_after = Pt(4)

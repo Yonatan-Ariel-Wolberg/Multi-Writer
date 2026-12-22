@@ -4,10 +4,11 @@ Harmonizes Overleaf, Scrivener, Markdown, DOCX, Zotero, Mendeley, and Plottr.
 """
 
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional
 
 try:
     from PyQt6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, 
@@ -143,6 +144,9 @@ class MultiWriterApp(QMainWindow):
         self.project: Optional[MultiWriterProject] = None
         self.ref_manager = ReferenceManager()
         self.active_doc_id: Optional[str] = None
+        self._doc_editor_modes: Dict[str, str] = {}
+        self._pending_save_doc_id: Optional[str] = None
+        self._pending_save_text: Optional[str] = None
         self.grammar_checker = OfflineGrammarChecker()
 
         # Build UI
@@ -251,6 +255,8 @@ class MultiWriterApp(QMainWindow):
         self.data_studio_tab = DataStudioWidget()
         self.data_studio_tab.insert_markdown_requested.connect(self._insert_data_to_markdown_editor)
         self.data_studio_tab.insert_latex_requested.connect(self._insert_data_to_latex_editor)
+        if hasattr(self.data_studio_tab, "insert_docx_requested"):
+            self.data_studio_tab.insert_docx_requested.connect(self._insert_data_to_docx_editor)
         self.tabs.addTab(self.data_studio_tab, "📊 Data Studio (Tableau)")
 
         self.main_splitter.addWidget(self.tabs)
@@ -266,6 +272,8 @@ class MultiWriterApp(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.context_dock)
 
         self.assistant_dock = AntigravityDock(self)
+        if hasattr(self.assistant_dock, "review_requested"):
+            self.assistant_dock.review_requested.connect(self._request_ai_review)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.assistant_dock)
 
         self.asset_shelf = FigureTableAssetShelfDock(self)
@@ -281,6 +289,11 @@ class MultiWriterApp(QMainWindow):
         self.tabifyDockWidget(self.context_dock, self.assistant_dock)
         self.tabifyDockWidget(self.assistant_dock, self.asset_shelf)
         self.inspector.raise_()
+
+        # Debounced disk-write timer (avoids atomic_write I/O storm on every keystroke)
+        self.save_debounce_timer = QTimer(self)
+        self.save_debounce_timer.setSingleShot(True)
+        self.save_debounce_timer.timeout.connect(self._flush_pending_doc_write)
 
         # Debounced context NLP trigger
         self.nlp_timer = QTimer()
@@ -432,6 +445,10 @@ class MultiWriterApp(QMainWindow):
         act_export_overleaf.triggered.connect(self._export_overleaf_zip)
         menu_file.addAction(act_export_overleaf)
 
+        act_export_overleaf_docx = QAction("📤 Compile Overleaf (.zip/.tex) to Word (.docx)...", self)
+        act_export_overleaf_docx.triggered.connect(self._export_overleaf_to_docx)
+        menu_file.addAction(act_export_overleaf_docx)
+
         act_export_docx = QAction("Export to Word (.docx)...", self)
         act_export_docx.triggered.connect(self._export_docx)
         menu_file.addAction(act_export_docx)
@@ -509,8 +526,17 @@ class MultiWriterApp(QMainWindow):
                     return self.create_new_project(safe_dir, title=title, template=template)
             return False
 
-        self.ref_manager.filepath = self.project.references_file
+        self._doc_editor_modes.clear()
+        self._pending_save_doc_id = None
+        self._pending_save_text = None
+        self.active_doc_id = None
+
+        self.ref_manager = ReferenceManager(self.project.references_file)
         self.ref_tab.manager = self.ref_manager
+        if hasattr(self.ref_tab, "_refresh_table"):
+            self.ref_tab._refresh_table()
+        self.editor_tab.set_references({})
+        self.latex_editor_tab.set_references({})
         self.plottr_tab.set_project(self.project)
         self.chars_tab.load_project(self.project)
         self.binder.load_project(self.project)
@@ -539,13 +565,20 @@ class MultiWriterApp(QMainWindow):
             )
             return False
 
-        self.ref_manager.filepath = self.project.references_file
+        self._doc_editor_modes.clear()
+        self._pending_save_doc_id = None
+        self._pending_save_text = None
+        self.active_doc_id = None
+
+        self.ref_manager = ReferenceManager(self.project.references_file)
         self.ref_manager.load()
         self.ref_tab.manager = self.ref_manager
+        if hasattr(self.ref_tab, "_refresh_table"):
+            self.ref_tab._refresh_table()
         self.plottr_tab.set_project(self.project)
         self.chars_tab.load_project(self.project)
         self.binder.load_project(self.project)
-        refs_dict = {k: f"{v.authors_display()} ({v.year}) {v.title}" for k, v in self.ref_manager.references.items()}
+        refs_dict = {k: f"{v.authors_display} ({v.year}) {v.title}" for k, v in self.ref_manager.references.items()}
         self.editor_tab.set_references(refs_dict)
         self.latex_editor_tab.set_references(refs_dict)
         self.data_studio_tab.set_project(self.project)
@@ -560,14 +593,39 @@ class MultiWriterApp(QMainWindow):
         self._check_recovery()
         return True
 
+    def _get_doc_editor_mode(self, doc_id: Optional[str]) -> str:
+        """Return tracked editor mode ('latex' or 'markdown') for a document ID."""
+        if doc_id and doc_id in self._doc_editor_modes:
+            return self._doc_editor_modes[doc_id]
+        return "markdown"
+
+    def _get_active_document_text(self, doc_id: Optional[str] = None) -> str:
+        """Read text from the editor owning doc_id regardless of which tab is currently visible."""
+        target_id = doc_id or self.active_doc_id
+        if self._get_doc_editor_mode(target_id) == "latex":
+            return self.latex_editor_tab.get_text()
+        return self.editor_tab.get_text()
+
+    def _flush_pending_doc_write(self):
+        """Persist any debounced document edit to disk."""
+        if hasattr(self, "save_debounce_timer") and self.save_debounce_timer:
+            self.save_debounce_timer.stop()
+        if self.project and self._pending_save_doc_id and self._pending_save_text is not None:
+            self.project.save_text(self._pending_save_doc_id, self._pending_save_text)
+            self._pending_save_doc_id = None
+            self._pending_save_text = None
+            if hasattr(self, "inspector") and self.inspector:
+                self.inspector.update_progress()
+
     def save_project(self):
         if not self.project:
             return
+        self._flush_pending_doc_write()
         if self.active_doc_id:
-            active_text = (self.latex_editor_tab.get_text()
-                           if self.tabs.currentWidget() == self.latex_editor_tab
-                           else self.editor_tab.get_text())
+            active_text = self._get_active_document_text(self.active_doc_id)
             self.project.save_text(self.active_doc_id, active_text)
+        if hasattr(self, "plottr_tab") and hasattr(self.plottr_tab, "save_to_project"):
+            self.plottr_tab.save_to_project()
         self.project.save()
         self.ref_manager.save()
         CrashRecoveryJournal(self.project.root_dir).clear_all()
@@ -580,18 +638,19 @@ class MultiWriterApp(QMainWindow):
     def _open_document_by_id(self, item_id: str):
         if not self.project or item_id not in self.project.items:
             return
+        self._flush_pending_doc_write()
         if self.active_doc_id and self.active_doc_id != item_id:
-            prev_text = (self.latex_editor_tab.get_text()
-                         if self.tabs.currentWidget() == self.latex_editor_tab
-                         else self.editor_tab.get_text())
+            prev_text = self._get_active_document_text(self.active_doc_id)
             self.project.save_text(self.active_doc_id, prev_text)
 
         self.active_doc_id = item_id
         text = self.project.get_text(item_id)
         if text.strip().startswith("\\documentclass") or "\\begin{document}" in text:
+            self._doc_editor_modes[item_id] = "latex"
             self.latex_editor_tab.set_text(text)
             self.tabs.setCurrentWidget(self.latex_editor_tab)
         else:
+            self._doc_editor_modes[item_id] = "markdown"
             self.editor_tab.set_text(text)
             self.tabs.setCurrentWidget(self.editor_tab)
 
@@ -615,22 +674,24 @@ class MultiWriterApp(QMainWindow):
 
     def _on_corkboard_synopsis_changed(self, item_id: str, new_synopsis: str):
         if self.project and self.active_doc_id == item_id:
-            self.inspector.load_item(self.project.items[item_id])
+            self.inspector.load_item(self.project, item_id)
 
     def _on_outliner_item_changed(self, item_id: str, field: str, new_val: str):
         if not self.project or item_id not in self.project.items:
             return
         item = self.project.items[item_id]
         if self.active_doc_id == item_id:
-            self.inspector.load_item(item)
+            self.inspector.load_item(self.project, item.id)
         if field == "title":
-            self.binder.populate(self.project)
+            self.binder.load_project(self.project)
 
     def _on_editor_text_changed(self):
         if self.project and self.active_doc_id:
             txt = self.editor_tab.get_text()
-            self.project.save_text(self.active_doc_id, txt)
-            self.inspector.update_progress()
+            self._doc_editor_modes[self.active_doc_id] = "markdown"
+            self._pending_save_doc_id = self.active_doc_id
+            self._pending_save_text = txt
+            self.save_debounce_timer.start(800)
             self.nlp_timer.start(1500)
             self._mark_modified()
 
@@ -650,11 +711,15 @@ class MultiWriterApp(QMainWindow):
 
     def _trigger_nlp_analysis(self):
         if self.active_doc_id and self.project:
-            self.context_dock.analyze_text(self.editor_tab.get_text())
+            self.context_dock.analyze_text(self._get_active_document_text(self.active_doc_id))
 
     def _on_snapshot_restored(self, item_id: str):
-        if item_id == self.active_doc_id:
-            self.editor_tab.set_text(self.project.get_text(item_id))
+        if item_id == self.active_doc_id and self.project:
+            restored = self.project.get_text(item_id)
+            if self._get_doc_editor_mode(item_id) == "latex":
+                self.latex_editor_tab.set_text(restored)
+            else:
+                self.editor_tab.set_text(restored)
 
     def _compare_snapshot_with_current(self, item_id: str, snap_text: str, current_text: str):
         self.diff_tab.set_diff(snap_text, current_text, original_title="Snapshot Version", revised_title="Current Draft")
@@ -677,8 +742,10 @@ class MultiWriterApp(QMainWindow):
     def _on_latex_text_changed(self):
         if self.project and self.active_doc_id:
             txt = self.latex_editor_tab.get_text()
-            self.project.save_text(self.active_doc_id, txt)
-            self.inspector.update_progress()
+            self._doc_editor_modes[self.active_doc_id] = "latex"
+            self._pending_save_doc_id = self.active_doc_id
+            self._pending_save_text = txt
+            self.save_debounce_timer.start(800)
             self._mark_modified()
 
     def _transfer_to_latex(self, md_text: str):
@@ -691,6 +758,8 @@ class MultiWriterApp(QMainWindow):
             author=author,
             ref_manager=self.ref_manager
         )
+        if self.active_doc_id:
+            self._doc_editor_modes[self.active_doc_id] = "latex"
         self.latex_editor_tab.set_text(tex_content)
         self.tabs.setCurrentWidget(self.latex_editor_tab)
         if hasattr(self, 'status_lbl'):
@@ -701,6 +770,8 @@ class MultiWriterApp(QMainWindow):
         """Converts Overleaf LaTeX manuscript into Markdown and opens Markdown Editor tab."""
         parsed = ManuscriptExporter.import_latex(latex_text)
         md_content = parsed.get("content", "")
+        if self.active_doc_id:
+            self._doc_editor_modes[self.active_doc_id] = "markdown"
         self.editor_tab.set_text(md_content)
         self.tabs.setCurrentWidget(self.editor_tab)
         if hasattr(self, 'status_lbl'):
@@ -718,10 +789,10 @@ class MultiWriterApp(QMainWindow):
             self.tabs.setCurrentWidget(self.latex_editor_tab)
 
     def _insert_data_to_docx_editor(self, text: str):
-        if hasattr(self, 'docx_editor_tab') and self.docx_editor_tab:
-            if hasattr(self.docx_editor_tab, 'editor') and hasattr(self.docx_editor_tab.editor, 'textCursor'):
-                self.docx_editor_tab.editor.textCursor().insertText(text)
-            self.tabs.setCurrentWidget(self.docx_editor_tab)
+        if hasattr(self, 'docx_tab') and self.docx_tab:
+            if hasattr(self.docx_tab, 'editor') and hasattr(self.docx_tab.editor, 'textCursor'):
+                self.docx_tab.editor.textCursor().insertText(text)
+            self.tabs.setCurrentWidget(self.docx_tab)
 
     def _open_dataset_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -789,13 +860,14 @@ class MultiWriterApp(QMainWindow):
     def _take_quick_snapshot(self):
         if not self.project or not self.active_doc_id:
             return
+        self._flush_pending_doc_write()
         note, ok = QInputDialog.getText(self, "Document Snapshot", "Version Note:")
         if ok:
             self.project.take_snapshot(self.active_doc_id, note=note)
             self.inspector.load_item(self.project, self.active_doc_id)
 
     def _check_grammar(self):
-        text = self.editor_tab.get_text()
+        text = self._get_active_document_text()
         report = self.grammar_checker.generate_manuscript_report(text)
         issues = self.grammar_checker.check(text)
         if not issues:
@@ -816,7 +888,7 @@ class MultiWriterApp(QMainWindow):
         QMessageBox.information(self, "ProWritingAid / Grammarly Style Report", "\n".join(msg_lines))
 
     def _request_ai_review(self):
-        self.assistant_dock.request_review(self.editor_tab.get_text())
+        self.assistant_dock.request_review(self._get_active_document_text())
         self.assistant_dock.raise_()
 
     def _prompt_new_project(self, template: str):
@@ -888,31 +960,94 @@ class MultiWriterApp(QMainWindow):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf Project Package", f"{self.project.title}_overleaf.zip", "ZIP Archives (*.zip)")
         if path:
-            text = (self.latex_editor_tab.get_text()
-                    if self.tabs.currentWidget() == self.latex_editor_tab
-                    else self.editor_tab.get_text())
+            is_latex = (self.tabs.currentWidget() == self.latex_editor_tab
+                        or self._get_doc_editor_mode(self.active_doc_id) == "latex")
+            text = self.latex_editor_tab.get_text() if is_latex else self.editor_tab.get_text()
             ManuscriptExporter.export_overleaf_package(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
             QMessageBox.information(self, "Overleaf Package Exported", f"Ready-to-upload Overleaf package created at:\n{path}")
+
+    def _compile_latex_source_to_docx(self, latex_text: str, output_docx: str) -> str:
+        """Compiles LaTeX source to native OpenXML .docx using multiwriter.compiler.compile_overleaf_docx."""
+        from multiwriter.compiler import compile_overleaf_docx
+
+        with tempfile.TemporaryDirectory(prefix="multiwriter_gui_docx_") as tmp_dir:
+            tex_path = os.path.join(tmp_dir, "main.tex")
+            with open(tex_path, "w", encoding="utf-8") as fh:
+                fh.write(latex_text)
+            bib_path = None
+            if self.ref_manager and self.ref_manager.references:
+                bib_path = os.path.join(tmp_dir, "references.bib")
+                try:
+                    self.ref_manager.export_bibtex(bib_path)
+                except Exception:
+                    bib_path = None
+            compile_overleaf_docx(
+                source_path=tex_path,
+                output_docx=output_docx,
+                extra_bib=bib_path,
+                title_override=self.project.title if self.project else None,
+            )
+        return output_docx
+
+    def _export_overleaf_to_docx(self):
+        """Compiles an Overleaf .zip archive or .tex file directly into native OpenXML .docx."""
+        from multiwriter.compiler import compile_overleaf_docx
+
+        source_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Overleaf Archive (.zip) or LaTeX Source (.tex)",
+            "",
+            "Overleaf / LaTeX (*.zip *.tex);;All Files (*)"
+        )
+        if not source_path:
+            return
+        default_out = os.path.splitext(os.path.basename(source_path))[0] + ".docx"
+        out_path, _ = QFileDialog.getSaveFileName(self, "Save Compiled Word Document", default_out, "Word Documents (*.docx)")
+        if not out_path:
+            return
+        try:
+            compile_overleaf_docx(source_path=source_path, output_docx=out_path)
+            QMessageBox.information(self, "Overleaf → DOCX Complete", f"Successfully compiled OpenXML Word document:\n{out_path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Compilation Error", f"Failed to compile Overleaf source to DOCX:\n{e}")
 
     def _export_docx(self):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Word Document", f"{self.project.title}.docx", "Word Documents (*.docx)")
         if path:
-            text = self.editor_tab.get_text()
-            saved_path = ManuscriptExporter.export_docx(text, path, title=self.project.title, author=self.project.author)
+            is_latex = (self.tabs.currentWidget() == self.latex_editor_tab
+                        or self._get_doc_editor_mode(self.active_doc_id) == "latex")
+            if is_latex:
+                latex_text = self.latex_editor_tab.get_text()
+                try:
+                    saved_path = self._compile_latex_source_to_docx(latex_text, path)
+                except Exception:
+                    # Fallback if python-docx/multiwriter dependency unavailable
+                    md_fallback = ManuscriptExporter.import_latex(latex_text).get("content", "")
+                    saved_path = ManuscriptExporter.export_docx(md_fallback, path, title=self.project.title, author=self.project.author)
+            else:
+                text = self.editor_tab.get_text()
+                saved_path = ManuscriptExporter.export_docx(text, path, title=self.project.title, author=self.project.author)
             QMessageBox.information(self, "Exported", f"Successfully exported to:\n{saved_path}")
 
     def _export_latex(self):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Overleaf LaTeX Document", f"{self.project.title}.tex", "LaTeX Files (*.tex)")
         if path:
-            text = (self.latex_editor_tab.get_text()
-                    if self.tabs.currentWidget() == self.latex_editor_tab
-                    else self.editor_tab.get_text())
-            if self.tabs.currentWidget() == self.latex_editor_tab:
+            is_latex = (self.tabs.currentWidget() == self.latex_editor_tab
+                        or self._get_doc_editor_mode(self.active_doc_id) == "latex")
+            if is_latex:
+                text = self.latex_editor_tab.get_text()
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(text)
+                if self.ref_manager and self.ref_manager.references:
+                    target_bib = os.path.join(os.path.dirname(path), "references.bib")
+                    try:
+                        self.ref_manager.export_bibtex(target_bib)
+                    except Exception:
+                        pass
             else:
+                text = self.editor_tab.get_text()
                 ManuscriptExporter.export_latex(text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager)
             QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
 
@@ -920,8 +1055,10 @@ class MultiWriterApp(QMainWindow):
         if not self.project: return
         path, _ = QFileDialog.getSaveFileName(self, "Export Markdown Document", f"{self.project.title}.md", "Markdown (*.md)")
         if path:
+            is_latex = (self.tabs.currentWidget() == self.latex_editor_tab
+                        or self._get_doc_editor_mode(self.active_doc_id) == "latex")
             text = (ManuscriptExporter.import_latex(self.latex_editor_tab.get_text())["content"]
-                    if self.tabs.currentWidget() == self.latex_editor_tab
+                    if is_latex
                     else self.editor_tab.get_text())
             ManuscriptExporter.export_markdown(text, path)
             QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
@@ -932,6 +1069,8 @@ class MultiWriterApp(QMainWindow):
         self.inspector.setVisible(not self.is_focus_mode)
         self.context_dock.setVisible(not self.is_focus_mode)
         self.assistant_dock.setVisible(not self.is_focus_mode)
+        if hasattr(self, "asset_shelf") and self.asset_shelf:
+            self.asset_shelf.setVisible(not self.is_focus_mode)
         if self.is_focus_mode:
             self.showFullScreen()
         else:
@@ -952,9 +1091,7 @@ class MultiWriterApp(QMainWindow):
             journal = CrashRecoveryJournal(self.project.root_dir)
             active_item = self.project.items.get(self.active_doc_id)
             title = active_item.title if active_item else "Document"
-            current_text = (self.latex_editor_tab.get_text()
-                            if self.tabs.currentWidget() == self.latex_editor_tab
-                            else self.editor_tab.get_text())
+            current_text = self._get_active_document_text(self.active_doc_id)
             journal.record_dirty_draft(self.active_doc_id, title, current_text)
 
 
@@ -973,7 +1110,11 @@ class MultiWriterApp(QMainWindow):
                         self.project.save_text(doc_id, data["content"])
                 journal.clear_all()
                 if self.active_doc_id in drafts:
-                    self.editor_tab.set_text(drafts[self.active_doc_id]["content"])
+                    recovered_text = drafts[self.active_doc_id]["content"]
+                    if self._get_doc_editor_mode(self.active_doc_id) == "latex":
+                        self.latex_editor_tab.set_text(recovered_text)
+                    else:
+                        self.editor_tab.set_text(recovered_text)
                 QMessageBox.information(self, "Recovered", "Drafts successfully restored!")
             else:
                 journal.clear_all()
@@ -1014,6 +1155,7 @@ class MultiWriterApp(QMainWindow):
 
     def closeEvent(self, event):
         if self.project:
+            self._flush_pending_doc_write()
             if getattr(self.project, '_dirty', False):
                 reply = QMessageBox.question(
                     self, "Unsaved Changes",

@@ -5,10 +5,13 @@ Integrates directly with Markdown and LaTeX manuscript editors.
 """
 
 import os
+import ast
+import json
+import math
 import time
 import uuid
 from typing import Optional, List, Dict, Any
-from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata
+from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata, safe_eval_arithmetic
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
 from .story_analytics import StoryAnalyticsExtractor
@@ -70,11 +73,16 @@ except ImportError:
         def currentData(self): return None
         def text(self): return getattr(self, "_current_text", "")
         def setText(self, text, *a, **k): self._current_text = str(text)
-        def isChecked(self): return True
+        def toPlainText(self): return getattr(self, "_current_text", "")
+        def setPlainText(self, text, *a, **k): self._current_text = str(text)
+        def isChecked(self): return getattr(self, "_checked", True)
+        def setChecked(self, val): self._checked = bool(val)
         def setRowCount(self, *a): pass
         def setColumnCount(self, *a): pass
         def setHorizontalHeaderLabels(self, *a): pass
         def setItem(self, *a): pass
+        def currentRow(self): return getattr(self, "_current_row", -1)
+        def currentColumn(self): return getattr(self, "_current_col", -1)
         def horizontalHeader(self):
             class _H:
                 def setSectionResizeMode(self, *a, **k): pass
@@ -82,6 +90,17 @@ except ImportError:
         def setSelectionBehavior(self, *a): pass
         def setHtml(self, *a, **k): pass
         def blockSignals(self, *a): pass
+        def setVisible(self, *a): pass
+        def setFont(self, *a): pass
+        def setReadOnly(self, *a): pass
+        def setAlternatingRowColors(self, *a): pass
+        def setOpenExternalLinks(self, *a): pass
+        def setSizes(self, *a): pass
+        def addTab(self, *a, **k): pass
+        def setCurrentIndex(self, *a): pass
+        def addRow(self, *a, **k): pass
+        def setToolTip(self, *a): pass
+        def setTextAlignment(self, *a): pass
     QWidget = _DummyWidget
     QVBoxLayout = _DummyWidget
     QHBoxLayout = _DummyWidget
@@ -99,16 +118,26 @@ except ImportError:
     QTabWidget = _DummyWidget
     QFileDialog = _DummyWidget
     class QMessageBox(_DummyWidget):
+        class StandardButton:
+            Yes = 1
+            No = 0
         @staticmethod
         def information(*a, **k): pass
         @staticmethod
         def warning(*a, **k): pass
         @staticmethod
         def critical(*a, **k): pass
+        @staticmethod
+        def question(*a, **k): return QMessageBox.StandardButton.No
     QCheckBox = _DummyWidget
     QGroupBox = _DummyWidget
     QFormLayout = _DummyWidget
     QTextBrowser = _DummyWidget
+    QTextEdit = _DummyWidget
+    class QFont:
+        def __init__(self, *a, **k): pass
+    class QColor:
+        def __init__(self, *a, **k): pass
     class QHeaderView(_DummyWidget):
         class ResizeMode:
             Interactive = 0
@@ -131,8 +160,13 @@ except ImportError:
         class _Signal:
             def __init__(self): self._cbs = []
             def connect(self, cb): self._cbs.append(cb)
+            def disconnect(self, cb=None):
+                if cb is None:
+                    self._cbs.clear()
+                elif cb in self._cbs:
+                    self._cbs.remove(cb)
             def emit(self, *a, **k):
-                for cb in self._cbs: cb(*a, **k)
+                for cb in list(self._cbs): cb(*a, **k)
         return _Signal()
 
 
@@ -153,6 +187,8 @@ class DataStudioWidget(QWidget):
         self.current_file_path: Optional[str] = None
         self.project_path: Optional[str] = None
         self.project: Optional[Any] = None
+        self._filtered_row_indices: List[int] = []
+        self._last_rendered_svg: str = ""
         self._last_math_report: str = ""
         self._init_ui()
 
@@ -270,6 +306,7 @@ class DataStudioWidget(QWidget):
         self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.grid.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.grid.itemChanged.connect(self._on_cell_changed)
+        self.grid.currentCellChanged.connect(self._on_cell_selected)
         tbl_layout.addWidget(self.grid)
 
         # Column stats bar
@@ -556,8 +593,11 @@ class DataStudioWidget(QWidget):
 
         self.load_dataset(dataset, file_path=file_path)
 
-    def _populate_grid(self, dataset: TabularDataset):
+    def _populate_grid(self, dataset: TabularDataset, row_indices: Optional[List[int]] = None):
         self._is_populating = True
+        self._filtered_row_indices = (
+            list(row_indices) if row_indices is not None else list(range(dataset.row_count))
+        )
         self.grid.blockSignals(True)
         self.grid.clear()
         self.grid.setRowCount(dataset.row_count)
@@ -580,12 +620,19 @@ class DataStudioWidget(QWidget):
 
         self.grid.blockSignals(False)
         self._is_populating = False
-        self.grid.currentCellChanged.connect(self._on_cell_selected)
+
+    def _map_grid_row_to_dataset(self, grid_row: int) -> int:
+        """Maps a visible (possibly filtered) grid row index to the underlying dataset row index."""
+        indices = getattr(self, "_filtered_row_indices", None)
+        if indices is not None and 0 <= grid_row < len(indices):
+            return indices[grid_row]
+        return grid_row
 
     def _on_cell_changed(self, item):
         if getattr(self, '_is_populating', False) or not self.dataset:
             return
-        row = item.row()
+        grid_row = item.row()
+        row = self._map_grid_row_to_dataset(grid_row)
         col = item.column()
         raw_text = item.text().strip()
 
@@ -608,9 +655,13 @@ class DataStudioWidget(QWidget):
         if not self.dataset:
             return
         curr = self.grid.currentRow()
-        insert_idx = curr + 1 if curr >= 0 else self.dataset.row_count
+        insert_idx = (self._map_grid_row_to_dataset(curr) + 1) if curr >= 0 else self.dataset.row_count
         self.dataset.add_row(at_index=insert_idx)
-        self._populate_grid(self.dataset)
+        search_q = self.txt_search.text().strip() if hasattr(self, "txt_search") else ""
+        if search_q:
+            self._on_search_filter(search_q)
+        else:
+            self._populate_grid(self.dataset)
         self._is_dirty = True
 
     def _on_delete_row(self):
@@ -618,8 +669,13 @@ class DataStudioWidget(QWidget):
             return
         curr = self.grid.currentRow()
         if curr >= 0:
-            self.dataset.delete_row(curr)
-            self._populate_grid(self.dataset)
+            target_row = self._map_grid_row_to_dataset(curr)
+            self.dataset.delete_row(target_row)
+            search_q = self.txt_search.text().strip() if hasattr(self, "txt_search") else ""
+            if search_q:
+                self._on_search_filter(search_q)
+            else:
+                self._populate_grid(self.dataset)
             self._is_dirty = True
 
     def _on_add_column(self):
@@ -768,10 +824,15 @@ class DataStudioWidget(QWidget):
             self._populate_grid(self.dataset)
             return
 
-        filtered = self.dataset.filter_rows(
-            lambda r: any(q in str(v).lower() for v in r.values() if v is not None)
-        )
-        self._populate_grid(filtered)
+        matching_indices: List[int] = []
+        filtered_rows: List[List[Any]] = []
+        for idx, r in enumerate(self.dataset.rows):
+            if any(q in str(v).lower() for v in r if v is not None):
+                matching_indices.append(idx)
+                filtered_rows.append(r)
+
+        filtered = TabularDataset(f"{self.dataset.name} (Filtered)", self.dataset.columns, filtered_rows)
+        self._populate_grid(filtered, row_indices=matching_indices)
 
     def _on_sheet_changed(self, sheet_name: str):
         if self.current_file_path and sheet_name:
@@ -818,7 +879,7 @@ class DataStudioWidget(QWidget):
         label = f"fig:{filename.replace('.svg', '')}"
 
         md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{filename}", caption, label)
-        latex_fig = TableauPlotterEngine.to_latex_figure(f"figures/{filename}", caption, label)
+        latex_fig = TableauPlotterEngine.to_latex_figure(f"figures/{filename}", caption, label, prefer_pdf=True)
 
         self.insert_markdown_requested.emit(md_fig)
         self.insert_latex_requested.emit(latex_fig)
@@ -932,10 +993,55 @@ class DataStudioWidget(QWidget):
             )
         elif "Custom Mathematical Script" in preset:
             self.txt_math_input.setText(
-                "# Python Mathematical Studio\n"
-                "# Available objects: dataset, RLibrary, StataEngine, StatisticaEngine, ExcelEngine, MatrixEngine, SimplexLPSolver, OptimizeEngine\n"
-                "print('Dataset rows:', dataset.row_count if dataset else 0)"
+                "# Safe Literal / Arithmetic Calculator (arbitrary code execution disabled)\n"
+                "# Enter either a numeric arithmetic expression (e.g., (12.5 + 7.5) / 4)\n"
+                "# or JSON / key = literal parameters, or select a structured preset above.\n"
+                "(12.5 + 7.5) / 4"
             )
+
+    @staticmethod
+    def _parse_safe_value(val_str: str) -> Any:
+        """Parses a single parameter value safely via ast.literal_eval or bounded arithmetic (never eval/exec)."""
+        s = val_str.strip()
+        if not s:
+            return ""
+        try:
+            return ast.literal_eval(s)
+        except (ValueError, SyntaxError):
+            pass
+        try:
+            return safe_eval_arithmetic(s)
+        except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
+            pass
+        return s
+
+    @classmethod
+    def _parse_safe_params(cls, raw_input: str) -> Dict[str, Any]:
+        """
+        Safely parses JSON objects or line-oriented 'key = literal' assignments.
+        Strictly rejects arbitrary code execution.
+        """
+        text = (raw_input or "").strip()
+        if not text:
+            return {}
+        if text.startswith("{"):
+            parsed = json.loads(text)
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON parameter input must be an object mapping keys to values.")
+            return parsed
+
+        params: Dict[str, Any] = {}
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            if key:
+                params[key] = cls._parse_safe_value(v)
+        return params
 
     def _on_run_math_analytics(self):
         preset = self.cb_math_preset.currentText()
@@ -980,10 +1086,9 @@ class DataStudioWidget(QWidget):
             elif "R Welch Two-Sample t-test" in preset:
                 if not self.dataset:
                     raise ValueError("No dataset loaded.")
-                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
-                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
-                col_x = params.get("x", self.dataset.columns[0])
-                col_y = params.get("y", self.dataset.columns[1] if len(self.dataset.columns) > 1 else self.dataset.columns[0])
+                params = self._parse_safe_params(raw_input)
+                col_x = str(params.get("x", self.dataset.columns[0]))
+                col_y = str(params.get("y", self.dataset.columns[1] if len(self.dataset.columns) > 1 else self.dataset.columns[0]))
                 vx = self.dataset.get_numeric_values(col_x)
                 vy = self.dataset.get_numeric_values(col_y)
                 tt = RLibrary.t_test(vx, vy)
@@ -999,12 +1104,51 @@ class DataStudioWidget(QWidget):
                     f"================================================================================"
                 )
 
+            elif "R One-Way ANOVA" in preset:
+                params = self._parse_safe_params(raw_input)
+                if "groups" in params and isinstance(params["groups"], (list, tuple)):
+                    group_lists = [list(g) for g in params["groups"]]
+                    title_desc = f"{len(group_lists)} literal groups"
+                else:
+                    if not self.dataset:
+                        raise ValueError("No dataset loaded (or supply literal 'groups = [[...], [...]]').")
+                    grp_col = str(params.get("group", self.dataset.columns[0]))
+                    meas_col = str(params.get("measure", self.dataset.columns[-1]))
+                    if grp_col not in self.dataset.columns or meas_col not in self.dataset.columns:
+                        raise ValueError(f"Columns '{grp_col}' and/or '{meas_col}' not found in dataset.")
+                    g_idx = self.dataset.columns.index(grp_col)
+                    m_idx = self.dataset.columns.index(meas_col)
+                    grouped: Dict[str, List[float]] = {}
+                    for r in self.dataset.rows:
+                        if g_idx < len(r) and m_idx < len(r) and r[g_idx] is not None and r[m_idx] is not None:
+                            if isinstance(r[m_idx], bool):
+                                continue
+                            try:
+                                fv = float(str(r[m_idx]).replace(",", "").strip())
+                                if math.isfinite(fv):
+                                    grouped.setdefault(str(r[g_idx]), []).append(fv)
+                            except (ValueError, TypeError):
+                                continue
+                    group_lists = [vals for vals in grouped.values() if vals]
+                    title_desc = f"'{meas_col}' by '{grp_col}' ({len(group_lists)} groups)"
+
+                anova = RLibrary.aov(*group_lists)
+                report = (
+                    f"================================================================================\n"
+                    f"R One-Way ANOVA: {title_desc}\n"
+                    f"================================================================================\n"
+                    f"Between Groups: SS = {anova['ss_between']:.4f}, df = {anova['df_between']}, MS = {anova['ms_between']:.4f}\n"
+                    f"Within Groups:  SS = {anova['ss_within']:.4f}, df = {anova['df_within']}, MS = {anova['ms_within']:.4f}\n"
+                    f"F-statistic = {anova['f_statistic']:.4f}, p-value = {anova['p_value']:.4e}\n"
+                    f"Conclusion: {'Statistically significant group difference (p < 0.05)' if anova['p_value'] < 0.05 else 'No statistically significant group difference (p >= 0.05)'}\n"
+                    f"================================================================================"
+                )
+
             elif "Statistica Six Sigma Process Capability" in preset:
                 if not self.dataset:
                     raise ValueError("No dataset loaded.")
-                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
-                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
-                var_name = params.get("variable", self.dataset.columns[0])
+                params = self._parse_safe_params(raw_input)
+                var_name = str(params.get("variable", self.dataset.columns[0]))
                 usl = float(params.get("USL", 100))
                 lsl = float(params.get("LSL", 0))
                 vals = self.dataset.get_numeric_values(var_name)
@@ -1027,9 +1171,8 @@ class DataStudioWidget(QWidget):
             elif "Statistica Shewhart X-bar & R" in preset:
                 if not self.dataset:
                     raise ValueError("No dataset loaded.")
-                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
-                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
-                var_name = params.get("variable", self.dataset.columns[0])
+                params = self._parse_safe_params(raw_input)
+                var_name = str(params.get("variable", self.dataset.columns[0]))
                 sz = int(params.get("subgroup_size", 5))
                 vals = self.dataset.get_numeric_values(var_name)
                 spc = StatisticaEngine.xbar_r_chart(vals, subgroup_size=sz)
@@ -1049,10 +1192,12 @@ class DataStudioWidget(QWidget):
             elif "Statistica Principal Component Analysis" in preset:
                 if not self.dataset:
                     raise ValueError("No dataset loaded.")
-                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
-                params = {l.split("=")[0].strip(): l.split("=")[1].strip() for l in lines}
-                vars_str = params.get("variables", ", ".join(self.dataset.columns[:4]))
-                chosen = [v.strip() for v in vars_str.split(",") if v.strip() in self.dataset.columns]
+                params = self._parse_safe_params(raw_input)
+                raw_vars = params.get("variables", ", ".join(self.dataset.columns[:4]))
+                if isinstance(raw_vars, (list, tuple)):
+                    chosen = [str(v).strip() for v in raw_vars if str(v).strip() in self.dataset.columns]
+                else:
+                    chosen = [v.strip() for v in str(raw_vars).split(",") if v.strip() in self.dataset.columns]
                 matrix = [[float(r[self.dataset.columns.index(c)]) for c in chosen] for r in self.dataset.rows]
                 pca_res = StatisticaEngine.pca(matrix, var_names=chosen)
                 report_lines = [
@@ -1075,18 +1220,18 @@ class DataStudioWidget(QWidget):
                 report = "\n".join(report_lines)
 
             elif "Excel Financial Analysis" in preset:
-                lines = [l.strip() for l in raw_input.splitlines() if "=" in l]
-                params = {}
-                for l in lines:
-                    k, v = l.split("=", 1)
-                    params[k.strip()] = eval(v.strip())
+                params = self._parse_safe_params(raw_input)
                 rate = float(params.get("rate", 0.05 / 12))
+                discount_rate = float(params.get("discount_rate", rate))
                 nper = int(params.get("nper", 360))
                 pv = float(params.get("pv", 250000))
                 cfs = params.get("cash_flows", [-250000, 15000, 20000, 30000, 45000, 60000])
+                if not isinstance(cfs, (list, tuple)) or not cfs:
+                    raise ValueError("cash_flows must be a non-empty list of numbers.")
+                cfs_num = [float(x) for x in cfs]
                 pmt = ExcelEngine.PMT(rate, nper, pv)
-                npv = ExcelEngine.NPV(0.08, *cfs[1:]) + cfs[0]
-                irr = ExcelEngine.IRR(cfs)
+                npv = cfs_num[0] + sum(val / ((1.0 + discount_rate) ** t) for t, val in enumerate(cfs_num[1:], 1))
+                irr = ExcelEngine.IRR(cfs_num)
                 report = (
                     f"================================================================================\n"
                     f"Excel Financial Modeling & Valuation Analysis\n"
@@ -1094,20 +1239,24 @@ class DataStudioWidget(QWidget):
                     f"Loan Payment (PMT):        ${abs(pmt):,.2f} per period (Rate={rate*100:.2f}%, nper={nper})\n"
                     f"Total Loan Cost:           ${abs(pmt)*nper:,.2f} (Total Interest = ${abs(pmt)*nper - pv:,.2f})\n"
                     f"--------------------------------------------------------------------------------\n"
-                    f"Cash Flows:                {cfs}\n"
-                    f"Net Present Value (NPV):   ${npv:,.2f} (Discount Rate = 8.0%)\n"
+                    f"Cash Flows:                {cfs_num}\n"
+                    f"Net Present Value (NPV):   ${npv:,.2f} (Discount Rate = {discount_rate*100:.2f}%)\n"
                     f"Internal Rate of Return:   {irr*100:.2f}%\n"
                     f"Decision Rule:             {'Accept Project (NPV > 0 and IRR > Discount Rate)' if npv > 0 else 'Reject Project (NPV <= 0)'}\n"
                     f"================================================================================"
                 )
 
             elif "Linear Programming Simplex" in preset:
-                loc = {}
-                exec(raw_input, {"MatrixEngine": MatrixEngine, "SimplexLPSolver": SimplexLPSolver}, loc)
-                c = loc.get("c", [-3.0, -2.0])
-                a_ub = loc.get("A_ub", [[1.0, 1.0], [2.0, 1.0]])
-                b_ub = loc.get("b_ub", [4.0, 5.0])
-                sol = SimplexLPSolver.solve(c=c, a_ub=a_ub, b_ub=b_ub)
+                params = self._parse_safe_params(raw_input)
+                c = params.get("c", [-3.0, -2.0])
+                a_ub = params.get("A_ub", params.get("a_ub", [[1.0, 1.0], [2.0, 1.0]]))
+                b_ub = params.get("b_ub", [4.0, 5.0])
+                a_eq = params.get("A_eq", params.get("a_eq"))
+                b_eq = params.get("b_eq")
+                maximize = bool(params.get("maximize", False))
+                sol = SimplexLPSolver.solve(
+                    c=c, a_ub=a_ub, b_ub=b_ub, a_eq=a_eq, b_eq=b_eq, maximize=maximize
+                )
                 report = (
                     f"================================================================================\n"
                     f"Linear Programming Solution (Primal Two-Phase Simplex)\n"
@@ -1122,10 +1271,9 @@ class DataStudioWidget(QWidget):
                 )
 
             elif "Matrix Equation Linear Solver" in preset:
-                loc = {}
-                exec(raw_input, {"MatrixEngine": MatrixEngine}, loc)
-                A = loc.get("A", [[4.0, 7.0], [2.0, 6.0]])
-                b = loc.get("b", [19.0, 14.0])
+                params = self._parse_safe_params(raw_input)
+                A = params.get("A", [[4.0, 7.0], [2.0, 6.0]])
+                b = params.get("b", [19.0, 14.0])
                 x = MatrixEngine.solve_linear_system(A, b)
                 det = MatrixEngine.determinant(A)
                 inv = MatrixEngine.inverse(A)
@@ -1140,26 +1288,54 @@ class DataStudioWidget(QWidget):
                 )
 
             else:
-                loc = {
-                    "dataset": self.dataset,
-                    "RLibrary": RLibrary,
-                    "StataEngine": StataEngine,
-                    "StatisticaEngine": StatisticaEngine,
-                    "ExcelEngine": ExcelEngine,
-                    "MatrixEngine": MatrixEngine,
-                    "SimplexLPSolver": SimplexLPSolver,
-                    "OptimizeEngine": OptimizeEngine,
-                    "StatDistributions": StatDistributions
-                }
-                import io, sys
-                out_buf = io.StringIO()
-                old_stdout = sys.stdout
-                sys.stdout = out_buf
-                try:
-                    exec(raw_input, loc)
-                finally:
-                    sys.stdout = old_stdout
-                report = out_buf.getvalue() or "Script executed successfully with no printed output."
+                # Safe mode: NEVER execute arbitrary Python code. Support literal arithmetic or JSON/key-value inspection.
+                cleaned_lines = [
+                    ln.strip() for ln in raw_input.splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")
+                ]
+                expr_candidate = " ".join(cleaned_lines)
+                if not expr_candidate:
+                    report = (
+                        "Safe Mode: Arbitrary Python code execution is disabled.\n"
+                        "Enter a numeric arithmetic expression (e.g., (12.5 + 7.5) / 4), "
+                        "a JSON / key=literal block, or choose one of the built-in statistical presets above."
+                    )
+                else:
+                    try:
+                        val = safe_eval_arithmetic(expr_candidate)
+                        report = (
+                            "================================================================================\n"
+                            "Safe Arithmetic Expression Result\n"
+                            "================================================================================\n"
+                            f"Expression: {expr_candidate}\n"
+                            f"Result:     {val}\n"
+                            "================================================================================"
+                        )
+                    except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
+                        try:
+                            parsed = self._parse_safe_params(raw_input)
+                            if parsed:
+                                report = (
+                                    "================================================================================\n"
+                                    "Safe Parameter Inspection (Arbitrary Code Execution Disabled)\n"
+                                    "================================================================================\n"
+                                    f"Parsed literal parameters: {json.dumps(parsed, indent=2, default=str)}\n"
+                                    "Select a structured preset (R, Stata, Statistica, Excel, Simplex, Matrix) "
+                                    "or run external reproducible Python/R/Quarto scripts outside the UI.\n"
+                                    "================================================================================"
+                                )
+                            else:
+                                report = (
+                                    "Safe Mode: Arbitrary Python code execution is disabled for security.\n"
+                                    "Use a structured preset above, a pure arithmetic expression (+, -, *, /), "
+                                    "or JSON/key=literal inputs."
+                                )
+                        except Exception:
+                            report = (
+                                "Safe Mode: Arbitrary Python code execution is disabled for security.\n"
+                                "Use a structured preset above, a pure arithmetic expression (+, -, *, /), "
+                                "or JSON/key=literal inputs."
+                            )
 
         except Exception as e:
             report = f"❌ Execution Error: {str(e)}"

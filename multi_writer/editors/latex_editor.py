@@ -430,8 +430,10 @@ class LaTeXLibraryCatalog:
 
     @classmethod
     def has_package(cls, latex_text: str, package_name: str) -> bool:
+        # Ignore LaTeX comments (% to EOL, respecting escaped \%)
+        uncommented = re.sub(r'(?<!\\)%.*', '', latex_text)
         pattern = r'\\usepackage(?:\s*\[[^\]]*\])?\s*\{[^}]*\b' + re.escape(package_name) + r'\b[^}]*\}'
-        return bool(re.search(pattern, latex_text))
+        return bool(re.search(pattern, uncommented))
 
     @classmethod
     def inject_package(cls, latex_text: str, package_name: str, options: str = "") -> str:
@@ -446,6 +448,14 @@ class LaTeXLibraryCatalog:
             doc_idx = latex_text.find(r"\begin{document}")
             preamble = latex_text[:doc_idx]
             post = latex_text[doc_idx:]
+
+            # Keep hyperref loaded last when injecting other packages
+            if package_name != "hyperref":
+                href_match = re.search(r'^[ \t]*\\usepackage(?:\[[^\]]*\])?\{[^}]*\bhyperref\b[^}]*\}', preamble, flags=re.MULTILINE)
+                if href_match:
+                    insert_pos = href_match.start()
+                    preamble = preamble[:insert_pos] + line_to_add + "\n" + preamble[insert_pos:]
+                    return preamble + post
 
             pkg_matches = list(re.finditer(r'\\usepackage(?:\[[^\]]*\])?\{[^}]*\}', preamble))
             if pkg_matches:
@@ -1182,7 +1192,15 @@ class OfflinePDFCompiler:
                 output_dir: Optional[str] = None, job_name: str = "manuscript") -> CompileResult:
         start_time = time.time()
         available = cls.detect_available_engines()
-        target_engine = engine or (available[0] if available else "none")
+        engine_map = {
+            "pdflatex": "pdflatex",
+            "xelatex": "xelatex",
+            "lualatex": "lualatex",
+            "tectonic": "tectonic",
+            "none": "none",
+        }
+        requested = engine_map.get(engine.strip().lower(), engine.strip().lower()) if engine else None
+        target_engine = requested or (available[0] if available else "none")
 
         if target_engine == "none" or target_engine not in available:
             diag_issues = LaTeXDiagnosticsEngine.diagnose(latex_text)
@@ -1199,21 +1217,37 @@ class OfflinePDFCompiler:
                 duration=time.time() - start_time
             )
 
+        # Sanitize job_name to prevent path traversal or leading-dash flag injection
+        safe_job = re.sub(r'[^a-zA-Z0-9._\-]', '_', os.path.basename(job_name or "manuscript")).lstrip(".-") or "manuscript"
+
+        created_tmp = output_dir is None
         work_dir = output_dir or tempfile.mkdtemp(prefix="multiwriter_tex_")
-        tex_path = os.path.join(work_dir, f"{job_name}.tex")
-        pdf_path = os.path.join(work_dir, f"{job_name}.pdf")
-        log_path = os.path.join(work_dir, f"{job_name}.log")
+        tex_path = os.path.join(work_dir, f"{safe_job}.tex")
+        pdf_path = os.path.join(work_dir, f"{safe_job}.pdf")
+        log_path = os.path.join(work_dir, f"{safe_job}.log")
 
         with open(tex_path, "w", encoding="utf-8") as f:
             f.write(latex_text)
 
+        env = os.environ.copy()
+        env["openin_any"] = "p"
+        env["openout_any"] = "p"
+
         if target_engine == "tectonic":
-            cmd = ["tectonic", "--outdir", work_dir, tex_path]
+            cmd = ["tectonic", "--outdir", work_dir, "--", tex_path]
         else:
-            cmd = [target_engine, "-interaction=nonstopmode", "-halt-on-error", f"-output-directory={work_dir}", tex_path]
+            cmd = [
+                target_engine,
+                "-no-shell-escape",
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                f"-output-directory={work_dir}",
+                "--",
+                tex_path,
+            ]
 
         try:
-            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45, text=True)
+            res = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45, text=True)
             log_content = res.stdout or ""
             if os.path.exists(log_path):
                 with open(log_path, "r", encoding="utf-8", errors="replace") as f_log:
@@ -1221,6 +1255,8 @@ class OfflinePDFCompiler:
 
             success = os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 0
             errors = cls.parse_tex_log(log_content)
+            if not success and created_tmp:
+                shutil.rmtree(work_dir, ignore_errors=True)
             return CompileResult(
                 success=success,
                 engine=target_engine,
@@ -1230,6 +1266,8 @@ class OfflinePDFCompiler:
                 duration=time.time() - start_time
             )
         except Exception as e:
+            if created_tmp:
+                shutil.rmtree(work_dir, ignore_errors=True)
             return CompileResult(
                 success=False,
                 engine=target_engine,
@@ -1280,7 +1318,6 @@ class LaTeXPreambleManager:
             "\\usepackage[utf8]{inputenc}",
             "\\usepackage{amsmath,amsfonts,amssymb,mathtools}",
             "\\usepackage{graphicx}",
-            "\\usepackage{hyperref}",
             "\\usepackage{booktabs}",
             "\\usepackage{cite}",
             "\\usepackage{xcolor}",
@@ -1295,6 +1332,7 @@ class LaTeXPreambleManager:
             "\\usepackage{microtype}",
             "\\usepackage{enumitem}",
             "\\usepackage{setspace}",
+            "\\usepackage{hyperref}",
             f"\\{line_spacing}",
             "",
             f"\\title{{{title}}}",
@@ -1310,10 +1348,12 @@ class LaTeXPreambleManager:
     @classmethod
     def wrap_body(cls, body_content: str, title: str = "Manuscript", author: str = "Author",
                   doc_class: str = "article", font_size: str = "11pt", paper: str = "a4paper",
-                  margins: str = "1in", bib_file: Optional[str] = "references.bib") -> str:
+                  margins: str = "1in", bib_file: Optional[str] = "references.bib",
+                  line_spacing: str = "singlespacing") -> str:
         """Wraps document body into a complete compile-ready Overleaf document."""
         preamble = cls.get_default_preamble(title=title, author=author, doc_class=doc_class,
-                                            font_size=font_size, paper=paper, margins=margins)
+                                            font_size=font_size, paper=paper, margins=margins,
+                                            line_spacing=line_spacing)
         lines = [preamble, body_content.strip()]
         if bib_file:
             bib_stem = os.path.splitext(bib_file)[0]
@@ -2951,21 +2991,9 @@ if PYQT_AVAILABLE:
             btn_eq_env.clicked.connect(self._insert_equation_env)
             r_layout.addWidget(btn_eq_env)
 
-            # Math tools dropdown
+            # Math tools dropdown (single source of truth shared with _insert_math_tool)
             self.cb_math = QComboBox()
-            self.cb_math.addItems([
-                "∑ Math Tools...",
-                "Fraction (\\frac{a}{b})",
-                "Square Root (\\sqrt{x})",
-                "Integral (\\int_a^b)",
-                "Summation (\\sum_i^n)",
-                "Limit (\\lim_{x \\to 0})",
-                "Vector (\\vec{v})",
-                "Matrix (pmatrix)",
-                "Matrix (bmatrix)",
-                "Cases (\\begin{cases})",
-                "Align (\\begin{align})"
-            ])
+            self.cb_math.addItems([label for label, _ in self.MATH_TOOL_ENTRIES])
             self.cb_math.activated.connect(self._insert_math_tool)
             r_layout.addWidget(self.cb_math)
 
@@ -3130,22 +3158,26 @@ if PYQT_AVAILABLE:
             eq = "\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n"
             self.insert_text_at_cursor(f"\n{eq}\n")
 
+        MATH_TOOL_ENTRIES = [
+            ("∑ Math Tools...", ""),
+            ("Fraction (\\frac{a}{b})", "\\frac{numerator}{denominator}"),
+            ("Square Root (\\sqrt{x})", "\\sqrt{x}"),
+            ("Integral (\\int_a^b)", "\\int_{a}^{b} f(x) \\, dx"),
+            ("Summation (\\sum_i^n)", "\\sum_{i=1}^{n} x_i"),
+            ("Limit (\\lim_{x \\to 0})", "\\lim_{x \\to 0} f(x)"),
+            ("Vector (\\vec{v})", "\\vec{v}"),
+            ("Matrix (pmatrix)", "\\begin{pmatrix}\n  a & b \\\\\n  c & d\n\\end{pmatrix}"),
+            ("Matrix (bmatrix)", "\\begin{bmatrix}\n  1 & 0 \\\\\n  0 & 1\n\\end{bmatrix}"),
+            ("Cases (\\begin{cases})", "\\begin{cases}\n  a & \\text{if } x > 0 \\\\\n  b & \\text{otherwise}\n\\end{cases}"),
+            ("Align (\\begin{align})", "\\begin{align}\n  y &= ax + b \\\\\n  z &= cy + d\n\\end{align}"),
+        ]
+
         def _insert_math_tool(self, idx: int):
-            if idx == 0:
+            if idx <= 0 or idx >= len(self.MATH_TOOL_ENTRIES):
                 return
-            snippets = [
-                "",
-                "\\frac{numerator}{denominator}",
-                "\\sqrt{x}",
-                "\\int_{a}^{b} f(x) \\, dx",
-                "\\sum_{i=1}^{n} x_i",
-                "\\begin{pmatrix}\n  a & b \\\\\n  c & d\n\\end{pmatrix}",
-                "\\begin{bmatrix}\n  1 & 0 \\\\\n  0 & 1\n\\end{bmatrix}",
-                "\\begin{cases}\n  a & \\text{if } x > 0 \\\\\n  b & \\text{otherwise}\n\\end{cases}",
-                "\\begin{align}\n  y &= ax + b \\\\\n  z &= cy + d\n\\end{align}"
-            ]
-            if idx < len(snippets):
-                self.insert_text_at_cursor(f"\n{snippets[idx]}\n")
+            snippet = self.MATH_TOOL_ENTRIES[idx][1]
+            if snippet:
+                self.insert_text_at_cursor(f"\n{snippet}\n")
             self.cb_math.setCurrentIndex(0)
 
         def _insert_structure(self, idx: int):
@@ -3251,7 +3283,10 @@ if PYQT_AVAILABLE:
 
             out_dir = os.path.dirname(path)
             stem = os.path.splitext(os.path.basename(path))[0]
-            res = OfflinePDFCompiler.compile(self.get_text(), output_dir=out_dir, job_name=stem)
+            selected_engine = self.cb_engine.currentText().strip().lower() if hasattr(self, "cb_engine") else None
+            if selected_engine and selected_engine not in engines:
+                selected_engine = engines[0]
+            res = OfflinePDFCompiler.compile(self.get_text(), engine=selected_engine, output_dir=out_dir, job_name=stem)
             if res.success:
                 QMessageBox.information(self, "Compilation Successful", f"PDF compiled successfully via {res.engine} in {res.duration:.2f}s:\n{path}")
             else:
@@ -3471,6 +3506,20 @@ if PYQT_AVAILABLE:
 else:
     class OverleafLaTeXEditor:
         """Headless mock for CI environments without PyQt6/PyQt5."""
+        MATH_TOOL_ENTRIES = [
+            ("∑ Math Tools...", ""),
+            ("Fraction (\\frac{a}{b})", "\\frac{numerator}{denominator}"),
+            ("Square Root (\\sqrt{x})", "\\sqrt{x}"),
+            ("Integral (\\int_a^b)", "\\int_{a}^{b} f(x) \\, dx"),
+            ("Summation (\\sum_i^n)", "\\sum_{i=1}^{n} x_i"),
+            ("Limit (\\lim_{x \\to 0})", "\\lim_{x \\to 0} f(x)"),
+            ("Vector (\\vec{v})", "\\vec{v}"),
+            ("Matrix (pmatrix)", "\\begin{pmatrix}\n  a & b \\\\\n  c & d\n\\end{pmatrix}"),
+            ("Matrix (bmatrix)", "\\begin{bmatrix}\n  1 & 0 \\\\\n  0 & 1\n\\end{bmatrix}"),
+            ("Cases (\\begin{cases})", "\\begin{cases}\n  a & \\text{if } x > 0 \\\\\n  b & \\text{otherwise}\n\\end{cases}"),
+            ("Align (\\begin{align})", "\\begin{align}\n  y &= ax + b \\\\\n  z &= cy + d\n\\end{align}"),
+        ]
+
         def __init__(self, parent=None):
             self._text = ""
             self.references_dict = {}
@@ -3485,6 +3534,13 @@ else:
 
         def insert_text_at_cursor(self, text: str):
             self._text += text
+
+        def _insert_math_tool(self, idx: int):
+            if idx <= 0 or idx >= len(self.MATH_TOOL_ENTRIES):
+                return
+            snippet = self.MATH_TOOL_ENTRIES[idx][1]
+            if snippet:
+                self.insert_text_at_cursor(f"\n{snippet}\n")
 
         def recompile(self):
             pass

@@ -1,12 +1,17 @@
 """
 Offline Reference & Citation Manager (Zotero / Mendeley functionality).
-Supports BibTeX, RIS, CSL-style citation formatting, and local PDF attachment linking.
+Supports BibTeX, RIS, CSL-JSON, Zotero/Mendeley read-only SQLite import,
+atomic JSON persistence, and APA/IEEE/Chicago/Harvard/Nature/Vancouver/MLA formatting.
 """
 
 import os
 import re
 import json
-from typing import Dict, List, Optional, Any
+import logging
+from typing import Dict, List, Optional, Any, Tuple
+from ..core.recovery import atomic_write
+
+logger = logging.getLogger(__name__)
 
 
 class ReferenceItem:
@@ -20,7 +25,7 @@ class ReferenceItem:
         self.citekey = citekey
         self.entry_type = entry_type.lower()
         self.title = title
-        self.authors = authors or []
+        self.authors = list(authors) if authors else []
         self.year = str(year)
         self.journal = journal
         self.booktitle = booktitle
@@ -31,7 +36,7 @@ class ReferenceItem:
         self.doi = doi
         self.url = url
         self.abstract = abstract
-        self.tags = tags or []
+        self.tags = list(tags) if tags else []
         self.pdf_path = pdf_path
         self.notes = notes
 
@@ -118,16 +123,85 @@ class ReferenceItem:
 
 
 class ReferenceManager:
-    """Offline reference library manager supporting search, BibTeX parsing, and formatting."""
+    """Offline reference library manager supporting search, BibTeX/RIS/CSL-JSON/Zotero import, and citation formatting."""
 
     def __init__(self, filepath: Optional[str] = None):
         self.filepath = filepath
         self.references: Dict[str, ReferenceItem] = {}
+        self._token_index: Dict[str, set] = {}
         if filepath and os.path.exists(filepath):
             self.load()
 
+    @staticmethod
+    def _alpha_suffix(n: int) -> str:
+        """Bijective base-26 suffix for citekey collisions: 1->'a', 26->'z', 27->'aa', 52->'az', 702->'zz'."""
+        if n <= 0:
+            return ""
+        chars = []
+        while n > 0:
+            n, rem = divmod(n - 1, 26)
+            chars.append(chr(ord('a') + rem))
+        return "".join(reversed(chars))
+
+    def _make_unique_citekey(self, base_key: str) -> str:
+        """Returns a collision-free BibTeX-safe citekey using a..z, aa..zz suffixes beyond 26."""
+        clean_base = re.sub(r'[^a-zA-Z0-9_\-:.]+', '', (base_key or "").strip()) or "ref"
+        if clean_base not in self.references:
+            return clean_base
+        idx = 1
+        while True:
+            candidate = f"{clean_base}{self._alpha_suffix(idx)}"
+            if candidate not in self.references:
+                return candidate
+            idx += 1
+
+    @staticmethod
+    def _clean_doi(doi: str) -> str:
+        """Strips redundant URL/doi: prefixes to obtain bare DOI identifier."""
+        clean = (doi or "").strip()
+        if not clean:
+            return ""
+        return re.sub(r'^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)', '', clean, flags=re.IGNORECASE).strip()
+
+    @classmethod
+    def _format_doi_url(cls, doi: str) -> str:
+        """Formats DOI as a single canonical https://doi.org/... URL without double-prefixing."""
+        bare = cls._clean_doi(doi)
+        return f"https://doi.org/{bare}" if bare else ""
+
+    @staticmethod
+    def _author_surname(author: str) -> str:
+        """Extracts surname for sorting ('Last, First' -> 'Last'; 'First Last' -> 'Last')."""
+        a = (author or "").strip()
+        if not a:
+            return ""
+        if "," in a:
+            return a.split(",", 1)[0].strip()
+        parts = a.split()
+        return parts[-1].strip() if parts else a
+
+    @staticmethod
+    def _format_authors_apa(authors: List[str]) -> str:
+        if not authors:
+            return "Unknown Author"
+        if len(authors) == 1:
+            return authors[0]
+        if len(authors) == 2:
+            return f"{authors[0]}, & {authors[1]}"
+        return ", ".join(authors[:-1]) + f", & {authors[-1]}"
+
+    @staticmethod
+    def _format_authors_ieee(authors: List[str]) -> str:
+        if not authors:
+            return "Unknown Author"
+        if len(authors) == 1:
+            return authors[0]
+        if len(authors) == 2:
+            return f"{authors[0]} and {authors[1]}"
+        return ", ".join(authors[:-1]) + f", and {authors[-1]}"
+
     def _tokenize(self, text: str) -> List[str]:
-        return [t.lower() for t in re.findall(r'[a-zA-Z0-9_\-]+', text) if len(t) > 1]
+        return [t.lower() for t in re.findall(r'[a-zA-Z0-9_\-]+', text or "") if len(t) > 1]
 
     def _index_item(self, item: ReferenceItem):
         if not hasattr(self, "_token_index"):
@@ -150,6 +224,10 @@ class ReferenceManager:
             self._index_item(item)
 
     def add(self, item: ReferenceItem):
+        if item.citekey in self.references:
+            # Remove stale tokens for overwritten key before re-indexing
+            for s in self._token_index.values():
+                s.discard(item.citekey)
         self.references[item.citekey] = item
         self._index_item(item)
 
@@ -167,11 +245,11 @@ class ReferenceManager:
         return list(self.references.values())
 
     def search(self, query: str) -> List[ReferenceItem]:
-        query = query.lower().strip()
+        query = (query or "").lower().strip()
         if not query:
             return self.all_items()
 
-        if not hasattr(self, "_token_index") or not self._token_index:
+        if not hasattr(self, "_token_index") or (self.references and not self._token_index):
             self._build_index()
 
         q_tokens = self._tokenize(query)
@@ -193,7 +271,6 @@ class ReferenceManager:
                 matching_keys = matching_keys & tok_keys
 
         if not matching_keys:
-            # Fallback substring scan
             results = []
             for ref in self.references.values():
                 corpus = f"{ref.citekey} {ref.title} {' '.join(ref.authors)} {ref.year} {ref.journal}".lower()
@@ -203,6 +280,108 @@ class ReferenceManager:
 
         return [self.references[k] for k in matching_keys if k in self.references]
 
+    @staticmethod
+    def _parse_bibtex_fallback(content: str) -> List[Tuple[str, str, Dict[str, str]]]:
+        """
+        Pure-Python balanced-brace BibTeX parser supporting nested braces (`{DNA}`),
+        quoted strings, and unquoted numeric values (`year = 2023`).
+        """
+        parsed: List[Tuple[str, str, Dict[str, str]]] = []
+        i = 0
+        n = len(content)
+        while i < n:
+            at_idx = content.find("@", i)
+            if at_idx < 0:
+                break
+            m_hdr = re.match(r'@([A-Za-z]+)\s*([{(])', content[at_idx:])
+            if not m_hdr:
+                i = at_idx + 1
+                continue
+            etype = m_hdr.group(1).lower()
+            open_ch = m_hdr.group(2)
+            close_ch = "}" if open_ch == "{" else ")"
+            body_start = at_idx + m_hdr.end()
+
+            # Walk balanced braces/parens to locate end of entry
+            depth = 1
+            j = body_start
+            while j < n and depth > 0:
+                ch = content[j]
+                if ch == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if ch == open_ch:
+                    depth += 1
+                elif ch == close_ch:
+                    depth -= 1
+                j += 1
+
+            raw_entry = content[body_start:j - 1] if depth == 0 else content[body_start:]
+            i = j
+
+            if etype in ("comment", "preamble", "string"):
+                continue
+
+            comma_idx = raw_entry.find(",")
+            if comma_idx < 0:
+                continue
+            key = raw_entry[:comma_idx].strip()
+            body = raw_entry[comma_idx + 1:]
+
+            fields: Dict[str, str] = {}
+            k = 0
+            blen = len(body)
+            while k < blen:
+                while k < blen and body[k] in " \t\r\n,":
+                    k += 1
+                if k >= blen:
+                    break
+                m_fld = re.match(r'([A-Za-z0-9_\-]+)\s*=\s*', body[k:])
+                if not m_fld:
+                    k += 1
+                    continue
+                fname = m_fld.group(1).lower()
+                k += m_fld.end()
+                if k >= blen:
+                    break
+
+                if body[k] == "{":
+                    fdepth = 1
+                    k += 1
+                    val_start = k
+                    while k < blen and fdepth > 0:
+                        if body[k] == "\\" and k + 1 < blen:
+                            k += 2
+                            continue
+                        if body[k] == "{":
+                            fdepth += 1
+                        elif body[k] == "}":
+                            fdepth -= 1
+                        k += 1
+                    val = body[val_start:k - 1] if fdepth == 0 else body[val_start:]
+                elif body[k] == '"':
+                    k += 1
+                    val_start = k
+                    while k < blen:
+                        if body[k] == "\\" and k + 1 < blen:
+                            k += 2
+                            continue
+                        if body[k] == '"':
+                            break
+                        k += 1
+                    val = body[val_start:k]
+                    k += 1
+                else:
+                    val_start = k
+                    while k < blen and body[k] not in ",\r\n}":
+                        k += 1
+                    val = body[val_start:k]
+
+                fields[fname] = val.strip()
+
+            parsed.append((etype, key, fields))
+        return parsed
+
     def import_bibtex(self, filepath_or_content: str):
         """Imports BibTeX file or raw string content."""
         content = filepath_or_content
@@ -210,22 +389,19 @@ class ReferenceManager:
             with open(filepath_or_content, "r", encoding="utf-8", errors="replace") as f:
                 content = f.read()
 
-        # Try pybtex first if available
         try:
             from pybtex.database import parse_string
             bib_data = parse_string(content, "bibtex")
             for key, entry in bib_data.entries.items():
                 fields = entry.fields
-                authors = []
-                for person in entry.persons.get("author", []):
-                    authors.append(str(person))
+                authors = [str(person) for person in entry.persons.get("author", [])]
                 self.add(ReferenceItem(
                     citekey=key,
                     entry_type=entry.type,
                     title=fields.get("title", ""),
                     authors=authors,
-                    year=fields.get("year", ""),
-                    journal=fields.get("journal", ""),
+                    year=fields.get("year", fields.get("date", "")),
+                    journal=fields.get("journal", fields.get("journaltitle", "")),
                     booktitle=fields.get("booktitle", ""),
                     publisher=fields.get("publisher", ""),
                     volume=fields.get("volume", ""),
@@ -239,24 +415,16 @@ class ReferenceManager:
         except Exception:
             pass
 
-        # Robust pure-Python fallback regex parser
-        entries = re.findall(r'@(\w+)\s*\{\s*([^,]+),((?:[^{}]|\{[^{}]*\})*)\}', content, re.DOTALL)
-        for etype, key, body in entries:
-            key = key.strip()
-            fields = {}
-            for field, val in re.findall(r'(\w+)\s*=\s*[\{"]([^"\}]*)[\}"]', body):
-                fields[field.lower()] = val.strip()
-
+        for etype, key, fields in self._parse_bibtex_fallback(content):
             authors_str = fields.get("author", "")
-            authors = [a.strip() for a in authors_str.split(" and ")] if authors_str else []
-
+            authors = [a.strip() for a in re.split(r'\s+and\s+', authors_str) if a.strip()] if authors_str else []
             self.add(ReferenceItem(
                 citekey=key,
                 entry_type=etype,
                 title=fields.get("title", ""),
                 authors=authors,
-                year=fields.get("year", ""),
-                journal=fields.get("journal", ""),
+                year=fields.get("year", fields.get("date", "")),
+                journal=fields.get("journal", fields.get("journaltitle", "")),
                 booktitle=fields.get("booktitle", ""),
                 publisher=fields.get("publisher", ""),
                 volume=fields.get("volume", ""),
@@ -302,14 +470,9 @@ class ReferenceManager:
             m_year = re.search(r'\b(19\d\d|20\d\d)\b', year)
             year_clean = m_year.group(1) if m_year else year
 
-            # Create clean citekey
-            first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "item").lower()
-            citekey = f"{first_author}{year_clean}" if year_clean else f"{first_author}_{count + 1}"
-            base_key = citekey
-            idx = 1
-            while citekey in self.references:
-                citekey = f"{base_key}{chr(96 + idx)}"
-                idx += 1
+            first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "item").lower() or "item"
+            base_key = f"{first_author}{year_clean}" if year_clean else f"{first_author}_{count + 1}"
+            citekey = self._make_unique_citekey(base_key)
 
             journal = fields.get("JO") or fields.get("JF") or fields.get("T2", "")
             item = ReferenceItem(
@@ -332,7 +495,7 @@ class ReferenceManager:
         return count
 
     def import_csl_json(self, filepath_or_content: str) -> int:
-        """Imports CSL-JSON reference files exported by Zotero or Mendeley."""
+        """Imports CSL-JSON reference files with collision-safe citekey disambiguation."""
         content = filepath_or_content
         if os.path.isfile(filepath_or_content):
             with open(filepath_or_content, "r", encoding="utf-8", errors="replace") as f:
@@ -373,10 +536,13 @@ class ReferenceManager:
             elif isinstance(issued, (str, int)):
                 year = str(issued)
 
-            citekey = str(entry.get("id", "")).strip()
-            if not citekey or citekey in self.references:
-                first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "item").lower()
-                citekey = f"{first_author}{year}" if year else f"{first_author}_{count + 1}"
+            raw_id = str(entry.get("id", "")).strip()
+            if not raw_id:
+                first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "item").lower() or "item"
+                raw_id = f"{first_author}{year}" if year else f"{first_author}_{count + 1}"
+
+            # Always disambiguate collisions so existing references are never silently overwritten
+            citekey = self._make_unique_citekey(raw_id)
 
             item = ReferenceItem(
                 citekey=citekey,
@@ -399,17 +565,17 @@ class ReferenceManager:
 
     @staticmethod
     def _connect_sqlite_ro(sqlite_path: str):
-        """Opens SQLite database with mode=ro URI to prevent locks when desktop app is open."""
+        """Opens SQLite database strictly in read-only URI mode (never falls back to read-write)."""
         import sqlite3
         import pathlib
+        base_uri = pathlib.Path(os.path.abspath(sqlite_path)).as_uri()
         try:
-            uri = pathlib.Path(os.path.abspath(sqlite_path)).as_uri() + "?mode=ro"
-            return sqlite3.connect(uri, uri=True)
-        except Exception:
-            return sqlite3.connect(sqlite_path)
+            return sqlite3.connect(base_uri + "?mode=ro", uri=True)
+        except sqlite3.Error:
+            return sqlite3.connect(base_uri + "?mode=ro&immutable=1", uri=True)
 
     def import_zotero_sqlite(self, sqlite_path: str) -> int:
-        """Directly imports libraries from Zotero local sqlite database in read-only mode."""
+        """Directly imports libraries from Zotero local sqlite database in read-only mode, excluding deletedItems."""
         if not os.path.isfile(sqlite_path):
             return 0
         conn = self._connect_sqlite_ro(sqlite_path)
@@ -419,14 +585,18 @@ class ReferenceManager:
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = {row[0] for row in cursor.fetchall()}
             if "items" not in tables:
-                conn.close()
                 return 0
 
-            cursor.execute("""
-                SELECT i.itemID, i.key, it.typeName 
-                FROM items i 
+            deleted_clause = (
+                "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                if "deletedItems" in tables else ""
+            )
+            cursor.execute(f"""
+                SELECT i.itemID, i.key, it.typeName
+                FROM items i
                 JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
                 WHERE it.typeName NOT IN ('attachment', 'note', 'annotation')
+                {deleted_clause}
             """)
             items_meta = cursor.fetchall()
 
@@ -466,16 +636,12 @@ class ReferenceManager:
                 m_year = re.search(r'\b(19\d\d|20\d\d)\b', year_raw)
                 year = m_year.group(1) if m_year else year_raw
 
-                citekey = fields_dict.get("citationKey", "")
-                if not citekey:
-                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "zotero").lower()
-                    citekey = f"{first_author}{year}" if year else f"{first_author}_{item_key}"
+                base_key = fields_dict.get("citationKey", "")
+                if not base_key:
+                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "zotero").lower() or "zotero"
+                    base_key = f"{first_author}{year}" if year else f"{first_author}_{item_key}"
 
-                base_key = citekey
-                idx = 1
-                while citekey in self.references:
-                    citekey = f"{base_key}{chr(96 + idx)}"
-                    idx += 1
+                citekey = self._make_unique_citekey(base_key)
 
                 ref_item = ReferenceItem(
                     citekey=citekey,
@@ -493,8 +659,8 @@ class ReferenceManager:
                 )
                 self.add(ref_item)
                 count += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Zotero SQLite import encountered error: %s", exc)
         finally:
             conn.close()
         return count
@@ -510,7 +676,6 @@ class ReferenceManager:
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = {row[0] for row in cursor.fetchall()}
             if "Documents" not in tables:
-                conn.close()
                 return 0
 
             cursor.execute("""
@@ -521,7 +686,7 @@ class ReferenceManager:
             docs = cursor.fetchall()
 
             for doc in docs:
-                doc_id, title, dtype, pub, year, vol, iss, pgs, doi, url, abs_txt, citekey = doc
+                doc_id, title, dtype, pub, year, vol, iss, pgs, doi, url, abs_txt, raw_key = doc
                 authors = []
                 if "DocumentContributors" in tables:
                     cursor.execute("""
@@ -539,15 +704,12 @@ class ReferenceManager:
                 if not title and not authors:
                     continue
 
-                if not citekey:
-                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "mendeley").lower()
-                    citekey = f"{first_author}{year}" if year else f"{first_author}_{doc_id}"
+                base_key = raw_key
+                if not base_key:
+                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "mendeley").lower() or "mendeley"
+                    base_key = f"{first_author}{year}" if year else f"{first_author}_{doc_id}"
 
-                base_key = citekey
-                idx = 1
-                while citekey in self.references:
-                    citekey = f"{base_key}{chr(96 + idx)}"
-                    idx += 1
+                citekey = self._make_unique_citekey(base_key)
 
                 self.add(ReferenceItem(
                     citekey=citekey,
@@ -564,8 +726,8 @@ class ReferenceManager:
                     abstract=abs_txt or ""
                 ))
                 count += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Mendeley SQLite import encountered error: %s", exc)
         finally:
             conn.close()
         return count
@@ -615,9 +777,8 @@ class ReferenceManager:
         return 0
 
     def export_bibtex(self, filepath: str):
-        with open(filepath, "w", encoding="utf-8") as f:
-            for item in self.references.values():
-                f.write(item.to_bibtex() + "\n\n")
+        content = "".join(item.to_bibtex() + "\n\n" for item in self.references.values())
+        atomic_write(filepath, content)
 
     def format_citation(self, citekey: str, style: str = "apa") -> str:
         ref = self.get(citekey)
@@ -654,40 +815,53 @@ class ReferenceManager:
         if not ref:
             return f"[{citekey}] (Reference missing)"
 
-        authors = ", ".join(ref.authors) if ref.authors else "Unknown Author"
+        authors_comma = ", ".join(ref.authors) if ref.authors else "Unknown Author"
+        authors_apa = self._format_authors_apa(ref.authors)
+        authors_ieee = self._format_authors_ieee(ref.authors)
         year = ref.year or "n.d."
-        title = ref.title
-        journal = ref.journal or ref.booktitle or ref.publisher
-        vol = f", vol. {ref.volume}" if ref.volume else ""
-        num = f", no. {ref.number}" if ref.number else ""
+        title = (ref.title or "").strip()
+        title_clean = title.rstrip(".")
+        journal = (ref.journal or ref.booktitle or ref.publisher or "").strip()
         pages = f", pp. {ref.pages}" if ref.pages else ""
-        doi_str = f". https://doi.org/{ref.doi}" if ref.doi else ""
+        doi_url = self._format_doi_url(ref.doi)
+        bare_doi = self._clean_doi(ref.doi)
+        doi_suffix = f" {doi_url}" if doi_url else ""
 
         s = style.lower()
         if s == "apa":
-            out = f"{authors} ({year}). *{title}*."
+            is_book = ref.entry_type in ("book", "inbook", "thesis", "phdthesis", "mastersthesis")
+            title_part = f"*{title_clean}*." if is_book else f"{title_clean}."
+            out = f"{authors_apa} ({year}). {title_part}"
             if journal:
                 out += f" *{journal}*"
                 if ref.volume:
-                    out += f", {ref.volume}"
+                    out += f", *{ref.volume}*"
                     if ref.number:
                         out += f"({ref.number})"
                 if ref.pages:
                     out += f", {ref.pages}"
-            out += doi_str
+                out += "."
+            if doi_url:
+                out += f" {doi_url}"
             return out
+
         elif s == "ieee":
-            out = f"[{citekey}] {authors}, \"{title},\""
+            out = f"[{citekey}] {authors_ieee}, \"{title_clean},\""
             if journal:
                 out += f" *{journal}*,"
             if ref.volume:
                 out += f" vol. {ref.volume},"
+            if ref.number:
+                out += f" no. {ref.number},"
             if ref.pages:
                 out += f" pp. {ref.pages},"
             out += f" {year}."
+            if bare_doi:
+                out += f" doi: {bare_doi}."
             return out
+
         elif s in ("chicago", "chicago-author-date"):
-            out = f"{authors}. {year}. \"{title}.\""
+            out = f"{authors_comma}. {year}. \"{title_clean}.\""
             if journal:
                 out += f" *{journal}*"
                 if ref.volume:
@@ -696,67 +870,106 @@ class ReferenceManager:
                         out += f" ({ref.number})"
                 if ref.pages:
                     out += f": {ref.pages}"
-            out += f".{doi_str}"
+                out += "."
+            if doi_url:
+                out += f" {doi_url}"
             return out
+
         elif s == "harvard":
-            out = f"{authors} ({year}) '{title}', *{journal}*"
+            out = f"{authors_comma} ({year}) '{title_clean}', *{journal}*"
             if ref.volume:
                 out += f", {ref.volume}"
                 if ref.number:
                     out += f"({ref.number})"
             if ref.pages:
                 out += f", pp. {ref.pages}"
-            out += f".{doi_str}"
+            out += "."
+            if doi_url:
+                out += f" {doi_url}"
             return out
+
         elif s == "nature":
-            out = f"{authors}. {title}. *{journal}*"
+            out = f"{authors_comma}. {title_clean}. *{journal}*"
             if ref.volume:
                 out += f" **{ref.volume}**"
             if ref.pages:
                 out += f", {ref.pages}"
-            out += f" ({year}).{doi_str}"
+            out += f" ({year})."
+            if doi_url:
+                out += f" {doi_url}"
             return out
+
         elif s == "vancouver":
-            j_clean = (journal or "").rstrip(".")
-            out = f"{authors}. {title}. {j_clean}. {year}"
+            j_clean = journal.rstrip(".")
+            out = f"{authors_comma}. {title_clean}. {j_clean}. {year}"
             if ref.volume:
                 out += f";{ref.volume}"
                 if ref.number:
                     out += f"({ref.number})"
             if ref.pages:
                 out += f":{ref.pages}"
-            out += f".{doi_str}"
+            out += "."
+            if doi_url:
+                out += f" doi:{bare_doi}"
             return out
+
         elif s == "mla":
-            out = f"{authors}. \"{title}.\" *{journal}*"
+            out = f"{authors_comma}. \"{title_clean}.\" *{journal}*"
             if ref.volume:
                 out += f", vol. {ref.volume}"
             if ref.number:
                 out += f", no. {ref.number}"
-            out += f", {year}{pages}.{doi_str}"
+            out += f", {year}{pages}."
+            if doi_url:
+                out += f" {doi_url}"
             return out
 
-        return f"- **{authors}** ({year}). *{title}*. {journal}."
+        return f"- **{authors_comma}** ({year}). {title_clean}. *{journal}*.{doi_suffix}"
 
     def generate_bibliography(self, citekeys: List[str], style: str = "apa") -> str:
-        entries = []
-        for k in sorted(citekeys):
-            entries.append(self.format_bibliography_entry(k, style))
+        """
+        Generates a formatted bibliography.
+        Author-date styles (APA, Harvard, Chicago, MLA) are sorted alphabetically by
+        first-author surname, then year, then title.
+        Numbered styles (IEEE, Vancouver, Nature) preserve citation appearance order.
+        """
+        s = style.lower()
+        unique_keys = list(dict.fromkeys(citekeys))
+
+        if s in ("ieee", "vancouver", "nature"):
+            ordered_keys = unique_keys
+        else:
+            def _author_sort_key(k: str):
+                ref = self.get(k)
+                if not ref:
+                    return ("zzzz", "", "", k.lower())
+                surname = self._author_surname(ref.authors[0]).lower() if ref.authors else "zzzz"
+                return (surname, ref.year or "", (ref.title or "").lower(), k.lower())
+
+            ordered_keys = sorted(unique_keys, key=_author_sort_key)
+
+        entries = [self.format_bibliography_entry(k, style) for k in ordered_keys]
         return "\n\n".join(entries)
 
     def save(self):
         if not self.filepath:
             return
         data = {k: v.to_dict() for k, v in self.references.items()}
-        with open(self.filepath, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        atomic_write(self.filepath, json.dumps(data, indent=2))
 
     def load(self):
+        self.references = {}
+        self._token_index = {}
         if not self.filepath or not os.path.exists(self.filepath):
+            return
+        if os.path.getsize(self.filepath) == 0:
             return
         try:
             with open(self.filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if isinstance(data, dict):
                 self.references = {k: ReferenceItem.from_dict(v) for k, v in data.items()}
-        except Exception:
-            pass
+            self._build_index()
+        except Exception as exc:
+            logger.warning("Failed to load references from %s: %s", self.filepath, exc)
+            self._build_index()

@@ -6,15 +6,48 @@ Ensures zero data loss during power outages, system reboots, or unexpected termi
 import os
 import json
 import time
+import shutil
+import logging
 import tempfile
 from typing import Dict, Any, Optional
 
+logger = logging.getLogger(__name__)
 
-def atomic_write(filepath: str, content: str, encoding: str = "utf-8"):
-    """Atomically writes content to disk via a temporary file and atomic rename."""
+
+def _fsync_directory(dir_path: str) -> None:
+    """Flushes parent directory metadata to durable storage (POSIX crash-consistency)."""
+    if not dir_path or not hasattr(os, "O_RDONLY"):
+        return
+    flags = os.O_RDONLY
+    if hasattr(os, "O_DIRECTORY"):
+        flags |= os.O_DIRECTORY
+    dir_fd = None
+    try:
+        dir_fd = os.open(dir_path, flags)
+        os.fsync(dir_fd)
+    except OSError:
+        # Some filesystems/platforms (e.g. Windows or virtual mounts) do not permit fsync on directory FDs.
+        pass
+    finally:
+        if dir_fd is not None:
+            try:
+                os.close(dir_fd)
+            except OSError:
+                pass
+
+
+def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
+    """Atomically writes text content to disk via temp file, file fsync, atomic rename, and parent-dir fsync."""
     abs_path = os.path.abspath(filepath)
     dir_name = os.path.dirname(abs_path)
     os.makedirs(dir_name, exist_ok=True)
+
+    existing_mode: Optional[int] = None
+    try:
+        if os.path.exists(abs_path):
+            existing_mode = os.stat(abs_path).st_mode & 0o777
+    except OSError:
+        existing_mode = None
 
     # Create temporary file in the same directory to ensure same filesystem for os.replace
     prefix = f".{os.path.basename(abs_path)}.tmp_"
@@ -26,8 +59,47 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8"):
             f.flush()
             os.fsync(f.fileno())
 
+        if existing_mode is not None:
+            try:
+                os.chmod(temp_path, existing_mode)
+            except OSError:
+                pass
+
         # Atomic replacement
         os.replace(temp_path, abs_path)
+        _fsync_directory(dir_name)
+    except Exception:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+        raise
+
+
+def atomic_write_bytes(filepath: str, content: bytes, mode: Optional[int] = None) -> None:
+    """Atomically writes raw bytes to disk with file fsync, atomic rename, and parent-dir fsync."""
+    abs_path = os.path.abspath(filepath)
+    dir_name = os.path.dirname(abs_path)
+    os.makedirs(dir_name, exist_ok=True)
+
+    prefix = f".{os.path.basename(abs_path)}.tmp_"
+    fd, temp_path = tempfile.mkstemp(prefix=prefix, dir=dir_name, text=False)
+
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+
+        if mode is not None:
+            try:
+                os.chmod(temp_path, mode)
+            except OSError:
+                pass
+
+        os.replace(temp_path, abs_path)
+        _fsync_directory(dir_name)
     except Exception:
         if os.path.exists(temp_path):
             try:
@@ -45,10 +117,13 @@ class CrashRecoveryJournal:
     def __init__(self, project_dir: str):
         self.project_dir = os.path.abspath(project_dir)
         self.journal_path = os.path.join(self.project_dir, self.JOURNAL_FILENAME)
+        self.last_error: Optional[Exception] = None
 
-    def record_dirty_draft(self, doc_id: str, title: str, content: str):
+    def record_dirty_draft(self, doc_id: str, title: str, content: str) -> None:
         """Records an in-memory dirty draft into the emergency journal."""
         journal = self._read_journal()
+        if not isinstance(journal.get("drafts"), dict):
+            journal["drafts"] = {}
         journal["last_updated"] = time.time()
         journal["drafts"][doc_id] = {
             "title": title,
@@ -58,23 +133,52 @@ class CrashRecoveryJournal:
         }
         self._write_journal(journal)
 
-    def clear_doc(self, doc_id: str):
-        """Removes a document from the dirty journal once cleanly saved to disk."""
+    def clear_doc(self, doc_id: str, committed: bool = True) -> bool:
+        """
+        Removes a document from the dirty journal only when explicitly committed.
+        Returns True if the draft was cleared, False otherwise.
+        """
+        if not committed:
+            return False
         journal = self._read_journal()
-        if doc_id in journal.get("drafts", {}):
-            del journal["drafts"][doc_id]
+        drafts = journal.get("drafts", {})
+        if doc_id in drafts:
+            del drafts[doc_id]
+            journal["last_updated"] = time.time()
             self._write_journal(journal)
+            return True
+        return False
 
-    def clear_all(self):
-        """Wipes the journal on clean shutdown."""
+    def clear_all(self, committed: bool = False) -> bool:
+        """
+        Wipes the recovery journal ONLY when committed=True (explicit clean commit/save).
+        If committed is False, pending drafts are preserved untouched on disk.
+        """
+        if not committed:
+            return False
         if os.path.exists(self.journal_path):
             try:
                 os.remove(self.journal_path)
-            except OSError:
-                pass
+                _fsync_directory(self.project_dir)
+                return True
+            except OSError as exc:
+                self.last_error = exc
+                logger.error("Failed to remove recovery journal %s: %s", self.journal_path, exc)
+                raise
+        return True
+
+    def archive_drafts(self) -> Optional[str]:
+        """Archives the current recovery journal to a timestamped backup file without destroying data."""
+        if not os.path.exists(self.journal_path):
+            return None
+        ts = int(time.time() * 1000)
+        archive_path = os.path.join(self.project_dir, f".recovery_journal.archive.{ts}.json")
+        shutil.copy2(self.journal_path, archive_path)
+        _fsync_directory(self.project_dir)
+        return archive_path
 
     def has_pending_recovery(self) -> bool:
-        """Checks if an uncommitted crash recovery journal exists."""
+        """Checks if an uncommitted crash recovery journal exists with at least one draft."""
         if not os.path.exists(self.journal_path):
             return False
         journal = self._read_journal()
@@ -82,19 +186,47 @@ class CrashRecoveryJournal:
 
     def get_recoverable_drafts(self) -> Dict[str, Dict[str, Any]]:
         journal = self._read_journal()
-        return journal.get("drafts", {})
+        drafts = journal.get("drafts", {})
+        return drafts if isinstance(drafts, dict) else {}
+
+    def _quarantine_corrupt_journal(self) -> Optional[str]:
+        """Moves a corrupted journal file aside so potentially salvageable text is never overwritten."""
+        if not os.path.exists(self.journal_path):
+            return None
+        ts = int(time.time() * 1000)
+        quarantine_path = os.path.join(self.project_dir, f".recovery_journal.corrupt.{ts}.json")
+        try:
+            os.replace(self.journal_path, quarantine_path)
+            _fsync_directory(self.project_dir)
+            logger.warning("Quarantined corrupt crash recovery journal to %s", quarantine_path)
+            return quarantine_path
+        except OSError as exc:
+            self.last_error = exc
+            logger.error("Failed to quarantine corrupt journal %s: %s", self.journal_path, exc)
+            raise
 
     def _read_journal(self) -> Dict[str, Any]:
-        if os.path.exists(self.journal_path):
-            try:
-                with open(self.journal_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        return {"drafts": {}, "last_updated": 0}
+        if not os.path.exists(self.journal_path):
+            return {"drafts": {}, "last_updated": 0}
+        try:
+            with open(self.journal_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or not isinstance(data.get("drafts"), dict):
+                raise ValueError("Invalid recovery journal schema")
+            return data
+        except (json.JSONDecodeError, ValueError) as exc:
+            self.last_error = exc
+            self._quarantine_corrupt_journal()
+            return {"drafts": {}, "last_updated": 0}
+        except OSError as exc:
+            self.last_error = exc
+            logger.error("Disk error reading crash recovery journal %s: %s", self.journal_path, exc)
+            raise
 
-    def _write_journal(self, data: Dict[str, Any]):
+    def _write_journal(self, data: Dict[str, Any]) -> None:
         try:
             atomic_write(self.journal_path, json.dumps(data, indent=2))
-        except Exception:
-            pass
+        except OSError as exc:
+            self.last_error = exc
+            logger.error("Disk error writing crash recovery journal %s: %s", self.journal_path, exc)
+            raise

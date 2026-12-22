@@ -2,39 +2,73 @@
 yWriter 7 & 8 Native XML Import and Export Converter for Multi-Writer.
 Provides bidirectional interoperability between Multi-Writer and Simon Haynes' yWriter (.yw7 / .yw8).
 Preserves dramatic anatomy (Goal/Conflict/Outcome), tension ratings, chronometry,
-entity rosters (Characters, Locations, Items), and chapter/scene hierarchies.
+entity rosters (Characters, Locations, Items with bios/descriptions), and recursive Part/Chapter/Scene trees.
 """
 
 import os
 import re
-import html
 import time
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as _stdlib_ET
 from typing import Dict, List, Optional, Tuple, Any
 
+try:
+    import defusedxml.ElementTree as _safe_ET
+except ImportError:
+    _safe_ET = None
+
 from .project import MultiWriterProject, BinderItem
+from .recovery import atomic_write
+from .security import SecurityError
+
+
+_YW_STATUS_TO_MW = {
+    "1": "To Do",
+    "2": "First Draft",
+    "3": "Revised",
+    "4": "Revised",
+    "5": "Final",
+}
+
+_MW_STATUS_TO_YW = {
+    "to do": "1",
+    "outline": "1",
+    "in progress": "2",
+    "first draft": "2",
+    "draft": "2",
+    "revised": "3",
+    "final": "5",
+}
 
 
 class YWriterIO:
     """
     Bidirectional reader and writer for yWriter 7 & 8 project files (.yw7 / .yw8).
-    Pure offline implementation using Python standard library xml.etree.ElementTree.
+    Pure offline implementation using defusedxml (when available) or hardened ElementTree.
     """
+
+    @staticmethod
+    def _parse_xml_safe(xml_source: str) -> _stdlib_ET.Element:
+        """Safely parses XML from a file path or raw XML string while blocking XML entity expansion."""
+        if os.path.isfile(xml_source):
+            with open(xml_source, "r", encoding="utf-8", errors="replace") as f:
+                raw_xml = f.read()
+        else:
+            raw_xml = xml_source
+
+        if _safe_ET is not None:
+            return _safe_ET.fromstring(raw_xml)
+
+        # Harden stdlib ET against Billion Laughs / DTD entity injection when defusedxml is absent
+        if re.search(r'<!\s*(?:ENTITY|DOCTYPE)\b', raw_xml, re.IGNORECASE):
+            raise SecurityError("XML DOCTYPE/ENTITY declarations are rejected for security.")
+        return _stdlib_ET.fromstring(raw_xml)
 
     @classmethod
     def import_from_xml(cls, xml_source: str, target_project_dir: str) -> MultiWriterProject:
         """
         Imports a yWriter 7/8 XML file (or raw XML string) into a newly initialized MultiWriterProject.
-        
-        :param xml_source: File path to .yw7/.yw8 or raw XML string.
-        :param target_project_dir: Target directory where Multi-Writer project should be built.
-        :return: Loaded and saved MultiWriterProject instance.
         """
-        if os.path.isfile(xml_source):
-            tree = ET.parse(xml_source)
-            root = tree.getroot()
-        else:
-            root = ET.fromstring(xml_source)
+        root = cls._parse_xml_safe(xml_source)
 
         os.makedirs(target_project_dir, exist_ok=True)
         project = MultiWriterProject(target_project_dir)
@@ -49,40 +83,43 @@ class YWriterIO:
             author_node = proj_elem.find("AuthorName")
             if author_node is not None and author_node.text:
                 project.author = author_node.text.strip()
+            word_target = proj_elem.findtext("WordTarget", "")
+            if word_target and word_target.strip().isdigit():
+                project.target_word_count = int(word_target.strip())
 
         # 2. Extract Entities (Characters, Locations, Items)
-        char_map: Dict[str, Dict[str, str]] = {}  # yW ID -> {name, bio, desc}
+        char_map: Dict[str, Dict[str, Any]] = {}
         chars_elem = root.find("CHARACTERS")
         if chars_elem is not None:
             for char_node in chars_elem.findall("CHARACTER"):
                 cid = char_node.findtext("ID", "")
                 c_name = char_node.findtext("Title", f"Character {cid}")
-                c_desc = char_node.findtext("Desc", "")
-                c_bio = char_node.findtext("Bio", "")
-                is_major = char_node.findtext("MajorMarker", "0") == "-1"
+                c_desc = char_node.findtext("Desc", "") or ""
+                c_bio = char_node.findtext("Bio", "") or ""
+                is_major = char_node.findtext("MajorMarker", "0") in ("-1", "1", "true", "True")
                 char_map[cid] = {
                     "name": c_name,
                     "desc": c_desc,
                     "bio": c_bio,
-                    "is_major": is_major
+                    "is_major": is_major,
                 }
 
-        loc_map: Dict[str, Dict[str, str]] = {}  # yW ID -> {name, desc}
+        loc_map: Dict[str, Dict[str, str]] = {}
         locs_elem = root.find("LOCATIONS")
         if locs_elem is not None:
             for loc_node in locs_elem.findall("LOCATION"):
                 lid = loc_node.findtext("ID", "")
                 l_name = loc_node.findtext("Title", f"Location {lid}")
-                l_desc = loc_node.findtext("Desc", "")
+                l_desc = loc_node.findtext("Desc", "") or ""
                 loc_map[lid] = {"name": l_name, "desc": l_desc}
 
-        item_map: Dict[str, Dict[str, str]] = {}  # yW ID -> {name, desc}
+        item_map: Dict[str, Dict[str, str]] = {}
         items_elem = root.find("ITEMS")
         if items_elem is not None:
             for item_node in items_elem.findall("ITEM"):
                 it_id = item_node.findtext("ID", "")
                 it_name = item_node.findtext("Title", f"Item {it_id}")
-                it_desc = item_node.findtext("Desc", "")
+                it_desc = item_node.findtext("Desc", "") or ""
                 item_map[it_id] = {"name": it_name, "desc": it_desc}
 
         # 3. Create Root Entity Folders in Binder
@@ -94,7 +131,7 @@ class YWriterIO:
                 parent_id=chars_folder.id,
                 synopsis=cdata["desc"]
             )
-            bio_text = f"# {cdata['name']}\n\n**Role**: {'Major' if cdata.get('is_major') else 'Supporting'}\n\n"
+            bio_text = f"# {cdata['name']}\n\n- **Role**: {'Major' if cdata.get('is_major') else 'Supporting'}\n\n"
             if cdata["desc"]:
                 bio_text += f"### Synopsis\n{cdata['desc']}\n\n"
             if cdata["bio"]:
@@ -121,43 +158,57 @@ class YWriterIO:
             )
             project.save_text(it_item.id, f"# {itdata['name']}\n\n{itdata['desc']}\n")
 
-        # 4. Extract Scenes into a Lookup Dictionary
+        # 4. Extract Scenes into Lookup Dictionary
         scene_lookup: Dict[str, Dict[str, Any]] = {}
         scenes_elem = root.find("SCENES")
         if scenes_elem is not None:
             for sc_node in scenes_elem.findall("SCENE"):
                 sid = sc_node.findtext("ID", "")
                 stitle = sc_node.findtext("Title", f"Scene {sid}")
-                sdesc = sc_node.findtext("Desc", "")
+                sdesc = sc_node.findtext("Desc", "") or ""
                 content = sc_node.findtext("SceneContent", "") or ""
-                
-                # Strip RTF if raw yWriter RTF is present
-                if content.startswith("{\\rtf"):
+
+                if content.lstrip().startswith("{\\rtf"):
                     content = cls._clean_rtf_to_plain_text(content)
 
-                goal = sc_node.findtext("Goal", "")
-                conflict = sc_node.findtext("Conflict", "")
-                outcome = sc_node.findtext("Outcome", "")
+                goal = sc_node.findtext("Goal", "") or ""
+                conflict = sc_node.findtext("Conflict", "") or ""
+                outcome = sc_node.findtext("Outcome", "") or ""
 
+                # Standard yWriter 7 uses <Tension>; fall back to legacy <Rating1>
+                raw_tension = sc_node.findtext("Tension")
+                if raw_tension is None or not raw_tension.strip():
+                    raw_tension = sc_node.findtext("Rating1", "5")
                 try:
-                    tension = int(sc_node.findtext("Rating1", "5"))
-                except ValueError:
+                    tension = int(round(float(raw_tension)))
+                except (ValueError, TypeError):
                     tension = 5
 
                 try:
-                    day = int(sc_node.findtext("Day", "1"))
+                    day = int(sc_node.findtext("Day", "1") or "1")
                 except ValueError:
                     day = 1
 
-                time_str = sc_node.findtext("Time", "")
+                time_str = sc_node.findtext("Time", "") or ""
 
+                # Standard yWriter 7 uses <LastsMinutes>; fall back to legacy <Minute>
+                raw_duration = sc_node.findtext("LastsMinutes")
+                if raw_duration is None or not raw_duration.strip():
+                    raw_duration = sc_node.findtext("Minute", "0")
                 try:
-                    duration = int(sc_node.findtext("Minute", "0"))
+                    duration = int(raw_duration or "0")
                 except ValueError:
                     duration = 0
 
-                sc_type = sc_node.findtext("Type", "0")
-                is_unused = (sc_type == "3")  # yWriter type 3 is Unused
+                # Standard yWriter 7 uses <Unused>-1</Unused>; also support legacy <Type>3</Type>
+                unused_raw = sc_node.findtext("Unused")
+                if unused_raw is not None and unused_raw.strip() != "":
+                    is_unused = unused_raw.strip().lower() in ("-1", "1", "true", "yes")
+                else:
+                    is_unused = (sc_node.findtext("Type", "0") == "3")
+
+                status_raw = (sc_node.findtext("Status", "2") or "2").strip()
+                mw_status = _YW_STATUS_TO_MW.get(status_raw, "First Draft")
 
                 # Entity relations
                 char_ids = [c.text for c in sc_node.findall("Characters/CharID") if c.text]
@@ -165,7 +216,8 @@ class YWriterIO:
                 it_ids = [it.text for it in sc_node.findall("Items/ItemID") if it.text]
 
                 char_names = [char_map[cid]["name"] for cid in char_ids if cid in char_map]
-                loc_name = loc_map[loc_ids[0]]["name"] if loc_ids and loc_ids[0] in loc_map else ""
+                loc_names = [loc_map[lid]["name"] for lid in loc_ids if lid in loc_map]
+                loc_name = loc_names[0] if loc_names else ""
                 it_names = [item_map[iid]["name"] for iid in it_ids if iid in item_map]
                 pov_char = char_names[0] if char_names else ""
 
@@ -173,6 +225,7 @@ class YWriterIO:
                     "title": stitle,
                     "synopsis": sdesc,
                     "content": content,
+                    "status": mw_status,
                     "goal": goal,
                     "conflict": conflict,
                     "outcome": outcome,
@@ -193,16 +246,17 @@ class YWriterIO:
         if chapters_elem is not None:
             for ch_node in chapters_elem.findall("CHAPTER"):
                 ch_title = ch_node.findtext("Title", "Untitled Chapter")
-                ch_desc = ch_node.findtext("Desc", "")
-                ch_type = ch_node.findtext("Type", "0")
+                ch_desc = ch_node.findtext("Desc", "") or ""
+                ch_unused_raw = ch_node.findtext("Unused", "0") or "0"
+                ch_is_unused = ch_unused_raw.strip().lower() in ("-1", "1", "true", "yes")
                 ch_item = project.add_item(
                     title=ch_title,
                     item_type="folder",
                     parent_id=manuscript_folder.id,
-                    synopsis=ch_desc
+                    synopsis=ch_desc,
+                    is_unused=ch_is_unused,
                 )
 
-                # Scenes in Chapter
                 for sc_ref in ch_node.findall("Scenes/ScID"):
                     sc_id = sc_ref.text
                     if sc_id and sc_id in scene_lookup:
@@ -225,200 +279,516 @@ class YWriterIO:
                             tension_rating=sc_info["tension"],
                             is_unused=sc_info["is_unused"]
                         )
+                        scene_item.status = sc_info["status"]
                         project.save_text(scene_item.id, sc_info["content"])
 
-        # Save and return project
         project.save(force=True)
         return project
+
+    @staticmethod
+    def _extract_character_bio_and_major(project: MultiWriterProject, char_item: BinderItem) -> Tuple[str, str, bool]:
+        """Extracts (desc, bio, is_major) from a character binder item and its markdown dossier."""
+        desc = char_item.synopsis or ""
+        raw_text = project.get_text(char_item.id)
+        is_major = True
+
+        m_role = re.search(r'(?:^|\n)\s*(?:-\s+)?\*\*Role\*\*:\s*([^\n]+)', raw_text, re.IGNORECASE)
+        if m_role:
+            role_val = m_role.group(1).strip().lower()
+            if any(k in role_val for k in ("supporting", "minor", "secondary")):
+                is_major = False
+
+        bio = ""
+        m_bio = re.search(r'###\s*Biography\s*\n(.*?)(?=\n###\s|\Z)', raw_text, re.DOTALL | re.IGNORECASE)
+        if m_bio:
+            bio = m_bio.group(1).strip()
+        else:
+            m_notes = re.search(r'##\s*Description & Notes\s*\n(.*?)(?=\n##\s|\Z)', raw_text, re.DOTALL | re.IGNORECASE)
+            if m_notes:
+                bio = m_notes.group(1).strip()
+            else:
+                # Strip title heading and keep remaining prose as bio
+                cleaned = re.sub(r'^#\s+[^\n]+\n*', '', raw_text).strip()
+                if cleaned and cleaned != desc:
+                    bio = cleaned
+
+        if not desc:
+            m_syn = re.search(r'###\s*Synopsis\s*\n(.*?)(?=\n###\s|\Z)', raw_text, re.DOTALL | re.IGNORECASE)
+            if m_syn:
+                desc = m_syn.group(1).strip()
+
+        return desc, bio, is_major
+
+    @staticmethod
+    def _extract_entity_desc(project: MultiWriterProject, item: BinderItem) -> str:
+        if item.synopsis:
+            return item.synopsis
+        raw_text = project.get_text(item.id)
+        cleaned = re.sub(r'^#\s+[^\n]+\n*', '', raw_text).strip()
+        return cleaned
+
+    @classmethod
+    def _collect_chapters_recursive(
+        cls,
+        project: MultiWriterProject,
+    ) -> List[Tuple[str, str, bool, List[BinderItem]]]:
+        """
+        Recursively collects (chapter_title, chapter_desc, is_unused, [scene_items])
+        from the project binder WITHOUT mutating `project`.
+        Handles arbitrary Part -> Chapter -> Scene nesting and flat root manuscripts.
+        """
+        trash_id = project.get_trash_folder_id()
+        chapters: List[Tuple[str, str, bool, List[BinderItem]]] = []
+
+        def is_trashed(item_id: str) -> bool:
+            return bool(trash_id and project.is_descendant(trash_id, item_id))
+
+        def walk_folder(folder_item: BinderItem, prefix: str = "") -> None:
+            if folder_item.type == "trash" or is_trashed(folder_item.id):
+                return
+
+            direct_scenes: List[BinderItem] = []
+            child_folders: List[BinderItem] = []
+
+            for cid in folder_item.children:
+                if cid not in project.items or is_trashed(cid):
+                    continue
+                child = project.items[cid]
+                if child.type == "folder":
+                    child_folders.append(child)
+                elif child.type in ("text", "document"):
+                    direct_scenes.append(child)
+
+            full_title = f"{prefix} - {folder_item.title}" if prefix else folder_item.title
+
+            # If this folder has direct scenes OR has no sub-folders (leaf chapter), emit as a chapter
+            if direct_scenes or not child_folders:
+                if direct_scenes or not prefix:
+                    chapters.append((full_title, folder_item.synopsis, bool(folder_item.is_unused), direct_scenes))
+
+            # Recurse into all nested child folders (Part -> Chapter -> Subchapter -> Scene)
+            for sub in child_folders:
+                sub_prefix = full_title if (child_folders and prefix) else (folder_item.title if child_folders else "")
+                # If folder_item itself is a Part container (has child folders), pass its title or recurse cleanly
+                walk_folder(sub, prefix=sub_prefix if sub_prefix != folder_item.title or child_folders else "")
+
+        # 1. Locate manuscript root folder (supports novel & academic roots)
+        manuscript_roots = [
+            project.items[rid]
+            for rid in project.root_item_ids
+            if rid in project.items
+            and project.items[rid].type == "folder"
+            and project.items[rid].title.strip().lower() in ("manuscript", "draft", "novel", "paper draft")
+        ]
+        if not manuscript_roots:
+            manuscript_roots = [
+                item for item in project.items.values()
+                if item.type == "folder"
+                and item.title.strip().lower() in ("manuscript", "draft", "novel", "paper draft")
+                and not is_trashed(item.id)
+            ]
+
+        if manuscript_roots:
+            root_folder = manuscript_roots[0]
+            direct_root_scenes: List[BinderItem] = []
+            for cid in root_folder.children:
+                if cid not in project.items or is_trashed(cid):
+                    continue
+                child = project.items[cid]
+                if child.type == "folder":
+                    walk_folder(child, prefix="")
+                elif child.type in ("text", "document"):
+                    direct_root_scenes.append(child)
+            if direct_root_scenes:
+                chapters.insert(0, (root_folder.title, root_folder.synopsis, bool(root_folder.is_unused), direct_root_scenes))
+        else:
+            # No standard Manuscript folder: walk non-entity root folders and collect any loose root text items
+            entity_folder_names = {"characters", "locations & world", "props & items", "research & notes", "trash"}
+            loose_scenes: List[BinderItem] = []
+            for rid in project.root_item_ids:
+                if rid not in project.items or is_trashed(rid):
+                    continue
+                item = project.items[rid]
+                if item.type == "folder":
+                    if item.title.strip().lower() in entity_folder_names:
+                        continue
+                    walk_folder(item, prefix="")
+                elif item.type in ("text", "document"):
+                    loose_scenes.append(item)
+
+            if loose_scenes:
+                chapters.append(("Chapter 1", "", False, loose_scenes))
+
+        return chapters
 
     @classmethod
     def export_to_xml(cls, project: MultiWriterProject, version: str = "yw7") -> str:
         """
-        Exports a MultiWriterProject into standard yWriter 7 or 8 XML format.
-        
-        :param project: MultiWriterProject instance.
-        :param version: 'yw7' or 'yw8'.
-        :return: Valid XML string.
+        Exports a MultiWriterProject into standard yWriter 7 XML format without mutating `project`.
         """
+        # Real yWriter 7 uses YWRITER7 root (preserve yw8 if explicitly requested for compatibility)
         root_tag = "YWRITER7" if version.lower() == "yw7" else "YWRITER8"
-        root = ET.Element(root_tag)
+        root = _stdlib_ET.Element(root_tag)
 
         # 1. <PROJECT>
-        proj_elem = ET.SubElement(root, "PROJECT")
-        ET.SubElement(proj_elem, "Title").text = project.title
-        ET.SubElement(proj_elem, "AuthorName").text = project.author
-        ET.SubElement(proj_elem, "Desc").text = f"Exported from Multi-Writer at {time.strftime('%Y-%m-%d %H:%M:%S')}"
-        ET.SubElement(proj_elem, "WordTarget").text = str(project.target_word_count)
+        proj_elem = _stdlib_ET.SubElement(root, "PROJECT")
+        _stdlib_ET.SubElement(proj_elem, "Title").text = project.title
+        _stdlib_ET.SubElement(proj_elem, "AuthorName").text = project.author
+        _stdlib_ET.SubElement(proj_elem, "Desc").text = f"Exported from Multi-Writer at {time.strftime('%Y-%m-%d %H:%M:%S')}"
+        _stdlib_ET.SubElement(proj_elem, "WordTarget").text = str(project.target_word_count)
 
-        # 2. Gather Entities & Map IDs
-        char_name_to_id: Dict[str, str] = {}
-        loc_name_to_id: Dict[str, str] = {}
-        item_name_to_id: Dict[str, str] = {}
+        trash_id = project.get_trash_folder_id()
 
-        # Scan project binder for entity folders
-        char_nodes = [item for item in project.items.values() if item.type == "character"]
-        loc_nodes = [item for item in project.items.values() if item.type == "location"]
-        item_nodes = [item for item in project.items.values() if item.type == "research" and "item" in item.title.lower()]
+        def is_trashed(item_id: str) -> bool:
+            return bool(trash_id and project.is_descendant(trash_id, item_id))
 
-        # Also collect from scene attributes
+        # 2. Gather Entities (Characters, Locations, Items) with full bios & descriptions
+        char_records: Dict[str, Dict[str, Any]] = {}   # name -> {id, desc, bio, is_major}
+        loc_records: Dict[str, Dict[str, Any]] = {}    # name -> {id, desc}
+        item_records: Dict[str, Dict[str, Any]] = {}   # name -> {id, desc}
+
+        # Identify Props & Items folder IDs so all child research items are preserved as <ITEM>
+        props_folder_ids = {
+            it.id for it in project.items.values()
+            if it.type == "folder" and any(k in it.title.lower() for k in ("item", "prop"))
+            and not is_trashed(it.id)
+        }
+
+        # First collect rich binder entity nodes (preserves bios/descriptions/major markers)
         for item in project.items.values():
-            if item.type == "text":
-                if item.pov_character and item.pov_character not in char_name_to_id:
-                    char_name_to_id[item.pov_character] = str(len(char_name_to_id) + 1)
-                for cp in item.characters_present:
-                    if cp and cp not in char_name_to_id:
-                        char_name_to_id[cp] = str(len(char_name_to_id) + 1)
-                if item.location and item.location not in loc_name_to_id:
-                    loc_name_to_id[item.location] = str(len(loc_name_to_id) + 1)
-                for it in item.items:
-                    if it and it not in item_name_to_id:
-                        item_name_to_id[it] = str(len(item_name_to_id) + 1)
+            if is_trashed(item.id):
+                continue
+            if item.type == "character":
+                if item.title not in char_records:
+                    desc, bio, is_major = cls._extract_character_bio_and_major(project, item)
+                    char_records[item.title] = {
+                        "id": str(len(char_records) + 1),
+                        "desc": desc,
+                        "bio": bio,
+                        "is_major": is_major,
+                    }
+            elif item.type == "location":
+                if item.title not in loc_records:
+                    loc_records[item.title] = {
+                        "id": str(len(loc_records) + 1),
+                        "desc": cls._extract_entity_desc(project, item),
+                    }
+            elif item.type == "research" and (
+                item.parent_id in props_folder_ids or "item" in item.title.lower()
+            ):
+                if item.title not in item_records:
+                    item_records[item.title] = {
+                        "id": str(len(item_records) + 1),
+                        "desc": cls._extract_entity_desc(project, item),
+                    }
 
-        for c in char_nodes:
-            if c.title not in char_name_to_id:
-                char_name_to_id[c.title] = str(len(char_name_to_id) + 1)
-        for l in loc_nodes:
-            if l.title not in loc_name_to_id:
-                loc_name_to_id[l.title] = str(len(loc_name_to_id) + 1)
+        # Also collect any entity names referenced on scenes
+        for item in project.items.values():
+            if is_trashed(item.id) or item.type not in ("text", "document"):
+                continue
+            if item.pov_character and item.pov_character not in char_records:
+                char_records[item.pov_character] = {
+                    "id": str(len(char_records) + 1),
+                    "desc": "",
+                    "bio": "",
+                    "is_major": True,
+                }
+            for cp in item.characters_present:
+                if cp and cp not in char_records:
+                    char_records[cp] = {
+                        "id": str(len(char_records) + 1),
+                        "desc": "",
+                        "bio": "",
+                        "is_major": False,
+                    }
+            if item.location and item.location not in loc_records:
+                loc_records[item.location] = {
+                    "id": str(len(loc_records) + 1),
+                    "desc": "",
+                }
+            for it_name in item.items:
+                if it_name and it_name not in item_records:
+                    item_records[it_name] = {
+                        "id": str(len(item_records) + 1),
+                        "desc": "",
+                    }
 
         # Build <LOCATIONS>
-        locs_elem = ET.SubElement(root, "LOCATIONS")
-        for lname, lid in loc_name_to_id.items():
-            loc_node = ET.SubElement(locs_elem, "LOCATION")
-            ET.SubElement(loc_node, "ID").text = lid
-            ET.SubElement(loc_node, "Title").text = lname
+        locs_elem = _stdlib_ET.SubElement(root, "LOCATIONS")
+        for lname, lrec in loc_records.items():
+            loc_node = _stdlib_ET.SubElement(locs_elem, "LOCATION")
+            _stdlib_ET.SubElement(loc_node, "ID").text = lrec["id"]
+            _stdlib_ET.SubElement(loc_node, "Title").text = lname
+            if lrec["desc"]:
+                _stdlib_ET.SubElement(loc_node, "Desc").text = lrec["desc"]
 
         # Build <CHARACTERS>
-        chars_elem = ET.SubElement(root, "CHARACTERS")
-        for cname, cid in char_name_to_id.items():
-            char_node = ET.SubElement(chars_elem, "CHARACTER")
-            ET.SubElement(char_node, "ID").text = cid
-            ET.SubElement(char_node, "Title").text = cname
-            ET.SubElement(char_node, "MajorMarker").text = "-1"
+        chars_elem = _stdlib_ET.SubElement(root, "CHARACTERS")
+        for cname, crec in char_records.items():
+            char_node = _stdlib_ET.SubElement(chars_elem, "CHARACTER")
+            _stdlib_ET.SubElement(char_node, "ID").text = crec["id"]
+            _stdlib_ET.SubElement(char_node, "Title").text = cname
+            if crec["desc"]:
+                _stdlib_ET.SubElement(char_node, "Desc").text = crec["desc"]
+            if crec["bio"]:
+                _stdlib_ET.SubElement(char_node, "Bio").text = crec["bio"]
+            _stdlib_ET.SubElement(char_node, "MajorMarker").text = "-1" if crec["is_major"] else "0"
 
         # Build <ITEMS>
-        items_elem = ET.SubElement(root, "ITEMS")
-        for iname, iid in item_name_to_id.items():
-            item_node = ET.SubElement(items_elem, "ITEM")
-            ET.SubElement(item_node, "ID").text = iid
-            ET.SubElement(item_node, "Title").text = iname
+        items_elem = _stdlib_ET.SubElement(root, "ITEMS")
+        for iname, irec in item_records.items():
+            item_node = _stdlib_ET.SubElement(items_elem, "ITEM")
+            _stdlib_ET.SubElement(item_node, "ID").text = irec["id"]
+            _stdlib_ET.SubElement(item_node, "Title").text = iname
+            if irec["desc"]:
+                _stdlib_ET.SubElement(item_node, "Desc").text = irec["desc"]
 
         # Empty yWriter meta tags
-        ET.SubElement(root, "PROJECTVARS")
-        ET.SubElement(root, "PROJECTATTR")
-        ET.SubElement(root, "PROJECTEXP")
+        _stdlib_ET.SubElement(root, "PROJECTVARS")
+        _stdlib_ET.SubElement(root, "PROJECTATTR")
+        _stdlib_ET.SubElement(root, "PROJECTEXP")
 
-        # 3. Build Chapters and Scenes
-        chapters_elem = ET.SubElement(root, "CHAPTERS")
-        scenes_elem = ET.SubElement(root, "SCENES")
+        # 3. Build Chapters and Scenes recursively (zero mutation of project!)
+        chapters_elem = _stdlib_ET.SubElement(root, "CHAPTERS")
+        scenes_elem = _stdlib_ET.SubElement(root, "SCENES")
 
-        # Find chapters (folders under Manuscript root, or root folders)
+        chapter_tuples = cls._collect_chapters_recursive(project)
         ch_counter = 1
         sc_counter = 1
 
-        # Locate manuscript root
-        manuscript_roots = [
-            item for item in project.items.values()
-            if item.type == "folder" and item.title.lower() in ("manuscript", "draft", "novel")
-        ]
-        if manuscript_roots:
-            ch_candidates = [project.items[cid] for cid in manuscript_roots[0].children if cid in project.items]
-        else:
-            ch_candidates = [item for item in project.items.values() if item.type == "folder" and not item.parent_id]
+        for ch_title, ch_desc, ch_unused, scene_items in chapter_tuples:
+            ch_node = _stdlib_ET.SubElement(chapters_elem, "CHAPTER")
+            _stdlib_ET.SubElement(ch_node, "ID").text = str(ch_counter)
+            _stdlib_ET.SubElement(ch_node, "Title").text = ch_title
+            _stdlib_ET.SubElement(ch_node, "Desc").text = ch_desc
+            _stdlib_ET.SubElement(ch_node, "Type").text = "0"
+            if ch_unused:
+                _stdlib_ET.SubElement(ch_node, "Unused").text = "-1"
+            sc_list_node = _stdlib_ET.SubElement(ch_node, "Scenes")
 
-        if not ch_candidates:
-            # Fallback: treat root items as one single chapter
-            ch_candidates = [project.add_item("Chapter 1", item_type="folder")]
-
-        for ch in ch_candidates:
-            if ch.type == "trash":
-                continue
-
-            ch_node = ET.SubElement(chapters_elem, "CHAPTER")
-            ET.SubElement(ch_node, "ID").text = str(ch_counter)
-            ET.SubElement(ch_node, "Title").text = ch.title
-            ET.SubElement(ch_node, "Desc").text = ch.synopsis
-            ET.SubElement(ch_node, "Type").text = "0"
-            sc_list_node = ET.SubElement(ch_node, "Scenes")
-
-            # Find scenes belonging to this chapter
-            scene_ids = ch.children if ch.children else [ch.id]
-            for s_id in scene_ids:
-                if s_id not in project.items:
-                    continue
-                sc_item = project.items[s_id]
-                if sc_item.type == "folder":
-                    continue
-
+            for sc_item in scene_items:
                 sc_ywid = str(sc_counter)
-                ET.SubElement(sc_list_node, "ScID").text = sc_ywid
+                _stdlib_ET.SubElement(sc_list_node, "ScID").text = sc_ywid
 
-                # Build <SCENE>
-                sc_node = ET.SubElement(scenes_elem, "SCENE")
-                ET.SubElement(sc_node, "ID").text = sc_ywid
-                ET.SubElement(sc_node, "Title").text = sc_item.title
-                ET.SubElement(sc_node, "Desc").text = sc_item.synopsis
-                ET.SubElement(sc_node, "Type").text = "3" if sc_item.is_unused else "0"
-                ET.SubElement(sc_node, "Status").text = "2"  # Draft
+                sc_node = _stdlib_ET.SubElement(scenes_elem, "SCENE")
+                _stdlib_ET.SubElement(sc_node, "ID").text = sc_ywid
+                _stdlib_ET.SubElement(sc_node, "Title").text = sc_item.title
+                _stdlib_ET.SubElement(sc_node, "Desc").text = sc_item.synopsis
+                _stdlib_ET.SubElement(sc_node, "Type").text = "0"
+                _stdlib_ET.SubElement(sc_node, "Unused").text = "-1" if sc_item.is_unused else "0"
+                yw_status = _MW_STATUS_TO_YW.get((sc_item.status or "").strip().lower(), "2")
+                _stdlib_ET.SubElement(sc_node, "Status").text = yw_status
 
-                # Dramatic Fields (G-C-O)
-                ET.SubElement(sc_node, "Goal").text = sc_item.goal
-                ET.SubElement(sc_node, "Conflict").text = sc_item.conflict
-                ET.SubElement(sc_node, "Outcome").text = sc_item.outcome
-                ET.SubElement(sc_node, "Rating1").text = str(sc_item.tension_rating)
+                # Dramatic Fields (G-C-O) & authentic yWriter 7 <Tension> tag
+                _stdlib_ET.SubElement(sc_node, "Goal").text = sc_item.goal
+                _stdlib_ET.SubElement(sc_node, "Conflict").text = sc_item.conflict
+                _stdlib_ET.SubElement(sc_node, "Outcome").text = sc_item.outcome
+                _stdlib_ET.SubElement(sc_node, "Tension").text = str(sc_item.tension_rating)
 
-                # Chronometry
-                ET.SubElement(sc_node, "Day").text = str(sc_item.in_universe_day)
-                ET.SubElement(sc_node, "Time").text = sc_item.in_universe_time
-                ET.SubElement(sc_node, "Minute").text = str(sc_item.duration_minutes)
+                # Chronometry (authentic yWriter 7 <LastsMinutes>)
+                _stdlib_ET.SubElement(sc_node, "Day").text = str(sc_item.in_universe_day)
+                _stdlib_ET.SubElement(sc_node, "Time").text = sc_item.in_universe_time
+                _stdlib_ET.SubElement(sc_node, "LastsMinutes").text = str(sc_item.duration_minutes)
 
                 # Content
                 raw_text = project.get_text(sc_item.id)
-                ET.SubElement(sc_node, "SceneContent").text = raw_text
+                _stdlib_ET.SubElement(sc_node, "SceneContent").text = raw_text
 
                 # Entity Relations
                 if sc_item.pov_character or sc_item.characters_present:
-                    sc_chars = ET.SubElement(sc_node, "Characters")
+                    sc_chars = _stdlib_ET.SubElement(sc_node, "Characters")
                     all_chars = ([sc_item.pov_character] if sc_item.pov_character else []) + sc_item.characters_present
                     for c_name in dict.fromkeys(all_chars):
-                        if c_name in char_name_to_id:
-                            ET.SubElement(sc_chars, "CharID").text = char_name_to_id[c_name]
+                        if c_name in char_records:
+                            _stdlib_ET.SubElement(sc_chars, "CharID").text = char_records[c_name]["id"]
 
-                if sc_item.location and sc_item.location in loc_name_to_id:
-                    sc_locs = ET.SubElement(sc_node, "Locations")
-                    ET.SubElement(sc_locs, "LocID").text = loc_name_to_id[sc_item.location]
+                if sc_item.location and sc_item.location in loc_records:
+                    sc_locs = _stdlib_ET.SubElement(sc_node, "Locations")
+                    _stdlib_ET.SubElement(sc_locs, "LocID").text = loc_records[sc_item.location]["id"]
 
                 if sc_item.items:
-                    sc_items = ET.SubElement(sc_node, "Items")
+                    sc_items = _stdlib_ET.SubElement(sc_node, "Items")
                     for iname in sc_item.items:
-                        if iname in item_name_to_id:
-                            ET.SubElement(sc_items, "ItemID").text = item_name_to_id[iname]
+                        if iname in item_records:
+                            _stdlib_ET.SubElement(sc_items, "ItemID").text = item_records[iname]["id"]
 
                 sc_counter += 1
             ch_counter += 1
 
-        # Format XML
-        ET.indent(root, space="  ", level=0)
-        xml_str = ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
+        _stdlib_ET.indent(root, space="  ", level=0)
+        xml_str = _stdlib_ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
         return xml_str
 
     @classmethod
     def export_to_file(cls, project: MultiWriterProject, file_path: str, version: str = "yw7") -> str:
-        """Exports project directly to a .yw7 or .yw8 file on disk."""
+        """Exports project atomically to a .yw7 or .yw8 file on disk."""
         xml_content = cls.export_to_xml(project, version=version)
-        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(xml_content)
+        atomic_write(file_path, xml_content)
         return file_path
 
     @staticmethod
     def _clean_rtf_to_plain_text(rtf_text: str) -> str:
-        """Basic pure-Python stripping of RTF tags for imported text."""
-        # Remove groups and tags
-        text = re.sub(r'\\par[d]?', '\n', rtf_text)
-        text = re.sub(r'\\[a-zA-Z]+(-?\d+)? ?', '', text)
-        text = re.sub(r'[{}]', '', text)
-        return text.strip()
+        """
+        Pure-Python brace-aware RTF stripper that discards metadata destination groups
+        (\\fonttbl, \\colortbl, \\stylesheet, \\info, \\pict, \\*\\...) and decodes
+        Windows-1252 hex escapes (\\'hh) and Unicode escapes (\\uN) into clean prose.
+        """
+        if not rtf_text:
+            return ""
+
+        skip_destinations = {
+            "fonttbl", "colortbl", "stylesheet", "info", "pict", "object",
+            "header", "footer", "headerl", "headerr", "headerf",
+            "footerl", "footerr", "footerf", "listtable", "listoverridetable",
+            "revtbl", "rsidtbl", "generator", "xmlnstbl", "datastore",
+            "themedata", "colorschememapping", "latentstyles", "pgdsctbl",
+        }
+
+        out: List[str] = []
+        stack: List[Tuple[int, bool]] = []  # (uc_skip_count, is_ignorable)
+        uc_count = 1
+        ignorable = False
+        hex_buf = bytearray()
+
+        def flush_hex():
+            if hex_buf:
+                out.append(hex_buf.decode("cp1252", errors="replace"))
+                hex_buf.clear()
+
+        i = 0
+        n = len(rtf_text)
+        while i < n:
+            ch = rtf_text[i]
+            if ch == "{":
+                flush_hex()
+                stack.append((uc_count, ignorable))
+                i += 1
+            elif ch == "}":
+                flush_hex()
+                if stack:
+                    uc_count, ignorable = stack.pop()
+                else:
+                    ignorable = False
+                i += 1
+            elif ch == "\\":
+                i += 1
+                if i >= n:
+                    break
+                nxt = rtf_text[i]
+                if nxt in ("\\", "{", "}"):
+                    flush_hex()
+                    if not ignorable:
+                        out.append(nxt)
+                    i += 1
+                elif nxt == "~":
+                    flush_hex()
+                    if not ignorable:
+                        out.append("\u00a0")
+                    i += 1
+                elif nxt == "-":
+                    flush_hex()
+                    i += 1
+                elif nxt == "_":
+                    flush_hex()
+                    if not ignorable:
+                        out.append("-")
+                    i += 1
+                elif nxt == "*":
+                    # Ignorable destination group {\*\...}
+                    flush_hex()
+                    ignorable = True
+                    i += 1
+                elif nxt == "'" and i + 2 < n:
+                    hex_str = rtf_text[i + 1:i + 3]
+                    try:
+                        b = int(hex_str, 16)
+                        if not ignorable:
+                            hex_buf.append(b)
+                        i += 3
+                    except ValueError:
+                        i += 1
+                elif nxt in ("\r", "\n"):
+                    flush_hex()
+                    if not ignorable:
+                        out.append("\n")
+                    i += 1
+                elif nxt.isalpha():
+                    flush_hex()
+                    start = i
+                    while i < n and rtf_text[i].isalpha():
+                        i += 1
+                    word = rtf_text[start:i]
+                    # Optional signed numeric parameter
+                    param_start = i
+                    if i < n and rtf_text[i] in ("-", "+"):
+                        i += 1
+                    while i < n and rtf_text[i].isdigit():
+                        i += 1
+                    param_str = rtf_text[param_start:i]
+                    # Optional single space delimiter belongs to control word
+                    if i < n and rtf_text[i] == " ":
+                        i += 1
+
+                    if word in skip_destinations:
+                        ignorable = True
+                    elif word == "uc" and param_str:
+                        try:
+                            uc_count = max(0, int(param_str))
+                        except ValueError:
+                            pass
+                    elif not ignorable:
+                        if word in ("par", "line"):
+                            out.append("\n")
+                        elif word == "tab":
+                            out.append("\t")
+                        elif word == "emdash":
+                            out.append("\u2014")
+                        elif word == "endash":
+                            out.append("\u2013")
+                        elif word == "lquote":
+                            out.append("\u2018")
+                        elif word == "rquote":
+                            out.append("\u2019")
+                        elif word == "ldblquote":
+                            out.append("\u201c")
+                        elif word == "rdblquote":
+                            out.append("\u201d")
+                        elif word == "u" and param_str:
+                            try:
+                                code_val = int(param_str)
+                                if code_val < 0:
+                                    code_val += 65536
+                                out.append(chr(code_val))
+                                # Skip fallback replacement chars according to \ucN
+                                skipped = 0
+                                while skipped < uc_count and i < n:
+                                    if rtf_text[i] == "\\" and i + 3 < n and rtf_text[i + 1] == "'":
+                                        i += 4
+                                    elif rtf_text[i] in ("{", "}"):
+                                        break
+                                    else:
+                                        i += 1
+                                    skipped += 1
+                            except ValueError:
+                                pass
+                else:
+                    flush_hex()
+                    i += 1
+            elif ch in ("\r", "\n"):
+                # Unescaped newlines in RTF source are formatting whitespace, not prose breaks
+                i += 1
+            else:
+                flush_hex()
+                if not ignorable:
+                    out.append(ch)
+                i += 1
+
+        flush_hex()
+        result = "".join(out)
+        # Normalize excessive spaces around newlines while preserving paragraphs
+        result = re.sub(r'[ \t]+\n', '\n', result)
+        result = re.sub(r'\n[ \t]+', '\n', result)
+        return result.strip()
 
 
 # Aliases for direct imports

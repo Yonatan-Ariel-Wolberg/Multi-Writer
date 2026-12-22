@@ -1,28 +1,51 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer macOS App Bundle Build Script
-# Packages standalone Multi-Writer.app with Retina support and bundled icon.
+# Multi-Writer macOS App Bundle Build Script (Host Architecture)
+# Packages standalone Multi-Writer.app with native .icns icon.
+# NOTE: PyQt6/PyQt6-WebEngine desktop bundles carry GPLv3 obligations.
 # ==============================================================================
-set -e
+set -euo pipefail
 
-echo "=== Building Multi-Writer for macOS ==="
+echo "=== Building Multi-Writer for macOS ($(uname -m)) ==="
 
 python3 -m pip install -r requirements.txt
 python3 -m pip install pyinstaller
 
-# Exclude unused bulky Qt modules to keep app lightweight
-EXCLUDES="--exclude-module PyQt6.QtQuick --exclude-module PyQt6.QtQml --exclude-module PyQt6.QtMultimedia --exclude-module PyQt6.QtBluetooth --exclude-module PyQt6.QtSensors --exclude-module PyQt6.QtNfc --exclude-module PyQt6.QtTest"
+# Ensure native macOS icon.icns is up to date
+if [ ! -f "icon.icns" ]; then
+    python3 scripts/generate_icons.py
+fi
+
+ICON_FILE="icon.icns"
+if [ ! -f "$ICON_FILE" ]; then
+    ICON_FILE="icon.png"
+fi
+
+EXCLUDES=(
+    --exclude-module PyQt6.QtQuick
+    --exclude-module PyQt6.QtQml
+    --exclude-module PyQt6.QtMultimedia
+    --exclude-module PyQt6.QtBluetooth
+    --exclude-module PyQt6.QtSensors
+    --exclude-module PyQt6.QtNfc
+    --exclude-module PyQt6.QtTest
+)
 
 pyinstaller \
     --windowed \
     --noconsole \
     --name "Multi-Writer" \
-    --icon "icon.png" \
+    --icon "$ICON_FILE" \
     --add-data "multi_writer/ui/assets:multi_writer/ui/assets" \
+    --add-data "icon.png:." \
     --collect-all PyQt6 \
     --hidden-import multi_writer \
+    --hidden-import multiwriter \
+    --hidden-import lxml \
+    --hidden-import pypdf \
+    --hidden-import cryptography \
     --osx-bundle-identifier "com.yonatanwolberg.multiwriter" \
-    $EXCLUDES \
+    "${EXCLUDES[@]}" \
     run.py
 
 echo "=== Multi-Writer.app successfully generated in dist/Multi-Writer.app ==="

@@ -25,19 +25,8 @@ class StatDistributions:
 
     @staticmethod
     def erf(x: float) -> float:
-        """Chebyshev polynomial approximation for error function erf(x)."""
-        # Abramowitz and Stegun formula 7.1.26
-        a1 = 0.254829592
-        a2 = -0.284496736
-        a3 = 1.421413741
-        a4 = -1.453152027
-        a5 = 1.061405429
-        p = 0.3275911
-        sign = 1 if x >= 0 else -1
-        x = abs(x)
-        t = 1.0 / (1.0 + p * x)
-        y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * math.exp(-x * x)
-        return sign * y
+        """Exact error function erf(x) via Python standard library math.erf."""
+        return math.erf(x)
 
     @classmethod
     def pnorm(cls, q: float, mean: float = 0.0, sd: float = 1.0) -> float:
@@ -70,40 +59,152 @@ class StatDistributions:
                 z = -z
         return mean + z * sd
 
+    @staticmethod
+    def _betacf(a: float, b: float, x: float, max_iter: int = 300, eps: float = 3e-14) -> float:
+        """Modified Lentz's continued fraction for the regularized incomplete beta function."""
+        fpmin = 1e-300
+        qab = a + b
+        qap = a + 1.0
+        qam = a - 1.0
+        c = 1.0
+        d = 1.0 - qab * x / qap
+        if abs(d) < fpmin:
+            d = fpmin
+        d = 1.0 / d
+        h = d
+        for m in range(1, max_iter + 1):
+            m2 = 2 * m
+            aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+            d = 1.0 + aa * d
+            if abs(d) < fpmin:
+                d = fpmin
+            c = 1.0 + aa / c
+            if abs(c) < fpmin:
+                c = fpmin
+            d = 1.0 / d
+            h *= d * c
+            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+            d = 1.0 + aa * d
+            if abs(d) < fpmin:
+                d = fpmin
+            c = 1.0 + aa / c
+            if abs(c) < fpmin:
+                c = fpmin
+            d = 1.0 / d
+            delta = d * c
+            h *= delta
+            if abs(delta - 1.0) < eps:
+                break
+        return h
+
+    @classmethod
+    def _betainc(cls, a: float, b: float, x: float) -> float:
+        """Regularized incomplete beta function I_x(a, b) via Lentz's continued fraction."""
+        if x <= 0.0:
+            return 0.0
+        if x >= 1.0:
+            return 1.0
+        log_bt = (
+            math.lgamma(a + b)
+            - math.lgamma(a)
+            - math.lgamma(b)
+            + a * math.log(x)
+            + b * math.log(1.0 - x)
+        )
+        bt = math.exp(log_bt) if log_bt > -745.0 else 0.0
+        if x < (a + 1.0) / (a + b + 2.0):
+            res = bt * cls._betacf(a, b, x) / a
+        else:
+            res = 1.0 - bt * cls._betacf(b, a, 1.0 - x) / b
+        return min(1.0, max(0.0, res))
+
+    @staticmethod
+    def _gammainc(a: float, x: float, max_iter: int = 500, eps: float = 3e-14) -> float:
+        """Regularized lower incomplete gamma function P(a, x) via series and Lentz's CF."""
+        if x <= 0.0:
+            return 0.0
+        if math.isinf(x):
+            return 1.0
+        log_pref = -x + a * math.log(x) - math.lgamma(a)
+        if x < a + 1.0:
+            # Series expansion for P(a, x)
+            ap = a
+            term = 1.0 / a
+            total = term
+            for _ in range(1, max_iter + 1):
+                ap += 1.0
+                term *= x / ap
+                total += term
+                if abs(term) < abs(total) * eps:
+                    break
+            val = total * math.exp(log_pref) if log_pref > -745.0 else 0.0
+            return min(1.0, max(0.0, val))
+        # Modified Lentz's continued fraction for upper Q(a, x) = 1 - P(a, x)
+        fpmin = 1e-300
+        b = x + 1.0 - a
+        c = 1.0 / fpmin
+        d = 1.0 / b
+        h = d
+        for i in range(1, max_iter + 1):
+            an = -i * (i - a)
+            b += 2.0
+            d = an * d + b
+            if abs(d) < fpmin:
+                d = fpmin
+            c = b + an / c
+            if abs(c) < fpmin:
+                c = fpmin
+            d = 1.0 / d
+            delta = d * c
+            h *= delta
+            if abs(delta - 1.0) < eps:
+                break
+        q_val = (math.exp(log_pref) * h) if log_pref > -745.0 else 0.0
+        return min(1.0, max(0.0, 1.0 - q_val))
+
     @classmethod
     def pt(cls, t: float, df: float) -> float:
-        """Cumulative distribution function for Student's t-distribution."""
+        """Exact cumulative distribution function for Student's t-distribution."""
         if df <= 0:
             raise ValueError("Degrees of freedom must be positive")
-        # For large df, approaches normal
-        if df >= 100:
+        if math.isnan(t):
+            return float("nan")
+        if math.isinf(t):
+            return 1.0 if t > 0 else 0.0
+        if t == 0.0:
+            return 0.5
+        if df > 1e7:
             return cls.pnorm(t)
-        # Hill's approximation / continued fraction for t-CDF
         x = df / (df + t * t)
-        # Regularized incomplete beta function approximation
-        z = abs(t)
-        p = cls.pnorm(z * (1.0 - 1.0 / (4.0 * df)) / math.sqrt(1.0 + z * z / (2.0 * df)))
-        return p if t >= 0 else 1.0 - p
+        ib = cls._betainc(df / 2.0, 0.5, x)
+        return (1.0 - 0.5 * ib) if t > 0.0 else (0.5 * ib)
 
     @classmethod
     def pchisq(cls, q: float, df: float) -> float:
-        """Cumulative distribution function for Chi-Square distribution."""
-        if q <= 0:
+        """Exact cumulative distribution function for Chi-Square distribution."""
+        if df <= 0:
+            raise ValueError("Degrees of freedom must be positive")
+        if math.isnan(q):
+            return float("nan")
+        if q <= 0.0:
             return 0.0
-        # Wilson-Hilferty transformation to normal approximation
-        z = ((q / df) ** (1.0 / 3.0) - (1.0 - 2.0 / (9.0 * df))) / math.sqrt(2.0 / (9.0 * df))
-        return cls.pnorm(z)
+        if math.isinf(q):
+            return 1.0
+        return cls._gammainc(df / 2.0, q / 2.0)
 
     @classmethod
     def pf(cls, f: float, df1: float, df2: float) -> float:
-        """Cumulative distribution function for F-distribution."""
-        if f <= 0:
+        """Exact cumulative distribution function for F-distribution."""
+        if df1 <= 0 or df2 <= 0:
+            raise ValueError("Degrees of freedom must be positive")
+        if math.isnan(f):
+            return float("nan")
+        if f <= 0.0:
             return 0.0
-        # Paulson's approximation to normal distribution
-        c1 = 2.0 / (9.0 * df1)
-        c2 = 2.0 / (9.0 * df2)
-        y = ((1.0 - c2) * (f ** (1.0 / 3.0)) - (1.0 - c1)) / math.sqrt(c2 * (f ** (2.0 / 3.0)) + c1)
-        return cls.pnorm(y)
+        if math.isinf(f):
+            return 1.0
+        x = (df1 * f) / (df1 * f + df2)
+        return cls._betainc(df1 / 2.0, df2 / 2.0, x)
 
 
 # ==============================================================================
@@ -179,14 +280,31 @@ class RLibrary:
         y_col = parts[0].strip()
         x_terms = [t.strip() for t in parts[1].split("+") if t.strip()]
 
-        # Collect clean observations
+        # Collect clean finite observations (guards None, NaN, Inf, and ragged rows)
         valid_rows = []
         for r in dataset.rows:
-            row_dict = {dataset.columns[i]: r[i] for i in range(len(dataset.columns))}
+            row_dict = {dataset.columns[i]: (r[i] if i < len(r) else None) for i in range(len(dataset.columns))}
             try:
-                y_val = float(row_dict[y_col])
-                x_vals = [float(row_dict[c]) for c in x_terms]
-                valid_rows.append((y_val, x_vals))
+                raw_y = row_dict[y_col]
+                if raw_y is None or isinstance(raw_y, bool):
+                    continue
+                y_val = float(raw_y)
+                if not math.isfinite(y_val):
+                    continue
+                x_vals = []
+                valid_x = True
+                for c in x_terms:
+                    raw_x = row_dict[c]
+                    if raw_x is None or isinstance(raw_x, bool):
+                        valid_x = False
+                        break
+                    xv = float(raw_x)
+                    if not math.isfinite(xv):
+                        valid_x = False
+                        break
+                    x_vals.append(xv)
+                if valid_x:
+                    valid_rows.append((y_val, x_vals))
             except (ValueError, TypeError, KeyError):
                 continue
 
@@ -216,16 +334,31 @@ class RLibrary:
 
         rss = sum(e * e for e in residuals)
         df_res = n - p - 1
+        perfect_fit = rss <= 1e-24 * max(1.0, tss)
+        if perfect_fit:
+            rss = 0.0
         sigma_sq = rss / df_res if df_res > 0 else 0.0
         rse = math.sqrt(sigma_sq)
 
-        r_sq = 1.0 - (rss / tss) if tss > 0 else 0.0
-        adj_r_sq = 1.0 - ((rss / df_res) / (tss / (n - 1))) if tss > 0 and n > 1 else 0.0
+        r_sq = 1.0 - (rss / tss) if tss > 0 else (1.0 if perfect_fit else 0.0)
+        adj_r_sq = 1.0 - ((rss / df_res) / (tss / (n - 1))) if tss > 0 and n > 1 else (1.0 if perfect_fit else 0.0)
 
-        # F-statistic
-        mss = tss - rss
-        f_stat = (mss / p) / (rss / df_res) if p > 0 and rss > 0 and df_res > 0 else 0.0
-        f_pval = max(0.0, 1.0 - StatDistributions.pf(f_stat, p, df_res))
+        # F-statistic (handle perfect-fit zero-RSS cleanly)
+        mss = max(0.0, tss - rss)
+        if p > 0 and df_res > 0:
+            if perfect_fit:
+                if mss > 1e-24:
+                    f_stat = float("inf")
+                    f_pval = 0.0
+                else:
+                    f_stat = 0.0
+                    f_pval = 1.0
+            else:
+                f_stat = (mss / p) / (rss / df_res)
+                f_pval = max(0.0, 1.0 - StatDistributions.pf(f_stat, p, df_res))
+        else:
+            f_stat = 0.0
+            f_pval = 1.0
 
         # Standard errors and t-values
         names = ["(Intercept)"] + x_terms
@@ -238,10 +371,17 @@ class RLibrary:
             var_beta = sigma_sq * xtx_inv[j][j]
             se = math.sqrt(max(0.0, var_beta))
             se_dict[names[j]] = se
-            t_val = beta[j] / se if se > 0 else 0.0
+            if se <= 1e-15:
+                if abs(beta[j]) > 1e-12:
+                    t_val = math.copysign(float("inf"), beta[j])
+                    pval = 0.0
+                else:
+                    t_val = 0.0
+                    pval = 1.0
+            else:
+                t_val = beta[j] / se
+                pval = 2.0 * (1.0 - StatDistributions.pt(abs(t_val), df_res))
             t_dict[names[j]] = t_val
-            # Two-tailed p-value
-            pval = 2.0 * (1.0 - StatDistributions.pt(abs(t_val), df_res))
             p_dict[names[j]] = min(1.0, max(0.0, pval))
 
         return LinearRegressionResult(
@@ -262,7 +402,41 @@ class RLibrary:
     @staticmethod
     def t_test(x: List[float], y: Optional[List[float]] = None, mu: float = 0.0, paired: bool = False) -> Dict[str, Any]:
         """Student's t-test (One-sample, Two-sample Welch's, or Paired)."""
-        x_clean = [float(v) for v in x if v is not None and not math.isnan(float(v))]
+        def _clean_single(seq: List[Any]) -> List[float]:
+            out = []
+            for v in seq:
+                if v is None or isinstance(v, bool):
+                    continue
+                try:
+                    fv = float(v)
+                    if math.isfinite(fv):
+                        out.append(fv)
+                except (ValueError, TypeError):
+                    continue
+            return out
+
+        if y is not None and paired:
+            if len(x) != len(y):
+                raise ValueError("Paired t-test requires equal sample sizes")
+            diffs = []
+            for vx, vy in zip(x, y):
+                if vx is None or vy is None or isinstance(vx, bool) or isinstance(vy, bool):
+                    continue
+                try:
+                    fx = float(vx)
+                    fy = float(vy)
+                except (ValueError, TypeError):
+                    continue
+                if math.isfinite(fx) and math.isfinite(fy):
+                    diffs.append(fx - fy)
+            if len(diffs) < 2:
+                raise ValueError("Paired t-test requires at least 2 complete pairs")
+            res = RLibrary.t_test(diffs, mu=mu)
+            res["test"] = "Paired t-test"
+            res["mean_difference"] = res["mean"]
+            return res
+
+        x_clean = _clean_single(x)
         n_x = len(x_clean)
         if n_x < 2:
             raise ValueError("Sample x must have at least 2 observations")
@@ -273,43 +447,53 @@ class RLibrary:
         if y is None:
             # One-sample t-test
             se = math.sqrt(var_x / n_x)
-            t_stat = (mean_x - mu) / se if se > 0 else 0.0
+            diff = mean_x - mu
             df = n_x - 1
-            p_val = 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
+            if se <= 1e-15:
+                if abs(diff) <= 1e-15:
+                    t_stat, p_val = 0.0, 1.0
+                else:
+                    t_stat, p_val = math.copysign(float("inf"), diff), 0.0
+            else:
+                t_stat = diff / se
+                p_val = 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
             return {
                 "test": "One Sample t-test",
                 "t_statistic": t_stat,
                 "df": df,
-                "p_value": p_val,
+                "p_value": min(1.0, max(0.0, p_val)),
                 "mean": mean_x,
                 "mu": mu
             }
 
-        y_clean = [float(v) for v in y if v is not None and not math.isnan(float(v))]
+        y_clean = _clean_single(y)
         n_y = len(y_clean)
+        if n_y < 2:
+            raise ValueError("Sample y must have at least 2 observations")
         mean_y = sum(y_clean) / n_y
         var_y = sum((v - mean_y) ** 2 for v in y_clean) / (n_y - 1)
 
-        if paired:
-            if n_x != n_y:
-                raise ValueError("Paired t-test requires equal sample sizes")
-            diffs = [x_clean[i] - y_clean[i] for i in range(n_x)]
-            return RLibrary.t_test(diffs, mu=mu)
-
         # Welch's Two-Sample t-test (unequal variance)
         se = math.sqrt(var_x / n_x + var_y / n_y)
-        t_stat = (mean_x - mean_y - mu) / se if se > 0 else 0.0
+        diff = mean_x - mean_y - mu
         # Welch-Satterthwaite degrees of freedom
         num = (var_x / n_x + var_y / n_y) ** 2
         den = ((var_x / n_x) ** 2) / (n_x - 1) + ((var_y / n_y) ** 2) / (n_y - 1)
         df = num / den if den > 0 else n_x + n_y - 2
-        p_val = 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
+        if se <= 1e-15:
+            if abs(diff) <= 1e-15:
+                t_stat, p_val = 0.0, 1.0
+            else:
+                t_stat, p_val = math.copysign(float("inf"), diff), 0.0
+        else:
+            t_stat = diff / se
+            p_val = 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
 
         return {
             "test": "Welch Two Sample t-test",
             "t_statistic": t_stat,
             "df": df,
-            "p_value": p_val,
+            "p_value": min(1.0, max(0.0, p_val)),
             "mean_x": mean_x,
             "mean_y": mean_y,
             "mean_difference": mean_x - mean_y
@@ -322,9 +506,24 @@ class RLibrary:
             target_groups = groups[0]
         else:
             target_groups = groups
-        clean_groups = [[float(v) for v in g if v is not None and not math.isnan(float(v))] for g in target_groups]
+        clean_groups = []
+        for g in target_groups:
+            cg = []
+            for v in g:
+                if v is None or isinstance(v, bool):
+                    continue
+                try:
+                    fv = float(v)
+                    if math.isfinite(fv):
+                        cg.append(fv)
+                except (ValueError, TypeError):
+                    continue
+            if cg:
+                clean_groups.append(cg)
         k = len(clean_groups)
         n_total = sum(len(g) for g in clean_groups)
+        if k < 2 or n_total <= k:
+            raise ValueError("ANOVA requires at least 2 non-empty groups and more observations than groups")
         all_vals = [v for g in clean_groups for v in g]
         grand_mean = sum(all_vals) / n_total
 
@@ -336,8 +535,14 @@ class RLibrary:
         ms_between = ss_between / df_between if df_between > 0 else 0.0
         ms_within = ss_within / df_within if df_within > 0 else 0.0
 
-        f_stat = ms_between / ms_within if ms_within > 0 else 0.0
-        p_val = max(0.0, 1.0 - StatDistributions.pf(f_stat, df_between, df_within))
+        if ms_within <= 1e-24:
+            if ms_between > 1e-24:
+                f_stat, p_val = float("inf"), 0.0
+            else:
+                f_stat, p_val = 0.0, 1.0
+        else:
+            f_stat = ms_between / ms_within
+            p_val = max(0.0, 1.0 - StatDistributions.pf(f_stat, df_between, df_within))
 
         return {
             "ss_between": ss_between,
@@ -349,6 +554,8 @@ class RLibrary:
             "f_statistic": f_stat,
             "p_value": p_val
         }
+
+    aov = anova_oneway
 
     @staticmethod
     def cor_test(x: List[float], y: List[float]) -> Dict[str, Any]:
@@ -497,8 +704,18 @@ class StataEngine:
                 return clean[low]
             return clean[low] + (idx - low) * (clean[high] - clean[low])
 
-        skew = (sum((x - mean) ** 3 for x in clean) / n) / (sd ** 3) if sd > 0 and n > 2 else 0.0
-        kurt = (sum((x - mean) ** 4 for x in clean) / n) / (sd ** 4) if sd > 0 and n > 3 else 3.0
+        # Consistent N-denominator central moments (matches Stata summarize, detail & scipy.stats bias=True)
+        m2 = sum((x - mean) ** 2 for x in clean) / n
+        if m2 > 0.0 and n > 2:
+            m3 = sum((x - mean) ** 3 for x in clean) / n
+            skew = m3 / (m2 ** 1.5)
+        else:
+            skew = 0.0
+        if m2 > 0.0 and n > 3:
+            m4 = sum((x - mean) ** 4 for x in clean) / n
+            kurt = m4 / (m2 * m2)
+        else:
+            kurt = 3.0
 
         res = {
             "obs": n,
@@ -559,12 +776,29 @@ class StataEngine:
 
         valid_rows = []
         for r in dataset.rows:
-            row_dict = {dataset.columns[i]: r[i] for i in range(len(dataset.columns))}
+            row_dict = {dataset.columns[i]: (r[i] if i < len(r) else None) for i in range(len(dataset.columns))}
             try:
-                y_val = float(row_dict[y_col])
-                x_vals = [float(row_dict[c]) for c in x_terms]
-                valid_rows.append((y_val, x_vals))
-            except Exception:
+                raw_y = row_dict[y_col]
+                if raw_y is None or isinstance(raw_y, bool):
+                    continue
+                y_val = float(raw_y)
+                if not math.isfinite(y_val):
+                    continue
+                x_vals = []
+                valid_x = True
+                for c in x_terms:
+                    raw_x = row_dict[c]
+                    if raw_x is None or isinstance(raw_x, bool):
+                        valid_x = False
+                        break
+                    xv = float(raw_x)
+                    if not math.isfinite(xv):
+                        valid_x = False
+                        break
+                    x_vals.append(xv)
+                if valid_x:
+                    valid_rows.append((y_val, x_vals))
+            except (ValueError, TypeError, KeyError):
                 continue
 
         n = len(valid_rows)
@@ -601,9 +835,18 @@ class StataEngine:
         for j, name in enumerate(names):
             se = math.sqrt(max(0.0, df_adj * hc0[j][j]))
             robust_se[name] = se
-            t_val = betas[j] / se if se > 0 else 0.0
+            if se <= 1e-15:
+                if abs(betas[j]) > 1e-12:
+                    t_val = math.copysign(float("inf"), betas[j])
+                    pval = 0.0
+                else:
+                    t_val = 0.0
+                    pval = 1.0
+            else:
+                t_val = betas[j] / se
+                pval = 2.0 * (1.0 - StatDistributions.pt(abs(t_val), n - k))
             robust_t[name] = t_val
-            robust_p[name] = 2.0 * (1.0 - StatDistributions.pt(abs(t_val), n - k))
+            robust_p[name] = min(1.0, max(0.0, pval))
 
         return LinearRegressionResult(
             formula=f"{formula} (Stata Robust HC1)",
@@ -746,6 +989,8 @@ class StatisticaEngine:
         variance explained, and factor loadings.
         """
         n = len(matrix)
+        if n < 2 or not matrix[0]:
+            raise ValueError("PCA requires at least 2 observations and 1 variable")
         p = len(matrix[0])
         var_names = var_names or [f"Var_{i+1}" for i in range(p)]
 
@@ -760,10 +1005,10 @@ class StatisticaEngine:
         ztz = MatrixEngine.matmul(zt, z)
         corr = [[ztz[r][c] / (n - 1) for c in range(p)] for r in range(p)]
 
-        # 3. Eigendecomposition of correlation matrix
+        # 3. Eigendecomposition of correlation matrix (using fixed app - aqq Jacobi solver)
         eigenvals, eigenvecs = MatrixEngine.eigenvalues_symmetric(corr)
 
-        total_variance = sum(eigenvals)
+        total_variance = sum(eigenvals) or 1.0
         var_explained = [val / total_variance for val in eigenvals]
         cum_variance = []
         cur = 0.0

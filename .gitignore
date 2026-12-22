@@ -1,5 +1,8 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
+*.pyc
+*.pyo
+*.pyd
 *.py[cod]
 *$py.class
 *.so
@@ -18,7 +21,7 @@ build/
 *.egg-info/
 *.spec
 /downloads/
-!docs/downloads/
+docs/downloads/
 develop-eggs/
 eggs/
 .eggs/
@@ -30,9 +33,23 @@ var/
 wheels/
 .installed.cfg
 *.egg
+SHA256SUMS.txt
 
 # PyInstaller
 *.manifest
+
+# Test / Lint caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Next-Gen cross-platform build artifacts
+nextgen/target/
+nextgen/src-tauri/target/
+nextgen/ui/node_modules/
+nextgen/ui/dist/
+nextgen/core-cpp/build/
 
 # User / OS data
 .DS_Store

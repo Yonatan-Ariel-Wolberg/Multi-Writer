@@ -2,10 +2,10 @@
 World-Building Entity Bible, Dialogue Tracker, and Structural Hierarchy Engine.
 Provides:
 1. Entity Bible & Encyclopedia: Profiles for Characters, Organizations, Locations/Scenes,
-   Items, and Lore Concepts, with auto-dictionary registration and occurrence tracking.
+   Items, and Lore Concepts, with auto-dictionary registration and accurate occurrence tracking.
 2. Dialogue Tracker: Extracts speech, speaker attribution, and dialogue analytics per character.
 3. Manuscript Structure Engine: Splits and organizes documents into Arcs -> Acts -> Chapters -> Scenes.
-4. Local System Language Manager: Taps into Microsoft Windows and OS-installed language packs and dictionaries.
+4. Local System Language Manager: Scans OS-installed spelling/language dictionaries.
 100% offline, lightweight, and zero external dependencies.
 """
 
@@ -14,8 +14,14 @@ import re
 import json
 import glob
 import time
+import uuid
+import logging
 from typing import List, Dict, Any, Optional, Tuple, Set
 from dataclasses import dataclass, field, asdict
+
+from .recovery import atomic_write
+
+logger = logging.getLogger(__name__)
 
 
 # ==============================================================================
@@ -63,16 +69,17 @@ class EntityBible:
         tags: Optional[List[str]] = None,
         entity_id: Optional[str] = None
     ) -> EntityProfile:
-        e_id = entity_id or f"{entity_type}_{name.lower().replace(' ', '_')}_{int(time.time() * 1000) % 100000}"
+        slug = re.sub(r'[^a-z0-9_]+', '_', name.lower().strip()).strip('_') or "entity"
+        e_id = entity_id or f"{entity_type}_{slug}_{uuid.uuid4().hex[:8]}"
         profile = EntityProfile(
             id=e_id,
             name=name,
             entity_type=entity_type,
-            aliases=aliases or [],
+            aliases=list(aliases) if aliases else [],
             short_description=short_desc,
             detailed_notes=notes,
-            attributes=attributes or {},
-            tags=tags or []
+            attributes=dict(attributes) if attributes else {},
+            tags=list(tags) if tags else []
         )
         self.entities[e_id] = profile
         self.save()
@@ -108,25 +115,46 @@ class EntityBible:
     def get_by_type(self, entity_type: str) -> List[EntityProfile]:
         return [e for e in self.entities.values() if e.entity_type == entity_type]
 
-    def scan_manuscript_occurrences(self, text: str, scene_title: str = "") -> Dict[str, int]:
-        """Scans manuscript text to count occurrences and register presence."""
-        counts = {}
+    def scan_manuscript_occurrences(
+        self,
+        text: str,
+        scene_title: str = "",
+        reset: bool = True
+    ) -> Dict[str, int]:
+        """
+        Scans manuscript text to count occurrences and register presence.
+        Uses a single longest-first alternation regex per entity so overlapping
+        name + alias spans (e.g. 'Alex Vance' and alias 'Vance') are NEVER double-counted.
+        Resets counts before scanning by default (pass reset=False to accumulate across scenes).
+        """
+        counts: Dict[str, int] = {}
         for ent in self.entities.values():
-            names_to_check = [ent.name] + ent.aliases
+            raw_terms = [ent.name] + list(ent.aliases)
+            # Deduplicate case-insensitively and sort longest-first so full names win over sub-aliases
+            seen_lower: Set[str] = set()
+            clean_terms: List[str] = []
+            for nm in sorted((t.strip() for t in raw_terms if t and t.strip()), key=len, reverse=True):
+                low = nm.lower()
+                if low not in seen_lower:
+                    seen_lower.add(low)
+                    clean_terms.append(nm)
+
             total_matches = 0
-            for nm in names_to_check:
-                if not nm.strip():
-                    continue
-                # Word boundary search
-                pattern = r'\b' + re.escape(nm) + r'\b'
-                matches = len(re.findall(pattern, text, re.IGNORECASE))
-                total_matches += matches
+            if clean_terms:
+                pattern = r'(?<!\w)(?:' + '|'.join(re.escape(nm) for nm in clean_terms) + r')(?!\w)'
+                total_matches = len(re.findall(pattern, text, re.IGNORECASE))
+
+            if reset:
+                ent.occurrence_count = total_matches
+                ent.scenes_present = [scene_title] if (total_matches > 0 and scene_title) else []
+            else:
+                ent.occurrence_count += total_matches
+                if total_matches > 0 and scene_title and scene_title not in ent.scenes_present:
+                    ent.scenes_present.append(scene_title)
 
             if total_matches > 0:
-                ent.occurrence_count += total_matches
-                if scene_title and scene_title not in ent.scenes_present:
-                    ent.scenes_present.append(scene_title)
                 counts[ent.name] = total_matches
+
         self.save()
         return counts
 
@@ -134,39 +162,35 @@ class EntityBible:
 
     def auto_register_untracked_names(self, text: str) -> List[str]:
         """Heuristic NER to identify capitalized character/entity candidates."""
-        # Finds capitalized sequences of 1-3 words not starting sentences
         sentences = re.split(r'[.!?]\s+', text)
         candidates = set()
-        stop_words = {"The", "A", "An", "In", "On", "At", "To", "For", "With", "By", "He", "She", "They", "It", "We", "You", "I", "Chapter", "Act", "Scene"}
+        stop_words = {
+            "The", "A", "An", "In", "On", "At", "To", "For", "With", "By",
+            "He", "She", "They", "It", "We", "You", "I", "Chapter", "Act", "Scene"
+        }
 
         for s in sentences:
             words = s.strip().split()
             if len(words) <= 1:
                 continue
-            # Look at words after the first word of sentence
             for w in words[1:]:
                 clean_w = re.sub(r'[^a-zA-Z]', '', w)
                 if len(clean_w) > 2 and clean_w[0].isupper() and clean_w not in stop_words:
                     candidates.add(clean_w)
 
-        # Filter already known entities
         existing = {e.name.lower() for e in self.entities.values()}
         for e in self.entities.values():
             existing.update(a.lower() for a in e.aliases)
 
-        new_names = [c for c in sorted(candidates) if c.lower() not in existing]
-        return new_names
+        return [c for c in sorted(candidates) if c.lower() not in existing]
 
     def save(self):
         if not self.project_path:
             return
         os.makedirs(self.project_path, exist_ok=True)
         file_path = os.path.join(self.project_path, "world_bible.json")
-        try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump([e.to_dict() for e in self.entities.values()], f, indent=2, ensure_ascii=False)
-        except Exception:
-            pass
+        payload = json.dumps([e.to_dict() for e in self.entities.values()], indent=2, ensure_ascii=False)
+        atomic_write(file_path, payload)
 
     def load(self):
         if not self.project_path:
@@ -178,7 +202,8 @@ class EntityBible:
             with open(file_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 self.entities = {d["id"]: EntityProfile.from_dict(d) for d in data}
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load world_bible.json from %s: %s", file_path, exc)
             self.entities = {}
 
 
@@ -199,7 +224,6 @@ class DialogueLine:
 class DialogueTracker:
     """Parses, attributes, and analyzes dialogue across manuscript scenes."""
 
-    # Common dialogue speech verbs for speaker attribution
     SPEECH_VERBS = [
         "said", "asked", "replied", "whispered", "shouted", "muttered", "murmured",
         "cried", "yelled", "answered", "exclaimed", "snapped", "barked", "growled",
@@ -209,35 +233,41 @@ class DialogueTracker:
 
     @classmethod
     def extract_dialogue(cls, text: str, entity_bible: Optional[EntityBible] = None) -> List[DialogueLine]:
-        """Extracts dialogue quotes and attempts heuristic speaker attribution."""
+        """Extracts dialogue quotes (double, curly, guillemet, or single-quoted) and attributes speakers."""
         lines: List[DialogueLine] = []
-        # Matches: "..." or “...” or '...' or «...»
-        pattern = re.compile(r'([“"«])([^”"»\n]+)([”"»])')
+        # Matches double quotes, curly quotes, guillemets, or single-quoted speech (avoiding contractions like don't)
+        pattern = re.compile(
+            r'([“"«])([^”"»\n]+)([”"»])|(?:(?<=^)|(?<=[\s(\[]))([‘\'])([^’\'\n]{2,})([’\'])(?=$|[\s.,!?;:\])])'
+        )
 
-        known_characters = []
+        known_characters: List[str] = []
         if entity_bible:
             for char in entity_bible.get_by_type("character"):
                 known_characters.append(char.name)
                 known_characters.extend(char.aliases)
+        known_characters.sort(key=len, reverse=True)
 
         text_lines = text.splitlines()
         for line_idx, raw_line in enumerate(text_lines, start=1):
             matches = list(pattern.finditer(raw_line))
-            for m in matches:
-                quote = m.group(2).strip()
+            for match_idx, m in enumerate(matches):
+                quote = (m.group(2) if m.group(2) is not None else m.group(5) or "").strip()
                 if not quote:
                     continue
 
-                # Localize context to text between previous quote and next quote
-                match_idx = matches.index(m)
                 prev_end = matches[match_idx - 1].end() if match_idx > 0 else 0
                 next_start = matches[match_idx + 1].start() if match_idx + 1 < len(matches) else len(raw_line)
                 between_prev = raw_line[prev_end:m.start()].strip()
                 between_next = raw_line[m.end():next_start].strip()
 
+                # Keep immediate prefix sentence fragment, plus preserve preceding action beat sentence as fallback
+                preceding_action_beat = ""
                 if any(p in between_prev for p in ['.', '!', '?']):
-                    parts = re.split(r'[.!?]\s*', between_prev)
-                    prefix = parts[-1].strip()
+                    parts = [p.strip() for p in re.split(r'[.!?]+', between_prev)]
+                    prefix = parts[-1] if parts else ""
+                    non_empty = [p for p in parts if p]
+                    if non_empty:
+                        preceding_action_beat = non_empty[-1]
                 else:
                     prefix = between_prev
 
@@ -252,27 +282,31 @@ class DialogueTracker:
                 speaker = "Unknown"
                 speech_tag = ""
 
-                # 1. Speech verb regex: "said Arthur" or "Arthur said"
-                verb_pattern = r'\b(' + '|'.join(cls.SPEECH_VERBS) + r')\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)'
-                m_verb = re.search(verb_pattern, context)
+                # 1. Explicit speech verb regex: "said Arthur" or "Arthur said"
+                verb_alt = '|'.join(cls.SPEECH_VERBS)
+                m_verb = re.search(rf'\b({verb_alt})\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)', context)
                 if m_verb:
                     speech_tag = m_verb.group(1)
                     speaker = m_verb.group(2)
                 else:
-                    verb_pattern_rev = r'\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(' + '|'.join(cls.SPEECH_VERBS) + r')'
-                    m_verb_rev = re.search(verb_pattern_rev, context)
+                    m_verb_rev = re.search(rf'\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+({verb_alt})\b', context)
                     if m_verb_rev:
                         speaker = m_verb_rev.group(1)
                         speech_tag = m_verb_rev.group(2)
 
-                # 2. Check known characters in surrounding context if still unknown
+                # 2. Check known characters in immediate context, then preceding action beat
                 if speaker == "Unknown":
-                    for char_name in known_characters:
-                        if re.search(r'\b' + re.escape(char_name) + r'\b', context, re.IGNORECASE):
-                            speaker = char_name
+                    for search_span in (context, preceding_action_beat):
+                        if not search_span:
+                            continue
+                        for char_name in known_characters:
+                            if re.search(r'\b' + re.escape(char_name) + r'\b', search_span, re.IGNORECASE):
+                                speaker = char_name
+                                break
+                        if speaker != "Unknown":
                             break
 
-                # 3. Canonicalize speaker name if present in entity bible
+                # 3. Canonicalize speaker name via entity bible
                 if entity_bible and speaker != "Unknown":
                     canonical = entity_bible.get_by_name(speaker)
                     if canonical:
@@ -333,7 +367,7 @@ class StructuredNode:
 
 
 class ManuscriptStructureEngine:
-    """Parses and organizes raw text into Arcs, Acts, Chapters, and Scenes."""
+    """Parses and organizes raw text into Arcs, Acts, Chapters, and Scenes without dropping preamble prose."""
 
     @classmethod
     def parse_hierarchical_text(cls, text: str) -> List[StructuredNode]:
@@ -359,7 +393,6 @@ class ManuscriptStructureEngine:
                 scene_content_lines = []
 
         for line in lines:
-            # Check Arc: # Arc 1 or # Part 1
             if line.startswith("# ") and not line.startswith("## "):
                 flush_scene()
                 cur_arc = StructuredNode(title=line[2:].strip(), node_type="arc")
@@ -368,7 +401,6 @@ class ManuscriptStructureEngine:
                 cur_chapter = None
                 cur_scene = None
 
-            # Check Act: ## Act 1 or ## Book 1
             elif line.startswith("## ") and not line.startswith("### "):
                 flush_scene()
                 cur_act = StructuredNode(title=line[3:].strip(), node_type="act")
@@ -379,7 +411,6 @@ class ManuscriptStructureEngine:
                 cur_chapter = None
                 cur_scene = None
 
-            # Check Chapter: ### Chapter 1
             elif line.startswith("### ") and not line.startswith("#### "):
                 flush_scene()
                 cur_chapter = StructuredNode(title=line[4:].strip(), node_type="chapter")
@@ -390,7 +421,6 @@ class ManuscriptStructureEngine:
                     root_nodes.append(cur_chapter)
                 cur_scene = None
 
-            # Check Scene: #### Scene 1 or ***
             elif line.startswith("#### ") or line.strip() in ("***", "* * *", "---"):
                 flush_scene()
                 title = line[5:].strip() if line.startswith("#### ") else f"Scene {len(cur_chapter.children)+1 if cur_chapter else 1}"
@@ -404,13 +434,19 @@ class ManuscriptStructureEngine:
                 if cur_scene:
                     scene_content_lines.append(line)
                 elif cur_chapter:
-                    # If chapter has no explicit scene yet, create Scene 1
-                    cur_scene = StructuredNode(title="Scene 1", node_type="scene")
-                    cur_chapter.children.append(cur_scene)
+                    if line.strip():
+                        cur_scene = StructuredNode(title="Scene 1", node_type="scene")
+                        cur_chapter.children.append(cur_scene)
+                        scene_content_lines.append(line)
+                elif line.strip():
+                    # Preserve prose occurring before any heading or directly under an Arc/Act
+                    cur_scene = StructuredNode(title="Opening", node_type="scene")
+                    target_parent = cur_act or cur_arc
+                    if target_parent:
+                        target_parent.children.append(cur_scene)
+                    else:
+                        root_nodes.append(cur_scene)
                     scene_content_lines.append(line)
-                else:
-                    # Generic manuscript content
-                    pass
 
         flush_scene()
         return root_nodes
@@ -418,7 +454,6 @@ class ManuscriptStructureEngine:
     @classmethod
     def apply_structure_to_project(cls, project: Any, root_nodes: List[StructuredNode]):
         """Creates folders and text items directly inside a MultiWriterProject."""
-        # Find manuscript root
         manuscript_id = None
         for it in project.items.values():
             if getattr(it, "title", "") == "Manuscript":
@@ -445,15 +480,15 @@ class ManuscriptStructureEngine:
 
 
 # ==============================================================================
-# 4. Local System Language Packs & Microsoft Proofing Dictionary Manager
+# 4. Local System Language Packs & Proofing Dictionary Manager
 # ==============================================================================
 
 class LocalSystemLanguageManager:
     """
-    Taps into language packs and proofing dictionaries installed on the local computer:
+    Scans language packs and proofing dictionaries installed on the local computer:
     - Microsoft Windows Spellcheck (%LOCALAPPDATA%\\Microsoft\\Spelling)
-    - Microsoft Office Proofing Tools
-    - Linux / macOS Hunspell & Myspell system dictionaries (/usr/share/hunspell, /Library/Spelling)
+    - Linux Hunspell / Myspell system dictionaries
+    - macOS Spelling dictionaries (excluding binary .dat metadata files)
     """
 
     @classmethod
@@ -490,19 +525,22 @@ class LocalSystemLanguageManager:
                             "path": dic_file
                         })
 
-        # 3. macOS Spelling dictionaries
+        # 3. macOS Spelling dictionaries (filter out binary .dat / system files like dynamic-counts.dat)
         macos_spelling = os.path.expanduser("~/Library/Spelling")
         if os.path.isdir(macos_spelling):
-            for f in os.listdir(macos_spelling):
-                if f not in seen_tags:
-                    seen_tags.add(f)
-                    installed.append({
-                        "tag": f,
-                        "source": "macOS User Spelling",
-                        "path": os.path.join(macos_spelling, f)
-                    })
+            for fname in os.listdir(macos_spelling):
+                if fname.startswith(".") or fname.endswith((".dat", ".plist", ".db")):
+                    continue
+                base, ext = os.path.splitext(fname)
+                if ext.lower() in (".dic", "") and re.fullmatch(r'[a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]{2,4})?', base):
+                    if base not in seen_tags:
+                        seen_tags.add(base)
+                        installed.append({
+                            "tag": base,
+                            "source": "macOS User Spelling",
+                            "path": os.path.join(macos_spelling, fname)
+                        })
 
-        # Fallback default if running in container or minimal system
         if not installed:
             installed.append({"tag": "en-US", "source": "Built-in English (United States)", "path": "internal"})
             installed.append({"tag": "en-GB", "source": "Built-in English (United Kingdom)", "path": "internal"})

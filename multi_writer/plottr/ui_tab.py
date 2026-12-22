@@ -1,17 +1,125 @@
 """
 Plottr Visual Timeline UI Component.
-Interactive 2D matrix of Plotlines (rows) vs Chapters/Beats (columns) with Scene Cards.
+Interactive 2D matrix of Plotlines (rows) vs Chapters/Beats (columns) with Scene Cards
+and full atomic JSON persistence to `project.plottr_file`.
 """
 
+import os
+import json
+import logging
 from typing import Optional
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, 
-                             QTableWidgetItem, QPushButton, QComboBox, QLabel, 
-                             QInputDialog, QDialog, QFormLayout, QLineEdit, 
-                             QTextEdit, QMessageBox, QHeaderView)
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QBrush
+try:
+    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
+                                 QTableWidgetItem, QPushButton, QComboBox, QLabel,
+                                 QInputDialog, QDialog, QFormLayout, QLineEdit,
+                                 QTextEdit, QMessageBox, QHeaderView)
+    from PyQt6.QtCore import Qt, pyqtSignal
+    from PyQt6.QtGui import QColor, QBrush
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+
+    class _DummySignal:
+        def __init__(self): self._cbs = []
+        def connect(self, cb): self._cbs.append(cb)
+        def emit(self, *a, **k):
+            for cb in list(self._cbs): cb(*a, **k)
+
+    def pyqtSignal(*args, **kwargs):
+        return _DummySignal()
+
+    class _DummyHeader:
+        def setSectionResizeMode(self, *a): pass
+
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._text = str(args[0]) if args and isinstance(args[0], str) else ""
+            self._items = []
+            self._cells = {}
+            self._rows = 0
+            self._cols = 0
+            self.clicked = _DummySignal()
+            self.itemDoubleClicked = _DummySignal()
+        def setWindowTitle(self, *a): pass
+        def resize(self, *a): pass
+        def addWidget(self, *a): pass
+        def addLayout(self, *a): pass
+        def addStretch(self, *a): pass
+        def addRow(self, *a): pass
+        def setPlaceholderText(self, *a): pass
+        def setPlainText(self, txt): self._text = str(txt)
+        def toPlainText(self): return self._text
+        def text(self): return self._text
+        def addItems(self, items):
+            self._items.extend(items)
+            if self._items and not self._text:
+                self._text = self._items[0]
+        def setCurrentText(self, txt): self._text = str(txt)
+        def currentText(self): return self._text
+        def clear(self): self._cells.clear()
+        def setRowCount(self, r): self._rows = r
+        def setColumnCount(self, c): self._cols = c
+        def rowCount(self): return self._rows
+        def columnCount(self): return self._cols
+        def setHorizontalHeaderLabels(self, labels): self._hlabels = list(labels)
+        def setVerticalHeaderLabels(self, labels): self._vlabels = list(labels)
+        def horizontalHeader(self): return _DummyHeader()
+        def setItem(self, r, c, it): self._cells[(r, c)] = it
+        def item(self, r, c): return self._cells.get((r, c))
+        def accept(self): pass
+
+    class QTableWidgetItem:
+        def __init__(self, text=""):
+            self._text = str(text)
+            self._flags = 1
+        def text(self): return self._text
+        def setToolTip(self, *a): pass
+        def setBackground(self, *a): pass
+        def setForeground(self, *a): pass
+        def flags(self): return self._flags
+        def setFlags(self, f): self._flags = f
+
+    class QWidget(_DummyWidget): pass
+    class QVBoxLayout(_DummyWidget): pass
+    class QHBoxLayout(_DummyWidget): pass
+    class QTableWidget(_DummyWidget): pass
+    class QPushButton(_DummyWidget): pass
+    class QComboBox(_DummyWidget): pass
+    class QLabel(_DummyWidget): pass
+    class QDialog(_DummyWidget):
+        class DialogCode:
+            Accepted = 1
+        def exec(self): return 0
+    class QFormLayout(_DummyWidget): pass
+    class QLineEdit(_DummyWidget): pass
+    class QTextEdit(_DummyWidget): pass
+    class QHeaderView:
+        class ResizeMode:
+            ResizeToContents = 0
+    class QInputDialog:
+        @staticmethod
+        def getText(*a, **k): return ("", False)
+    class QMessageBox:
+        class StandardButton:
+            Yes = 1
+            No = 2
+        @staticmethod
+        def information(*a, **k): pass
+        @staticmethod
+        def question(*a, **k): return 2
+    class QColor:
+        def __init__(self, *a): pass
+    class QBrush:
+        def __init__(self, *a): pass
+    class Qt:
+        class ItemFlag:
+            ItemIsEditable = 1
+
 from .timeline import PlotTimelineData, Plotline, StoryBeatColumn, SceneCard
 from ..core.project import MultiWriterProject
+from ..core.recovery import atomic_write
+
+logger = logging.getLogger(__name__)
 
 
 class SceneCardDialog(QDialog):
@@ -108,15 +216,40 @@ class PlottrTimelineTab(QWidget):
 
         self._refresh_matrix()
 
-    def set_project(self, project: MultiWriterProject):
+    def set_project(self, project: Optional[MultiWriterProject]):
+        """
+        Attaches a project and loads its `plottr.json` timeline data.
+        Starts with a clean, fresh timeline if `plottr.json` does not exist so
+        data from a previous project NEVER leaks across projects.
+        """
         self.project = project
+        if project is not None and getattr(project, "plottr_file", None) and os.path.isfile(project.plottr_file):
+            try:
+                with open(project.plottr_file, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                self.data = PlotTimelineData.from_dict(raw)
+            except Exception as exc:
+                logger.warning("Failed to load plottr.json from %s: %s", project.plottr_file, exc)
+                self.data = PlotTimelineData()
+        else:
+            # Start fresh with zero cross-project leakage
+            self.data = PlotTimelineData()
+
+        self._refresh_matrix()
+
+    def save_to_project(self) -> bool:
+        """Atomically saves the current Plottr timeline to `project.plottr_file`."""
+        if not self.project or not getattr(self.project, "plottr_file", None):
+            return False
+        payload = json.dumps(self.data.to_dict(), indent=2)
+        atomic_write(self.project.plottr_file, payload)
+        return True
 
     def _refresh_matrix(self):
         self.table.clear()
         self.table.setRowCount(len(self.data.plotlines))
         self.table.setColumnCount(len(self.data.columns))
 
-        # Headers
         self.table.setHorizontalHeaderLabels([c.title for c in self.data.columns])
         self.table.setVerticalHeaderLabels([p.title for p in self.data.plotlines])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
@@ -125,13 +258,14 @@ class PlottrTimelineTab(QWidget):
             for c_idx, col in enumerate(self.data.columns):
                 card = self.data.get_card(line.id, col.id)
                 if card:
-                    item = QTableWidgetItem(f"{card.title}\n{card.description[:40]}...")
+                    preview = (card.description[:40] + "...") if len(card.description) > 40 else card.description
+                    item = QTableWidgetItem(f"{card.title}\n{preview}" if preview else card.title)
                     item.setToolTip(f"{card.title}\n\n{card.description}")
-                    # Card background tint
                     item.setBackground(QBrush(QColor("#eff6ff")))
                 else:
                     item = QTableWidgetItem("+ Add Scene")
                     item.setForeground(QBrush(QColor("#9ca3af")))
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r_idx, c_idx, item)
 
     def _on_cell_double_click(self, table_item):
@@ -149,21 +283,39 @@ class PlottrTimelineTab(QWidget):
                 else:
                     updated = diag.get_card()
                     self.data.set_card(line.id, col.id, updated)
+                if self.project:
+                    self.project.mark_dirty()
                 self._refresh_matrix()
 
     def _add_plotline(self):
         title, ok = QInputDialog.getText(self, "New Plotline", "Plotline name (e.g., Subplot B, Mystery):")
         if ok and title.strip():
             self.data.add_plotline(title.strip())
+            if self.project:
+                self.project.mark_dirty()
             self._refresh_matrix()
 
     def _add_column(self):
         title, ok = QInputDialog.getText(self, "New Chapter / Beat", "Beat or Chapter title:")
         if ok and title.strip():
             self.data.add_column(title.strip())
+            if self.project:
+                self.project.mark_dirty()
             self._refresh_matrix()
 
     def _apply_template(self):
+        # Always confirm before wiping existing scene cards
+        if self.data.cards:
+            confirm = QMessageBox.question(
+                self,
+                "Replace Existing Timeline?",
+                f"Your timeline currently has {len(self.data.cards)} scene card(s). "
+                "Applying a template will replace them. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                return
+
         txt = self.cb_template.currentText()
         if "Save the Cat" in txt:
             tmpl = "save_the_cat"
@@ -175,6 +327,8 @@ class PlottrTimelineTab(QWidget):
             tmpl = "blank"
 
         self.data = PlotTimelineData.create_template(tmpl)
+        if self.project:
+            self.project.mark_dirty()
         self._refresh_matrix()
 
     def _sync_to_binder(self):
@@ -182,7 +336,6 @@ class PlottrTimelineTab(QWidget):
             QMessageBox.information(self, "Notice", "Open a project first to sync cards to Binder.")
             return
 
-        # Find or create a Plottr Scenes folder in binder
         plot_folder_id = None
         for i_id, item in self.project.items.items():
             if item.title == "Plottr Scenes":
@@ -208,5 +361,6 @@ class PlottrTimelineTab(QWidget):
                 self.project.save_text(doc.id, content)
                 created_count += 1
 
+        self.save_to_project()
         self.project.save()
         QMessageBox.information(self, "Sync Complete", f"Successfully synced {created_count} scene cards into your Scrivener Binder!")

@@ -6,9 +6,11 @@ Supports Scrivener-style binder hierarchies, metadata, snapshots, and persistenc
 import os
 import sys
 import json
+import math
 import uuid
 import time
 import shutil
+import hashlib
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
@@ -79,6 +81,19 @@ def get_default_user_projects_dir() -> str:
     return temp_dir
 
 
+def _coerce_tension_rating(value: Any) -> int:
+    """Safely coerces int/float/numeric-string tension ratings into clamped [1, 10] range."""
+    if isinstance(value, bool) or value is None:
+        return 5
+    try:
+        num = float(value)
+        if math.isnan(num) or math.isinf(num):
+            return 5
+        return max(1, min(10, int(round(num))))
+    except (TypeError, ValueError):
+        return 5
+
+
 class BinderItem:
     def __init__(self, item_id: str, title: str, item_type: str = "text",
                  parent_id: Optional[str] = None, children: Optional[List[str]] = None,
@@ -93,13 +108,13 @@ class BinderItem:
                  in_universe_day: int = 1,
                  in_universe_time: str = "",
                  duration_minutes: int = 0,
-                 tension_rating: int = 5,
+                 tension_rating: Any = 5,
                  is_unused: bool = False):
         self.id = item_id
         self.title = title
         self.type = item_type  # 'folder', 'text', 'character', 'location', 'research', 'trash'
         self.parent_id = parent_id
-        self.children = children if children is not None else []
+        self.children = list(children) if children is not None else []
         self.synopsis = synopsis
         self.notes = notes
         self.status = status  # 'To Do', 'In Progress', 'First Draft', 'Revised', 'Final'
@@ -116,7 +131,7 @@ class BinderItem:
         self.in_universe_day = in_universe_day
         self.in_universe_time = in_universe_time
         self.duration_minutes = duration_minutes
-        self.tension_rating = max(1, min(10, int(tension_rating))) if isinstance(tension_rating, (int, float, str)) and str(tension_rating).isdigit() else 5
+        self.tension_rating = _coerce_tension_rating(tension_rating)
         self.is_unused = bool(is_unused)
         self.created_at = time.time()
         self.updated_at = time.time()
@@ -183,6 +198,8 @@ class BinderItem:
 class MultiWriterProject:
     """Represents a unified manuscript, research library, and plot project."""
 
+    NON_MANUSCRIPT_TYPES = frozenset({"folder", "trash", "character", "location", "research"})
+
     def __init__(self, root_dir: str):
         self.root_dir = os.path.abspath(root_dir)
         self.docs_dir = os.path.join(self.root_dir, "docs")
@@ -203,6 +220,10 @@ class MultiWriterProject:
         self._dirty: bool = True
         self._dirty_docs: set = set()
         self._text_hash_cache: Dict[str, str] = {}
+
+    def mark_dirty(self) -> None:
+        """Marks the project metadata/binder as having unsaved changes."""
+        self._dirty = True
 
     @classmethod
     def create_with_fallback(cls, target_dir: str, title: str = "My Manuscript", template: str = "novel") -> "MultiWriterProject":
@@ -233,6 +254,7 @@ class MultiWriterProject:
         self.title = title
         self.items = {}
         self.root_item_ids = []
+        self._dirty = True
 
         if template == "novel":
             self._setup_novel_template()
@@ -243,7 +265,7 @@ class MultiWriterProject:
         else:
             self._setup_blank_template()
 
-        self.save()
+        self.save(force=True)
 
     def _setup_novel_template(self):
         # 1. Manuscript Root
@@ -308,7 +330,7 @@ class MultiWriterProject:
                  pov_character: str = "", characters_present: Optional[List[str]] = None,
                  location: str = "", items: Optional[List[str]] = None,
                  in_universe_day: int = 1, in_universe_time: str = "",
-                 duration_minutes: int = 0, tension_rating: int = 5,
+                 duration_minutes: int = 0, tension_rating: Any = 5,
                  is_unused: bool = False) -> BinderItem:
         item_id = str(uuid.uuid4())
         item = BinderItem(
@@ -338,7 +360,10 @@ class MultiWriterProject:
         else:
             self.root_item_ids.append(item_id)
 
-        # Create empty file if text/character/location
+        # Always mark project dirty regardless of item_type (including folders/trash)
+        self._dirty = True
+
+        # Create empty file if text/character/location/research
         if item_type in ["text", "character", "location", "research"]:
             self.save_text(item_id, f"# {title}\n\n")
 
@@ -352,7 +377,7 @@ class MultiWriterProject:
         trash_id = self.get_trash_folder_id()
 
         if not permanent and trash_id and item.parent_id != trash_id and item.type != "trash":
-            # Move to trash
+            # Move to trash (marks _dirty = True)
             self.move_item(item_id, trash_id)
             return
 
@@ -366,12 +391,21 @@ class MultiWriterProject:
         elif item_id in self.root_item_ids:
             self.root_item_ids.remove(item_id)
 
-        # Remove file
-        doc_path = os.path.join(self.docs_dir, f"{item_id}.md")
+        # Remove document file safely via PathSecurity
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
         if os.path.exists(doc_path):
             os.remove(doc_path)
 
+        # Clean up snapshots directory for permanently deleted item
+        snap_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
+        if os.path.isdir(snap_dir):
+            shutil.rmtree(snap_dir, ignore_errors=True)
+
+        self._text_hash_cache.pop(item_id, None)
+        self._dirty_docs.discard(item_id)
         del self.items[item_id]
+        self._dirty = True
 
     def is_descendant(self, ancestor_id: str, candidate_id: Optional[str]) -> bool:
         """Returns True if candidate_id is equal to or a descendant of ancestor_id."""
@@ -404,8 +438,7 @@ class MultiWriterProject:
             if item_id in self.items[item.parent_id].children:
                 self.items[item.parent_id].children.remove(item_id)
         elif item_id in self.root_item_ids:
-            if item_id in self.root_item_ids:
-                self.root_item_ids.remove(item_id)
+            self.root_item_ids.remove(item_id)
 
         item.parent_id = new_parent_id
         if new_parent_id and new_parent_id in self.items:
@@ -420,6 +453,7 @@ class MultiWriterProject:
             else:
                 self.root_item_ids.append(item_id)
 
+        item.updated_at = time.time()
         self._dirty = True
 
     def get_trash_folder_id(self) -> Optional[str]:
@@ -516,7 +550,6 @@ class MultiWriterProject:
         safe_id = PathSecurity.sanitize_filename(item_id)
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
 
-        import hashlib
         h = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self._text_hash_cache.get(item_id) == h and os.path.exists(doc_path):
             return
@@ -581,25 +614,43 @@ class MultiWriterProject:
             res.extend(self.get_all_descendant_ids(child_id))
         return res
 
+    def is_in_trash(self, item_id: str) -> bool:
+        """Returns True if item_id is the Trash folder or any descendant inside Trash."""
+        trash_id = self.get_trash_folder_id()
+        if not trash_id:
+            return False
+        return self.is_descendant(trash_id, item_id)
+
     def get_manuscript_total_words(self, include_unused: bool = False) -> int:
+        """
+        Computes total manuscript word count, excluding Trash descendants,
+        non-manuscript entities (character, location, research), folders, and unused scenes.
+        """
+        trash_id = self.get_trash_folder_id()
         total = 0
         for item_id, item in self.items.items():
-            if item.type not in ["folder", "trash"]:
-                if not include_unused and getattr(item, "is_unused", False):
-                    continue
-                total += self.get_word_count(item_id)
+            if item.type in self.NON_MANUSCRIPT_TYPES:
+                continue
+            if trash_id and self.is_descendant(trash_id, item_id):
+                continue
+            if not include_unused and getattr(item, "is_unused", False):
+                continue
+            total += self.get_word_count(item_id)
         return total
+
+    # Alias for callers using get_total_word_count()
+    get_total_word_count = get_manuscript_total_words
 
     # --- Snapshots System ---
     def take_snapshot(self, item_id: str, note: str = "") -> str:
-        """Captures a snapshot version of the document with deduplication."""
+        """Captures an atomic snapshot version of the document with content deduplication."""
         if item_id not in self.items:
             raise ValueError(f"Item {item_id} not found")
-        item_dir = os.path.join(self.snapshots_dir, item_id)
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
         os.makedirs(item_dir, exist_ok=True)
 
         content = self.get_text(item_id)
-        import hashlib
         h = hashlib.sha256(content.encode("utf-8")).hexdigest()
 
         # Check latest snapshot to prevent redundant duplicates
@@ -608,10 +659,16 @@ class MultiWriterProject:
             latest = snaps[0]
             latest_id = latest.get("id", "")
             latest_text = self.get_snapshot_text(item_id, latest_id)
-            if hashlib.sha256(latest_text.encode("utf-8")).hexdigest() == h:
+            if latest_text is not None and hashlib.sha256(latest_text.encode("utf-8")).hexdigest() == h:
                 return latest_id
 
-        snapshot_id = f"snap_{int(time.time() * 1000)}"
+        base_ts = int(time.time() * 1000)
+        snapshot_id = f"snap_{base_ts}"
+        suffix = 0
+        while os.path.exists(PathSecurity.safe_join(item_dir, f"{snapshot_id}.json")):
+            suffix += 1
+            snapshot_id = f"snap_{base_ts}_{suffix}"
+
         snap_meta = {
             "id": snapshot_id,
             "timestamp": time.time(),
@@ -621,9 +678,8 @@ class MultiWriterProject:
             "hash": h
         }
 
-        with open(os.path.join(item_dir, f"{snapshot_id}.txt"), "w", encoding="utf-8") as f:
-            f.write(content)
-        atomic_write(os.path.join(item_dir, f"{snapshot_id}.json"), json.dumps(snap_meta, indent=2))
+        atomic_write(PathSecurity.safe_join(item_dir, f"{snapshot_id}.txt"), content)
+        atomic_write(PathSecurity.safe_join(item_dir, f"{snapshot_id}.json"), json.dumps(snap_meta, indent=2))
         self.prune_snapshots(item_id, max_keep=30)
 
         return snapshot_id
@@ -641,10 +697,12 @@ class MultiWriterProject:
             sid = s.get("id")
             if sid:
                 safe_sid = PathSecurity.sanitize_filename(sid)
-                txt_p = os.path.join(item_dir, f"{safe_sid}.txt")
-                json_p = os.path.join(item_dir, f"{safe_sid}.json")
-                if os.path.exists(txt_p): os.remove(txt_p)
-                if os.path.exists(json_p): os.remove(json_p)
+                txt_p = PathSecurity.safe_join(item_dir, f"{safe_sid}.txt")
+                json_p = PathSecurity.safe_join(item_dir, f"{safe_sid}.json")
+                if os.path.exists(txt_p):
+                    os.remove(txt_p)
+                if os.path.exists(json_p):
+                    os.remove(json_p)
                 removed += 1
         return removed
 
@@ -672,13 +730,50 @@ class MultiWriterProject:
                 return f.read()
         return ""
 
-    def restore_snapshot(self, item_id: str, snapshot_id: str):
-        text = self.get_snapshot_text(item_id, snapshot_id)
+    def restore_snapshot(self, item_id: str, snapshot_id: str) -> bool:
+        """
+        Safely restores a snapshot. Verifies the snapshot file exists and matches its
+        recorded SHA-256 hash (if metadata is present). Returns False WITHOUT modifying
+        the live document if the snapshot is missing or corrupt.
+        """
+        if item_id not in self.items or not snapshot_id:
+            return False
+
+        safe_id = PathSecurity.sanitize_filename(item_id)
+        safe_snap = PathSecurity.sanitize_filename(snapshot_id)
+        item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
+        snap_txt = PathSecurity.safe_join(item_dir, f"{safe_snap}.txt")
+        snap_json = PathSecurity.safe_join(item_dir, f"{safe_snap}.json")
+
+        if not os.path.isfile(snap_txt):
+            return False
+
+        try:
+            with open(snap_txt, "r", encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return False
+
+        # Verify integrity against metadata JSON if present
+        if os.path.exists(snap_json):
+            try:
+                with open(snap_json, "r", encoding="utf-8") as mf:
+                    meta = json.load(mf)
+                expected_hash = meta.get("hash")
+                if expected_hash:
+                    actual_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    if actual_hash != expected_hash:
+                        return False
+            except Exception:
+                # Corrupt snapshot metadata -> refuse to overwrite live document
+                return False
+
         self.take_snapshot(item_id, note="Auto-snapshot before restore")
         self.save_text(item_id, text)
+        return True
 
     def verify_and_repair_integrity(self) -> Dict[str, Any]:
-        """Scans project items and docs for anomalies and safely repairs them."""
+        """Scans project items and docs for anomalies and safely repairs them without duplicating orphans."""
         repaired_cycles = 0
         repaired_dangling = 0
         orphans_recovered = 0
@@ -713,20 +808,51 @@ class MultiWriterProject:
             self.root_item_ids = valid_roots
             self._dirty = True
 
-        # 4. Check for orphaned document files on disk
+        # 4. Re-register orphaned <doc_id>.md files under their REAL doc_id with REAL content intact
         if os.path.exists(self.docs_dir):
-            for fname in os.listdir(self.docs_dir):
+            for fname in sorted(os.listdir(self.docs_dir)):
                 if fname.endswith(".md"):
                     doc_id = fname[:-3]
-                    if doc_id not in self.items:
-                        rec = self.add_item(title=f"Recovered {doc_id[:8]}", item_type="text")
+                    if doc_id and doc_id not in self.items:
+                        safe_id = PathSecurity.sanitize_filename(doc_id)
+                        doc_path = PathSecurity.safe_join(self.docs_dir, fname)
+                        title = f"Recovered {doc_id[:8]}"
+                        try:
+                            with open(doc_path, "r", encoding="utf-8", errors="replace") as f:
+                                raw_content = f.read()
+                            for line in raw_content.splitlines():
+                                s = line.strip()
+                                if s.startswith("#"):
+                                    heading = s.lstrip("#").strip()
+                                    if heading:
+                                        title = heading
+                                        break
+                        except OSError:
+                            raw_content = ""
+
+                        # Register directly under the real doc_id without overwriting docs/<doc_id>.md
+                        recovered_item = BinderItem(
+                            item_id=doc_id,
+                            title=title,
+                            item_type="text",
+                            parent_id=None,
+                            synopsis="Recovered orphaned document from disk."
+                        )
+                        self.items[doc_id] = recovered_item
+                        if doc_id not in self.root_item_ids:
+                            self.root_item_ids.append(doc_id)
+                        if raw_content:
+                            self._text_hash_cache[doc_id] = hashlib.sha256(
+                                raw_content.encode("utf-8")
+                            ).hexdigest()
                         orphans_recovered += 1
+                        self._dirty = True
 
         if self._dirty:
             self.save(force=True)
 
         return {
-            "healthy": (repaired_cycles == 0 and repaired_dangling == 0),
+            "healthy": (repaired_cycles == 0 and repaired_dangling == 0 and orphans_recovered == 0),
             "repaired_cycles": repaired_cycles,
             "repaired_dangling": repaired_dangling,
             "orphans_recovered": orphans_recovered

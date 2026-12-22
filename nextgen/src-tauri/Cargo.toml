@@ -1,0 +1,59 @@
+[package]
+name = "multiwriter-nextgen"
+version = "0.1.0"
+description = "Multi-Writer NextGen cross-platform desktop & mobile host (MIT / Apache-2.0)"
+authors = ["Yonatan Ariel Wolberg"]
+license = "MIT OR Apache-2.0"
+edition = "2021"
+rust-version = "1.78"
+
+[lib]
+name = "multiwriter_nextgen_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+cc = "1"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+thiserror = "2"
+chrono = { version = "0.4", features = ["serde"] }
+
+# Optional 100% permissive in-process Phase 1b-3 engines (all MIT / Apache-2.0):
+#   typst       (Apache-2.0)       - in-process fast PDF typesetting (<15 MB, zero subprocesses)
+#   hayagriva   (MIT OR Apache-2.0)- native CSL 1.0.2 & BibLaTeX citation engine
+#   harper-core (Apache-2.0)       - offline English grammar & prose linter
+#   loro        (MIT)              - local-first rich-text & tree CRDT sync
+#   duckdb      (MIT)              - in-process analytical data bridge
+typst = { version = "0.12", optional = true }
+hayagriva = { version = "0.8", optional = true }
+harper-core = { version = "0.17", optional = true }
+loro = { version = "1", optional = true }
+duckdb = { version = "1", features = ["bundled"], optional = true }
+
+[features]
+default = []
+typst-engine = ["dep:typst"]
+csl-engine = ["dep:hayagriva"]
+grammar-engine = ["dep:harper-core"]
+crdt-sync = ["dep:loro"]
+data-bridge = ["dep:duckdb"]
+full-local-engines = [
+    "typst-engine",
+    "csl-engine",
+    "grammar-engine",
+    "crdt-sync",
+    "data-bridge",
+]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

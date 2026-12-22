@@ -1,29 +1,68 @@
-from setuptools import setup, find_packages
+from setuptools import find_packages, setup
 
+# NOTE: pyproject.toml is the canonical PEP 621 package specification.
+# This setup.py mirrors pyproject.toml for backwards compatibility with legacy tooling.
 setup(
     name="multi-writer",
     version="1.1.0",
-    description="Offline Academic and Creative Writing Studio (Overleaf, Scrivener, Markdown, DOCX, Zotero, Mendeley, Plottr, yWriter)",
+    description=(
+        "Offline Academic & Creative Writing Studio and Dual-Engine LaTeX PDF <-> "
+        "Native Microsoft Word OpenXML (DOCX) Framework"
+    ),
     author="Yonatan Ariel Wolberg",
-    packages=find_packages(),
+    license="MIT",
+    packages=find_packages(include=["multiwriter*", "multi_writer*"]),
+    include_package_data=True,
+    package_data={"multi_writer": ["ui/assets/*"]},
     python_requires=">=3.9",
     install_requires=[
-        "PyQt6",
         "python-docx>=0.8.11",
         "pypdf>=3.0.0",
         "Pillow>=8.0.0",
-        "pybtex",
-        "markdown",
+        "lxml>=4.9.0",
     ],
     extras_require={
+        # NOTE: PyQt6 and PyQt6-WebEngine are GPLv3 (Riverbank Computing).
+        "gui": [
+            "PyQt6>=6.4.0",
+            "PyQt6-WebEngine>=6.4.0",
+            "cryptography>=42.0.0",
+            "defusedxml>=0.7.1",
+            "pybtex>=0.24.0",
+            "markdown>=3.5.0",
+        ],
+        "security": [
+            "cryptography>=42.0.0",
+            "defusedxml>=0.7.1",
+        ],
+        "analytics": [
+            "numpy>=1.24.0",
+            "scipy>=1.10.0",
+            "duckdb>=0.10.0",
+            "plotly>=5.18.0",
+        ],
+        "nlp": [
+            "language-tool-python>=2.7.1",
+            "spacy>=3.7.0",
+        ],
+        "dev": [
+            "pytest>=8.0.0",
+            "pytest-cov>=5.0.0",
+            "ruff>=0.4.0",
+            "bandit>=1.7.8",
+        ],
         "full": [
-            "PyQt6-WebEngine",
-            "plotly",
-            "pandas",
-            "language_tool_python",
-            "spacy",
-            "google-antigravity",
-        ]
+            "PyQt6>=6.4.0",
+            "PyQt6-WebEngine>=6.4.0",
+            "cryptography>=42.0.0",
+            "defusedxml>=0.7.1",
+            "pybtex>=0.24.0",
+            "markdown>=3.5.0",
+            "numpy>=1.24.0",
+            "scipy>=1.10.0",
+            "duckdb>=0.10.0",
+            "plotly>=5.18.0",
+        ],
     },
     entry_points={
         "console_scripts": [

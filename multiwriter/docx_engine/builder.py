@@ -1,41 +1,163 @@
 """
 Native Word Document Builder (DocxBuilder).
-Encapsulates all ISO/IEC 29500 OpenXML logic for academic thesis and paper generation.
+Encapsulates all ISO/IEC 29500 OpenXML logic for academic thesis and paper generation:
+native styles, zero-drift body typography (#38), booktabs tables, 300-DPI Ghostscript
+vector figure conversion, native Word OMML display equations & subequations,
+bookmarks & clickable internal/external hyperlinks, real Word TOC fields, callout boxes,
+code blocks, nested lists, nomenclature, and Harvard BibLaTeX/natbib references.
 """
 
+import hashlib
 import os
 import re
-from typing import List, Dict, Tuple, Any, Optional
+import subprocess
+import tempfile
+from typing import Any, Dict, List, Optional, Tuple
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.oxml import parse_xml
-from docx.oxml.ns import nsdecls
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from PIL import Image
 
-from multiwriter.docx_engine.styles import setup_document_styles
+from multiwriter.docx_engine.styles import (
+    add_bookmarks_to_paragraph,
+    append_styled_run_or_hyperlink,
+    setup_document_styles,
+)
 from multiwriter.docx_engine.page_layout import (
+    enable_update_fields_on_open,
     setup_page_geometry,
     start_landscape_section,
     end_landscape_section,
 )
 from multiwriter.docx_engine.table_formatter import format_docx_table
-from multiwriter.parser.latex_ast import parse_latex_to_runs, clean_plain_text
+from multiwriter.docx_engine.omml_converter import (
+    latex_equation_to_omml_paras,
+    latex_subequations_to_omml_rows,
+)
+from multiwriter.parser.bib_resolver import (
+    bibliography_sort_key,
+    extract_balanced_arg,
+    format_bibliography_entry,
+)
+from multiwriter.parser.latex_ast import (
+    clean_plain_text,
+    extract_latex_caption,
+    extract_subfigures,
+    parse_latex_table_block_rich,
+    parse_latex_to_runs,
+)
+
+
+def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: int = 300) -> Optional[str]:
+    """Render a single PDF page to a crisp lossless PNG using Ghostscript."""
+    if not os.path.isfile(pdf_path):
+        return None
+    os.makedirs(cache_dir, exist_ok=True)
+    key = hashlib.sha256(f"{os.path.abspath(pdf_path)}|{page}|{dpi}|{os.path.getmtime(pdf_path)}".encode()).hexdigest()[:16]
+    out_png = os.path.join(cache_dir, f"fig_{key}_p{page}.png")
+    if os.path.isfile(out_png) and os.path.getsize(out_png) > 512:
+        return out_png
+
+    cmd = [
+        "gs",
+        "-dSAFER",
+        "-dBATCH",
+        "-dNOPAUSE",
+        "-sDEVICE=png16m",
+        f"-r{dpi}",
+        "-dTextAlphaBits=4",
+        "-dGraphicsAlphaBits=4",
+        f"-dFirstPage={page}",
+        f"-dLastPage={page}",
+        f"-sOutputFile={out_png}",
+        pdf_path,
+    ]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if res.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 100:
+            return out_png
+    except Exception:
+        return None
+    return None
+
+
+def _append_fld_char(paragraph, fld_type: str, dirty: bool = False) -> None:
+    r_el = OxmlElement("w:r")
+    fc = OxmlElement("w:fldChar")
+    fc.set(qn("w:fldCharType"), fld_type)
+    if dirty:
+        fc.set(qn("w:dirty"), "true")
+    r_el.append(fc)
+    paragraph._p.append(r_el)
+
+
+def _append_instr_text(paragraph, instr: str) -> None:
+    r_el = OxmlElement("w:r")
+    it = OxmlElement("w:instrText")
+    it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    it.text = f" {instr} "
+    r_el.append(it)
+    paragraph._p.append(r_el)
 
 
 class DocxBuilder:
     """Master OpenXML Document Builder for academic dissertations and papers."""
 
-    def __init__(self, title: str = "Academic Dissertation"):
+    def __init__(
+        self,
+        title: str = "Academic Dissertation",
+        project_root: Optional[str] = None,
+        graphics_extensions: Optional[List[str]] = None,
+        graphics_paths: Optional[List[str]] = None,
+        render_dpi: int = 300,
+    ):
         self.title = title
+        self.project_root = os.path.abspath(project_root) if project_root else os.getcwd()
+        self.graphics_extensions = graphics_extensions or [".pdf", ".png", ".jpg", ".jpeg"]
+        self.graphics_paths = list(graphics_paths or [])
+        self.render_dpi = render_dpi
         self.doc = Document()
         self.is_landscape = False
         self.images: List[str] = []
+        self.equations_rendered: int = 0
+        self.omml_equations_rendered: int = 0
+        self._bookmark_state: Dict[str, Any] = {"next_id": 1, "seen": set()}
+        self._cache_tmp = tempfile.TemporaryDirectory(prefix="multiwriter_figs_")
         self._init_layout()
 
     def _init_layout(self) -> None:
         setup_document_styles(self.doc)
         setup_page_geometry(self.doc, self.title)
+
+    def cleanup(self) -> None:
+        try:
+            self._cache_tmp.cleanup()
+        except Exception:
+            pass
+
+    def _apply_runs(
+        self,
+        paragraph,
+        runs: List[Dict[str, Any]],
+        font_name: str = "Calibri",
+        font_size_pt: float = 11.0,
+        mono_size_pt: float = 9.5,
+        color_rgb: Tuple[int, int, int] = (31, 41, 55),
+        inherit_heading: bool = False,
+    ) -> None:
+        for cr in runs:
+            append_styled_run_or_hyperlink(
+                paragraph,
+                cr,
+                font_name=font_name,
+                font_size_pt=font_size_pt,
+                mono_size_pt=mono_size_pt,
+                color_rgb=color_rgb,
+                inherit_heading=inherit_heading,
+            )
 
     def add_page_break(self) -> None:
         self.doc.add_page_break()
@@ -50,6 +172,67 @@ class DocxBuilder:
             end_landscape_section(self.doc, self.title)
             self.is_landscape = False
 
+    def resolve_figure_path(self, rel_img: str, inc_opts: str = "") -> Optional[str]:
+        """Resolve a LaTeX `\\includegraphics` path using project root and `\\graphicspath`."""
+        rel_clean = (rel_img or "").strip()
+        if not rel_clean:
+            return None
+
+        page_num = 1
+        pm = re.search(r"page\s*=\s*(\d+)", inc_opts or "")
+        if pm:
+            page_num = int(pm.group(1))
+
+        search_bases: List[str] = [self.project_root]
+        for gp in self.graphics_paths:
+            gp_abs = gp if os.path.isabs(gp) else os.path.join(self.project_root, gp)
+            if gp_abs not in search_bases:
+                search_bases.append(gp_abs)
+
+        candidates: List[str] = []
+        if os.path.isabs(rel_clean):
+            candidates.append(rel_clean)
+        else:
+            base_no_ext, ext = os.path.splitext(rel_clean)
+            for base_dir in search_bases:
+                candidates.append(os.path.join(base_dir, rel_clean))
+                if not ext:
+                    for gext in self.graphics_extensions:
+                        if not gext.startswith("."):
+                            gext = "." + gext
+                        candidates.append(os.path.join(base_dir, rel_clean + gext))
+                elif ext.lower() == ".pdf":
+                    candidates.append(os.path.join(base_dir, base_no_ext + ".png"))
+
+        resolved = None
+        for cand in candidates:
+            if os.path.isfile(cand):
+                resolved = cand
+                break
+        if not resolved:
+            return None
+
+        if resolved.lower().endswith(".pdf"):
+            return _render_pdf_page_to_png(resolved, self._cache_tmp.name, page=page_num, dpi=self.render_dpi)
+        return resolved
+
+    def _fit_image_dimensions(self, img_path: str, max_w_in: float, max_h_in: float) -> Tuple[float, Optional[float]]:
+        """Compute aspect-preserving `(width_in, height_in)` guaranteed to fit within A4 margins."""
+        try:
+            with Image.open(img_path) as im:
+                w_px, h_px = im.size
+                if w_px <= 0 or h_px <= 0:
+                    return max_w_in, None
+                aspect = h_px / float(w_px)
+                target_w = max_w_in
+                target_h = target_w * aspect
+                if target_h > max_h_in:
+                    target_h = max_h_in
+                    target_w = target_h / aspect
+                return target_w, target_h
+        except Exception:
+            return max_w_in, None
+
     def add_heading(
         self,
         text: str,
@@ -57,27 +240,33 @@ class DocxBuilder:
         bib_db: Optional[Dict[str, Dict[str, str]]] = None,
         cited_keys: Optional[List[str]] = None,
         label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        prefix: str = "",
+        labels: Optional[List[str]] = None,
     ) -> None:
-        """Add a native Heading 1 through 4 with w:outlineLvl and w:keepNext."""
-        plain = clean_plain_text(text, bib_db, cited_keys, label_map)
+        """Add a native Heading 1 through 4 with w:outlineLvl, w:keepNext, and native bookmarks."""
         lvl_bounded = max(1, min(level, 4))
         style_name = f"Heading {lvl_bounded}"
 
         p = self.doc.add_paragraph(style=style_name)
         p.paragraph_format.keep_with_next = True
+        pPr = p._p.get_or_add_pPr()
+        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
-        runs = parse_latex_to_runs(text, bib_db, cited_keys, label_map)
-        for cr in runs:
-            t = cr.get("text", "")
-            if not t:
-                continue
-            r = p.add_run(t)
-            if cr.get("italic"):
-                r.italic = True
-            if cr.get("sub"):
-                r.font.subscript = True
-            if cr.get("sup"):
-                r.font.superscript = True
+        if prefix:
+            p.add_run(prefix)
+
+        runs = parse_latex_to_runs(
+            text,
+            bib_db=bib_db,
+            cited_keys=cited_keys,
+            label_map=label_map,
+            nameref_map=nameref_map,
+        )
+        self._apply_runs(p, runs, inherit_heading=True)
+
+        if labels:
+            add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
 
     def add_paragraph(
         self,
@@ -85,121 +274,926 @@ class DocxBuilder:
         style: str = "Normal",
         bullet: bool = False,
         numbered: bool = False,
+        list_label: Optional[str] = None,
         ilvl: int = 0,
         bib_db: Optional[Dict[str, Dict[str, str]]] = None,
         cited_keys: Optional[List[str]] = None,
         label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        alignment: Optional[int] = None,
+        labels: Optional[List[str]] = None,
     ) -> None:
-        """Add body paragraph with widow/orphan control and list formatting."""
+        """Add body paragraph with strict uniform typography (#38) and widow/orphan control."""
         if not text:
+            return
+
+        runs = parse_latex_to_runs(
+            text,
+            bib_db=bib_db,
+            cited_keys=cited_keys,
+            label_map=label_map,
+            nameref_map=nameref_map,
+        )
+        if not runs or not "".join(r.get("text", "") for r in runs).strip():
             return
 
         p = self.doc.add_paragraph(style=style)
         pPr = p._p.get_or_add_pPr()
-
-        # Enforce widow control
         pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+        if alignment is not None:
+            p.alignment = alignment
 
-        if bullet:
-            p.paragraph_format.left_indent = Inches(0.25 * (ilvl + 1))
+        style_sizes = {
+            "Normal": 11.0,
+            "Title": 16.0,
+            "Subtitle": 11.5,
+            "Caption": 9.5,
+            "TableNote": 8.5,
+            "Bibliography": 10.0,
+            "TOCEntry": 10.0,
+            "CalloutQuote": 10.5,
+            "EquationText": 10.5,
+        }
+        font_sz = style_sizes.get(style, 11.0)
+        mono_sz = 9.5 if style == "Normal" else max(8.0, font_sz - 1.0)
+
+        if bullet or numbered or list_label:
+            left_in = 0.35 + (0.25 * max(0, ilvl))
+            p.paragraph_format.left_indent = Inches(left_in)
+            p.paragraph_format.first_line_indent = Inches(-0.22)
             p.paragraph_format.space_before = Pt(1)
-            p.paragraph_format.space_after = Pt(2)
-            r_b = p.add_run("•  ")
+            p.paragraph_format.space_after = Pt(3)
+            lbl_txt = list_label or ("•" if bullet else "1.")
+            r_b = p.add_run(f"{lbl_txt}  ")
+            r_b.font.name = "Calibri"
+            r_b.font.size = Pt(font_sz)
+            r_b.bold = bool(numbered)
             r_b.font.color.rgb = RGBColor(30, 58, 138)
-        elif numbered:
-            p.paragraph_format.left_indent = Inches(0.25 * (ilvl + 1))
-            p.paragraph_format.space_before = Pt(1)
-            p.paragraph_format.space_after = Pt(2)
 
-        runs = parse_latex_to_runs(text, bib_db, cited_keys, label_map)
-        for cr in runs:
-            t = cr.get("text", "")
-            if not t:
-                continue
-            r = p.add_run(t)
-            if cr.get("bold"):
-                r.bold = True
-            if cr.get("italic"):
-                r.italic = True
-            if cr.get("mono"):
-                r.font.name = "Consolas"
-                r.font.size = Pt(9.5)
-                r.font.color.rgb = RGBColor(15, 23, 42)
-            else:
-                r.font.name = "Calibri"
-                r.font.size = Pt(11.0)
-                r.font.color.rgb = RGBColor(31, 41, 55)
-            if cr.get("sub"):
-                r.font.subscript = True
-            if cr.get("sup"):
-                r.font.superscript = True
+        self._apply_runs(p, runs, font_name="Calibri", font_size_pt=font_sz, mono_size_pt=mono_sz)
+        if labels:
+            add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
 
-    def add_table(
+    def add_latex_list(
         self,
-        caption: str,
-        rows: List[List[str]],
+        list_block: str,
+        list_type: str = "itemize",
+        ilvl: int = 0,
         bib_db: Optional[Dict[str, Dict[str, str]]] = None,
         cited_keys: Optional[List[str]] = None,
         label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
     ) -> None:
-        """Add a table, automatically rotating to landscape if columns >= 6."""
+        """Parse and render a LaTeX `itemize` / `enumerate` / `description` block (including nesting)."""
+        open_m = re.match(r"^\s*\\begin\{(itemize|enumerate|description)\}(?:\[([^\]]*)\])?", list_block, re.DOTALL)
+        if not open_m:
+            return
+        env_name = open_m.group(1)
+        opt_str = open_m.group(2) or ""
+        end_tag = f"\\end{{{env_name}}}"
+        end_idx = list_block.rfind(end_tag)
+        body = list_block[open_m.end() : end_idx if end_idx != -1 else len(list_block)].strip()
+
+        enum_fmt = "arabic"
+        if any(x in opt_str for x in (r"\Alph*", "Alph*", "A.")):
+            enum_fmt = "alpha_upper"
+        elif any(x in opt_str for x in (r"\alph*", "alph*", "a.")):
+            enum_fmt = "alpha_lower"
+        elif any(x in opt_str for x in (r"\roman*", "roman*", "(i)")):
+            enum_fmt = "roman_lower"
+
+        items: List[Tuple[Optional[str], str]] = []
+        pos = 0
+        n = len(body)
+        depth = 0
+        cur_label: Optional[str] = None
+        cur_buf: List[str] = []
+        seen_first = False
+
+        while pos < n:
+            if body.startswith(r"\begin{itemize}", pos) or body.startswith(r"\begin{enumerate}", pos) or body.startswith(r"\begin{description}", pos):
+                depth += 1
+                cur_buf.append(body[pos])
+                pos += 1
+                continue
+            if body.startswith(r"\end{itemize}", pos) or body.startswith(r"\end{enumerate}", pos) or body.startswith(r"\end{description}", pos):
+                depth = max(0, depth - 1)
+                cur_buf.append(body[pos])
+                pos += 1
+                continue
+            if depth == 0 and re.match(r"\\item(?![a-zA-Z])", body[pos:]):
+                if seen_first:
+                    items.append((cur_label, "".join(cur_buf).strip()))
+                seen_first = True
+                cur_buf = []
+                cur_label = None
+                pos += 5
+                while pos < n and body[pos].isspace():
+                    pos += 1
+                if pos < n and body[pos] == "[":
+                    lbl_inner, next_p = extract_balanced_arg(body, pos, "[", "]")
+                    if lbl_inner is not None:
+                        cur_label = clean_plain_text(lbl_inner, bib_db, cited_keys, label_map, nameref_map)
+                        pos = next_p
+                continue
+            cur_buf.append(body[pos])
+            pos += 1
+
+        if seen_first:
+            items.append((cur_label, "".join(cur_buf).strip()))
+
+        romans = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"]
+        for idx, (custom_lbl, raw_item) in enumerate(items, start=1):
+            if custom_lbl:
+                lbl = custom_lbl
+            elif env_name == "enumerate":
+                if enum_fmt == "alpha_upper":
+                    lbl = f"{chr(ord('A') + (idx - 1) % 26)}."
+                elif enum_fmt == "alpha_lower":
+                    lbl = f"({chr(ord('a') + (idx - 1) % 26)})"
+                elif enum_fmt == "roman_lower":
+                    lbl = f"({romans[(idx - 1) % len(romans)]})"
+                else:
+                    lbl = f"{idx}."
+            else:
+                lbl = "•" if ilvl == 0 else ("–" if ilvl == 1 else "▪")
+
+            nested_m = re.search(r"\\begin\{(itemize|enumerate|description)\}", raw_item)
+            if nested_m:
+                before = raw_item[: nested_m.start()].strip()
+                sub_env = nested_m.group(1)
+                sub_end_tag = f"\\end{{{sub_env}}}"
+                sub_end = raw_item.rfind(sub_end_tag)
+                if sub_end != -1:
+                    sub_block = raw_item[nested_m.start() : sub_end + len(sub_end_tag)]
+                    after = raw_item[sub_end + len(sub_end_tag) :].strip()
+                    if before:
+                        self.add_paragraph(
+                            before,
+                            numbered=(env_name == "enumerate"),
+                            bullet=(env_name != "enumerate"),
+                            list_label=lbl,
+                            ilvl=ilvl,
+                            bib_db=bib_db,
+                            cited_keys=cited_keys,
+                            label_map=label_map,
+                            nameref_map=nameref_map,
+                        )
+                    self.add_latex_list(
+                        sub_block,
+                        list_type=sub_env,
+                        ilvl=ilvl + 1,
+                        bib_db=bib_db,
+                        cited_keys=cited_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                    )
+                    if after:
+                        self.add_paragraph(
+                            after,
+                            bib_db=bib_db,
+                            cited_keys=cited_keys,
+                            label_map=label_map,
+                            nameref_map=nameref_map,
+                        )
+                    continue
+
+            self.add_paragraph(
+                raw_item,
+                numbered=(env_name == "enumerate"),
+                bullet=(env_name != "enumerate"),
+                list_label=lbl,
+                ilvl=ilvl,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+            )
+
+    def add_table(
+        self,
+        caption: Optional[str],
+        rows: List[Any],
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        footnotes: Optional[List[str]] = None,
+        tab_num: Optional[str] = None,
+        raw_caption: Optional[str] = None,
+        force_landscape: bool = False,
+        labels: Optional[List[str]] = None,
+    ) -> None:
+        """Add a styled OpenXML table, auto-rotating to landscape when wide (>= 6 cols)."""
         if not rows:
             return
-        target_cols = max(len(r) for r in rows)
-        is_wide = (target_cols >= 6)
+
+        def _row_w(r: Any) -> int:
+            if isinstance(r, dict):
+                if r.get("is_panel"):
+                    return int(r.get("span", 1))
+                if r.get("is_highlighted"):
+                    return sum(c[1] if isinstance(c, tuple) else 1 for c in r.get("cells", []))
+            if isinstance(r, list):
+                return sum(c[1] if isinstance(c, tuple) else 1 for c in r)
+            return 1
+
+        target_cols = max((_row_w(r) for r in rows), default=1)
+        is_wide = force_landscape or (target_cols >= 6)
 
         if is_wide and not self.is_landscape:
             self.start_landscape()
-            format_docx_table(self.doc, caption, rows, is_landscape=True, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map)
+            format_docx_table(
+                self.doc,
+                caption,
+                rows,
+                is_landscape=True,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+                footnotes=footnotes,
+                tab_num=tab_num,
+                raw_caption=raw_caption,
+                labels=labels,
+                bookmark_state=self._bookmark_state,
+            )
             self.end_landscape()
         else:
-            format_docx_table(self.doc, caption, rows, is_landscape=self.is_landscape, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map)
+            format_docx_table(
+                self.doc,
+                caption,
+                rows,
+                is_landscape=self.is_landscape,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+                footnotes=footnotes,
+                tab_num=tab_num,
+                raw_caption=raw_caption,
+                labels=labels,
+                bookmark_state=self._bookmark_state,
+            )
 
-    def add_code_block(self, code_text: str) -> None:
-        """Add a syntax-styled code block."""
-        lines = code_text.splitlines()
+    def _render_single_equation_row(
+        self,
+        omml_paras: list,
+        fallback_latex: str = "",
+        eq_num: Optional[str] = None,
+        labels: Optional[List[str]] = None,
+        trailing_space_pt: float = 4.0,
+    ) -> None:
+        tbl = self.doc.add_table(rows=1, cols=2)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl._tbl.tblPr.append(
+            parse_xml(
+                f"""
+                <w:tblBorders {nsdecls("w")}>
+                    <w:top w:val="none"/><w:left w:val="none"/>
+                    <w:bottom w:val="none"/><w:right w:val="none"/>
+                    <w:insideH w:val="none"/><w:insideV w:val="none"/>
+                </w:tblBorders>
+                """
+            )
+        )
+        trPr = tbl.rows[0]._tr.get_or_add_trPr()
+        trPr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+
+        avail = 9.0 if self.is_landscape else 6.2
+        c_eq = tbl.rows[0].cells[0]
+        c_num = tbl.rows[0].cells[1]
+        c_eq.width = Inches(avail - 0.85)
+        c_num.width = Inches(0.85)
+
+        for c in (c_eq, c_num):
+            c._tc.get_or_add_tcPr().append(parse_xml(f'<w:vAlign {nsdecls("w")} w:val="center"/>'))
+
+        p_eq = c_eq.paragraphs[0]
+        p_eq.style = "EquationText"
+        p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        if omml_paras:
+            for idx, omp in enumerate(omml_paras):
+                target_p = p_eq if idx == 0 else c_eq.add_paragraph(style="EquationText")
+                target_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                target_p._p.append(omp)
+        elif fallback_latex:
+            clean_eq = clean_plain_text(fallback_latex)
+            r = p_eq.add_run(clean_eq)
+            r.font.name = "Cambria Math"
+            r.font.size = Pt(10.5)
+
+        if labels:
+            add_bookmarks_to_paragraph(p_eq, labels, self._bookmark_state)
+
+        p_num = c_num.paragraphs[0]
+        p_num.style = "EquationText"
+        p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        if eq_num:
+            rn = p_num.add_run(f"({eq_num})")
+            rn.font.name = "Calibri"
+            rn.font.size = Pt(10.0)
+            rn.font.color.rgb = RGBColor(71, 85, 105)
+
+        if trailing_space_pt > 0:
+            p_sp = self.doc.add_paragraph(style="EquationText")
+            p_sp.paragraph_format.space_before = Pt(0)
+            p_sp.paragraph_format.space_after = Pt(trailing_space_pt)
+
+    def add_equation(
+        self,
+        eq_latex: str,
+        eq_num: Optional[str] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        labels: Optional[List[str]] = None,
+    ) -> None:
+        """Render a display equation or subequations block as native Word OMML with `(X.Y)` / `(X.Ya)` numbers."""
+        self.equations_rendered += 1
+
+        if r"\begin{subequations}" in str(eq_latex or ""):
+            sub_rows = latex_subequations_to_omml_rows(eq_latex, base_num=eq_num, label_map=label_map)
+            if sub_rows:
+                self.omml_equations_rendered += 1
+                extra_outer = list(labels or [])
+                for idx, (omp, sub_num, row_labels) in enumerate(sub_rows):
+                    combined_labels = list(row_labels)
+                    if idx == 0:
+                        for lb in extra_outer:
+                            if lb not in combined_labels:
+                                combined_labels.append(lb)
+                    is_last = idx == len(sub_rows) - 1
+                    self._render_single_equation_row(
+                        [omp],
+                        eq_num=sub_num,
+                        labels=combined_labels,
+                        trailing_space_pt=4.0 if is_last else 0.0,
+                    )
+                return
+
+        omml_paras = latex_equation_to_omml_paras(eq_latex)
+        if omml_paras:
+            self.omml_equations_rendered += 1
+        self._render_single_equation_row(
+            omml_paras,
+            fallback_latex=eq_latex,
+            eq_num=eq_num,
+            labels=labels,
+            trailing_space_pt=4.0,
+        )
+
+    def add_callout_box(
+        self,
+        tcolorbox_block: str,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Render a LaTeX `tcolorbox` as a clean shaded accent-bordered callout box."""
+        opts = ""
+        body = tcolorbox_block
+        m_open = re.match(r"^\s*\\begin\{tcolorbox\}", tcolorbox_block)
+        if m_open:
+            pos = m_open.end()
+            while pos < len(tcolorbox_block) and tcolorbox_block[pos].isspace():
+                pos += 1
+            if pos < len(tcolorbox_block) and tcolorbox_block[pos] == "[":
+                opt_inner, next_p = extract_balanced_arg(tcolorbox_block, pos, "[", "]")
+                if opt_inner is not None:
+                    opts = opt_inner
+                    pos = next_p
+            end_idx = tcolorbox_block.rfind(r"\end{tcolorbox}")
+            body = tcolorbox_block[pos : end_idx if end_idx != -1 else len(tcolorbox_block)].strip()
+
+        box_title = ""
+        tm = re.search(r"title\s*=\s*", opts)
+        if tm:
+            tpos = tm.end()
+            if tpos < len(opts) and opts[tpos] == "{":
+                t_in, _ = extract_balanced_arg(opts, tpos)
+                box_title = (t_in or "").strip()
+            else:
+                end_c = opts.find(",", tpos)
+                box_title = opts[tpos : end_c if end_c != -1 else len(opts)].strip()
+
+        accent = "1E3A8A"
+        bg_fill = "F8FAFC"
+        if "Maroon" in opts or "yellow" in opts:
+            accent = "881337"
+            bg_fill = "FEFCE8"
+        elif "teal" in opts.lower() or "green" in opts.lower():
+            accent = "0F766E"
+            bg_fill = "F0FDFA"
+
+        inner_tab = re.search(r"(\\begin\{(?:tabularx|tabular)\*?\}.*?\\end\{(?:tabularx|tabular)\*?\})", body, re.DOTALL)
+        if inner_tab:
+            before = body[: inner_tab.start()].strip()
+            after = body[inner_tab.end() :].strip()
+            if before:
+                self.add_callout_box(before, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            tb = parse_latex_table_block_rich(inner_tab.group(1), bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            if tb.rows:
+                self.add_table(None, tb.rows, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map, footnotes=tb.footnotes)
+            if after:
+                self.add_callout_box(after, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            return
+
         tbl = self.doc.add_table(rows=1, cols=1)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        trPr = tbl.rows[0]._tr.get_or_add_trPr()
+        trPr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+
+        cell = tbl.rows[0].cells[0]
+        cell.width = Inches(8.8 if self.is_landscape else 6.2)
+        tcPr = cell._tc.get_or_add_tcPr()
+        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg_fill}"/>'))
+        tcPr.append(
+            parse_xml(
+                f'<w:tcBorders {nsdecls("w")}>'
+                f'<w:left w:val="single" w:sz="24" w:color="{accent}"/>'
+                f'<w:top w:val="single" w:sz="4" w:color="CBD5E1"/>'
+                f'<w:right w:val="single" w:sz="4" w:color="CBD5E1"/>'
+                f'<w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/>'
+                f"</w:tcBorders>"
+            )
+        )
+        tcPr.append(
+            parse_xml(
+                f'<w:tcMar {nsdecls("w")}>'
+                f'<w:top w:w="120" w:type="dxa"/><w:bottom w:w="120" w:type="dxa"/>'
+                f'<w:left w:w="180" w:type="dxa"/><w:right w:w="160" w:type="dxa"/>'
+                f"</w:tcMar>"
+            )
+        )
+
+        first_p_used = False
+
+        def _next_cell_p():
+            nonlocal first_p_used
+            if not first_p_used:
+                first_p_used = True
+                p = cell.paragraphs[0]
+                p.style = "CalloutQuote"
+                return p
+            return cell.add_paragraph(style="CalloutQuote")
+
+        if box_title:
+            pt = _next_cell_p()
+            t_runs = parse_latex_to_runs(box_title, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            for cr in t_runs:
+                cr["bold"] = True
+            self._apply_runs(pt, t_runs, font_name="Calibri", font_size_pt=10.5, color_rgb=(30, 58, 138))
+
+        body_clean = re.sub(r"\\begin\{(?:itemize|enumerate)\}(?:\[[^\]]*\])?", "\n\n", body)
+        body_clean = re.sub(r"\\end\{(?:itemize|enumerate)\}", "\n\n", body_clean)
+        body_clean = re.sub(r"\\item(?:\[[^\]]*\])?\s*", "\n\n• ", body_clean)
+        for para in re.split(r"\n\s*\n", body_clean):
+            para = para.strip()
+            if not para:
+                continue
+            runs = parse_latex_to_runs(para, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            if not runs:
+                continue
+            pc = _next_cell_p()
+            self._apply_runs(pc, runs, font_name="Calibri", font_size_pt=10.5, mono_size_pt=9.0)
+
+        p_sp = self.doc.add_paragraph(style="CalloutQuote")
+        p_sp.paragraph_format.space_before = Pt(0)
+        p_sp.paragraph_format.space_after = Pt(4)
+
+    def add_code_block(self, code_block: str, caption: Optional[str] = None, labels: Optional[List[str]] = None) -> None:
+        """Add a syntax-styled code block (`lstlisting` or raw text)."""
+        raw = code_block
+        lst_labels = list(labels or [])
+        if raw.lstrip().startswith(r"\begin{lstlisting}"):
+            if not caption:
+                cm = re.search(r"caption\s*=\s*\{", raw)
+                if cm:
+                    c_in, _ = extract_balanced_arg(raw, cm.end() - 1)
+                    if c_in:
+                        caption = clean_plain_text(c_in)
+            m_open = re.match(r"^\s*\\begin\{lstlisting\}", raw)
+            pos = m_open.end() if m_open else 0
+            while pos < len(raw) and raw[pos].isspace():
+                pos += 1
+            if pos < len(raw) and raw[pos] == "[":
+                opt_inner, pos = extract_balanced_arg(raw, pos, "[", "]")
+                if opt_inner:
+                    for lm in re.finditer(r"label\s*=\s*\{?([^},\]]+)\}?", opt_inner):
+                        lb = lm.group(1).strip()
+                        if lb and lb not in lst_labels:
+                            lst_labels.append(lb)
+            end_i = raw.rfind(r"\end{lstlisting}")
+            raw = raw[pos : end_i if end_i != -1 else len(raw)].strip("\n")
+        elif raw.lstrip().startswith(r"\begin{verbatim}"):
+            raw = re.sub(r"^\s*\\begin\{verbatim\}\s*", "", raw)
+            raw = re.sub(r"\s*\\end\{verbatim\}\s*$", "", raw)
+
+        bm_placed = False
+        if caption:
+            p_cap = self.doc.add_paragraph(style="Caption")
+            p_cap.paragraph_format.keep_with_next = True
+            r_c = p_cap.add_run(caption)
+            r_c.font.name = "Calibri"
+            r_c.font.size = Pt(9.5)
+            r_c.bold = True
+            if lst_labels:
+                add_bookmarks_to_paragraph(p_cap, lst_labels, self._bookmark_state)
+                bm_placed = True
+
+        lines = raw.splitlines()
+        tbl = self.doc.add_table(rows=1, cols=1)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl.rows[0]._tr.get_or_add_trPr().append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+
         cell = tbl.rows[0].cells[0]
         cell.width = Inches(8.8 if self.is_landscape else 6.2)
 
-        # Style box
-        shd = parse_xml(f'<w:shd {nsdecls("w")} w:fill="F1F5F9"/>')
-        cell._tc.get_or_add_tcPr().append(shd)
-        border = parse_xml(f'<w:tcBorders {nsdecls("w")}><w:left w:val="single" w:sz="24" w:color="0284C7"/><w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/></w:tcBorders>')
-        cell._tc.get_or_add_tcPr().append(border)
+        tcPr = cell._tc.get_or_add_tcPr()
+        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F1F5F9"/>'))
+        tcPr.append(
+            parse_xml(
+                f'<w:tcBorders {nsdecls("w")}>'
+                f'<w:left w:val="single" w:sz="24" w:color="0284C7"/>'
+                f'<w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/>'
+                f"</w:tcBorders>"
+            )
+        )
 
         p = cell.paragraphs[0]
-        p.paragraph_format.space_before = Pt(2)
-        p.paragraph_format.space_after = Pt(2)
-        p.paragraph_format.line_spacing = 1.15
+        p.style = "CodeBlock"
         for idx, line in enumerate(lines):
             r = p.add_run(line + ("\n" if idx < len(lines) - 1 else ""))
             r.font.name = "Consolas"
             r.font.size = Pt(8.5)
             r.font.color.rgb = RGBColor(15, 23, 42)
+        if lst_labels and not bm_placed:
+            add_bookmarks_to_paragraph(p, lst_labels, self._bookmark_state)
 
-    def add_image(self, img_path: str, caption: Optional[str] = None) -> None:
-        """Add an image with center alignment and caption."""
-        if not os.path.exists(img_path):
-            if caption:
-                self.add_paragraph(f"[Figure: {caption}]", style="Caption")
+        p_sp = self.doc.add_paragraph(style="CodeBlock")
+        p_sp.paragraph_format.space_before = Pt(0)
+        p_sp.paragraph_format.space_after = Pt(4)
+
+    def _add_caption_paragraph(
+        self,
+        cap_source: str,
+        prefix_label: Optional[str] = None,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        labels: Optional[List[str]] = None,
+    ) -> None:
+        p_cap = self.doc.add_paragraph(style="Caption")
+        p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_cap.paragraph_format.space_after = Pt(8)
+        pPr = p_cap._p.get_or_add_pPr()
+        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+        if prefix_label:
+            r_pre = p_cap.add_run(prefix_label)
+            r_pre.bold = True
+            r_pre.font.name = "Calibri"
+            r_pre.font.size = Pt(9.5)
+            r_pre.font.color.rgb = RGBColor(30, 58, 138)
+        runs = parse_latex_to_runs(
+            cap_source,
+            bib_db=bib_db,
+            cited_keys=cited_keys,
+            label_map=label_map,
+            nameref_map=nameref_map,
+        )
+        self._apply_runs(p_cap, runs, font_name="Calibri", font_size_pt=9.5, mono_size_pt=9.0, color_rgb=(71, 85, 105))
+        if labels:
+            add_bookmarks_to_paragraph(p_cap, labels, self._bookmark_state)
+
+    def add_image(
+        self,
+        img_path: str,
+        caption: Optional[str] = None,
+        fig_num: Optional[str] = None,
+        raw_caption: Optional[str] = None,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        width_override_in: Optional[float] = None,
+        labels: Optional[List[str]] = None,
+        caption_prefix_override: Optional[str] = None,
+    ) -> None:
+        """Add an image with aspect-safe bounds, keep_with_next, bookmarks, and styled caption."""
+        cap_source = raw_caption if raw_caption is not None else caption
+        prefix_lbl = caption_prefix_override if caption_prefix_override is not None else (f"Figure {fig_num}: " if fig_num else None)
+
+        if not img_path or not os.path.exists(img_path):
+            if cap_source:
+                self._add_caption_paragraph(
+                    cap_source,
+                    prefix_label=prefix_lbl,
+                    bib_db=bib_db,
+                    cited_keys=cited_keys,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
+                    labels=labels,
+                )
+            elif labels:
+                p_bm = self.doc.add_paragraph(style="Caption")
+                add_bookmarks_to_paragraph(p_bm, labels, self._bookmark_state)
             return
 
-        p = self.doc.add_paragraph()
+        p = self.doc.add_paragraph(style="Caption")
         p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p.paragraph_format.space_before = Pt(8)
         p.paragraph_format.space_after = Pt(4)
         p.paragraph_format.keep_with_next = True
 
-        max_w = Inches(8.5 if self.is_landscape else 6.2)
-        p.add_run().add_picture(img_path, width=max_w)
+        max_w = width_override_in or (8.6 if self.is_landscape else 6.0)
+        max_h = 5.4 if self.is_landscape else 7.6
+        fit_w, _ = self._fit_image_dimensions(img_path, max_w, max_h)
+        p.add_run().add_picture(img_path, width=Inches(fit_w))
         self.images.append(img_path)
 
-        if caption:
-            p_cap = self.doc.add_paragraph(caption, style="Caption")
-            p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p_cap.paragraph_format.space_after = Pt(8)
+        if cap_source:
+            self._add_caption_paragraph(
+                cap_source,
+                prefix_label=prefix_lbl,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+                labels=labels,
+            )
+        elif labels:
+            add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
+
+    def add_latex_figure(
+        self,
+        figure_block: str,
+        fig_num: Optional[str] = None,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        labels: Optional[List[str]] = None,
+    ) -> None:
+        """Parse and embed a LaTeX `figure` / `sidewaysfigure` block (with full subfigure isolation)."""
+        raw_cap = extract_latex_caption(figure_block)
+        subfigs = extract_subfigures(figure_block)
+        is_sideways = "sidewaysfigure" in figure_block
+
+        opened_land = False
+        if is_sideways and not self.is_landscape:
+            self.start_landscape()
+            opened_land = True
+
+        if subfigs:
+            for s_idx, sf in enumerate(subfigs):
+                sub_letter = chr(ord("a") + s_idx)
+                img_path = self.resolve_figure_path(sf["image"], sf["inc_opts"]) if sf["image"] else None
+                sub_cap = sf.get("raw_caption") or ""
+                self.add_image(
+                    img_path or "",
+                    raw_caption=sub_cap if sub_cap else None,
+                    caption_prefix_override=f"({sub_letter}) " if sub_cap else None,
+                    bib_db=bib_db,
+                    cited_keys=cited_keys,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
+                    labels=sf.get("labels"),
+                )
+            if raw_cap:
+                self._add_caption_paragraph(
+                    raw_cap,
+                    prefix_label=f"Figure {fig_num}: " if fig_num else None,
+                    bib_db=bib_db,
+                    cited_keys=cited_keys,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
+                    labels=labels,
+                )
+            elif labels:
+                p_bm = self.doc.add_paragraph(style="Caption")
+                add_bookmarks_to_paragraph(p_bm, labels, self._bookmark_state)
+            if opened_land:
+                self.end_landscape()
+            return
+
+        inc_matches = list(re.finditer(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}", figure_block))
+        if not inc_matches:
+            if r"\begin{tcolorbox}" in figure_block:
+                self.add_callout_box(figure_block, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            elif raw_cap:
+                self.add_image(
+                    "",
+                    fig_num=fig_num,
+                    raw_caption=raw_cap,
+                    bib_db=bib_db,
+                    cited_keys=cited_keys,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
+                    labels=labels,
+                )
+            if opened_land:
+                self.end_landscape()
+            return
+
+        for idx, m in enumerate(inc_matches):
+            inc_opts = m.group(1) or ""
+            rel_img = m.group(2).strip()
+            img_path = self.resolve_figure_path(rel_img, inc_opts)
+            is_last = idx == len(inc_matches) - 1
+            show_cap = raw_cap if is_last else None
+            self.add_image(
+                img_path or "",
+                fig_num=fig_num if show_cap else None,
+                raw_caption=show_cap,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+                labels=labels if is_last else None,
+            )
+
+        if opened_land:
+            self.end_landscape()
+
+    def add_titlepage(
+        self,
+        titlepage_block: str,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Render a LaTeX `\\begin{titlepage}...\\end{titlepage}` block cleanly on page 1."""
+        body = re.sub(r"^\s*\\begin\{titlepage\}", "", titlepage_block)
+        body = re.sub(r"\\end\{titlepage\}\s*$", "", body)
+        body = re.sub(r"\\begin\{center\}|\\end\{center\}", "", body)
+
+        inc_m = re.search(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}", body)
+        if inc_m:
+            logo_path = self.resolve_figure_path(inc_m.group(2).strip(), inc_m.group(1) or "")
+            if logo_path and os.path.isfile(logo_path):
+                p_logo = self.doc.add_paragraph(style="Subtitle")
+                p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_logo.paragraph_format.space_before = Pt(18)
+                p_logo.paragraph_format.space_after = Pt(24)
+                p_logo.add_run().add_picture(logo_path, width=Inches(2.4))
+                self.images.append(logo_path)
+            body = body[: inc_m.start()] + "\n" + body[inc_m.end() :]
+
+        tab_pat = re.compile(r"\\begin\{tabular\*?\}.*?\\end\{tabular\*?\}", re.DOTALL)
+        segments = []
+        pos = 0
+        for tm in tab_pat.finditer(body):
+            if tm.start() > pos:
+                segments.append(("text", body[pos : tm.start()]))
+            segments.append(("tabular", tm.group(0)))
+            pos = tm.end()
+        if pos < len(body):
+            segments.append(("text", body[pos:]))
+
+        first_text = True
+        for kind, seg in segments:
+            if kind == "tabular":
+                tb = parse_latex_table_block_rich(seg, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+                for row in tb.rows:
+                    if isinstance(row, list):
+                        line_txt = "  ".join(c[0] if isinstance(c, tuple) else str(c) for c in row)
+                        self.add_paragraph(line_txt, style="Subtitle", alignment=WD_ALIGN_PARAGRAPH.CENTER, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+            else:
+                for para in re.split(r"\n\s*\n", seg):
+                    para = para.strip()
+                    if not para:
+                        continue
+                    style_use = "Title" if (first_text or r"\MakeUppercase" in para) else "Subtitle"
+                    plain_check = clean_plain_text(para, bib_db, None, label_map, nameref_map)
+                    if not plain_check:
+                        continue
+                    self.add_paragraph(
+                        para,
+                        style=style_use,
+                        alignment=WD_ALIGN_PARAGRAPH.CENTER,
+                        bib_db=bib_db,
+                        cited_keys=cited_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                    )
+                    first_text = False
+
+        self.add_page_break()
+
+    def add_nomenclature_table(
+        self,
+        entries: List[Tuple[str, str, str]],
+        title: str = "Nomenclature",
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Render collected `\\nomenclature` entries as a clean 2-column booktabs table."""
+        self.add_heading(title, level=1)
+        if not entries:
+            return
+        rows: List[Any] = [[("Symbol / Abbreviation", 1, 1), ("Definition", 1, 1)]]
+        for _, sym, desc in entries:
+            rows.append([(f"\\textbf{{{sym}}}", 1, 1), (desc, 1, 1)])
+        self.add_table(
+            None,
+            rows,
+            bib_db=bib_db,
+            cited_keys=cited_keys,
+            label_map=label_map,
+            nameref_map=nameref_map,
+            force_landscape=False,
+        )
+
+    def add_toc_section(
+        self,
+        title: str,
+        entries: List[Dict[str, str]],
+        field_instr: Optional[str] = None,
+    ) -> None:
+        """Render Table of Contents / List of Figures / List of Tables with real Word TOC fields."""
+        self.add_heading(title, level=1)
+        enable_update_fields_on_open(self.doc)
+
+        if field_instr is None:
+            tl = title.lower()
+            if "figure" in tl:
+                field_instr = 'TOC \\h \\z \\c "Figure"'
+            elif "table" in tl and "content" not in tl:
+                field_instr = 'TOC \\h \\z \\c "Table"'
+            else:
+                field_instr = 'TOC \\o "1-3" \\h \\z \\u'
+
+        if not entries:
+            p = self.doc.add_paragraph(style="TOCEntry")
+            _append_fld_char(p, "begin", dirty=True)
+            _append_instr_text(p, field_instr)
+            _append_fld_char(p, "separate")
+            r_ph = p.add_run("Right-click and select Update Field to populate page numbers.")
+            r_ph.font.name = "Calibri"
+            r_ph.font.size = Pt(10.0)
+            r_ph.italic = True
+            r_ph.font.color.rgb = RGBColor(100, 116, 139)
+            _append_fld_char(p, "end")
+            self.add_page_break()
+            return
+
+        last_p = None
+        for idx, ent in enumerate(entries):
+            p = self.doc.add_paragraph(style="TOCEntry")
+            if idx == 0:
+                _append_fld_char(p, "begin", dirty=True)
+                _append_instr_text(p, field_instr)
+                _append_fld_char(p, "separate")
+            lvl = int(ent.get("level", "1")) if ent.get("level") else 1
+            if lvl > 1:
+                p.paragraph_format.left_indent = Inches(0.22 * (lvl - 1))
+            num = ent.get("number", "")
+            txt = ent.get("title") or ent.get("caption") or ""
+            if num:
+                rn = p.add_run(f"{num}   ")
+                rn.bold = (lvl == 1)
+                rn.font.name = "Calibri"
+                rn.font.size = Pt(10.0)
+                rn.font.color.rgb = RGBColor(30, 58, 138)
+            rt = p.add_run(txt)
+            rt.bold = (lvl == 1)
+            rt.font.name = "Calibri"
+            rt.font.size = Pt(10.0)
+            rt.font.color.rgb = RGBColor(31, 41, 55)
+            last_p = p
+
+        if last_p is not None:
+            _append_fld_char(last_p, "end")
+
+        self.add_page_break()
+
+    def add_bibliography_section(
+        self,
+        keys: List[str],
+        bib_db: Dict[str, Dict[str, str]],
+        title: str = "References",
+        level: int = 2,
+    ) -> None:
+        """Render a Harvard-sorted bibliography section using dedicated `Bibliography` style."""
+        unique_keys = list(dict.fromkeys(k for k in keys if k))
+        if not unique_keys:
+            return
+        self.add_heading(title, level=level)
+        formatted = [format_bibliography_entry(k, bib_db) for k in unique_keys]
+        formatted.sort(key=bibliography_sort_key)
+        for ref_str in formatted:
+            p = self.doc.add_paragraph(style="Bibliography")
+            pPr = p._p.get_or_add_pPr()
+            pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+            r = p.add_run(ref_str)
+            r.font.name = "Calibri"
+            r.font.size = Pt(10.0)
+            r.font.color.rgb = RGBColor(31, 41, 55)
 
     def save(self, out_path: str) -> None:
         """Save the document to file."""

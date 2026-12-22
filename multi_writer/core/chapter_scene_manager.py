@@ -3,17 +3,14 @@ Chapter and Scene Management Engine for Multi-Writer.
 Provides clean-room, first-class structural decomposition and assembly:
 1. Automated & interactive splitting of documents into Chapters and Scenes
    (supporting Markdown, Novel plain text, and Overleaf LaTeX).
-2. Granular Scene management: split at cursor, merge scenes, promote/demote.
-3. Multi-file LaTeX project splitter (\chapter, \include, \input).
+2. Granular Scene management: split at cursor, merge scenes (full & subset-safe), promote/demote.
+3. Multi-file LaTeX project splitter (\chapter, \include, \input) with nested-brace handling.
 4. Dramatic metadata tracking per scene (Goal, Conflict, Outcome, POV, Tension).
 5. Compiler engine: recombines the hierarchical Binder tree into a unified publication.
 100% original, offline, zero-telemetry implementation.
 """
 
-import os
 import re
-import time
-import uuid
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 
@@ -48,20 +45,20 @@ class ChapterSceneManager:
     across Novel, Academic, and Overleaf LaTeX manuscript formats.
     """
 
-    # Novel chapter heading regex patterns (e.g. "Chapter 1", "CHAPTER I", "## Chapter 1", "\chapter{...}")
+    # Chapter heading regex patterns: (pattern, extract_full_line_flag)
     CHAPTER_PATTERNS = [
-        re.compile(r'^(?:#|##)\s*(Chapter\s+[\w\d]+(?::\s*.*)?|Prologue|Epilogue|Act\s+[\w\d]+|Part\s+[\w\d]+.*)$', re.IGNORECASE | re.MULTILINE),
-        re.compile(r'^(?:CHAPTER|Chapter)\s+([0-9]+|[IVXLCDM]+)(?:\s*[:\-–—]\s*(.*))?$', re.MULTILINE),
-        re.compile(r'^(?:PROLOGUE|Prologue|EPILOGUE|Epilogue)\b(?:\s*[:\-–—]\s*(.*))?$', re.MULTILINE),
-        re.compile(r'^\\chapter\*?\{([^}]+)\}', re.MULTILINE),
-        re.compile(r'^\\part\*?\{([^}]+)\}', re.MULTILINE),
+        re.compile(r'^(?:#|##)\s*(Chapter\s+[\w\d]+(?:\s*[:\-–—]\s*.*)?|Prologue(?:\s*[:\-–—]\s*.*)?|Epilogue(?:\s*[:\-–—]\s*.*)?|Act\s+[\w\d]+.*|Part\s+[\w\d]+.*)$', re.IGNORECASE | re.MULTILINE),
+        re.compile(r'^((?:CHAPTER|Chapter)\s+(?:[0-9]+|[IVXLCDM]+)(?:\s*[:\-–—]\s*.*)?)$', re.MULTILINE),
+        re.compile(r'^((?:PROLOGUE|Prologue|EPILOGUE|Epilogue)\b(?:\s*[:\-–—]\s*.*)?)$', re.MULTILINE),
+        re.compile(r'^\\chapter\*?\{(.+)\}\s*$', re.MULTILINE),
+        re.compile(r'^\\part\*?\{(.+)\}\s*$', re.MULTILINE),
     ]
 
-    # Scene divider regex patterns (e.g. "***", "* * *", "---", "### Scene", "\section{...}")
+    # Scene boundary regex patterns: headings BEFORE plain dividers so headings are NEVER shadowed!
     SCENE_PATTERNS = [
-        re.compile(r'^\s*(?:\*\s*\*\s*\*|—\s*—\s*—|\#{3,4}\s*.*|\-{3,})\s*$', re.MULTILINE),
-        re.compile(r'^(?:###|####)\s*(Scene\s+.*|.*)$', re.MULTILINE),
-        re.compile(r'^\\section\*?\{([^}]+)\}', re.MULTILINE),
+        re.compile(r'^(?:###|####)\s+(.+?)\s*$', re.MULTILINE),
+        re.compile(r'^\s*(?:\*\s*\*\s*\*|—\s*—\s*—|\-{3,})\s*$', re.MULTILINE),
+        re.compile(r'^\\section\*?\{(.+)\}\s*$', re.MULTILINE),
     ]
 
     @classmethod
@@ -82,7 +79,6 @@ class ChapterSceneManager:
             nonlocal cur_scene_title, cur_scene_lines
             content = "\n".join(cur_scene_lines).strip()
             if content or cur_scene_title != "Scene 1":
-                # Check for dramatic header metadata if present in comments or blockquotes
                 pov, goal, conflict, outcome, tension = cls._extract_scene_metadata(content)
                 frag = SceneFragment(
                     title=cur_scene_title,
@@ -134,10 +130,6 @@ class ChapterSceneManager:
 
         flush_current_chapter()
 
-        # Fallback if no explicit chapters found: create a single Chapter containing the scenes
-        if not chapters and (cur_scene_lines or cur_chapter_scenes):
-            flush_current_chapter()
-
         if not chapters and raw_text.strip():
             chapters.append(ChapterFragment(
                 title="Chapter 1",
@@ -151,9 +143,8 @@ class ChapterSceneManager:
         for pattern in cls.CHAPTER_PATTERNS:
             m = pattern.match(line)
             if m:
-                # Extract cleanest title group
-                for g in range(1, m.lastindex + 1 if m.lastindex else 1):
-                    val = m.group(g)
+                if m.lastindex:
+                    val = m.group(1)
                     if val and val.strip():
                         return True, val.strip()
                 return True, line.lstrip("#").strip()
@@ -173,28 +164,59 @@ class ChapterSceneManager:
 
     @classmethod
     def _extract_scene_metadata(cls, content: str) -> Tuple[str, str, str, str, int]:
+        """
+        Extracts dramatic metadata ONLY from structured metadata annotation lines
+        (blockquotes `>`, bullet items `-`/`*`, HTML comments `<!--`, or standalone
+        key:value header lines) so normal narrative prose is never misparsed.
+        """
         pov = ""
         goal = ""
         conflict = ""
         outcome = ""
         tension = 5
 
-        m_pov = re.search(r'(?:POV|pov)\s*[:=]\s*([^\n|]+)', content)
-        if m_pov: pov = m_pov.group(1).strip()
+        structured_lines: List[str] = []
+        for raw_line in content.splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            # Accept blockquote lines (> POV: ...), HTML comments, markdown list metadata, or pure key:value metadata lines
+            if (
+                s.startswith((">", "<!--", "- **", "* **", "%"))
+                or re.match(r'^(?:\*\*)?(?:POV|Goal|Conflict|Outcome|Tension)(?:\*\*)?\s*[:=]', s, re.IGNORECASE)
+            ):
+                # Strip leading blockquote/comment markers
+                cleaned = re.sub(r'^(?:>|<!--|[-*]|%)\s*', '', s)
+                cleaned = re.sub(r'-->$', '', cleaned).strip()
+                cleaned = cleaned.replace("**", "")
+                structured_lines.append(cleaned)
 
-        m_goal = re.search(r'(?:Goal|goal)\s*[:=]\s*([^\n|]+)', content)
-        if m_goal: goal = m_goal.group(1).strip()
+        meta_block = "\n".join(structured_lines)
+        if not meta_block:
+            return pov, goal, conflict, outcome, tension
 
-        m_conf = re.search(r'(?:Conflict|conflict)\s*[:=]\s*([^\n|]+)', content)
-        if m_conf: conflict = m_conf.group(1).strip()
+        m_pov = re.search(r'(?:^|[|\n])\s*(?:POV|pov)\s*[:=]\s*([^\n|]+)', meta_block)
+        if m_pov:
+            pov = m_pov.group(1).strip()
 
-        m_out = re.search(r'(?:Outcome|outcome)\s*[:=]\s*([^\n|]+)', content)
-        if m_out: outcome = m_out.group(1).strip()
+        m_goal = re.search(r'(?:^|[|\n])\s*(?:Goal|goal)\s*[:=]\s*([^\n|]+)', meta_block)
+        if m_goal:
+            goal = m_goal.group(1).strip()
 
-        m_ten = re.search(r'(?:Tension|tension)\s*[:=]\s*(\d+)', content)
+        m_conf = re.search(r'(?:^|[|\n])\s*(?:Conflict|conflict)\s*[:=]\s*([^\n|]+)', meta_block)
+        if m_conf:
+            conflict = m_conf.group(1).strip()
+
+        m_out = re.search(r'(?:^|[|\n])\s*(?:Outcome|outcome)\s*[:=]\s*([^\n|]+)', meta_block)
+        if m_out:
+            outcome = m_out.group(1).strip()
+
+        m_ten = re.search(r'(?:^|[|\n])\s*(?:Tension|tension)\s*[:=]\s*(-?\d+(?:\.\d+)?)', meta_block)
         if m_ten:
-            try: tension = max(1, min(10, int(m_ten.group(1))))
-            except ValueError: pass
+            try:
+                tension = max(1, min(10, int(round(float(m_ten.group(1))))))
+            except ValueError:
+                pass
 
         return pov, goal, conflict, outcome, tension
 
@@ -213,7 +235,6 @@ class ChapterSceneManager:
         Parses raw manuscript text, creates Chapter Folders and Scene texts
         directly within the Project Binder, and returns list of created Chapter IDs.
         """
-        # Locate or create parent Manuscript folder
         parent_id = None
         for it_id, it in project.items.items():
             if it.type == "folder" and it.title.lower() == manuscript_folder_title.lower():
@@ -225,7 +246,6 @@ class ChapterSceneManager:
             parent_id = m_folder.id
 
         if clear_existing:
-            # Delete existing children of manuscript folder
             children = list(project.items[parent_id].children)
             for c_id in children:
                 project.delete_item(c_id, permanent=True)
@@ -278,16 +298,14 @@ class ChapterSceneManager:
         chapter_item = project.items[chapter_item_id]
         full_text = project.get_text(chapter_item_id)
 
-        # Split text by delimiter
         raw_parts = re.split(delimiter, full_text)
         parts = [p.strip() for p in raw_parts if p.strip()]
 
         if not parts:
             parts = [full_text.strip()]
 
-        # Convert chapter to folder if it was text
         chapter_item.type = "folder"
-        project.save_text(chapter_item_id, "")  # Clear parent text
+        project.save_text(chapter_item_id, "")
 
         created_scene_ids = []
         for idx, part in enumerate(parts, 1):
@@ -324,44 +342,91 @@ class ChapterSceneManager:
         divider: str = "\n\n* * *\n\n"
     ) -> BinderItem:
         """
-        Recombines all child scenes in a chapter folder into a single chapter text item.
+        Recombines child scenes in a chapter folder.
+        - If ALL child scenes are merged (or scene_ids is None), converts the chapter folder
+          into a single text item containing the merged prose.
+        - If only a SUBSET of child scenes is passed in scene_ids, keeps the chapter as a folder,
+          merges the selected scenes into the first selected scene, and preserves all unselected
+          children untouched (zero orphaned scenes!).
         """
         if chapter_folder_id not in project.items:
             raise KeyError(f"Folder not found: {chapter_folder_id}")
 
         folder_item = project.items[chapter_folder_id]
-        target_scenes = scene_ids if scene_ids is not None else list(folder_item.children)
+        target_scenes = [
+            sid for sid in (scene_ids if scene_ids is not None else list(folder_item.children))
+            if sid in project.items
+        ]
+        if not target_scenes:
+            return folder_item
+
+        target_set = set(target_scenes)
+        remaining_children = [cid for cid in folder_item.children if cid not in target_set]
 
         texts = []
         for sid in target_scenes:
-            if sid in project.items:
-                sc_text = project.get_text(sid).strip()
-                if sc_text:
-                    texts.append(sc_text)
-
+            sc_text = project.get_text(sid).strip()
+            if sc_text:
+                texts.append(sc_text)
         combined = divider.join(texts)
 
-        # Convert folder into text item
-        folder_item.type = "text"
-        folder_item.children = []
-        project.save_text(folder_item.id, combined)
+        if not remaining_children:
+            # Full merge: fold all scenes into the chapter item itself
+            folder_item.type = "text"
+            folder_item.children = []
+            project.save_text(folder_item.id, combined)
 
-        # Remove merged child items
-        for sid in target_scenes:
-            if sid in project.items and sid != folder_item.id:
-                project.delete_item(sid, permanent=True)
+            for sid in target_scenes:
+                if sid in project.items and sid != folder_item.id:
+                    project.delete_item(sid, permanent=True)
 
-        project.save()
-        return folder_item
+            project.mark_dirty()
+            project.save()
+            return folder_item
+        else:
+            # Subset merge: preserve folder & unselected children, merge subset into primary scene
+            primary_id = target_scenes[0]
+            primary_item = project.items[primary_id]
+            project.save_text(primary_id, combined)
+
+            for sid in target_scenes[1:]:
+                if sid in project.items and sid != primary_id:
+                    project.delete_item(sid, permanent=True)
+
+            project.mark_dirty()
+            project.save()
+            return primary_item
 
     # -------------------------------------------------------------------------
     # Overleaf LaTeX Multi-Chapter Support
     # -------------------------------------------------------------------------
+    @staticmethod
+    def _extract_braced_arg(text: str, open_brace_idx: int) -> Tuple[str, int]:
+        """Extracts balanced {...} content supporting arbitrary nested braces."""
+        if open_brace_idx >= len(text) or text[open_brace_idx] != "{":
+            return "", open_brace_idx
+        depth = 0
+        i = open_brace_idx
+        while i < len(text):
+            ch = text[i]
+            if ch == "\\" and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[open_brace_idx + 1:i], i + 1
+            i += 1
+        return text[open_brace_idx + 1:], len(text)
+
     @classmethod
     def split_latex_into_chapters(cls, latex_master_text: str) -> Dict[str, Any]:
         """
-        Splits a monolithic LaTeX document into a Master preamble,
-        individual Chapter .tex files, and postamble (bibliography & end document).
+        Splits a monolithic LaTeX document into a Master preamble, frontmatter,
+        individual Chapter .tex files (supporting nested braces & deduplicated slugs),
+        and postamble, while ignoring commented-out LaTeX commands.
         """
         lines = latex_master_text.splitlines()
 
@@ -372,14 +437,17 @@ class ChapterSceneManager:
         in_preamble = True
         in_postamble = False
 
+        def _strip_tex_comment(ln: str) -> str:
+            # Strip unescaped % comments
+            return re.sub(r'(?<!\\)%.*$', '', ln)
+
         for line in lines:
+            code_part = _strip_tex_comment(line)
             if in_preamble:
-                if "\\begin{document}" in line:
-                    preamble_lines.append(line)
+                preamble_lines.append(line)
+                if "\\begin{document}" in code_part:
                     in_preamble = False
-                else:
-                    preamble_lines.append(line)
-            elif "\\end{document}" in line:
+            elif not in_postamble and "\\end{document}" in code_part:
                 in_postamble = True
                 postamble_lines.append(line)
             elif in_postamble:
@@ -391,28 +459,35 @@ class ChapterSceneManager:
         body = "\n".join(body_lines)
         postamble = "\n".join(postamble_lines)
 
-        # Split body by \chapter{...}
-        chap_split = re.split(r'(?=\\chapter\*?\{[^}]+\})', body)
+        # Find all non-commented \chapter{...} or \chapter*{...} starts
+        chap_starts: List[Tuple[int, str]] = []
+        for m in re.finditer(r'(?m)^[^%\n]*?(\\chapter\*?\{)', body):
+            cmd_start = m.start(1)
+            brace_idx = m.end(1) - 1
+            title, _ = cls._extract_braced_arg(body, brace_idx)
+            chap_starts.append((cmd_start, title.strip()))
+
         chapters: List[Dict[str, str]] = []
+        used_filenames: Dict[str, int] = {}
 
-        frontmatter = ""
-        for chunk in chap_split:
-            chunk = chunk.strip()
-            if not chunk:
-                continue
-
-            m_chap = re.match(r'\\chapter\*?\{([^}]+)\}', chunk)
-            if m_chap:
-                title = m_chap.group(1).strip()
-                safe_slug = re.sub(r'[^a-zA-Z0-9_-]', '_', title).lower()
-                filename = f"chapter_{safe_slug}.tex"
+        if not chap_starts:
+            frontmatter = body.strip()
+        else:
+            frontmatter = body[:chap_starts[0][0]].strip()
+            for idx, (start_pos, title) in enumerate(chap_starts):
+                end_pos = chap_starts[idx + 1][0] if idx + 1 < len(chap_starts) else len(body)
+                chunk = body[start_pos:end_pos].strip()
+                plain_title = re.sub(r'\\[a-zA-Z]+\*?\{([^}]*)\}', r'\1', title)
+                safe_slug = re.sub(r'[^a-zA-Z0-9_-]+', '_', plain_title).strip('_').lower() or f"ch_{idx + 1}"
+                base_fname = f"chapter_{safe_slug}"
+                count = used_filenames.get(base_fname, 0) + 1
+                used_filenames[base_fname] = count
+                filename = f"{base_fname}.tex" if count == 1 else f"{base_fname}_{count}.tex"
                 chapters.append({
                     "title": title,
                     "filename": filename,
-                    "content": chunk
+                    "content": chunk,
                 })
-            else:
-                frontmatter = chunk
 
         return {
             "preamble": preamble,
@@ -458,16 +533,42 @@ class ChapterSceneManager:
         scene_divider: str = "* * *"
     ) -> str:
         """
-        Compiles the entire hierarchy (Chapters -> Scenes) into a finished document string.
+        Compiles the manuscript hierarchy (Chapters -> Scenes) into a finished document string.
         Supports target_format: 'markdown', 'latex', or 'plain'.
+        Excludes Trash, unused scenes, and non-manuscript world-bible folders when compiling roots.
         """
-        items_to_process = []
         if folder_id and folder_id in project.items:
             items_to_process = [folder_id]
         else:
-            items_to_process = project.root_item_ids
+            # Prefer Manuscript/Draft/Paper Draft root if present; otherwise skip entity/trash folders
+            manuscript_roots = [
+                rid for rid in project.root_item_ids
+                if rid in project.items
+                and project.items[rid].type == "folder"
+                and project.items[rid].title.strip().lower() in ("manuscript", "draft", "novel", "paper draft")
+            ]
+            if manuscript_roots:
+                items_to_process = manuscript_roots
+            else:
+                items_to_process = [
+                    rid for rid in project.root_item_ids
+                    if rid in project.items and project.items[rid].type not in ("trash", "character", "location", "research")
+                ]
 
-        output_chunks = []
+        output_chunks: List[str] = []
+        latex_break = "\n\\bigskip\\noindent\\centerline{* * *}\\bigskip\n"
+
+        def has_compilable_text(i_id: str) -> bool:
+            if i_id not in project.items:
+                return False
+            it = project.items[i_id]
+            if getattr(it, "is_unused", False) or it.type in ("trash", "character", "location", "research"):
+                return False
+            if it.type == "text":
+                return bool(project.get_text(it.id).strip())
+            if it.type == "folder":
+                return any(has_compilable_text(c) for c in it.children)
+            return False
 
         def traverse(i_id: str, depth: int = 1):
             if i_id not in project.items:
@@ -476,11 +577,12 @@ class ChapterSceneManager:
 
             if getattr(item, "is_unused", False):
                 return
-            if item.type == "trash":
+            if item.type in ("trash", "character", "location", "research"):
                 return
 
             if item.type == "folder":
-                # Render Chapter / Section Heading
+                if not has_compilable_text(i_id):
+                    return
                 if target_format == "latex":
                     if depth == 1:
                         output_chunks.append(f"\\chapter{{{item.title}}}\n")
@@ -501,7 +603,7 @@ class ChapterSceneManager:
                     output_chunks.append(text)
                     if include_scene_breaks:
                         if target_format == "latex":
-                            output_chunks.append("\n\\bigskip\\noindent\\centerline{* * *}\\bigskip\n")
+                            output_chunks.append(latex_break)
                         else:
                             output_chunks.append(f"\n\n{scene_divider}\n\n")
 
@@ -509,8 +611,10 @@ class ChapterSceneManager:
             traverse(root_id, depth=1)
 
         result = "\n".join(output_chunks).strip()
-        # Clean trailing dividers
-        if include_scene_breaks and scene_divider in result:
-            result = re.sub(r'(\s*' + re.escape(scene_divider) + r'\s*)+$', '', result).strip()
+        if include_scene_breaks:
+            if target_format == "latex":
+                result = re.sub(r'(?:\s*\\bigskip\\noindent\\centerline\{\* \* \*\}\\bigskip\s*)+$', '', result).strip()
+            elif scene_divider in result:
+                result = re.sub(r'(\s*' + re.escape(scene_divider) + r'\s*)+$', '', result).strip()
 
         return result

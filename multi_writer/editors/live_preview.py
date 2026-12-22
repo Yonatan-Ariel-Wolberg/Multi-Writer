@@ -17,45 +17,76 @@ class PreviewRenderer:
                references: Optional[Dict[str, str]] = None) -> str:
         md = markdown_text
 
-        # 1. Protect & extract LaTeX math (environments, display math, inline math)
-        from .latex_math import LaTeXMathRenderer
-        md, math_entries = LaTeXMathRenderer.extract_math_blocks(md)
-
-        # 2. Protect & extract Mermaid diagrams: ```mermaid ... ```
+        # 1. Protect & extract Mermaid diagrams first: ```mermaid ... ```
         mermaid_blocks = []
         def save_mermaid(match):
             idx = len(mermaid_blocks)
             mermaid_blocks.append(match.group(1).strip())
-            return f"<!--MERMAID_BLOCK_{idx}-->"
+            return f"\n\nMWPLACEHOLDERMERMAID{idx}TOKEN\n\n"
         md = re.sub(r'```mermaid\s*\n(.*?)\n```', save_mermaid, md, flags=re.DOTALL)
 
-        # 3. Convert Markdown to HTML
+        # 2. Protect non-mermaid fenced code blocks before math extraction
+        code_blocks = []
+        def save_code_block(match):
+            idx = len(code_blocks)
+            lang = match.group(1).strip()
+            code_body = match.group(2)
+            code_blocks.append((lang, code_body))
+            return f"\n\nMWPLACEHOLDERCODE{idx}TOKEN\n\n"
+        md = re.sub(r'```([^\n]*)\n(.*?)\n```', save_code_block, md, flags=re.DOTALL)
+
+        # 3. Protect & extract LaTeX math (environments, display math, inline math)
+        from .latex_math import LaTeXMathRenderer
+        md, math_entries = LaTeXMathRenderer.extract_math_blocks(md)
+
+        # Replace HTML comment markers with plain alphanumeric tokens so strict HTMLSanitizer never strips them
+        for i, entry in enumerate(math_entries):
+            if entry["is_display"]:
+                md = md.replace(f"<!--MW_MATH_BLOCK_{i}-->", f"MWPLACEHOLDERMATHBLOCK{i}TOKEN")
+            else:
+                md = md.replace(f"<!--MW_MATH_INLINE_{i}-->", f"MWPLACEHOLDERMATHINLINE{i}TOKEN")
+
+        # 4. Convert Markdown to HTML and sanitize
         html_body = cls._markdown_to_html(md)
         from ..core.security import HTMLSanitizer
         html_body = HTMLSanitizer.sanitize(html_body)
 
-        # 4. Restore Mermaid
+        # 5. Restore fenced code blocks (strictly HTML-escaped)
+        for i, (lang, code_body) in enumerate(code_blocks):
+            clean_lang = re.sub(r'[^a-zA-Z0-9_\-+]', '', lang)
+            cls_attr = f' class="language-{clean_lang}"' if clean_lang else ''
+            tag = f'<pre><code{cls_attr}>{html.escape(code_body)}</code></pre>'
+            tok = f"MWPLACEHOLDERCODE{i}TOKEN"
+            html_body = html_body.replace(f"<p>{tok}</p>", tag)
+            html_body = html_body.replace(tok, tag)
+
+        # 6. Restore Mermaid (HTML-escaped in <pre>; mermaid.min.js also escapes SVG labels)
         for i, code in enumerate(mermaid_blocks):
             clean_code = html.escape(code)
             tag = f'<div class="mermaid-container"><pre class="mermaid">{clean_code}</pre></div>'
-            html_body = html_body.replace(f"&lt;!--MERMAID_BLOCK_{i}--&gt;", tag)
-            html_body = html_body.replace(f"<!--MERMAID_BLOCK_{i}-->", tag)
+            tok = f"MWPLACEHOLDERMERMAID{i}TOKEN"
+            html_body = html_body.replace(f"<p>{tok}</p>", tag)
+            html_body = html_body.replace(tok, tag)
 
-        # 5. Restore LaTeX Math
+        # 7. Restore LaTeX Math (LaTeXMathRenderer HTML-escapes all untrusted TeX text before emitting HTML)
         for i, entry in enumerate(math_entries):
             rendered_tag = LaTeXMathRenderer.render_to_html(entry)
-            marker = f"MW_MATH_BLOCK_{i}" if entry["is_display"] else f"MW_MATH_INLINE_{i}"
-            html_body = html_body.replace(f"&lt;!--{marker}--&gt;", rendered_tag)
-            html_body = html_body.replace(f"<!--{marker}-->", rendered_tag)
+            tok = f"MWPLACEHOLDERMATHBLOCK{i}TOKEN" if entry["is_display"] else f"MWPLACEHOLDERMATHINLINE{i}TOKEN"
+            if entry["is_display"]:
+                html_body = html_body.replace(f"<p>{tok}</p>", rendered_tag)
+            html_body = html_body.replace(tok, rendered_tag)
 
-        # 6. Render citations: [@citekey]
+        # 8. Render citations: [@citekey] outside <code>/<pre> blocks
         def cite_replace(match):
             key = match.group(1)
             ref_info = references.get(key, "") if references else ""
-            title_attr = f' title="{html.escape(ref_info)}"' if ref_info else ""
+            title_attr = f' title="{html.escape(ref_info, quote=True)}"' if ref_info else ""
             return f'<span class="citation-badge"{title_attr}>[@{html.escape(key)}]</span>'
 
-        html_body = re.sub(r'\[@([a-zA-Z0-9_\-:]+)\]', cite_replace, html_body)
+        segments = re.split(r'(<pre>.*?</pre>|<code>.*?</code>)', html_body, flags=re.DOTALL | re.IGNORECASE)
+        for idx in range(0, len(segments), 2):
+            segments[idx] = re.sub(r'\[@([a-zA-Z0-9_\-:]+)\]', cite_replace, segments[idx])
+        html_body = "".join(segments)
 
         return cls._wrap_html(html_body, title)
 
@@ -80,15 +111,26 @@ class PreviewRenderer:
         out = []
         in_code = False
         in_list = False
+        in_table = False
+        table_has_header = False
+
+        def close_table():
+            nonlocal in_table, table_has_header
+            if in_table:
+                out.append("</tbody></table>")
+                in_table = False
+                table_has_header = False
 
         for line in lines:
             if line.startswith("```"):
+                close_table()
                 if in_code:
                     out.append("</code></pre>")
                     in_code = False
                 else:
-                    lang = line[3:].strip()
-                    out.append(f'<pre><code class="language-{lang}">')
+                    lang = re.sub(r'[^a-zA-Z0-9_\-+]', '', line[3:].strip())
+                    cls_attr = f' class="language-{lang}"' if lang else ''
+                    out.append(f'<pre><code{cls_attr}>')
                     in_code = True
                 continue
 
@@ -98,10 +140,30 @@ class PreviewRenderer:
 
             stripped = line.strip()
             if not stripped:
+                close_table()
                 if in_list:
                     out.append("</ul>")
                     in_list = False
                 continue
+
+            if stripped.startswith("|") and stripped.endswith("|"):
+                if in_list:
+                    out.append("</ul>")
+                    in_list = False
+                cells = [c.strip() for c in stripped[1:-1].split("|")]
+                if all(re.match(r'^:?-+:?$', c) for c in cells):
+                    continue
+                if not in_table:
+                    in_table = True
+                    table_has_header = True
+                    row_html = "".join(f"<th>{cls._format_inline(c)}</th>" for c in cells)
+                    out.append(f"<table><thead><tr>{row_html}</tr></thead><tbody>")
+                else:
+                    row_html = "".join(f"<td>{cls._format_inline(c)}</td>" for c in cells)
+                    out.append(f"<tr>{row_html}</tr>")
+                continue
+            else:
+                close_table()
 
             if stripped.startswith("- ") or stripped.startswith("* "):
                 if not in_list:
@@ -122,16 +184,10 @@ class PreviewRenderer:
                 out.append(f"<h1>{cls._format_inline(stripped[2:])}</h1>")
             elif stripped.startswith("> "):
                 out.append(f"<blockquote>{cls._format_inline(stripped[2:])}</blockquote>")
-            elif stripped.startswith("|") and stripped.endswith("|"):
-                # Table row
-                cells = [c.strip() for c in stripped[1:-1].split("|")]
-                if all(re.match(r'^:?-+:?$', c) for c in cells):
-                    continue
-                row_html = "".join(f"<td>{cls._format_inline(c)}</td>" for c in cells)
-                out.append(f"<tr>{row_html}</tr>")
             else:
                 out.append(f"<p>{cls._format_inline(stripped)}</p>")
 
+        close_table()
         if in_list:
             out.append("</ul>")
         if in_code:
@@ -150,8 +206,10 @@ class PreviewRenderer:
         t = re.sub(r'~~(.+?)~~', r'<del>\1</del>', t)
         # Inline code
         t = re.sub(r'`([^`]+)`', r'<code>\1</code>', t)
+        # Images before links
+        t = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', r'<img src="\2" alt="\1" />', t)
         # Links
-        t = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', t)
+        t = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', t)
         return t
 
     @classmethod
