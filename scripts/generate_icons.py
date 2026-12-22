@@ -24,23 +24,55 @@ import os
 from PIL import Image, ImageDraw
 
 
-def _render_master_icon() -> Image.Image:
-    """Render the 512x512 RGBA master icon canvas."""
+ICON_RGBA_PALETTES = {
+    "light": {
+        "shield_bg": (239, 237, 231, 255),
+        "shield_border": (43, 100, 168, 255),
+        "card_bg": (253, 252, 249, 255),
+        "nib_fill": (43, 100, 168, 255),
+        "nib_highlight": (253, 252, 249, 245),
+        "slit_ink": (23, 26, 32, 255),
+        "collar_fill": (181, 116, 21, 255),
+    },
+    "dark": {
+        "shield_bg": (15, 23, 42, 255),
+        "shield_border": (92, 156, 230, 255),
+        "card_bg": (30, 41, 59, 255),
+        "nib_fill": (59, 130, 246, 255),
+        "nib_highlight": (248, 250, 252, 245),
+        "slit_ink": (15, 23, 42, 255),
+        "collar_fill": (245, 158, 11, 255),
+    },
+    "sepia": {
+        "shield_bg": (229, 220, 198, 255),
+        "shield_border": (153, 76, 36, 255),
+        "card_bg": (250, 244, 230, 255),
+        "nib_fill": (153, 76, 36, 255),
+        "nib_highlight": (251, 246, 234, 245),
+        "slit_ink": (47, 37, 27, 255),
+        "collar_fill": (166, 103, 18, 255),
+    },
+}
+
+
+def _render_master_icon(theme: str = "light") -> Image.Image:
+    """Render the 512x512 RGBA master icon canvas for 'light', 'dark', or 'sepia'."""
+    pal = ICON_RGBA_PALETTES.get(str(theme).lower(), ICON_RGBA_PALETTES["light"])
     size = (512, 512)
     img = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # 1. Background rounded shield/canvas (deep slate/blue)
+    # 1. Background rounded shield/canvas
     draw.rounded_rectangle(
         [32, 32, 480, 480],
         radius=96,
-        fill=(15, 23, 42, 255),
-        outline=(59, 130, 246, 255),
+        fill=pal["shield_bg"],
+        outline=pal["shield_border"],
         width=8,
     )
 
-    # 2. Inner slate card surface
-    draw.rounded_rectangle([56, 56, 456, 456], radius=80, fill=(30, 41, 59, 255))
+    # 2. Inner editorial card surface
+    draw.rounded_rectangle([56, 56, 456, 456], radius=80, fill=pal["card_bg"])
 
     # 3. Stylized fountain pen nib motif
     pen_body = [
@@ -50,7 +82,7 @@ def _render_master_icon() -> Image.Image:
         (212, 380),  # Left shaft
         (172, 230),  # Left shoulder
     ]
-    draw.polygon(pen_body, fill=(59, 130, 246, 255))
+    draw.polygon(pen_body, fill=pal["nib_fill"])
 
     # Inner nib highlight
     draw.polygon(
@@ -61,15 +93,15 @@ def _render_master_icon() -> Image.Image:
             (242, 360),
             (222, 240),
         ],
-        fill=(255, 255, 255, 240),
+        fill=pal["nib_highlight"],
     )
 
     # Nib breather hole & ink slit
-    draw.ellipse([244, 250, 268, 274], fill=(15, 23, 42, 255))
-    draw.line([(256, 120), (256, 250)], fill=(15, 23, 42, 255), width=6)
+    draw.ellipse([244, 250, 268, 274], fill=pal["slit_ink"])
+    draw.line([(256, 120), (256, 250)], fill=pal["slit_ink"], width=6)
 
-    # Golden collar ring
-    draw.rectangle([212, 380, 300, 410], fill=(245, 158, 11, 255))
+    # Metallic collar ring
+    draw.rectangle([212, 380, 300, 410], fill=pal["collar_fill"])
     return img
 
 

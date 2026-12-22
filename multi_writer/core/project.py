@@ -36,8 +36,11 @@ import hashlib
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
+from .logging_utils import get_logger, log_suppressed
 from .recovery import atomic_write
 from .security import PathSecurity, IntegrityAuditor
+
+_logger = get_logger("core.project")
 
 
 class ProjectLockError(RuntimeError):
@@ -110,8 +113,8 @@ def _is_program_files_path(path: str) -> bool:
         abs_parts = [part for part in abs_norm.split("/") if part]
         if any(part in ("program files", "program files (x86)") for part in abs_parts):
             return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, f"abspath check failed for Program Files guard on {raw!r}", exc)
     for env_var in ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
         pf = os.environ.get(env_var)
         if pf:
@@ -157,8 +160,8 @@ def _probe_writable_dir(target: str) -> Optional[str]:
         if probe_path and os.path.exists(probe_path):
             try:
                 os.unlink(probe_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed to remove write-probe temp file {probe_path}", exc)
         return None
 
 
@@ -179,8 +182,8 @@ def get_default_user_projects_dir() -> str:
                 verified = _probe_writable_dir(os.path.join(docs, "Multi-Writer Projects"))
                 if verified:
                     return verified
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "QStandardPaths Documents lookup unavailable", exc)
 
     # 2. Try Windows shell32 CSIDL_PERSONAL (5) if on Windows
     if sys.platform == "win32":
@@ -194,8 +197,8 @@ def get_default_user_projects_dir() -> str:
                     verified = _probe_writable_dir(os.path.join(docs, "Multi-Writer Projects"))
                     if verified:
                         return verified
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Windows SHGetFolderPathW Documents lookup failed", exc)
 
     # 3. Try standard Path.home() / 'Documents'
     try:
@@ -204,8 +207,8 @@ def get_default_user_projects_dir() -> str:
         )
         if verified:
             return verified
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "Home/Documents probe failed", exc)
 
     # 4. Try user home directly
     try:
@@ -214,8 +217,8 @@ def get_default_user_projects_dir() -> str:
         )
         if verified:
             return verified
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "Home directory probe failed", exc)
 
     # 5. Try %LOCALAPPDATA%\Multi-Writer\Projects (Windows standard writable app dir) before %TEMP%
     local_app_data = os.environ.get("LOCALAPPDATA")
@@ -231,8 +234,8 @@ def get_default_user_projects_dir() -> str:
         )
         if verified:
             return verified
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "Hidden ~/.multi_writer/Projects probe failed", exc)
 
     # 7. Fallback to system temp directory (verified writable)
     verified = _probe_writable_dir(os.path.join(tempfile.gettempdir(), "Multi-Writer", "Projects"))
@@ -1047,8 +1050,8 @@ class MultiWriterProject:
                         if isinstance(meta, dict):
                             meta.setdefault("author", self.author or "Author")
                         snaps.append(meta)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, f"Skipping corrupt snapshot metadata {fname}", exc)
         return snaps
 
     def get_snapshot_text(self, item_id: str, snapshot_id: str) -> str:

@@ -633,10 +633,40 @@ class PlottrTimelineTab(QWidget):
         sc.setWidget(widget)
         return sc
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the timeline matrix, filter bar, and toolbar."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Book Sepia styling to the timeline matrix, filter bar, and toolbar."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            bar_bg = "#f5eedf"
+            border = "#d4c6ab"
+            fg = "#2f251b"
+            muted = "#7c6d5a"
+            ctrl_bg = "#faf4e6"
+            self.lbl_title.setStyleSheet("color: #2f251b;")
+            self.table.setStyleSheet("""
+                QTableWidget {
+                    background-color: #faf4e6;
+                    color: #2f251b;
+                    gridline-color: #d4c6ab;
+                    border: 1px solid #d4c6ab;
+                    border-radius: 6px;
+                    selection-background-color: #e6d8be;
+                    selection-color: #2f251b;
+                }
+                QHeaderView::section {
+                    background-color: #eee6d4;
+                    color: #2f251b;
+                    border: 1px solid #d4c6ab;
+                    padding: 5px 8px;
+                    font-weight: bold;
+                }
+                QTableCornerButton::section {
+                    background-color: #eee6d4;
+                    border: 1px solid #d4c6ab;
+                }
+            """)
+        elif self._is_dark_theme:
             bar_bg = "#111827"
             border = "#334155"
             fg = "#f8fafc"

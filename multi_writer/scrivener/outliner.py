@@ -475,10 +475,37 @@ class OutlinerView(QWidget):
     # Theme
     # ------------------------------------------------------------------
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the outliner header and table."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Book Sepia styling to the outliner header and table."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            self.lbl_title.setStyleSheet("color: #2f251b; font-size: 13px;")
+            self.lbl_hint.setStyleSheet("color: #7c6d5a; font-size: 11px;")
+            self.table.setStyleSheet("""
+                QTableWidget {
+                    background-color: #faf4e6;
+                    alternate-background-color: #f5eedf;
+                    color: #2f251b;
+                    gridline-color: #d4c6ab;
+                    border: 1px solid #d4c6ab;
+                    border-radius: 6px;
+                    selection-background-color: #e6d8be;
+                    selection-color: #2f251b;
+                }
+                QHeaderView::section {
+                    background-color: #eee6d4;
+                    color: #2f251b;
+                    border: 1px solid #d4c6ab;
+                    padding: 5px 8px;
+                    font-weight: bold;
+                }
+                QTableCornerButton::section {
+                    background-color: #eee6d4;
+                    border: 1px solid #d4c6ab;
+                }
+            """)
+        elif self._is_dark_theme:
             self.lbl_title.setStyleSheet("color: #f8fafc; font-size: 13px;")
             self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
             self.table.setStyleSheet("""

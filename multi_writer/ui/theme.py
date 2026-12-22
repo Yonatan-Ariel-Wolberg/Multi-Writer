@@ -27,7 +27,7 @@ Key Invariants & Design Notes:
       `DARK_THEME`, `LIGHT_THEME`, and every semantic QSS object selector.
 """
 
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 THEME_MODES: Tuple[str, ...] = ("light", "dark", "sepia")
 DEFAULT_THEME_MODE: str = "light"
@@ -700,3 +700,195 @@ def get_theme_stylesheet(mode: str = DEFAULT_THEME_MODE) -> str:
     """Return the complete QSS stylesheet for `'light'`, `'dark'`, or `'sepia'`."""
     key = normalize_theme_mode(mode=mode)
     return _THEMES_BY_MODE[key]
+
+
+# ---------------------------------------------------------------------------
+# Theme-Adaptive Multi-Writer Fountain-Pen Icon & Vector Logo Engine
+# ---------------------------------------------------------------------------
+
+ICON_PALETTES: Dict[str, Dict[str, str]] = {
+    "light": {
+        "shield_bg": "#efede7",
+        "shield_border": "#2b64a8",
+        "card_bg": "#fdfcf9",
+        "nib_fill": "#2b64a8",
+        "nib_highlight": "#fdfcf9",
+        "slit_ink": "#171a20",
+        "collar_fill": "#b57415",
+    },
+    "dark": {
+        "shield_bg": "#0f172a",
+        "shield_border": "#5c9ce6",
+        "card_bg": "#1e293b",
+        "nib_fill": "#3b82f6",
+        "nib_highlight": "#f8fafc",
+        "slit_ink": "#0f172a",
+        "collar_fill": "#f59e0b",
+    },
+    "sepia": {
+        "shield_bg": "#e5dcc6",
+        "shield_border": "#994c24",
+        "card_bg": "#faf4e6",
+        "nib_fill": "#994c24",
+        "nib_highlight": "#fbf6ea",
+        "slit_ink": "#2f251b",
+        "collar_fill": "#a66712",
+    },
+}
+
+
+class _HeadlessThemedIcon:
+    """Lightweight themed icon descriptor returned when running without a Qt display."""
+
+    def __init__(self, theme_mode: str, palette: Dict[str, str], svg: str):
+        self.theme_mode = theme_mode
+        self.palette = dict(palette)
+        self.svg = svg
+
+    def isNull(self) -> bool:
+        return False
+
+
+def get_icon_palette(dark: bool = False, mode: Optional[str] = None) -> Dict[str, str]:
+    """Return a defensive copy of the Multi-Writer logo color palette for the active theme."""
+    key = normalize_theme_mode(mode=mode, dark=dark)
+    return dict(ICON_PALETTES[key])
+
+
+def get_app_logo_svg(dark: bool = False, mode: Optional[str] = None) -> str:
+    """Return the crisp 512x512 vector SVG Multi-Writer fountain-pen emblem themed to `mode`."""
+    key = normalize_theme_mode(mode=mode, dark=dark)
+    p = ICON_PALETTES[key]
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" '
+        f'aria-label="Multi-Writer Logo ({key})">'
+        f'<rect x="32" y="32" width="448" height="448" rx="96" fill="{p["shield_bg"]}" '
+        f'stroke="{p["shield_border"]}" stroke-width="10"/>'
+        f'<rect x="56" y="56" width="400" height="400" rx="80" fill="{p["card_bg"]}"/>'
+        f'<polygon points="256,110 340,230 300,380 212,380 172,230" fill="{p["nib_fill"]}"/>'
+        f'<polygon points="256,160 290,240 270,360 242,360 222,240" fill="{p["nib_highlight"]}" fill-opacity="0.95"/>'
+        f'<line x1="256" y1="120" x2="256" y2="250" stroke="{p["slit_ink"]}" stroke-width="7" stroke-linecap="round"/>'
+        f'<circle cx="256" cy="262" r="12" fill="{p["slit_ink"]}"/>'
+        f'<rect x="212" y="380" width="88" height="30" rx="4" fill="{p["collar_fill"]}"/>'
+        "</svg>"
+    )
+
+
+def render_app_icon_pixmap(
+    dark: bool = False,
+    mode: Optional[str] = None,
+    size: int = 128,
+) -> Any:
+    """
+    Paint an antialiased, theme-adaptive Multi-Writer fountain-pen QPixmap using
+    pure QtGui.QPainter (no QtSvg dependency). In headless mode, returns a
+    structured dict descriptor with the active palette and SVG markup.
+    """
+    key = normalize_theme_mode(mode=mode, dark=dark)
+    pal = ICON_PALETTES[key]
+    px_size = max(16, int(size))
+
+    try:
+        from multi_writer.ui.qt_compat import QT_AVAILABLE, QtCore, QtGui
+    except Exception:
+        QT_AVAILABLE = False
+        QtCore = None
+        QtGui = None
+
+    if not QT_AVAILABLE or QtGui is None or QtCore is None:
+        return {
+            "theme_mode": key,
+            "size": px_size,
+            "palette": dict(pal),
+            "svg": get_app_logo_svg(dark=(key == "dark"), mode=key),
+        }
+
+    pixmap = QtGui.QPixmap(px_size, px_size)
+    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+
+    painter = QtGui.QPainter(pixmap)
+    try:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
+        scale = px_size / 512.0
+        painter.scale(scale, scale)
+
+        # 1. Outer rounded shield
+        outer_pen = QtGui.QPen(QtGui.QColor(pal["shield_border"]))
+        outer_pen.setWidthF(10.0)
+        painter.setPen(outer_pen)
+        painter.setBrush(QtGui.QBrush(QtGui.QColor(pal["shield_bg"])))
+        painter.drawRoundedRect(QtCore.QRectF(32, 32, 448, 448), 96, 96)
+
+        # 2. Inner editorial card
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(QtGui.QBrush(QtGui.QColor(pal["card_bg"])))
+        painter.drawRoundedRect(QtCore.QRectF(56, 56, 400, 400), 80, 80)
+
+        # 3. Fountain pen nib outer body
+        nib_poly = QtGui.QPolygonF([
+            QtCore.QPointF(256, 110),
+            QtCore.QPointF(340, 230),
+            QtCore.QPointF(300, 380),
+            QtCore.QPointF(212, 380),
+            QtCore.QPointF(172, 230),
+        ])
+        painter.setBrush(QtGui.QBrush(QtGui.QColor(pal["nib_fill"])))
+        painter.drawPolygon(nib_poly)
+
+        # 4. Inner nib highlight
+        hi_color = QtGui.QColor(pal["nib_highlight"])
+        hi_color.setAlpha(242)
+        hi_poly = QtGui.QPolygonF([
+            QtCore.QPointF(256, 160),
+            QtCore.QPointF(290, 240),
+            QtCore.QPointF(270, 360),
+            QtCore.QPointF(242, 360),
+            QtCore.QPointF(222, 240),
+        ])
+        painter.setBrush(QtGui.QBrush(hi_color))
+        painter.drawPolygon(hi_poly)
+
+        # 5. Ink slit & breather hole
+        slit_pen = QtGui.QPen(QtGui.QColor(pal["slit_ink"]))
+        slit_pen.setWidthF(7.0)
+        slit_pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+        painter.setPen(slit_pen)
+        painter.drawLine(QtCore.QPointF(256, 120), QtCore.QPointF(256, 250))
+
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(QtGui.QBrush(QtGui.QColor(pal["slit_ink"])))
+        painter.drawEllipse(QtCore.QRectF(244, 250, 24, 24))
+
+        # 6. Metallic collar ring
+        painter.setBrush(QtGui.QBrush(QtGui.QColor(pal["collar_fill"])))
+        painter.drawRoundedRect(QtCore.QRectF(212, 380, 88, 30), 4, 4)
+    finally:
+        painter.end()
+
+    return pixmap
+
+
+def build_themed_app_icon(dark: bool = False, mode: Optional[str] = None) -> Any:
+    """
+    Build a multi-resolution theme-adaptive QIcon (32/64/128/256 px) matching
+    the active editorial theme (`'light'`, `'dark'`, or `'sepia'`).
+    """
+    key = normalize_theme_mode(mode=mode, dark=dark)
+    pal = ICON_PALETTES[key]
+    svg = get_app_logo_svg(dark=(key == "dark"), mode=key)
+
+    try:
+        from multi_writer.ui.qt_compat import QT_AVAILABLE, QtGui
+    except Exception:
+        QT_AVAILABLE = False
+        QtGui = None
+
+    if not QT_AVAILABLE or QtGui is None:
+        return _HeadlessThemedIcon(theme_mode=key, palette=pal, svg=svg)
+
+    icon = QtGui.QIcon()
+    for sz in (32, 64, 128, 256):
+        pm = render_app_icon_pixmap(dark=(key == "dark"), mode=key, size=sz)
+        if isinstance(pm, QtGui.QPixmap) and not pm.isNull():
+            icon.addPixmap(pm)
+    return icon

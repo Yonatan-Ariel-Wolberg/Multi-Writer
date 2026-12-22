@@ -28,8 +28,9 @@ import shutil
 import logging
 import tempfile
 from typing import Dict, Any, Optional
+from .logging_utils import get_logger, log_suppressed
 
-logger = logging.getLogger(__name__)
+logger = get_logger("core.recovery")
 
 
 def _fsync_directory(dir_path: str) -> None:
@@ -45,15 +46,15 @@ def _fsync_directory(dir_path: str) -> None:
         # Flush directory entry table so a prior os.replace() rename survives sudden power loss
         dir_fd = os.open(dir_path, flags)
         os.fsync(dir_fd)
-    except OSError:
+    except OSError as exc:
         # Some filesystems/platforms (e.g. Windows or virtual mounts) do not permit fsync on directory FDs.
-        pass
+        log_suppressed(logger, f"Directory fsync unsupported for {dir_path}", exc)
     finally:
         if dir_fd is not None:
             try:
                 os.close(dir_fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(logger, f"Failed to close directory fd for {dir_path}", exc)
 
 
 def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
@@ -84,8 +85,8 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
         if existing_mode is not None:
             try:
                 os.chmod(temp_path, existing_mode)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(logger, f"Could not preserve POSIX mode on {temp_path}", exc)
 
         # Atomic replacement followed by parent-directory fsync to persist the rename entry
         os.replace(temp_path, abs_path)
@@ -95,8 +96,8 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
         if os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(logger, f"Failed to clean up temp file {temp_path}", exc)
         raise
 
 
@@ -118,8 +119,8 @@ def atomic_write_bytes(filepath: str, content: bytes, mode: Optional[int] = None
         if mode is not None:
             try:
                 os.chmod(temp_path, mode)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(logger, f"Could not set POSIX mode on {temp_path}", exc)
 
         os.replace(temp_path, abs_path)
         _fsync_directory(dir_name)
@@ -127,8 +128,8 @@ def atomic_write_bytes(filepath: str, content: bytes, mode: Optional[int] = None
         if os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(logger, f"Failed to clean up binary temp file {temp_path}", exc)
         raise
 
 

@@ -429,10 +429,15 @@ class ReferenceLibraryTab(QWidget):
         """Binds active manuscript project for manuscript-wide citation auditing."""
         self.project = project
 
-    def apply_theme(self, dark: bool) -> None:
-        """Synchronizes ReferenceLibraryTab surfaces with Dark/Light mode."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Synchronizes ReferenceLibraryTab surfaces with Dark, Light, or Book Sepia mode."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            editor_css = "background-color: #faf4e6; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px;"
+            input_css = "background-color: #f5eedf; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px; padding: 3px 6px;"
+            table_css = "background-color: #faf4e6; color: #2f251b; gridline-color: #d4c6ab; border: 1px solid #d4c6ab;"
+        elif self._is_dark_theme:
             editor_css = "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
             input_css = "background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 4px; padding: 3px 6px;"
             table_css = "background-color: #0f172a; color: #f8fafc; gridline-color: #334155; border: 1px solid #334155;"

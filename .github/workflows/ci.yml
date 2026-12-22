@@ -222,7 +222,9 @@ jobs:
             tests/test_cross_module_integration.py \
             tests/test_commercial_and_ai_skills.py \
             tests/test_phase0_gui_data_hardening.py \
-            tests/test_installer_and_startup.py -v
+            tests/test_installer_and_startup.py \
+            tests/test_wave1_safety_and_integrity.py \
+            tests/test_wave2_architecture_and_theming.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -240,8 +242,15 @@ jobs:
               win = MultiWriterApp(project_path=tmp_dir)
               assert win.project_loaded is True, "MainWindow failed to load smoke project"
               assert win.project is not None
+              assert win.theme_mode == "light", f"Expected default light theme, got {win.theme_mode}"
+              assert win.minimalist_mode is True, "Expected default minimalist chrome"
+              assert win.strict_airgap_enabled is True, "Expected strict air-gap lock enabled by default"
               win.apply_theme(dark=True)
+              assert not win.windowIcon().isNull(), "Dark themed app icon must not be null"
+              win.set_theme_mode("sepia", persist=False)
+              assert not win.windowIcon().isNull(), "Sepia themed app icon must not be null"
               win.apply_theme(dark=False)
+              assert not win.windowIcon().isNull(), "Light themed app icon must not be null"
               win._dirty = False
               win.close()
           app.processEvents()

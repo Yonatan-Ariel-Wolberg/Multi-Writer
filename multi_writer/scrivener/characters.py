@@ -249,10 +249,21 @@ class CharacterDossierTab(QWidget):
         layout.addWidget(splitter)
         self.apply_theme(self._is_dark_theme)
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling across the Character Bible list and dossier form."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Book Sepia styling across the Character Bible."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            self.lbl_head.setStyleSheet("color: #2f251b; font-size: 13px;")
+            self.list_entities.setStyleSheet(
+                "QListWidget { background-color: #faf4e6; color: #2f251b; "
+                "border: 1px solid #d4c6ab; border-radius: 6px; padding: 4px; }"
+            )
+            field_style = (
+                "background-color: #faf4e6; color: #2f251b; "
+                "border: 1px solid #d4c6ab; border-radius: 4px; padding: 4px 6px;"
+            )
+        elif self._is_dark_theme:
             self.lbl_head.setStyleSheet("color: #f8fafc; font-size: 13px;")
             self.list_entities.setStyleSheet(
                 "QListWidget { background-color: #0f172a; color: #f8fafc; "

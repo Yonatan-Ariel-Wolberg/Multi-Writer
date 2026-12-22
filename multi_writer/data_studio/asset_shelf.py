@@ -276,10 +276,17 @@ class FigureTableAssetShelfDock(QDockWidget):
         self.setWidget(container)
         self.apply_theme(self._is_dark_theme)
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the shelf tray and rebuilds cards."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Book Sepia styling to the shelf tray and rebuilds cards."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            self.scroll.setStyleSheet(
+                "QScrollArea { border: 1px solid #d4c6ab; background-color: #f5eedf; border-radius: 6px; }"
+            )
+            self.cards_container.setStyleSheet("background-color: #f5eedf;")
+            self.lbl_count.setStyleSheet("color: #7c6d5a; font-size: 11px;")
+        elif self._is_dark_theme:
             self.scroll.setStyleSheet(
                 "QScrollArea { border: 1px solid #334155; background-color: #0f172a; border-radius: 6px; }"
             )

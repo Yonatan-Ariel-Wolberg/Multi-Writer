@@ -74,12 +74,28 @@ from multiwriter.parser.latex_ast import (
     parse_latex_to_runs,
 )
 from multiwriter.parser.tikz_renderer import render_tikz_block
-from multi_writer.utils.syntax_highlighter import (
-    LIGHT_PALETTE,
-    format_language_badge,
-    normalize_language,
-    tokenize_code,
-)
+
+_FALLBACK_LIGHT_PALETTE = {"plain": ("0F172A", False, False)}
+
+
+def _resolve_syntax_highlighter():
+    """Lazily resolve optional syntax highlighting without creating a top-level circular dependency."""
+    try:
+        import importlib
+        mod = importlib.import_module("multi_writer.utils.syntax_highlighter")
+        return (
+            mod.LIGHT_PALETTE,
+            mod.format_language_badge,
+            mod.normalize_language,
+            mod.tokenize_code,
+        )
+    except Exception:
+        return (
+            _FALLBACK_LIGHT_PALETTE,
+            lambda lang: (str(lang or "text").strip().upper() or "TEXT"),
+            lambda lang: (str(lang or "plain").strip().lower() or "plain"),
+            lambda raw, _lang: [("plain", raw)],
+        )
 
 
 def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: int = 300) -> Optional[str]:
@@ -1014,8 +1030,9 @@ class DocxBuilder:
             )
         )
 
-        norm_lang = normalize_language(detected_lang)
-        badge = format_language_badge(detected_lang)
+        light_palette, fmt_badge, norm_fn, tok_fn = _resolve_syntax_highlighter()
+        norm_lang = norm_fn(detected_lang)
+        badge = fmt_badge(detected_lang)
         if badge:
             p_badge = cell.paragraphs[0]
             p_badge.style = "CodeBlock"
@@ -1032,9 +1049,9 @@ class DocxBuilder:
             p.style = "CodeBlock"
 
         # Emit colored Consolas runs per lexical token with xml:space="preserve" so indentation never collapses
-        tokens = tokenize_code(raw, norm_lang)
+        tokens = tok_fn(raw, norm_lang)
         for tok_type, tok_text in tokens:
-            hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
+            hex_rgb, is_bold, is_italic = light_palette.get(tok_type, light_palette["plain"])
             rgb = RGBColor.from_string(hex_rgb)
             parts = tok_text.split("\n")
             for idx_part, seg in enumerate(parts):

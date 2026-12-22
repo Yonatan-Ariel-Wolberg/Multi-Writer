@@ -903,10 +903,31 @@ class DataStudioWidget(QWidget):
         </html>
         """
 
-    def apply_theme(self, dark: bool) -> None:
-        """Synchronizes Data Studio surfaces, stats bar, plot surround, and math console with Dark/Light mode."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Synchronizes Data Studio surfaces, stats bar, plot surround, and math console with Dark/Light/Sepia mode."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.setStyleSheet("color: #7c6d5a; font-size: 11px;")
+            if hasattr(self, "lbl_col_stats"):
+                self.lbl_col_stats.setStyleSheet(
+                    "background-color: #f5eedf; border: 1px solid #d4c6ab; padding: 4px 8px; "
+                    "border-radius: 4px; color: #2f251b; font-size: 11px;"
+                )
+            if hasattr(self, "plot_preview"):
+                self.plot_preview.setStyleSheet(
+                    "background-color: #faf4e6; border: 1px solid #d4c6ab; border-radius: 6px; color: #2f251b;"
+                )
+            if hasattr(self, "txt_math_output"):
+                self.txt_math_output.setStyleSheet(
+                    "background-color: #faf4e6; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px;"
+                )
+            sepia_box = "background-color: #faf4e6; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px;"
+            for attr in ("dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
+                if hasattr(self, attr):
+                    getattr(self, attr).setStyleSheet(sepia_box)
+        elif self._is_dark_theme:
             if hasattr(self, "lbl_status"):
                 self.lbl_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
             if hasattr(self, "lbl_col_stats"):

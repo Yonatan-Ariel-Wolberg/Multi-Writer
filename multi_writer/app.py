@@ -22,6 +22,7 @@ import sys
 import os
 from .ui.qt_compat import QT_AVAILABLE, QtWidgets, QtGui
 from .ui.main_window import MultiWriterApp
+from .ui.theme import build_themed_app_icon
 
 QApplication = QtWidgets.QApplication if (QT_AVAILABLE and QtWidgets is not None) else None
 QIcon = QtGui.QIcon if (QT_AVAILABLE and QtGui is not None) else None
@@ -38,9 +39,13 @@ def main():
     app.setApplicationName("Multi-Writer")
     app.setOrganizationName("MultiWriterStudio")
 
-    icon_path = os.path.join(os.path.dirname(__file__), "..", "icon.png")
-    if os.path.exists(icon_path) and QIcon is not None:
-        app.setWindowIcon(QIcon(icon_path))
+    themed_icon = build_themed_app_icon(mode="light")
+    if themed_icon is not None:
+        app.setWindowIcon(themed_icon)
+    else:
+        icon_path = os.path.join(os.path.dirname(__file__), "..", "icon.png")
+        if os.path.exists(icon_path) and QIcon is not None:
+            app.setWindowIcon(QIcon(icon_path))
 
     # Treat the first non-flag positional CLI argument as an initial project directory
     project_arg = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None

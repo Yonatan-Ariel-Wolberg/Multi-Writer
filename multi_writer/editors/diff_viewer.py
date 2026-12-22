@@ -462,11 +462,22 @@ class ManuscriptDiffViewer(QWidget):
     # Theme & Rendering
     # ------------------------------------------------------------------
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies Dark or Light styling to toolbar, diff viewer surface, and rendered HTML."""
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies Dark, Light, or Book Sepia styling to toolbar, diff viewer surface, and rendered HTML."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
 
-        if self._is_dark_theme:
+        if self._theme_mode == "sepia":
+            bar_bg = "#f5eedf"
+            bar_alt = "#eee6d4"
+            bar_border = "#d4c6ab"
+            btn_bg = "#faf4e6"
+            btn_hover = "#e6d8be"
+            btn_border = "#d4c6ab"
+            text_fg = "#2f251b"
+            viewer_bg = "#faf4e6"
+            scroll_handle = "#bda988"
+        elif self._is_dark_theme:
             bar_bg = "#111827"
             bar_alt = "#1e293b"
             bar_border = "#1f2937"
@@ -547,7 +558,16 @@ class ManuscriptDiffViewer(QWidget):
             self._render_empty_state()
 
     def _render_empty_state(self) -> None:
-        if self._is_dark_theme:
+        if getattr(self, "_theme_mode", None) == "sepia":
+            page_bg = "#faf4e6"
+            card_bg = "#f5eedf"
+            card_border = "#d4c6ab"
+            title_fg = "#2f251b"
+            body_fg = "#524333"
+            muted_fg = "#7c6d5a"
+            badge_bg = "#eee6d4"
+            badge_fg = "#994c24"
+        elif self._is_dark_theme:
             page_bg = "#0f172a"
             card_bg = "#1e293b"
             card_border = "#334155"
@@ -647,7 +667,24 @@ class ManuscriptDiffViewer(QWidget):
             context=False,
         )
 
-        if self._is_dark_theme:
+        if getattr(self, "_theme_mode", None) == "sepia":
+            page_bg = "#faf4e6"
+            text_fg = "#2f251b"
+            table_border = "#d4c6ab"
+            row_border = "#eee6d4"
+            header_bg = "#eee6d4"
+            header_fg = "#2f251b"
+            lineno_fg = "#7c6d5a"
+            next_bg = "#f5eedf"
+            next_fg = "#7c6d5a"
+            add_bg = "#e4efe5"
+            add_fg = "#245c3c"
+            chg_bg = "#f6ebd2"
+            chg_fg = "#7a5315"
+            sub_bg = "#f5dfdf"
+            sub_fg = "#8f2c2c"
+            legend_bg = "#eee6d4"
+        elif self._is_dark_theme:
             page_bg = "#0f172a"
             text_fg = "#e2e8f0"
             table_border = "#334155"

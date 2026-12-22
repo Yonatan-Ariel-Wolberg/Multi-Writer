@@ -418,7 +418,7 @@ def assemble_manuscript(
 def _safe_audit_openxml(docx_path: str) -> Dict[str, Any]:
     """Run ISO/IEC 29500 OpenXML compliance audit if available."""
     try:
-        from multiwriter.auditor.openxml_compliance import audit_openxml_compliance
+        from ..export.dual_engine import audit_openxml_compliance
         return audit_openxml_compliance(docx_path)
     except Exception as exc:
         return {"passed": False, "error": str(exc), "findings": [str(exc)]}
@@ -689,7 +689,7 @@ def compile_project(
     if fmt_key == "docx":
         if is_latex_doc:
             try:
-                from multiwriter.compiler import compile_overleaf_docx
+                from ..export.dual_engine import compile_overleaf_docx
                 import tempfile
 
                 with tempfile.TemporaryDirectory(prefix="mw_compile_docx_") as tmp_dir:
@@ -748,7 +748,7 @@ def compile_project(
     used_dual_engine = False
 
     try:
-        from multiwriter.compiler import dual_compile_and_certify
+        from ..export.dual_engine import dual_compile_and_certify
 
         dual_report = dual_compile_and_certify(zip_path, out_dir, stem=stem)
         openxml_audit = dual_report.get("openxml_audit", {})

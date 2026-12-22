@@ -289,11 +289,47 @@ class IndexCardWidget(QFrame):
         self.card_height = int(round(self.BASE_HEIGHT * self._scale))
         self.setFixedSize(self.card_width, self.card_height)
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies warm dark slate (Dark Mode) or warm ivory (Light Mode) index card styling."""
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies Dark Slate, Light Ivory, or Book Sepia index card styling."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
         status_color = self._status_color
-        if self._is_dark_theme:
+        if self._theme_mode == "sepia":
+            self.setStyleSheet(f"""
+                IndexCardWidget {{
+                    background-color: #faf4e6;
+                    border: 1px solid #d4c6ab;
+                    border-top: 5px solid {status_color};
+                    border-radius: 6px;
+                }}
+                IndexCardWidget:hover {{
+                    border-color: #994c24;
+                    background-color: #fffaf0;
+                }}
+                QLabel {{
+                    color: #2f251b;
+                    background: transparent;
+                }}
+            """)
+            self.lbl_title.setStyleSheet("color: #2f251b; background: transparent; font-size: 13px;")
+            self.lbl_stamp.setStyleSheet(
+                f"color: {status_color}; border: 1px solid {status_color}; "
+                "border-radius: 3px; padding: 1px 5px; font-size: 9px; font-weight: 700; "
+                "letter-spacing: 0.6px; background: rgba(245, 238, 223, 0.85);"
+            )
+            self.txt_synopsis.setStyleSheet("""
+                QTextEdit {
+                    background-color: #f5eedf;
+                    border: 1px solid #d4c6ab;
+                    border-radius: 4px;
+                    color: #2f251b;
+                    font-size: 12px;
+                    padding: 4px;
+                }
+            """)
+            self.lbl_words.setStyleSheet("color: #7c6d5a; background: transparent;")
+            self.lbl_status.setStyleSheet(f"color: {status_color}; background: transparent;")
+        elif self._is_dark_theme:
             self.setStyleSheet(f"""
                 IndexCardWidget {{
                     background-color: #1e293b;
@@ -528,10 +564,19 @@ class CorkboardView(QWidget):
         self._style_empty_label()
         self.grid.addWidget(self._empty_label, 0, 0)
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the corkboard surface and all index cards."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Book Sepia styling to the corkboard surface and all index cards."""
+        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        self._is_dark_theme = (self._theme_mode == "dark")
+        if self._theme_mode == "sepia":
+            self.lbl_folder.setStyleSheet("color: #2f251b; font-size: 13px;")
+            self.lbl_zoom.setStyleSheet("color: #7c6d5a; font-size: 11px;")
+            self.lbl_hint.setStyleSheet("color: #7c6d5a; font-size: 11px;")
+            self.scroll.setStyleSheet(
+                "QScrollArea { background-color: #f5eedf; border: 1px solid #d4c6ab; border-radius: 6px; }"
+            )
+            self.container.setStyleSheet("background-color: #f5eedf;")
+        elif self._is_dark_theme:
             self.lbl_folder.setStyleSheet("color: #f8fafc; font-size: 13px;")
             self.lbl_zoom.setStyleSheet("color: #cbd5e1; font-size: 11px;")
             self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
@@ -550,7 +595,7 @@ class CorkboardView(QWidget):
 
         self._style_empty_label()
         for card in self._cards:
-            card.apply_theme(self._is_dark_theme)
+            card.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def set_card_scale(self, scale: float) -> float:
         """Sets index card zoom scale in [0.6, 1.8], resizes cards, and re-flows the grid."""
