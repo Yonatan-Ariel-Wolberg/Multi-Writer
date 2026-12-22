@@ -1,8 +1,14 @@
 ﻿# ==============================================================================
-# Multi-Writer Automated Windows Installer
+# Multi-Writer Automated Windows Installer (Rootless, Fail-Closed SHA-256)
 # Usage in PowerShell:
 #   irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
+# Optional override (NOT recommended):
+#   .\install.ps1 -SkipChecksum
 # ==============================================================================
+param(
+    [switch]$SkipChecksum
+)
+
 $ErrorActionPreference = "Stop"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
@@ -11,7 +17,7 @@ Write-Host "==========================================================" -Foregro
 Write-Host ""
 
 $repo = "Yonatan-Ariel-Wolberg/Multi-Writer"
-$appVersion = "1.2.0"
+$appVersion = "1.3.0"
 $artifact = "Multi-Writer-Setup.exe"
 $downloadUrl = "https://github.com/$repo/releases/latest/download/$artifact"
 $sumsUrl = "https://github.com/$repo/releases/latest/download/SHA256SUMS.txt"
@@ -30,23 +36,32 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest -Uri $downloadUrl -OutFile $tempPath -UseBasicParsing -ErrorAction Stop
 
-    # Verify SHA-256 checksum if SHA256SUMS.txt is published for this release
-    try {
-        Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsPath -UseBasicParsing -ErrorAction Stop
-        $match = Select-String -Path $sumsPath -Pattern ("\s" + [Regex]::Escape($artifact) + "$") | Select-Object -First 1
-        if ($match) {
-            $expectedHash = ($match.Line -split "\s+")[0].Trim().ToUpperInvariant()
-            $actualHash = (Get-FileHash -Path $tempPath -Algorithm SHA256).Hash.ToUpperInvariant()
-            if ($actualHash -ne $expectedHash) {
-                throw "SHA-256 checksum mismatch for $artifact (expected $expectedHash, got $actualHash)."
-            }
-            Write-Host "✓ SHA-256 checksum verified!" -ForegroundColor Green
+    # Fail-closed SHA-256 checksum verification (refuses unverified binaries unless -SkipChecksum is passed)
+    if ($SkipChecksum) {
+        Write-Host "WARNING: -SkipChecksum specified; bypassing mandatory fail-closed SHA-256 verification!" -ForegroundColor Yellow
+    } else {
+        try {
+            Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsPath -UseBasicParsing -ErrorAction Stop
+        } catch {
+            throw "SHA-256 verification failed: unable to download SHA256SUMS.txt ($($_.Exception.Message)). Refusing to install unverified binary. Re-run with -SkipChecksum only if you explicitly accept installing without checksum verification."
         }
-    } catch {
-        if ($_.Exception.Message -like "SHA-256 checksum mismatch*") {
-            throw
+
+        $match = Select-String -Path $sumsPath -Pattern ("\s\*?" + [Regex]::Escape($artifact) + "$") | Select-Object -First 1
+        if (-not $match) {
+            throw "SHA-256 verification failed: no checksum entry found for $artifact in SHA256SUMS.txt. Refusing to install unverified binary. Re-run with -SkipChecksum only if you explicitly accept installing without checksum verification."
         }
-        Write-Host "Notice: SHA256SUMS.txt unavailable for this release; skipping checksum verification." -ForegroundColor Yellow
+
+        $expectedHash = ($match.Line -split "\s+")[0].Trim().ToUpperInvariant()
+        if ($expectedHash -notmatch '^[0-9A-F]{64}$') {
+            throw "SHA-256 verification failed: malformed SHA-256 digest '$expectedHash' for $artifact in SHA256SUMS.txt. Refusing to install unverified binary."
+        }
+
+        $actualHash = (Get-FileHash -Path $tempPath -Algorithm SHA256).Hash.ToUpperInvariant()
+        if ($actualHash -ne $expectedHash) {
+            throw "SHA-256 checksum mismatch for $artifact (expected $expectedHash, got $actualHash)."
+        }
+
+        Write-Host "✓ SHA-256 verified ($artifact): $actualHash" -ForegroundColor Green
     }
 
     Write-Host "✓ Download complete!" -ForegroundColor Green
@@ -55,7 +70,7 @@ try {
     Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
 } catch {
     Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
-    if ($_.Exception.Message -like "SHA-256 checksum mismatch*") {
+    if ($_.Exception.Message -like "SHA-256*") {
         Write-Error $_.Exception.Message
         exit 1
     }

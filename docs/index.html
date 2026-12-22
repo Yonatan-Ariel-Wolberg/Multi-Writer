@@ -1432,7 +1432,7 @@
                 <span id="smart-btn-icon">🪟</span>
                 <span id="smart-btn-text">Download for Windows (Setup Wizard)</span>
             </a>
-            <div class="smart-btn-sub" id="smart-btn-sub">Multi-Writer v1.2.0 • Verified Build • 64-bit</div>
+            <div class="smart-btn-sub" id="smart-btn-sub">Multi-Writer v1.3.0 • Verified Build • 64-bit</div>
 
             <div class="other-platforms-bar" role="group" aria-label="Select platform">
                 <span>Or select platform:</span>
@@ -2399,7 +2399,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
     <section class="container" id="downloads">
         <div style="text-align: center; margin-bottom: 40px;">
             <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;">Direct Package Downloads</h2>
-            <p style="color: var(--text-muted); font-size: 1.05rem;">Pre-compiled release packages with icons and shortcuts for your desktop OS.</p>
+            <p style="color: var(--text-muted); font-size: 1.05rem;">Commercial-ready LGPLv3/MIT/Apache-2.0 builds: choose the lean installer or the All-in-One Offline AI Bundle (pre-packed portable MIT Ollama + Hugging Face SmolLM2 1.7B, Apache-2.0).</p>
         </div>
 
         <div class="downloads-grid">
@@ -2407,12 +2407,15 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">🪟</div>
                 <h3 class="card-title">Windows</h3>
-                <p class="card-desc">Windows 10 / 11 (64-bit)<br>No-admin per-user Setup Wizard with Desktop icon &amp; clean Windows Settings → Apps removal.</p>
+                <p class="card-desc">Windows 10 / 11 (64-bit)<br>No-admin per-user Setup Wizard (LGPLv3 PySide6) with Desktop icon &amp; clean Windows Settings → Apps removal.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Setup.exe" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Setup Wizard (.exe)
                 </a>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Windows-OfflineAI.zip" class="btn-card-dl" style="margin-bottom: 10px; background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: #d1fae5;">
+                    <span>🤖</span> All-in-One Offline AI Bundle (SmolLM2 1.7B • Apache-2.0 • .zip)
+                </a>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Windows.zip" class="btn-card-dl" style="background: transparent; border-color: rgba(255,255,255,0.1); color: var(--text-muted);">
-                    Portable (.zip + uninstall.ps1)
+                    Lean Portable (.zip + uninstall.ps1)
                 </a>
                 <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex', this)">🧹 Copy Windows Uninstall Command</button>
             </div>
@@ -2421,9 +2424,12 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">🍎</div>
                 <h3 class="card-title">macOS</h3>
-                <p class="card-desc">macOS 11+ (Desktop .app)<br>Standalone Application bundle (.app) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
-                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS.zip" class="btn-card-dl">
+                <p class="card-desc">macOS 11+ (Desktop .app)<br>Standalone Application bundle (.app, LGPLv3 PySide6) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS.zip" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Download for macOS (.zip)
+                </a>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS-OfflineAI.zip" class="btn-card-dl" style="background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: #d1fae5;">
+                    <span>🤖</span> All-in-One Offline AI Bundle (SmolLM2 1.7B • Apache-2.0 • .zip)
                 </a>
                 <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash', this)">🧹 Copy macOS Uninstall Command</button>
             </div>
@@ -2432,9 +2438,12 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">🐧</div>
                 <h3 class="card-title">Linux / Unix</h3>
-                <p class="card-desc">Ubuntu, Debian, Fedora, Arch<br>Standalone binary, desktop launcher &amp; <code>uninstall-multi-writer</code> clean removal.</p>
-                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Linux.tar.gz" class="btn-card-dl">
+                <p class="card-desc">Ubuntu, Debian, Fedora, Arch<br>Standalone binary (LGPLv3 PySide6), desktop launcher &amp; <code>uninstall-multi-writer</code> clean removal.</p>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Linux.tar.gz" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Download for Linux (.tar.gz)
+                </a>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-Linux-OfflineAI.tar.gz" class="btn-card-dl" style="background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: #d1fae5;">
+                    <span>🤖</span> All-in-One Offline AI Bundle (SmolLM2 1.7B • Apache-2.0 • .tar.gz)
                 </a>
                 <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash', this)">🧹 Copy Linux Uninstall Command</button>
             </div>
@@ -2443,7 +2452,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">📦</div>
                 <h3 class="card-title">Python CLI &amp; Source (MIT)</h3>
-                <p class="card-desc">Cross-Platform (Python 3.9+)<br>Install core MIT dual-engine via <code>pip install -e .</code> or view verified release checksums.</p>
+                <p class="card-desc">Cross-Platform (Python 3.9+)<br>Install core MIT dual-engine via <code>pip install -e .</code> or LGPLv3 GUI via <code>pip install -e ".[gui]"</code>.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases" target="_blank" rel="noopener" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> GitHub Releases &amp; SHA256SUMS
                 </a>
@@ -2453,9 +2462,70 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             </div>
         </div>
 
-        <div style="margin-top: 24px; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; text-align: center; font-size: 0.9rem; color: var(--text-muted);">
+        <div style="margin-top: 24px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 14px; padding: 18px 22px; text-align: center; font-size: 0.9rem; color: var(--text-muted);">
+            <strong style="color: #d1fae5;">🤖 All-in-One Offline AI Bundle (SmolLM2 1.7B • Pure Apache-2.0 + 7 Built-in &amp; Custom Skills):</strong>
+            Pre-packed with rootless portable CPU-only Ollama (MIT) and Hugging Face's <code>smollm2:1.7b</code> (USA/France, <strong>Apache-2.0</strong>, ~1.05 GB) so you can run full project-wide AI assistance and <strong>7 built-in + custom per-project Offline AI Skills</strong> (<code>&lt;project&gt;/ai_skills/*.md</code>) <strong>100% air-gapped on 2 CPU cores (~1.5 GB RAM, zero overheating, zero internet, zero telemetry)</strong>. Also supports pure Apache-2.0 US/European models <code>smollm2:360m</code> (Hugging Face, USA/France) and <code>granite3.1-dense:2b</code> (IBM, USA) with automatic 2-minute idle RAM unload. <em>(Power users with a personal Ollama daemon may also load any local Ollama model tag such as <code>gemma3:1b</code>; official Multi-Writer bundles ship strictly commercial-safe Apache-2.0 weights.)</em>
+        </div>
+
+        <div style="margin-top: 16px; background: rgba(15, 23, 42, 0.85); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; text-align: center; font-size: 0.9rem; color: var(--text-muted);">
             <strong style="color: #f8fafc;">🧹 Clean Uninstall &amp; Manuscript Safety:</strong>
-            Remove Multi-Writer cleanly at any time via <strong>Windows Settings → Apps</strong>, <strong>macOS Trash</strong>, or the 1-line uninstall commands above — leaving zero leftover shortcuts, caches, or registry keys while keeping your manuscripts in <code>Documents/Multi-Writer Projects</code> safe by default.
+            Remove Multi-Writer cleanly at any time via <strong>Windows Settings → Apps</strong>, <strong>macOS Trash</strong>, or the 1-line uninstall commands above — removing app files, offline AI model caches (<code>ollama_models</code> / <code>ollama_bundle</code>), shortcuts, and registry keys while keeping your manuscripts in <code>Documents/Multi-Writer Projects</code> safe by default.
+        </div>
+    </section>
+
+    <!-- Security, Verification & Immutability Section -->
+    <section class="container" id="security-verification" style="margin-bottom: 72px;">
+        <div style="background: linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.88)); border: 1px solid rgba(56, 189, 248, 0.32); border-radius: 20px; padding: 34px 30px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);">
+            <div style="text-align: center; margin-bottom: 28px;">
+                <div class="hero-badge" style="margin-bottom: 12px; border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">
+                    <span class="pulse-dot" style="background: #38bdf8;"></span> Verifiable Supply-Chain Security &amp; Immutable Releases
+                </div>
+                <h2 style="font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;">Security, Verification &amp; Immutability</h2>
+                <p style="color: var(--text-muted); font-size: 0.98rem; max-width: 820px; margin: 0 auto;">
+                    Every official release is scanned, attested, and cryptographically verifiable before a single binary runs on your machine.
+                </p>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-bottom: 24px;">
+                <div style="background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 20px;">
+                    <h3 style="color: #f8fafc; font-size: 1.02rem; font-weight: 700; margin-bottom: 6px;">🛡️ Rootless Zero-Admin &amp; Fail-Closed SHA-256</h3>
+                    <p style="color: var(--text-muted); font-size: 0.88rem; line-height: 1.55;">
+                        Per-user installation requires zero administrator or <code>sudo</code> privileges. Both <code>install.ps1</code> and <code>install.sh</code> enforce <strong>fail-closed <code>SHA256SUMS.txt</code> verification</strong> by default — refusing unverified binaries unless explicitly overridden with <code>-SkipChecksum</code> / <code>--skip-checksum</code>.
+                    </p>
+                </div>
+
+                <div style="background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 20px;">
+                    <h3 style="color: #f8fafc; font-size: 1.02rem; font-weight: 700; margin-bottom: 6px;">🔒 Air-Gapped Apache-2.0 AI &amp; LGPLv3 PySide6</h3>
+                    <p style="color: var(--text-muted); font-size: 0.88rem; line-height: 1.55;">
+                        Pre-packed Hugging Face <code>smollm2:1.7b</code> (<strong>Apache-2.0</strong>) runs strictly over <code>127.0.0.1</code> with loopback discard proxies and <strong>0 B outbound telemetry</strong>. Desktop binaries dynamically link <strong>LGPLv3 PySide6</strong> (zero GPLv3 PyQt6) with full commercial attribution.
+                    </p>
+                </div>
+
+                <div style="background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 20px;">
+                    <h3 style="color: #f8fafc; font-size: 1.02rem; font-weight: 700; margin-bottom: 6px;">🦠 ClamAV Gate, SLSA Provenance &amp; SPDX SBOM</h3>
+                    <p style="color: var(--text-muted); font-size: 0.88rem; line-height: 1.55;">
+                        Every release archive is malware-scanned by <strong>ClamAV</strong> (<code>clamscan</code>), shipped with an <strong>SPDX 2.3 SBOM</strong> (<code>Multi-Writer-sbom.spdx.json</code>), and signed with <strong>SLSA Build Provenance</strong> attestations verifiable offline or via <code>gh attestation verify</code>.
+                    </p>
+                </div>
+            </div>
+
+            <div style="background: rgba(2, 6, 23, 0.82); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 12px; padding: 14px 18px; font-family: var(--font-mono); font-size: 0.84rem; color: #e2e8f0; overflow-x: auto; margin-bottom: 18px;">
+                <div style="color: #38bdf8; margin-bottom: 6px;"># Verify cryptographic SLSA build provenance &amp; SHA-256 digest on any downloaded release:</div>
+                <code>gh attestation verify Multi-Writer-Linux.tar.gz -R Yonatan-Ariel-Wolberg/Multi-Writer</code><br>
+                <code>sha256sum --ignore-missing -c SHA256SUMS.txt</code>
+            </div>
+
+            <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;">
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/blob/main/SECURITY.md" target="_blank" rel="noopener" class="btn-card-dl" style="width: auto; padding: 10px 18px; background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.45); color: #e0f2fe;">
+                    <span>🛡️</span> Read SECURITY.md &amp; Verification Guide
+                </a>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener" class="btn-card-dl" style="width: auto; padding: 10px 18px; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.4); color: #d1fae5;">
+                    <span>📜</span> Read THIRD_PARTY_NOTICES.md
+                </a>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-sbom.spdx.json" target="_blank" rel="noopener" class="btn-card-dl" style="width: auto; padding: 10px 18px; background: transparent; border-color: rgba(255, 255, 255, 0.16); color: var(--text-muted);">
+                    <span>📦</span> Download SPDX 2.3 SBOM
+                </a>
+            </div>
         </div>
     </section>
 
@@ -2463,11 +2533,11 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
     <section class="container" id="architecture" style="margin-bottom: 80px;">
         <div style="text-align: center; margin-bottom: 40px;">
             <div class="hero-badge" style="margin-bottom: 14px;">
-                <span class="pulse-dot"></span> Transparent Open-Source Architecture
+                <span class="pulse-dot"></span> LGPLv3 / MIT / Apache-2.0 Commercial-Ready Architecture
             </div>
-            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;">Dual-Engine Core &amp; Next-Gen Cross-Platform Stack</h2>
-            <p style="color: var(--text-muted); font-size: 1.05rem; max-width: 820px; margin: 0 auto;">
-                MIT-licensed Python dual-engine &amp; CLI, optional GPLv3 PyQt6 legacy desktop GUI, and a 100% permissive MIT/Apache-2.0 Tauri v2 + C++20/Rust + TypeScript cross-platform architecture in <code>nextgen/</code>.
+            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;">Commercial-Ready Dual-Engine Core &amp; Next-Gen Cross-Platform Stack</h2>
+            <p style="color: var(--text-muted); font-size: 1.05rem; max-width: 860px; margin: 0 auto;">
+                100% commercial-ready licensing: MIT-licensed Python dual-engine &amp; CLI, dynamically linked <strong>LGPLv3 PySide6</strong> desktop GUI (with <code>THIRD_PARTY_NOTICES.md</code> compliance and optional legacy GPLv3 PyQt6 dev fallback excluded from releases), pure <strong>Apache-2.0</strong> offline AI weights, and a 100% permissive MIT/Apache-2.0 Tauri v2 + C++20/Rust + TypeScript architecture in <code>nextgen/</code>.
             </p>
         </div>
 
@@ -2476,10 +2546,10 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 28px; position: relative;">
                 <div style="position: absolute; top: 18px; right: 18px; background: rgba(99, 102, 241, 0.15); color: #818cf8; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;">LAYER 1</div>
                 <div style="font-size: 2.2rem; margin-bottom: 12px;">🖥️</div>
-                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Dual-Engine &amp; Optional Desktop GUI</h3>
-                <div style="color: #6366f1; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Python 3.9+ Core (MIT) + Optional PyQt6 GUI (GPLv3)</div>
+                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Dual-Engine &amp; Commercial Desktop GUI</h3>
+                <div style="color: #6366f1; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Python 3.9+ Core (MIT) + PySide6 GUI (LGPLv3 Dynamic Linking)</div>
                 <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.6;">
-                    The core <code>multiwriter</code> LaTeX AST, OMML, and ISO/IEC 29500 OpenXML engine is 100% MIT-licensed. The optional legacy desktop GUI (<code>multi-writer[gui]</code>) uses PyQt6/PyQt6-WebEngine (GPLv3) for Windows, macOS, and Linux desktop workstations.
+                    The core <code>multiwriter</code> LaTeX AST, OMML, and ISO/IEC 29500 OpenXML engine is 100% MIT-licensed. Official desktop builds (<code>multi-writer[gui]</code>) dynamically link <strong>PySide6 / Qt 6 (LGPLv3)</strong> via PyInstaller <code>--onedir</code> with <code>THIRD_PARTY_NOTICES.md</code> bundled (optional legacy GPLv3 PyQt6 developer fallback is strictly excluded from release archives).
                 </p>
             </div>
 
@@ -2487,10 +2557,10 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div style="background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; padding: 28px; position: relative;">
                 <div style="position: absolute; top: 18px; right: 18px; background: rgba(16, 185, 129, 0.15); color: #10b981; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 999px;">LAYER 2</div>
                 <div style="font-size: 2.2rem; margin-bottom: 12px;">🧠</div>
-                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Local AI &amp; Offline Heuristic NLP</h3>
-                <div style="color: #10b981; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Optional llama.cpp / Ollama Loopback HTTP (127.0.0.1)</div>
+                <h3 style="color: #ffffff; font-size: 1.25rem; font-weight: 700; margin-bottom: 6px;">Offline AI &amp; 7 Built-in + Custom Skills</h3>
+                <div style="color: #10b981; font-weight: 600; font-size: 0.85rem; margin-bottom: 14px;">Air-Gapped Ollama (MIT) + SmolLM2 1.7B (Apache-2.0) on 127.0.0.1</div>
                 <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.6;">
-                    Optional local LLM inference connects strictly over loopback HTTP (<code>http://127.0.0.1:11434</code>) to a user-managed Ollama or llama.cpp runtime—avoiding bundled multi-gigabyte model weights—and falls back automatically to pure-Python heuristic NLP when offline.
+                    Pre-bundled <code>smollm2:1.7b</code> (Hugging Face, Apache-2.0), <code>smollm2:360m</code>, and <code>granite3.1-dense:2b</code> (IBM, Apache-2.0) run over loopback HTTP (<code>http://127.0.0.1:11434</code>) with 7 built-in hybrid Python+Ollama editorial skills (Academic Rigor, LaTeX/BibLaTeX Auditor, Continuity, Data/Figures/Citations, Conciseness, Scene Craft, Executive Summarizer) plus custom per-project <code>ai_skills/*.md</code>.
                 </p>
             </div>
 
@@ -2601,8 +2671,8 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
             <div class="feature-box">
                 <span class="feature-icon">🧠</span>
-                <h4 class="feature-title">Offline AI &amp; Local Loopback Copilot</h4>
-                <p class="feature-desc">Optional local LLM inference via user-managed llama.cpp / Ollama on loopback HTTP (<code>127.0.0.1:11434</code>), paired with an air-gapped pure-Python heuristic NLP engine for entity extraction, dialogue tracking, and grammar linting.</p>
+                <h4 class="feature-title">Offline AI Skills &amp; Apache-2.0 Loopback Copilot</h4>
+                <p class="feature-desc">Pre-bundled MIT Ollama + Hugging Face <code>smollm2:1.7b</code> (Apache-2.0) on loopback HTTP (<code>127.0.0.1:11434</code>), paired with 7 built-in hybrid Python+Ollama editorial skills, custom per-project <code>ai_skills/*.md</code>, and zero-RAM heuristic fallback.</p>
             </div>
 
             <div class="feature-box">
@@ -2635,7 +2705,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
     <footer>
         <div class="container">
             <p style="margin-bottom: 8px;">Multi-Writer is an open-source, offline-first studio created by Yonatan Ariel Wolberg.</p>
-            <p>© 2026 Multi-Writer Project. Core Engine, Web PWA &amp; <code>nextgen/</code> released under the MIT License (optional PyQt6 desktop GUI carries GPLv3) • <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" rel="noopener">View Source on GitHub</a></p>
+            <p>© 2026 Multi-Writer Project. Commercial-ready open-source licensing: MIT Core, Web PWA &amp; <code>nextgen/</code> + LGPLv3 dynamic-linked <code>PySide6</code> desktop GUI + Apache-2.0 Offline AI weights (see <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener"><code>THIRD_PARTY_NOTICES.md</code></a> &amp; <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/blob/main/SECURITY.md" target="_blank" rel="noopener"><code>SECURITY.md</code></a>) • <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" rel="noopener">View Source on GitHub</a></p>
         </div>
     </footer>
 
@@ -2831,7 +2901,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 name: "Windows",
                 icon: "🪟",
                 label: "Download for Windows (Setup Wizard)",
-                sub: "Multi-Writer v1.2.0 • Windows 10 / 11 64-bit • Graphical Wizard .exe",
+                sub: "Multi-Writer v1.3.0 • Windows 10 / 11 64-bit • Graphical Wizard .exe",
                 url: `${releaseBase}/Multi-Writer-Setup.exe`,
                 cmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex",
                 uninstallCmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex",
@@ -2841,7 +2911,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 name: "macOS",
                 icon: "🍎",
                 label: "Download for macOS (.app Bundle)",
-                sub: "Multi-Writer v1.2.0 • macOS 11+ Desktop Bundle (.zip)",
+                sub: "Multi-Writer v1.3.0 • macOS 11+ Desktop Bundle (.zip)",
                 url: `${releaseBase}/Multi-Writer-macOS.zip`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
@@ -2851,7 +2921,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 name: "Linux",
                 icon: "🐧",
                 label: "Download for Linux (Standalone)",
-                sub: "Multi-Writer v1.2.0 • Ubuntu, Debian, Fedora, Arch • Desktop launcher script",
+                sub: "Multi-Writer v1.3.0 • Ubuntu, Debian, Fedora, Arch • Desktop launcher script",
                 url: `${releaseBase}/Multi-Writer-Linux.tar.gz`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",

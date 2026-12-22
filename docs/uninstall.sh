@@ -69,7 +69,7 @@ stop_running_multi_writer() {
             [ "$pid" = "$parent_pid" ] && continue
             case "$args" in
                 *uninstall*) continue ;;
-                *[Mm]ulti-[Ww]riter/run.py*|*[Mm]ulti_[Ww]riter/run.py*)
+                *[Mm]ulti-[Ww]riter/run.py*|*[Mm]ulti_[Ww]riter/run.py*|*ollama_bundle*ollama*)
                     kill "$pid" 2>/dev/null || true
                     ;;
             esac
@@ -95,12 +95,17 @@ if [ "$OS" = "Darwin" ]; then
     fi
 
     remove_path_safely "$HOME/Applications/Multi-Writer.app"
+    remove_path_safely "$HOME/Applications/Multi-Writer/ollama_bundle"
     remove_path_safely "$HOME/Applications/Multi-Writer"
     remove_path_safely "$HOME/Desktop/Multi-Writer.command"
+    remove_path_safely "$HOME/.local/share/multi-writer/ollama_models"
+    remove_path_safely "$HOME/.local/share/multi-writer/ollama_bundle"
     remove_path_safely "$HOME/.local/share/multi-writer"
     remove_path_safely "$HOME/.local/bin/multi-writer"
     remove_path_safely "$HOME/.local/bin/uninstall-multi-writer"
     remove_path_safely "$HOME/Library/Application Support/MultiWriterStudio"
+    remove_path_safely "$HOME/Library/Application Support/Multi-Writer/ollama_models"
+    remove_path_safely "$HOME/Library/Application Support/Multi-Writer/ollama_bundle"
     remove_path_safely "$HOME/Library/Application Support/Multi-Writer"
     remove_path_safely "$HOME/Library/Caches/MultiWriterStudio"
     remove_path_safely "$HOME/Library/Caches/Multi-Writer"
@@ -110,7 +115,9 @@ if [ "$OS" = "Darwin" ]; then
     remove_path_safely "$HOME/Library/Saved Application State/com.yonatanwolberg.multiwriter.savedState"
 
 elif [ "$OS" = "Linux" ]; then
-    echo -e "${YELLOW}Removing Linux application files, desktop entries, icons, and caches...${NC}"
+    echo -e "${YELLOW}Removing Linux application files, offline AI models, desktop entries, icons, and caches...${NC}"
+    remove_path_safely "$HOME/.local/share/multi-writer/ollama_models"
+    remove_path_safely "$HOME/.local/share/multi-writer/ollama_bundle"
     remove_path_safely "$HOME/.local/share/multi-writer"
     remove_path_safely "$HOME/.local/bin/multi-writer"
     remove_path_safely "$HOME/.local/bin/uninstall-multi-writer"
@@ -129,6 +136,8 @@ elif [ "$OS" = "Linux" ]; then
     remove_path_safely "$HOME/.cache/MultiWriterStudio"
     remove_path_safely "$HOME/.cache/Multi-Writer"
     remove_path_safely "$HOME/.local/share/MultiWriterStudio"
+    remove_path_safely "$HOME/.local/share/Multi-Writer/ollama_models"
+    remove_path_safely "$HOME/.local/share/Multi-Writer/ollama_bundle"
     remove_path_safely "$HOME/.local/share/Multi-Writer"
 
     if [ -d "$HOME/.local/share/applications" ] && command -v update-desktop-database >/dev/null 2>&1; then
@@ -139,6 +148,8 @@ elif [ "$OS" = "Linux" ]; then
     fi
 else
     echo -e "${YELLOW}Unrecognized Unix OS (${OS}); removing generic ~/.local/share/multi-writer paths...${NC}"
+    remove_path_safely "$HOME/.local/share/multi-writer/ollama_models"
+    remove_path_safely "$HOME/.local/share/multi-writer/ollama_bundle"
     remove_path_safely "$HOME/.local/share/multi-writer"
     remove_path_safely "$HOME/.local/bin/multi-writer"
     remove_path_safely "$HOME/.local/bin/uninstall-multi-writer"

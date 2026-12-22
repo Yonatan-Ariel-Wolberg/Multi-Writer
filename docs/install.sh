@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer Automated One-Line Installer (macOS & Linux)
+# Multi-Writer Automated One-Line Installer (macOS & Linux, Rootless, Fail-Closed)
 # Usage:
 #   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
+# Optional override (NOT recommended):
+#   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash -s -- --skip-checksum
 # ==============================================================================
 set -euo pipefail
 
@@ -12,6 +14,26 @@ BLUE='\033[0;34m'
 CYAN='\033[0;36m'
 YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
+
+SKIP_CHECKSUM=0
+for arg in "$@"; do
+    case "$arg" in
+        --skip-checksum)
+            SKIP_CHECKSUM=1
+            ;;
+        -h|--help)
+            echo "Multi-Writer Automated Installer (Rootless, Fail-Closed SHA-256)"
+            echo "Usage: install.sh [--skip-checksum]"
+            echo "  --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification (not recommended)."
+            exit 0
+            ;;
+        *)
+            echo -e "${RED}ERROR: Unknown argument: ${arg}${NC}" >&2
+            echo "Usage: install.sh [--skip-checksum]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 TMP_DIR="$(mktemp -d)"
 cleanup() {
@@ -27,29 +49,46 @@ verify_checksum() {
     local sums_url="$3"
     local sums_file="$TMP_DIR/SHA256SUMS.txt"
 
-    if curl -fsSL "$sums_url" -o "$sums_file" 2>/dev/null; then
-        local expected
-        expected="$(grep -E "[[:space:]]${artifact_name}$" "$sums_file" | awk '{print $1}' | head -n 1 || true)"
-        if [ -n "$expected" ]; then
-            local actual=""
-            if command -v sha256sum >/dev/null 2>&1; then
-                actual="$(sha256sum "$file_path" | awk '{print $1}')"
-            elif command -v shasum >/dev/null 2>&1; then
-                actual="$(shasum -a 256 "$file_path" | awk '{print $1}')"
-            fi
-            if [ -n "$actual" ]; then
-                if [ "$actual" != "$expected" ]; then
-                    echo -e "${RED}ERROR: SHA-256 mismatch for ${artifact_name}!${NC}" >&2
-                    echo "Expected: $expected" >&2
-                    echo "Actual:   $actual" >&2
-                    exit 1
-                fi
-                echo -e "${GREEN}✓ SHA-256 verified (${artifact_name})${NC}"
-            fi
-        fi
-    else
-        echo -e "${YELLOW}Notice: SHA256SUMS.txt not yet published for this release; skipping checksum verification.${NC}"
+    if [ "${SKIP_CHECKSUM:-0}" -eq 1 ]; then
+        echo -e "${YELLOW}WARNING: --skip-checksum specified; bypassing mandatory fail-closed SHA-256 verification!${NC}"
+        return 0
     fi
+
+    if ! curl -fsSL "$sums_url" -o "$sums_file" 2>/dev/null; then
+        echo -e "${RED}ERROR: Failed to download SHA256SUMS.txt from ${sums_url}.${NC}" >&2
+        echo -e "${RED}Refusing to install unverified binary (${artifact_name}). Re-run with --skip-checksum only if you explicitly accept installing without verification.${NC}" >&2
+        exit 1
+    fi
+
+    local expected
+    expected="$(grep -E "[[:space:]]\*?${artifact_name}$" "$sums_file" | awk '{print tolower($1)}' | head -n 1 || true)"
+    if [ -z "$expected" ] || ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        echo -e "${RED}ERROR: No valid SHA-256 entry found for ${artifact_name} in SHA256SUMS.txt.${NC}" >&2
+        echo -e "${RED}Refusing to install unverified binary. Re-run with --skip-checksum only if you explicitly accept installing without verification.${NC}" >&2
+        exit 1
+    fi
+
+    local actual=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual="$(sha256sum "$file_path" | awk '{print tolower($1)}')"
+    elif command -v shasum >/dev/null 2>&1; then
+        actual="$(shasum -a 256 "$file_path" | awk '{print tolower($1)}')"
+    elif command -v openssl >/dev/null 2>&1; then
+        actual="$(openssl dgst -sha256 "$file_path" | awk '{print tolower($NF)}')"
+    else
+        echo -e "${RED}ERROR: No SHA-256 utility (sha256sum, shasum, or openssl) available to verify ${artifact_name}.${NC}" >&2
+        echo -e "${RED}Refusing to install unverified binary. Install coreutils/shasum or pass --skip-checksum explicitly.${NC}" >&2
+        exit 1
+    fi
+
+    if [ -z "$actual" ] || [ "$actual" != "$expected" ]; then
+        echo -e "${RED}ERROR: SHA-256 mismatch for ${artifact_name}!${NC}" >&2
+        echo "Expected: $expected" >&2
+        echo "Actual:   $actual" >&2
+        exit 1
+    fi
+
+    echo -e "${GREEN}✓ SHA-256 verified (${artifact_name}): ${actual}${NC}"
 }
 
 prepare_git_clone_target() {
