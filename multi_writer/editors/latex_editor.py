@@ -22,6 +22,75 @@ import time
 from typing import Optional, Dict, List, Any, Tuple, Set
 from dataclasses import dataclass, field
 
+from .markdown_editor import get_completion_candidates
+from .typewriter_mode import center_cursor_in_viewport
+
+
+# BibLaTeX & Natbib citation parsing / normalization patterns (including plural multi-brace commands)
+_BIBLATEX_PLURAL_RE = re.compile(
+    r'\\(?:parencites|textcites|autocites|cites)\*?'
+    r'(?:\s*\([^)]*\)){0,2}'
+    r'((?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]+\})+)',
+    re.IGNORECASE,
+)
+_BIBLATEX_SINGLE_RE = re.compile(
+    r'\\(?:parencite|textcite|autocite|citep|citet|cite)\*?'
+    r'(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]+)\}',
+    re.IGNORECASE,
+)
+
+
+def extract_latex_citation_keys(clean_line: str) -> List[Tuple[int, str]]:
+    """
+    Extract `(1-based column, citekey)` pairs from a comment-stripped LaTeX line.
+    Supports standard `\\cite`, Natbib `\\citep`/`\\citet`, and BibLaTeX singular & plural
+    multi-brace commands (`\\parencite`, `\\parencites`, `\\textcite`, `\\textcites`,
+    `\\autocite`, `\\autocites`, `\\cites`) with optional `(pre)(post)` and `[pre][post]` arguments.
+    """
+    results: List[Tuple[int, str]] = []
+    consumed_spans: List[Tuple[int, int]] = []
+
+    for m in _BIBLATEX_PLURAL_RE.finditer(clean_line):
+        consumed_spans.append((m.start(), m.end()))
+        col = m.start() + 1
+        groups_block = m.group(1)
+        for gm in re.finditer(r'\{([^}]+)\}', groups_block):
+            for k in (k.strip() for k in gm.group(1).split(",") if k.strip()):
+                results.append((col, k))
+
+    for m in _BIBLATEX_SINGLE_RE.finditer(clean_line):
+        if any(s <= m.start() < e for s, e in consumed_spans):
+            continue
+        col = m.start() + 1
+        for k in (k.strip() for k in m.group(1).split(",") if k.strip()):
+            results.append((col, k))
+
+    return results
+
+
+def normalize_biblatex_citations(text: str) -> str:
+    """
+    Convert BibLaTeX / Natbib citation commands (including plural multi-brace `\\parencites{k1}{k2}`
+    and `\\textcites[see][]{k1}{k2}`) into Markdown `[@k1] [@k2]` badges for clean live preview rendering.
+    """
+    if not text:
+        return text
+
+    def _plural_repl(m):
+        keys: List[str] = []
+        for gm in re.finditer(r'\{([^}]+)\}', m.group(1)):
+            for k in (k.strip() for k in gm.group(1).split(",") if k.strip()):
+                keys.append(k)
+        return " ".join(f"[@{k}]" for k in keys)
+
+    def _single_repl(m):
+        keys = [k.strip() for k in m.group(1).split(",") if k.strip()]
+        return " ".join(f"[@{k}]" for k in keys)
+
+    out = _BIBLATEX_PLURAL_RE.sub(_plural_repl, text)
+    out = _BIBLATEX_SINGLE_RE.sub(_single_repl, out)
+    return out
+
 
 # ==============================================================================
 # 1. Package Library Catalog (40+ Offline Standard Overleaf Packages)
@@ -675,25 +744,22 @@ class LaTeXDiagnosticsEngine:
             ))
 
         # -------------------------------------------------------------
-        # 4. Citations & References
+        # 4. Citations & References (BibTeX, Natbib, and BibLaTeX singular & plural)
         # -------------------------------------------------------------
         if bib_keys is not None:
             bib_set = set(bib_keys)
-            cite_regex = re.compile(r'\\(?:cite|citep|citet|parencite|textcite)(?:\[[^\]]*\])?\{([^}]+)\}')
             for line_no, raw_line in enumerate(lines, start=1):
                 clean_line = cls._strip_comments(raw_line)
-                for m in cite_regex.finditer(clean_line):
-                    raw_keys = m.group(1)
-                    for k in [k.strip() for k in raw_keys.split(",") if k.strip()]:
-                        if k not in bib_set:
-                            issues.append(DiagnosticIssue(
-                                line=line_no,
-                                column=m.start() + 1,
-                                severity="warning",
-                                message=f"Undefined citation key: '{k}'.",
-                                rule="undefined_citation",
-                                suggestion=f"Add BibTeX entry for '{k}' to references."
-                            ))
+                for col_no, k in extract_latex_citation_keys(clean_line):
+                    if k not in bib_set:
+                        issues.append(DiagnosticIssue(
+                            line=line_no,
+                            column=col_no,
+                            severity="warning",
+                            message=f"Undefined citation key: '{k}'.",
+                            rule="undefined_citation",
+                            suggestion=f"Add BibTeX entry for '{k}' to references."
+                        ))
 
         # Labels & Cross-references
         defined_labels: Dict[str, int] = {}
@@ -1962,8 +2028,9 @@ try:
                                  QFileDialog, QMessageBox, QCheckBox, QSpinBox,
                                  QTabWidget, QListWidget, QListWidgetItem,
                                  QTableWidget, QTableWidgetItem, QHeaderView,
-                                 QGridLayout, QScrollArea, QToolButton, QMenu, QFrame)
-    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QRegularExpression
+                                 QGridLayout, QScrollArea, QToolButton, QMenu, QFrame,
+                                 QCompleter)
+    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QRegularExpression, QStringListModel
     from PyQt6.QtGui import (QFont, QTextCursor, QSyntaxHighlighter,
                              QTextCharFormat, QColor, QKeySequence, QShortcut)
     PYQT_AVAILABLE = True
@@ -2830,6 +2897,10 @@ if PYQT_AVAILABLE:
             self._font_size: int = self.DEFAULT_FONT_SIZE
             self._last_err_count: int = 0
             self._last_warn_count: int = 0
+            self._typewriter_mode: bool = False
+            self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
+            self._completer = None
+            self._completer_model = None
 
             self._main_layout = QVBoxLayout(self)
             self._main_layout.setContentsMargins(0, 0, 0, 0)
@@ -3112,6 +3183,8 @@ if PYQT_AVAILABLE:
             self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here...")
             self.highlighter = LaTeXSyntaxHighlighter(self.editor.document(), dark=self._is_dark_theme)
             self.editor.textChanged.connect(self._on_text_modified)
+            self.editor.cursorPositionChanged.connect(self._on_typewriter_cursor_moved)
+            self._init_completer()
 
             # Inline Find & Replace Bar
             self.find_bar = None
@@ -3389,6 +3462,97 @@ if PYQT_AVAILABLE:
 
         def select_all(self) -> None:
             self.editor.selectAll()
+
+        def _init_completer(self) -> None:
+            try:
+                self._completer_model = QStringListModel([], self)
+                self._completer = QCompleter(self._completer_model, self)
+                self._completer.setWidget(self.editor)
+                self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+                if hasattr(QCompleter, "CompletionMode"):
+                    self._completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+                self._completer.activated.connect(self.apply_completion)
+                self.sc_autocomplete = QShortcut(QKeySequence("Ctrl+Space"), self)
+                if hasattr(Qt, "ShortcutContext"):
+                    self.sc_autocomplete.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                self.sc_autocomplete.activated.connect(self.trigger_autocomplete)
+            except Exception:
+                self._completer = None
+                self._completer_model = None
+
+        def set_typewriter_mode(self, enabled: bool) -> None:
+            """Enable or disable center-locked typewriter scrolling on the LaTeX editor."""
+            self._typewriter_mode = bool(enabled)
+            if hasattr(self.editor, "setCenterOnScroll"):
+                try:
+                    self.editor.setCenterOnScroll(self._typewriter_mode)
+                except Exception:
+                    pass
+            if self._typewriter_mode:
+                self._on_typewriter_cursor_moved()
+
+        def is_typewriter_mode(self) -> bool:
+            return bool(self._typewriter_mode)
+
+        def _on_typewriter_cursor_moved(self) -> None:
+            if self._typewriter_mode:
+                center_cursor_in_viewport(self.editor)
+
+        def trigger_autocomplete(self) -> List[str]:
+            """Compute citation/cross-reference completions at cursor and display popup when matches exist."""
+            full_text = self.editor.toPlainText()
+            try:
+                cursor = self.editor.textCursor()
+                pos = cursor.position() if hasattr(cursor, "position") else len(full_text)
+            except Exception:
+                pos = len(full_text)
+            before = full_text[:pos]
+            trigger, prefix, matches = get_completion_candidates(before, self.references_dict, full_text)
+            self._completion_context = (trigger, prefix, matches)
+
+            if self._completer is not None and self._completer_model is not None:
+                try:
+                    if not matches:
+                        popup = self._completer.popup()
+                        if popup is not None:
+                            popup.hide()
+                    else:
+                        self._completer_model.setStringList(matches)
+                        self._completer.setCompletionPrefix("")
+                        rect = self.editor.cursorRect()
+                        rect.setWidth(240)
+                        self._completer.complete(rect)
+                except Exception:
+                    pass
+            return matches
+
+        def apply_completion(self, candidate: str) -> bool:
+            """Insert selected completion candidate at cursor, preserving balanced braces."""
+            if not candidate:
+                return False
+            trigger, prefix, _ = self._completion_context
+            try:
+                cursor = self.editor.textCursor()
+                if prefix:
+                    cursor.movePosition(
+                        QTextCursor.MoveOperation.Left,
+                        QTextCursor.MoveMode.KeepAnchor,
+                        len(prefix),
+                    )
+                full_text = self.editor.toPlainText()
+                end_pos = cursor.selectionEnd() if hasattr(cursor, "selectionEnd") else cursor.position()
+                next_ch = full_text[end_pos:end_pos + 1] if 0 <= end_pos < len(full_text) else ""
+                suffix = ""
+                if trigger == "[@" and next_ch not in ("]", ";"):
+                    suffix = "]"
+                elif trigger.startswith("\\") and next_ch not in ("}", ","):
+                    suffix = "}"
+                cursor.insertText(f"{candidate}{suffix}")
+                self.editor.setTextCursor(cursor)
+                self._completion_context = ("", "", [])
+                return True
+            except Exception:
+                return False
 
         def recompile(self):
             """Manual recompile: updates preview, runs diagnostics, and checks local PDF engine."""
@@ -3689,7 +3853,10 @@ if PYQT_AVAILABLE:
             eq_count = len(re.findall(r'\\begin\{(?:equation|align)', text)) + len(re.findall(r'\$\$|\\\[', text))
             fig_count = len(re.findall(r'\\begin\{figure\}', text))
             tab_count = len(re.findall(r'\\begin\{tabular\}', text))
-            cite_count = len(re.findall(r'\\cite\{[^}]+\}', text))
+            cite_count = sum(
+                len(extract_latex_citation_keys(LaTeXDiagnosticsEngine._strip_comments(ln)))
+                for ln in text.splitlines()
+            )
 
             msg = (
                 f"<b>Manuscript Statistics:</b><br><br>"
@@ -3707,6 +3874,8 @@ if PYQT_AVAILABLE:
             if self.auto_compile_enabled:
                 self.render_timer.start(300)
             self._update_metrics()
+            if hasattr(self.editor, "hasFocus") and self.editor.hasFocus():
+                self.trigger_autocomplete()
             self.text_changed.emit()
 
         def _on_debounced_render(self):
@@ -3753,8 +3922,9 @@ if PYQT_AVAILABLE:
 
             try:
                 parsed = ManuscriptExporter.import_latex(latex_text)
+                preview_md = normalize_biblatex_citations(parsed["content"])
                 rendered_html = PreviewRenderer.render(
-                    markdown_text=parsed["content"],
+                    markdown_text=preview_md,
                     title=parsed.get("title", "Manuscript Preview"),
                     references=self.references_dict,
                     dark_mode=self._is_dark_theme,
@@ -3837,6 +4007,8 @@ else:
             self.auto_compile_enabled = True
             self._is_dark_theme: bool = True
             self._font_size: int = self.DEFAULT_FONT_SIZE
+            self._typewriter_mode: bool = False
+            self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
             self.editor = _HeadlessLatexTextStub(self)
             self.find_bar = None
             frb_cls = _resolve_find_replace_bar()
@@ -3845,6 +4017,28 @@ else:
                     self.find_bar = frb_cls(editor=self.editor, parent=None)
                 except Exception:
                     self.find_bar = None
+
+        def set_typewriter_mode(self, enabled: bool) -> None:
+            self._typewriter_mode = bool(enabled)
+
+        def is_typewriter_mode(self) -> bool:
+            return bool(self._typewriter_mode)
+
+        def trigger_autocomplete(self) -> List[str]:
+            full_text = self._text
+            trigger, prefix, matches = get_completion_candidates(full_text, self.references_dict, full_text)
+            self._completion_context = (trigger, prefix, matches)
+            return matches
+
+        def apply_completion(self, candidate: str) -> bool:
+            if not candidate:
+                return False
+            trigger, prefix, _ = self._completion_context
+            base = self._text[:-len(prefix)] if (prefix and self._text.endswith(prefix)) else self._text
+            suffix = "]" if trigger == "[@" else ("}" if trigger.startswith("\\") else "")
+            self._text = f"{base}{candidate}{suffix}"
+            self._completion_context = ("", "", [])
+            return True
 
         def apply_theme(self, dark: bool) -> None:
             self._is_dark_theme = bool(dark)

@@ -13,7 +13,7 @@ class SceneCard:
     def __init__(self, card_id: Optional[str] = None, title: str = "New Scene",
                  description: str = "", color: str = "#3b82f6",
                  characters: Optional[List[str]] = None, places: Optional[List[str]] = None,
-                 binder_item_id: Optional[str] = None, tags: Optional[List[str]] = None,
+                 binder_item_id: str = "", tags: Optional[List[str]] = None,
                  act: str = "Act 1", completed: bool = False, word_count_estimate: int = 1500):
         self.id = card_id or str(uuid.uuid4())
         self.title = title
@@ -21,7 +21,7 @@ class SceneCard:
         self.color = color
         self.characters = list(characters) if characters else []
         self.places = list(places) if places else []
-        self.binder_item_id = binder_item_id
+        self.binder_item_id: str = str(binder_item_id) if binder_item_id else ""
         self.tags = list(tags) if tags else []
         self.act = act
         self.completed = completed
@@ -51,7 +51,7 @@ class SceneCard:
             color=data.get("color", "#3b82f6"),
             characters=data.get("characters", []),
             places=data.get("places", []),
-            binder_item_id=data.get("binder_item_id"),
+            binder_item_id=data.get("binder_item_id") or "",
             tags=data.get("tags", []),
             act=data.get("act", "Act 1"),
             completed=data.get("completed", False),

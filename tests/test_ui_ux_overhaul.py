@@ -339,7 +339,7 @@ class TestMainWindowShellWorkspacesAndPersistence(unittest.TestCase):
 
                 # 3. set_workspace() shows ONLY that workspace's grouped tabs
                 expected_counts = {
-                    "write": 3,   # Markdown, LaTeX, Word (DOCX)
+                    "write": 4,   # Markdown, LaTeX, Word (DOCX), Scrivenings
                     "plan": 4,    # Corkboard, Outliner, Timeline, Characters
                     "cite": 1,    # References
                     "data": 1,    # Data Studio

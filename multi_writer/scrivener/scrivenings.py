@@ -4,8 +4,80 @@ Combines multiple scenes/chapters into a continuous editable document with resil
 preventing data loss even if delimiters are modified, titles contain '-->', or prose is typed between scenes.
 """
 
+import html
 import re
-from typing import List, Tuple, Dict, Any
+from typing import List, Tuple, Dict, Any, Optional
+
+try:
+    from PyQt6.QtWidgets import (
+        QWidget,
+        QVBoxLayout,
+        QHBoxLayout,
+        QLabel,
+        QPushButton,
+        QPlainTextEdit,
+    )
+    from PyQt6.QtCore import pyqtSignal
+    from PyQt6.QtGui import QFont
+    PYQT_AVAILABLE = True
+except ImportError:
+    PYQT_AVAILABLE = False
+
+    class _DummySignal:
+        def __init__(self):
+            self._cbs = []
+
+        def connect(self, cb):
+            self._cbs.append(cb)
+
+        def emit(self, *a, **k):
+            for cb in list(self._cbs):
+                cb(*a, **k)
+
+    def pyqtSignal(*args, **kwargs):
+        return _DummySignal()
+
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._text = str(args[0]) if args and isinstance(args[0], str) else ""
+            self._stylesheet = ""
+            self._blocked = False
+            self._visible = True
+            self.clicked = _DummySignal()
+            self.textChanged = _DummySignal()
+
+        def setContentsMargins(self, *a): pass
+        def setSpacing(self, *a): pass
+        def addWidget(self, *a, **k): pass
+        def addLayout(self, *a, **k): pass
+        def addStretch(self, *a): pass
+        def setStyleSheet(self, css="", *a): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
+        def setWordWrap(self, *a): pass
+        def setToolTip(self, *a): pass
+        def setPlaceholderText(self, *a): pass
+        def setFont(self, *a): pass
+        def setVisible(self, v): self._visible = bool(v)
+        def isVisible(self): return self._visible
+        def isHidden(self): return not self._visible
+        def blockSignals(self, b): self._blocked = bool(b)
+        def setText(self, txt): self._text = str(txt)
+        def text(self): return self._text
+        def setPlainText(self, txt):
+            self._text = str(txt)
+            if not self._blocked:
+                self.textChanged.emit()
+        def toPlainText(self): return self._text
+
+    class QWidget(_DummyWidget): pass
+    class QVBoxLayout(_DummyWidget): pass
+    class QHBoxLayout(_DummyWidget): pass
+    class QLabel(_DummyWidget): pass
+    class QPushButton(_DummyWidget): pass
+    class QPlainTextEdit(_DummyWidget): pass
+
+    class QFont:
+        def __init__(self, *a, **k): pass
 
 
 class ScriveningsEngine:
@@ -97,3 +169,231 @@ class ScriveningsEngine:
             "unattributed": unattributed,
             "success": True
         }
+
+
+class ScriveningsEditor(QWidget):
+    """
+    Composite multi-scene manuscript editor backed by ScriveningsEngine.
+    Loads all non-unused text scenes under a Binder folder (defaulting to the root
+    Manuscript folder) into one continuous editor and decomposes edits back to disk.
+    """
+
+    content_modified = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.project: Optional[Any] = None
+        self.current_folder_id: Optional[str] = None
+        self.loaded_item_ids: List[str] = []
+        self._is_dark_theme: bool = True
+        self._is_loading: bool = False
+        self._is_dirty: bool = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        # Toolbar
+        tb = QHBoxLayout()
+        tb.setSpacing(6)
+        self.lbl_header = QLabel("<b>Scrivenings Composite View</b>")
+        self.lbl_count = QLabel("0 scenes")
+        tb.addWidget(self.lbl_header)
+        tb.addWidget(self.lbl_count)
+        tb.addStretch()
+
+        self.btn_reload = QPushButton("↻ Reload")
+        self.btn_reload.setToolTip("Reload scenes from the active folder")
+        self.btn_reload.clicked.connect(self.reload)
+        tb.addWidget(self.btn_reload)
+
+        self.btn_save = QPushButton("💾 Save All Scenes")
+        self.btn_save.setToolTip("Decompose and save edits back to each Binder scene")
+        self.btn_save.clicked.connect(self.save_changes)
+        tb.addWidget(self.btn_save)
+        layout.addLayout(tb)
+
+        self.lbl_hint = QLabel(
+            "Edit multiple scenes in one continuous flow. Keep <!-- MW_SCENE_START ... --> markers intact when saving."
+        )
+        self.lbl_hint.setWordWrap(True)
+        layout.addWidget(self.lbl_hint)
+
+        self.editor = QPlainTextEdit()
+        self.editor.setFont(QFont("Consolas", 11))
+        self.editor.setPlaceholderText("Select a folder in the Binder or open a project to edit scenes together...")
+        self.editor.textChanged.connect(self._on_text_changed)
+        layout.addWidget(self.editor)
+
+        self.lbl_status = QLabel("No folder loaded.")
+        layout.addWidget(self.lbl_status)
+
+        self.apply_theme(self._is_dark_theme)
+
+    @staticmethod
+    def _resolve_default_folder_id(project: Any) -> Optional[str]:
+        if project is None or not hasattr(project, "items"):
+            return None
+        preferred_names = {"manuscript", "paper draft", "draft", "chapters"}
+        root_ids = getattr(project, "root_item_ids", None) or list(project.items.keys())
+        for rid in root_ids:
+            it = project.items.get(rid)
+            if it and it.type == "folder":
+                if hasattr(project, "is_in_trash") and project.is_in_trash(rid):
+                    continue
+                if (it.title or "").strip().lower() in preferred_names:
+                    return rid
+        for rid in root_ids:
+            it = project.items.get(rid)
+            if it and it.type == "folder":
+                if hasattr(project, "is_in_trash") and project.is_in_trash(rid):
+                    continue
+                return rid
+        for iid, it in project.items.items():
+            if it.type == "folder":
+                if hasattr(project, "is_in_trash") and project.is_in_trash(iid):
+                    continue
+                return iid
+        return None
+
+    def set_project(self, project: Any, folder_id: Optional[str] = None) -> int:
+        """Attaches a project and loads the requested (or default Manuscript) folder."""
+        return self.load_folder(project, folder_id=folder_id)
+
+    def load_folder(self, project: Any, folder_id: Optional[str] = None) -> int:
+        """Loads all non-unused text scenes under `folder_id` (or root Manuscript folder)."""
+        self.project = project
+        if project is None:
+            self.current_folder_id = None
+            self.loaded_item_ids = []
+            self._set_editor_text_silently("")
+            self._is_dirty = False
+            self.lbl_header.setText("<b>Scrivenings Composite View</b>")
+            self.lbl_count.setText("0 scenes")
+            self.lbl_status.setText("No project loaded.")
+            return 0
+
+        target_folder = (
+            folder_id
+            if (folder_id and folder_id in project.items)
+            else self._resolve_default_folder_id(project)
+        )
+        self.current_folder_id = target_folder
+
+        if target_folder and target_folder in project.items:
+            raw_ids = project.get_all_descendant_ids(target_folder)
+            folder_title = project.items[target_folder].title or "Folder"
+        else:
+            raw_ids = list(project.items.keys())
+            folder_title = getattr(project, "title", "Manuscript") or "Manuscript"
+
+        scene_ids: List[str] = []
+        for iid in raw_ids:
+            it = project.items.get(iid)
+            if not it or it.type != "text":
+                continue
+            if getattr(it, "is_unused", False):
+                continue
+            if hasattr(project, "is_in_trash") and project.is_in_trash(iid):
+                continue
+            scene_ids.append(iid)
+
+        self.loaded_item_ids = scene_ids
+        composite = project.get_scrivenings_composite(scene_ids) if scene_ids else ""
+        self._set_editor_text_silently(composite)
+        self._is_dirty = False
+
+        safe_title = html.escape(folder_title)
+        self.lbl_header.setText(f"<b>Scrivenings: {safe_title}</b>")
+        self.lbl_count.setText(f"({len(scene_ids)} scene{'s' if len(scene_ids) != 1 else ''})")
+        if scene_ids:
+            self.lbl_status.setText(f"Loaded {len(scene_ids)} scene(s) from '{folder_title}'.")
+        else:
+            self.lbl_status.setText(
+                f"No text scenes in '{folder_title}' yet. Add documents in the Binder to edit them together."
+            )
+        return len(scene_ids)
+
+    def reload(self) -> int:
+        if self.project is None:
+            return 0
+        return self.load_folder(self.project, folder_id=self.current_folder_id)
+
+    def _set_editor_text_silently(self, text: str) -> None:
+        self._is_loading = True
+        try:
+            self.editor.blockSignals(True)
+            self.editor.setPlainText(text)
+            self.editor.blockSignals(False)
+        finally:
+            self._is_loading = False
+
+    def get_text(self) -> str:
+        return self.editor.toPlainText()
+
+    def set_text(self, text: str) -> None:
+        self.editor.setPlainText(str(text))
+
+    def _on_text_changed(self) -> None:
+        if self._is_loading:
+            return
+        self._is_dirty = True
+        self.lbl_status.setText("Unsaved Scrivenings changes — click 'Save All Scenes' or press Ctrl+S.")
+        self.content_modified.emit()
+
+    def save_changes(self) -> Dict[str, Any]:
+        """Decomposes the composite buffer back into individual Binder scene files atomically."""
+        if not self.project:
+            return {"updated_count": 0, "unattributed": [], "success": False}
+
+        composite = self.editor.toPlainText()
+        if not composite.strip() and not self.loaded_item_ids:
+            self._is_dirty = False
+            return {"updated_count": 0, "unattributed": [], "success": True}
+
+        res = self.project.save_scrivenings_composite(composite)
+        updated = int(res.get("updated_count", 0))
+        unattributed = res.get("unattributed", [])
+
+        if updated > 0:
+            self.project.mark_dirty()
+            self.project.save()
+            self._is_dirty = False
+
+        if unattributed:
+            self.lbl_status.setText(
+                f"Saved {updated} scene(s) ({len(unattributed)} inter-scene fragment(s) outside markers preserved in result)."
+            )
+        elif updated > 0:
+            self.lbl_status.setText(f"✓ Saved edits across {updated} scene(s).")
+        else:
+            self.lbl_status.setText("No scene markers matched — no files overwritten.")
+        return res
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling to the Scrivenings composite editor."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            self.lbl_header.setStyleSheet("color: #f8fafc; font-size: 13px;")
+            self.lbl_count.setStyleSheet("color: #94a3b8; font-size: 12px;")
+            self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.lbl_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            self.btn_save.setStyleSheet(
+                "background-color: #4f46e5; color: #ffffff; font-weight: bold; padding: 4px 10px; border-radius: 4px;"
+            )
+            self.editor.setStyleSheet(
+                "QPlainTextEdit { background-color: #0f172a; color: #e2e8f0; "
+                "border: 1px solid #334155; border-radius: 6px; padding: 10px; }"
+            )
+        else:
+            self.lbl_header.setStyleSheet("color: #0f172a; font-size: 13px;")
+            self.lbl_count.setStyleSheet("color: #64748b; font-size: 12px;")
+            self.lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
+            self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
+            self.btn_save.setStyleSheet(
+                "background-color: #4f46e5; color: #ffffff; font-weight: bold; padding: 4px 10px; border-radius: 4px;"
+            )
+            self.editor.setStyleSheet(
+                "QPlainTextEdit { background-color: #ffffff; color: #0f172a; "
+                "border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; }"
+            )

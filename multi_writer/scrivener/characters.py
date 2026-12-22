@@ -25,7 +25,8 @@ except ImportError:
 
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
-            self._text = ""
+            self._text = str(args[0]) if args and isinstance(args[0], str) else ""
+            self._stylesheet = ""
             self._blocked = False
             self._items = []
             self._idx = 0
@@ -34,6 +35,12 @@ except ImportError:
             self.currentIndexChanged = _DummySignal()
             self.itemSelectionChanged = _DummySignal()
             self.clicked = _DummySignal()
+        def setContentsMargins(self, *a): pass
+        def setSpacing(self, *a): pass
+        def setStyleSheet(self, css="", *a): self._stylesheet = str(css)
+        def styleSheet(self): return self._stylesheet
+        def setWordWrap(self, *a): pass
+        def setToolTip(self, *a): pass
         def addWidget(self, *a): pass
         def addLayout(self, *a): pass
         def addStretch(self, *a): pass
@@ -72,6 +79,8 @@ except ImportError:
             self._row = -1
         def addItem(self, it): self._items.append(it)
         def count(self): return len(self._items)
+        def item(self, row):
+            return self._items[row] if 0 <= row < len(self._items) else None
         def setCurrentRow(self, row):
             if 0 <= row < len(self._items):
                 self._row = row
@@ -84,8 +93,9 @@ except ImportError:
 
     class QListWidgetItem:
         def __init__(self, text=""):
-            self._text = text
+            self._text = str(text)
             self._data = {}
+        def text(self): return self._text
         def setData(self, role, val): self._data[role] = val
         def data(self, role): return self._data.get(role)
 
@@ -128,11 +138,15 @@ class CharacterDossierTab(QWidget):
         self.current_char_id: Optional[str] = None
         self._dirty_form: bool = False
         self.auto_save_on_switch: bool = auto_save_on_switch
+        self._is_dark_theme: bool = True
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
         # Toolbar
         tb = QHBoxLayout()
+        tb.setSpacing(6)
         self.lbl_head = QLabel("<b>Character & World-Building Bible:</b>")
         tb.addWidget(self.lbl_head)
 
@@ -167,7 +181,7 @@ class CharacterDossierTab(QWidget):
         self.role_in.addItems([
             "Protagonist", "Antagonist", "Mentor", "Sidekick",
             "Love Interest", "Foil", "Minor", "Major", "Supporting",
-            "Location / Setting"
+            "Location / Setting", "Organization / Faction"
         ])
         self.role_in.currentIndexChanged.connect(self._mark_form_dirty)
 
@@ -197,6 +211,33 @@ class CharacterDossierTab(QWidget):
         splitter.addWidget(form_widget)
         splitter.setSizes([260, 640])
         layout.addWidget(splitter)
+        self.apply_theme(self._is_dark_theme)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Applies cohesive Dark or Light styling across the Character Bible list and dossier form."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            self.lbl_head.setStyleSheet("color: #f8fafc; font-size: 13px;")
+            self.list_entities.setStyleSheet(
+                "QListWidget { background-color: #0f172a; color: #f8fafc; "
+                "border: 1px solid #334155; border-radius: 6px; padding: 4px; }"
+            )
+            field_style = (
+                "background-color: #0f172a; color: #f8fafc; "
+                "border: 1px solid #334155; border-radius: 4px; padding: 4px 6px;"
+            )
+        else:
+            self.lbl_head.setStyleSheet("color: #0f172a; font-size: 13px;")
+            self.list_entities.setStyleSheet(
+                "QListWidget { background-color: #ffffff; color: #0f172a; "
+                "border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; }"
+            )
+            field_style = (
+                "background-color: #ffffff; color: #0f172a; "
+                "border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 6px;"
+            )
+        for field in (self.name_in, self.goal_in, self.flaw_in, self.bio_in, self.relations_in):
+            field.setStyleSheet(field_style)
 
     def _mark_form_dirty(self, *args):
         self._dirty_form = True
@@ -268,8 +309,60 @@ class CharacterDossierTab(QWidget):
 
         if self.list_entities.count() > 0:
             self.list_entities.setCurrentRow(select_row)
-            if not PYQT_AVAILABLE:
+            if not PYQT_AVAILABLE or self.current_char_id is None:
                 self._on_item_selected()
+
+    def focus_or_create_entity(self, name: str, item_type: str = "character") -> Optional[str]:
+        """
+        Locates an existing dossier by case-insensitive title or creates a new one in `self.project`,
+        reloads the entity list, selects it, and returns its Binder item ID.
+        """
+        clean_name = (name or "").strip()
+        if not clean_name or not self.project:
+            return None
+
+        self._handle_unsaved_edits_before_switch()
+
+        target_lower = clean_name.lower()
+        for item_id, item in self.project.items.items():
+            if item.type in ("character", "location"):
+                if hasattr(self.project, "is_in_trash") and self.project.is_in_trash(item_id):
+                    continue
+                if (item.title or "").strip().lower() == target_lower:
+                    self.load_project(self.project, select_id=item_id)
+                    return item_id
+
+        raw_type = (item_type or "character").strip().lower()
+        is_org = raw_type in ("organization", "org", "faction")
+        binder_type = "character" if raw_type in ("character", "person", "char") else "location"
+
+        folder_id = None
+        for i_id, it in self.project.items.items():
+            if it.type != "folder":
+                continue
+            if hasattr(self.project, "is_in_trash") and self.project.is_in_trash(i_id):
+                continue
+            low = (it.title or "").lower()
+            if binder_type == "character" and "character" in low:
+                folder_id = i_id
+                break
+            if binder_type == "location" and any(k in low for k in ("location", "world", "setting", "research")):
+                folder_id = i_id
+                break
+
+        default_role = (
+            "Organization / Faction"
+            if is_org
+            else ("Location / Setting" if binder_type == "location" else "Supporting")
+        )
+        doc = self.project.add_item(clean_name, item_type=binder_type, parent_id=folder_id)
+        initial_md = f"# {clean_name}\n\n- **Role**: {default_role}\n\n## Description & Notes\n\n"
+        self.project.save_text(doc.id, initial_md)
+        self.project.mark_dirty()
+        self.project.save()
+        self.load_project(self.project, select_id=doc.id)
+        self.binder_changed.emit()
+        return doc.id
 
     def _handle_unsaved_edits_before_switch(self) -> None:
         """Autosaves or prompts to save unsaved edits before switching away from current entity."""

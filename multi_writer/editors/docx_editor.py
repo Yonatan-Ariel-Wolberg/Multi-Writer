@@ -53,6 +53,7 @@ except ImportError:
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
+            self._signals_blocked = False
             self._text = ""
             self._html = ""
             self._font = QFont("Calibri", 11)
@@ -88,7 +89,10 @@ except ImportError:
         def setCurrentText(self, t): self._current_text = str(t)
         def currentText(self): return self._current_text
         def setSizes(self, *a, **k): pass
-        def setPlainText(self, t): self._text = str(t)
+        def setPlainText(self, t):
+            self._text = str(t)
+            if not self._signals_blocked and "textChanged" in self._signals:
+                self._signals["textChanged"].emit()
         def toPlainText(self): return self._text
         def append(self, t): self._text = (self._text + "\n" + str(t)) if self._text else str(t)
         def setHtml(self, h): self._html = str(h)
@@ -104,7 +108,7 @@ except ImportError:
         def setFont(self, f): self._font = f
         def font(self): return self._font
         def setFocus(self): pass
-        def blockSignals(self, *a): pass
+        def blockSignals(self, b): self._signals_blocked = bool(b)
         def setWidget(self, *a, **k): pass
         def setWidgetResizable(self, *a, **k): pass
         def setFrameShape(self, *a, **k): pass
@@ -195,13 +199,51 @@ except ImportError:
         def start(self, *a): pass
         def stop(self): pass
 
+    class _BoundSignal:
+        def __init__(self):
+            self._cbs = []
+
+        def connect(self, cb):
+            self._cbs.append(cb)
+
+        def disconnect(self, cb=None):
+            if cb is None:
+                self._cbs.clear()
+            elif cb in self._cbs:
+                self._cbs.remove(cb)
+
+        def emit(self, *a, **k):
+            for cb in list(self._cbs):
+                cb(*a, **k)
+
+    class _SignalDescriptor:
+        def __init__(self):
+            self._attr = None
+            self._direct = _BoundSignal()
+
+        def __set_name__(self, owner, name):
+            self._attr = f"__sig_{name}"
+
+        def __get__(self, instance, owner=None):
+            if instance is None:
+                return self
+            sig = instance.__dict__.get(self._attr)
+            if sig is None:
+                sig = _BoundSignal()
+                instance.__dict__[self._attr] = sig
+            return sig
+
+        def connect(self, cb):
+            self._direct.connect(cb)
+
+        def disconnect(self, cb=None):
+            self._direct.disconnect(cb)
+
+        def emit(self, *a, **k):
+            self._direct.emit(*a, **k)
+
     def pyqtSignal(*args, **kwargs):
-        class _Signal:
-            def __init__(self): self._cbs = []
-            def connect(self, cb): self._cbs.append(cb)
-            def emit(self, *a, **k):
-                for cb in self._cbs: cb(*a, **k)
-        return _Signal()
+        return _SignalDescriptor()
 
 
 # Lazy/defensive FindReplaceBar import
@@ -531,6 +573,7 @@ class DocxEditorTab(QWidget):
     - Word count & page estimates
     """
     import_to_binder_requested = pyqtSignal(str, str)
+    document_edited = pyqtSignal(str, str)
     send_to_latex = pyqtSignal(str)
     send_to_markdown = pyqtSignal(str)
 
@@ -542,6 +585,8 @@ class DocxEditorTab(QWidget):
         super().__init__(parent)
         self.current_filepath: Optional[str] = None
         self.current_filename: str = "Document.docx"
+        self._bound_binder_item_id: Optional[str] = None
+        self._loading_document: bool = False
         self._is_dirty: bool = False
         self._is_dark_theme: bool = True
         self._font_family: str = "Calibri"
@@ -1132,21 +1177,28 @@ class DocxEditorTab(QWidget):
 
         self._update_preview()
 
-    def set_document_text(self, text: str, title: str = "Active Document") -> None:
-        """Loads active manuscript content from the Binder into Word Studio seamlessly."""
+    def set_document_text(self, text: str, title: str = "Active Document",
+                          binder_item_id: Optional[str] = None) -> None:
+        """Loads active manuscript content from the Binder into Word Studio seamlessly (two-way bound when binder_item_id is given)."""
         clean_title = (title or "Active Document").strip() or "Active Document"
-        self.current_filepath = None
-        if not clean_title.lower().endswith(".docx"):
-            self.current_filename = f"{clean_title}.docx"
-        else:
-            self.current_filename = clean_title
-        self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
-        self.set_text(text or "")
-        self._is_dirty = False
+        self._loading_document = True
+        try:
+            self._bound_binder_item_id = binder_item_id
+            self.current_filepath = None
+            if not clean_title.lower().endswith(".docx"):
+                self.current_filename = f"{clean_title}.docx"
+            else:
+                self.current_filename = clean_title
+            self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
+            self.set_text(text or "")
+            self._is_dirty = False
+        finally:
+            self._loading_document = False
 
-    def load_markdown_content(self, text: str, title: str = "Active Document") -> None:
+    def load_markdown_content(self, text: str, title: str = "Active Document",
+                              binder_item_id: Optional[str] = None) -> None:
         """Alias for set_document_text() allowing MainWindow Binder-to-DOCX sync."""
-        self.set_document_text(text, title=title)
+        self.set_document_text(text, title=title, binder_item_id=binder_item_id)
 
     def open_find(self, show_replace: bool = False) -> None:
         """Opens inline Find & Replace bar attached to the Word editor."""
@@ -1221,9 +1273,14 @@ class DocxEditorTab(QWidget):
         return self.editor.toPlainText()
 
     def _on_text_modified(self):
+        if getattr(self, "_loading_document", False):
+            return
         self._is_dirty = True
         self.preview_timer.start(250)
         self._update_stats()
+        bound_id = getattr(self, "_bound_binder_item_id", None)
+        if bound_id:
+            self.document_edited.emit(bound_id, self.editor.toPlainText())
 
     def _update_stats(self):
         txt = self.editor.toPlainText()
@@ -1315,11 +1372,16 @@ class DocxEditorTab(QWidget):
 
         try:
             content = DocxEngine.import_docx(path)
-            self.set_text(content)
-            self.current_filepath = path
-            self.current_filename = os.path.basename(path)
-            self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
-            self._is_dirty = False
+            self._loading_document = True
+            try:
+                self._bound_binder_item_id = None
+                self.set_text(content)
+                self.current_filepath = path
+                self.current_filename = os.path.basename(path)
+                self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
+                self._is_dirty = False
+            finally:
+                self._loading_document = False
             QMessageBox.information(self, "Loaded", f"Loaded {self.current_filename} with full formatting!")
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to open DOCX:\n{e}")

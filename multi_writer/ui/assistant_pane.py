@@ -27,8 +27,11 @@ except ImportError:
             self._text = str(args[0]) if args and isinstance(args[0], str) else ""
             self._stylesheet = ""
             self._items = []
+            self._current_row = -1
             self._enabled = True
             self.clicked = _DummySignal()
+            self.itemClicked = _DummySignal()
+            self.itemDoubleClicked = _DummySignal()
         def setAllowedAreas(self, *a): pass
         def setWidget(self, *a): pass
         def setContentsMargins(self, *a): pass
@@ -40,14 +43,33 @@ except ImportError:
         def styleSheet(self): return self._stylesheet
         def setPlaceholderText(self, *a): pass
         def setWordWrap(self, *a): pass
+        def setToolTip(self, *a): pass
         def setText(self, txt): self._text = str(txt)
         def setMarkdown(self, txt): self._text = str(txt)
         def text(self): return self._text
         def setEnabled(self, val): self._enabled = bool(val)
         def isEnabled(self): return self._enabled
-        def clear(self): self._items.clear()
-        def addItems(self, items): self._items.extend(items)
+        def clear(self):
+            self._items.clear()
+            self._current_row = -1
+        def addItems(self, items):
+            for it in items:
+                self._items.append(QListWidgetItem(str(it)))
+        def addItem(self, item):
+            self._items.append(item if isinstance(item, QListWidgetItem) else QListWidgetItem(str(item)))
         def count(self): return len(self._items)
+        def item(self, row):
+            return self._items[row] if 0 <= row < len(self._items) else None
+        def setCurrentRow(self, row):
+            if 0 <= row < len(self._items):
+                self._current_row = row
+        def currentItem(self):
+            return self._items[self._current_row] if 0 <= self._current_row < len(self._items) else None
+
+    class QListWidgetItem:
+        def __init__(self, text=""):
+            self._text = str(text)
+        def text(self): return self._text
 
     class QDockWidget(_DummyWidget): pass
     class QWidget(_DummyWidget): pass
@@ -119,6 +141,7 @@ class EntityAnalysisWorker(QThread):
 
 class LocalContextDock(QDockWidget):
     """Local offline entity tracker identifying characters, places, and organizations."""
+    entity_clicked = pyqtSignal(str, str)  # (entity_type, name)
 
     def __init__(self, parent=None):
         super().__init__("Local Entity Tracker", parent)
@@ -129,33 +152,70 @@ class LocalContextDock(QDockWidget):
         self._retired_workers = []
         self._generation = 0
         self._is_dark_theme: bool = True
+        self._last_selected_entity: Optional[tuple] = None
 
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
 
-        self.lbl_hint = QLabel("Entities update automatically as you write.")
+        self.lbl_hint = QLabel("Double-click any entity to open or create its dossier in the Character Bible.")
         self.lbl_hint.setWordWrap(True)
         layout.addWidget(self.lbl_hint)
+
+        self.btn_open_entity = QPushButton("📖 Open / Create in Bible")
+        self.btn_open_entity.setToolTip("Open or create the selected entity in the Character & World-Building Bible")
+        self.btn_open_entity.clicked.connect(self._on_open_selected_entity)
+        layout.addWidget(self.btn_open_entity)
 
         self.lbl_chars = QLabel("<b>Characters in Scene:</b>")
         layout.addWidget(self.lbl_chars)
         self.list_chars = QListWidget()
+        self.list_chars.itemClicked.connect(lambda it: self._remember_selection("character", it))
+        self.list_chars.itemDoubleClicked.connect(lambda it: self._emit_entity_clicked("character", it))
         layout.addWidget(self.list_chars)
 
         self.lbl_locs = QLabel("<b>Locations & Places:</b>")
         layout.addWidget(self.lbl_locs)
         self.list_locs = QListWidget()
+        self.list_locs.itemClicked.connect(lambda it: self._remember_selection("location", it))
+        self.list_locs.itemDoubleClicked.connect(lambda it: self._emit_entity_clicked("location", it))
         layout.addWidget(self.list_locs)
 
         self.lbl_orgs = QLabel("<b>Organizations:</b>")
         layout.addWidget(self.lbl_orgs)
         self.list_orgs = QListWidget()
+        self.list_orgs.itemClicked.connect(lambda it: self._remember_selection("organization", it))
+        self.list_orgs.itemDoubleClicked.connect(lambda it: self._emit_entity_clicked("organization", it))
         layout.addWidget(self.list_orgs)
 
         self.setWidget(widget)
         self.apply_theme(self._is_dark_theme)
+
+    def _remember_selection(self, entity_type: str, item) -> None:
+        name = item.text().strip() if hasattr(item, "text") else str(item or "").strip()
+        if name:
+            self._last_selected_entity = (entity_type, name)
+
+    def _emit_entity_clicked(self, entity_type: str, item) -> None:
+        name = item.text().strip() if hasattr(item, "text") else str(item or "").strip()
+        if name:
+            self._last_selected_entity = (entity_type, name)
+            self.entity_clicked.emit(entity_type, name)
+
+    def _on_open_selected_entity(self) -> None:
+        if self._last_selected_entity:
+            self.entity_clicked.emit(*self._last_selected_entity)
+            return
+        for entity_type, lst in (
+            ("character", self.list_chars),
+            ("location", self.list_locs),
+            ("organization", self.list_orgs),
+        ):
+            curr = lst.currentItem() if hasattr(lst, "currentItem") else None
+            if curr is not None:
+                self._emit_entity_clicked(entity_type, curr)
+                return
 
     def apply_theme(self, dark: bool) -> None:
         """Applies cohesive Dark or Light styling to the entity tracker lists and labels."""

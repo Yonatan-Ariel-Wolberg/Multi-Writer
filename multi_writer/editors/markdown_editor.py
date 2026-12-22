@@ -7,20 +7,63 @@ import hashlib
 import json
 import os
 import re
-from typing import Optional, Dict
+from typing import Optional, Dict, List, Tuple
 
 try:
     from PyQt6.QtWidgets import (
         QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit,
         QPushButton, QSplitter, QLabel, QComboBox,
         QTextBrowser, QMenu, QToolBar, QFileDialog,
-        QScrollArea, QFrame, QSizePolicy,
+        QScrollArea, QFrame, QSizePolicy, QCompleter,
     )
-    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl
-    from PyQt6.QtGui import QFont, QTextCursor, QColor
+    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl, QStringListModel
+    from PyQt6.QtGui import QFont, QTextCursor, QColor, QKeySequence, QShortcut
     PYQT_AVAILABLE = True
 except ImportError:
     PYQT_AVAILABLE = False
+
+    class _BoundSignal:
+        def __init__(self):
+            self._cbs = []
+
+        def connect(self, cb):
+            self._cbs.append(cb)
+
+        def disconnect(self, cb=None):
+            if cb is None:
+                self._cbs.clear()
+            elif cb in self._cbs:
+                self._cbs.remove(cb)
+
+        def emit(self, *a, **k):
+            for cb in list(self._cbs):
+                cb(*a, **k)
+
+    class _SignalDescriptor:
+        def __init__(self):
+            self._attr = None
+            self._direct = _BoundSignal()
+
+        def __set_name__(self, owner, name):
+            self._attr = f"__sig_{name}"
+
+        def __get__(self, instance, owner=None):
+            if instance is None:
+                return self
+            sig = instance.__dict__.get(self._attr)
+            if sig is None:
+                sig = _BoundSignal()
+                instance.__dict__[self._attr] = sig
+            return sig
+
+        def connect(self, cb):
+            self._direct.connect(cb)
+
+        def disconnect(self, cb=None):
+            self._direct.disconnect(cb)
+
+        def emit(self, *a, **k):
+            self._direct.emit(*a, **k)
 
     class _DummyDocument:
         def setDocumentMargin(self, *a, **k):
@@ -33,20 +76,31 @@ except ImportError:
         def setBackgroundColor(self, *a, **k):
             pass
 
+    class _DummyRect:
+        def top(self): return 0
+        def setWidth(self, *a): pass
+
+    class _DummyViewport:
+        def height(self): return 400
+        def setStyleSheet(self, *a): pass
+
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
+            self._signals_blocked = False
             self._text = ""
             self._font = QFont("Consolas", 11)
             self._visible = True
             self._stylesheet = ""
+            self._center_on_scroll = False
+            self._viewport = _DummyViewport()
 
         def __getattr__(self, name):
             if name.endswith("Changed") or name in (
-                "clicked", "timeout", "request_citation_picker", "send_to_latex", "text_changed"
+                "clicked", "timeout", "activated", "request_citation_picker", "send_to_latex", "text_changed"
             ):
                 if name not in self._signals:
-                    self._signals[name] = pyqtSignal()
+                    self._signals[name] = _BoundSignal()
                 return self._signals[name]
             return lambda *a, **k: self
 
@@ -65,14 +119,20 @@ except ImportError:
         def setFont(self, f): self._font = f
         def font(self): return self._font
         def setPlaceholderText(self, *a, **k): pass
-        def blockSignals(self, *a, **k): pass
-        def setPlainText(self, t): self._text = str(t)
+        def blockSignals(self, b): self._signals_blocked = bool(b)
+
+        def setPlainText(self, t):
+            self._text = str(t)
+            if not self._signals_blocked and "textChanged" in self._signals:
+                self._signals["textChanged"].emit()
+
         def toPlainText(self): return self._text
         def setHtml(self, *a, **k): pass
         def setOpenExternalLinks(self, *a, **k): pass
         def setText(self, *a, **k): pass
         def setVisible(self, v): self._visible = bool(v)
         def isVisible(self): return self._visible
+        def hasFocus(self): return False
         def setWidget(self, *a, **k): pass
         def setWidgetResizable(self, *a, **k): pass
         def setFrameShape(self, *a, **k): pass
@@ -85,6 +145,10 @@ except ImportError:
         def setMinimumWidth(self, *a, **k): pass
         def setFixedWidth(self, *a, **k): pass
         def setSizePolicy(self, *a, **k): pass
+        def setCenterOnScroll(self, b): self._center_on_scroll = bool(b)
+        def centerOnScroll(self): return self._center_on_scroll
+        def viewport(self): return self._viewport
+        def cursorRect(self, *a, **k): return _DummyRect()
         def undo(self): pass
         def redo(self): pass
         def cut(self): pass
@@ -101,10 +165,14 @@ except ImportError:
             return _VBar()
 
         def textCursor(self):
+            owner = self
+
             class _Cursor:
                 def hasSelection(self): return False
                 def selectedText(self): return ""
-                def insertText(self, *a): pass
+                def position(self): return len(owner._text)
+                def selectionEnd(self): return len(owner._text)
+                def insertText(self, t): owner._text += str(t)
                 def movePosition(self, *a, **k): pass
             return _Cursor()
 
@@ -123,6 +191,10 @@ except ImportError:
     QToolBar = _DummyWidget
     QFileDialog = _DummyWidget
     QScrollArea = _DummyWidget
+    QCompleter = _DummyWidget
+    QStringListModel = _DummyWidget
+    QKeySequence = _DummyWidget
+    QShortcut = _DummyWidget
 
     class QFrame(_DummyWidget):
         class Shape:
@@ -150,6 +222,13 @@ except ImportError:
             ScrollBarAlwaysOff = 1
             ScrollBarAlwaysOn = 2
 
+        class CaseSensitivity:
+            CaseInsensitive = 0
+            CaseSensitive = 1
+
+        class ShortcutContext:
+            WidgetWithChildrenShortcut = 3
+
     Qt = _DummyQt
 
     class _DummyFont:
@@ -175,12 +254,13 @@ except ImportError:
 
         class MoveMode:
             MoveAnchor = 0
+            KeepAnchor = 1
 
     QTextCursor = _DummyCursor
 
     class _DummyTimer:
         def __init__(self, *args, **kwargs):
-            self.timeout = pyqtSignal()
+            self.timeout = _BoundSignal()
         def setSingleShot(self, *a): pass
         def setInterval(self, *a): pass
         def start(self, *a): pass
@@ -192,14 +272,10 @@ except ImportError:
         def __init__(self, *a): pass
 
     def pyqtSignal(*args, **kwargs):
-        class _Signal:
-            def __init__(self): self._cbs = []
-            def connect(self, cb): self._cbs.append(cb)
-            def emit(self, *a, **k):
-                for cb in self._cbs: cb(*a, **k)
-        return _Signal()
+        return _SignalDescriptor()
 
 from .live_preview import PreviewRenderer
+from .typewriter_mode import center_cursor_in_viewport
 from ..analysis.stats import compute_text_statistics
 
 # Lazy/defensive FindReplaceBar import
@@ -214,6 +290,102 @@ try:
     WEBENGINE_AVAILABLE = True
 except ImportError:
     WEBENGINE_AVAILABLE = False
+
+
+# ==============================================================================
+# Inline Citation & Cross-Reference Autocomplete Engine (Pure-Python, Testable)
+# ==============================================================================
+
+_MD_CITE_TRIGGER_RE = re.compile(
+    r"\[@(?:[^\]\n]*[;,]\s*@)?([a-zA-Z0-9_:\-\.]*)$"
+)
+_PLURAL_CITE_TRIGGER_RE = re.compile(
+    r"\\(parencites|textcites|autocites|cites)\*?"
+    r"(?:\s*\([^)]*\)){0,2}"
+    r"(?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]*\})*"
+    r"(?:\s*\[[^\]]*\]){0,2}\s*\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$",
+    re.IGNORECASE,
+)
+_SINGLE_CITE_TRIGGER_RE = re.compile(
+    r"\\(parencite|textcite|autocite|citep|citet|cite)\*?"
+    r"(?:\s*\[[^\]]*\]){0,2}\s*\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$",
+    re.IGNORECASE,
+)
+_REF_TRIGGER_RE = re.compile(
+    r"\\(eqref|autoref|pageref|cref|Cref|ref)\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$"
+)
+
+
+def get_completion_candidates(
+    text_before_cursor: str,
+    references: Optional[Dict[str, str]],
+    full_text: str = "",
+) -> Tuple[str, str, List[str]]:
+    """
+    Detect an active inline citation or cross-reference trigger immediately before the cursor
+    and return `(trigger, prefix, sorted_matches)`.
+
+    Supported citation triggers (filtered case-insensitively against `references` keys):
+    - Markdown / Pandoc: `[@` (including multi-citations `[@key1; @pre`)
+    - Natbib & BibLaTeX singular: `\\cite{`, `\\citep{`, `\\citet{`, `\\parencite{`,
+      `\\textcite{`, `\\autocite{` (with optional `[pre][post]` args & comma-separated keys)
+    - BibLaTeX plural multi-cite: `\\cites{`, `\\parencites{`, `\\textcites{`, `\\autocites{`
+      (including optional `(pre)(post)`, `[pre][post]`, comma-separated keys, and chained
+      multi-brace groups such as `\\parencites{key1}{pre` or `\\textcites[see][]{key1}{pre`)
+
+    Supported cross-reference triggers (filtered case-insensitively against `\\label{...}` in `full_text`):
+    - `\\ref{`, `\\eqref{`, `\\autoref{`, `\\cref{`, `\\Cref{`, `\\pageref{`
+    """
+    before = text_before_cursor or ""
+    if not before:
+        return ("", "", [])
+
+    def _filter_sorted(items, prefix: str) -> List[str]:
+        p_low = prefix.lower()
+        seen = set()
+        out: List[str] = []
+        for raw in items:
+            key = str(raw).strip()
+            if not key or key in seen:
+                continue
+            if key.lower().startswith(p_low):
+                seen.add(key)
+                out.append(key)
+        out.sort(key=lambda s: (s.lower(), s))
+        return out
+
+    ref_keys = list(references.keys()) if isinstance(references, dict) else (list(references) if references else [])
+
+    # 1. Markdown Pandoc citation trigger: [@...
+    m_md = _MD_CITE_TRIGGER_RE.search(before)
+    if m_md:
+        prefix = m_md.group(1)
+        return ("[@", prefix, _filter_sorted(ref_keys, prefix))
+
+    # 2. BibLaTeX plural multi-cite commands (\parencites, \textcites, \autocites, \cites)
+    m_pl = _PLURAL_CITE_TRIGGER_RE.search(before)
+    if m_pl:
+        cmd = m_pl.group(1).lower()
+        prefix = m_pl.group(2)
+        return (f"\\{cmd}{{", prefix, _filter_sorted(ref_keys, prefix))
+
+    # 3. Standard / Natbib / BibLaTeX singular cite commands (\cite, \citep, \citet, \parencite, \textcite, \autocite)
+    m_sg = _SINGLE_CITE_TRIGGER_RE.search(before)
+    if m_sg:
+        cmd = m_sg.group(1).lower()
+        prefix = m_sg.group(2)
+        return (f"\\{cmd}{{", prefix, _filter_sorted(ref_keys, prefix))
+
+    # 4. Cross-reference triggers (\ref{, \eqref{, \autoref{, \cref{, \Cref{, \pageref{)
+    m_ref = _REF_TRIGGER_RE.search(before)
+    if m_ref:
+        cmd = m_ref.group(1)
+        prefix = m_ref.group(2)
+        uncommented = re.sub(r"(?<!\\)%[^\n]*", "", full_text or "")
+        labels = re.findall(r"\\label\{([^}]+)\}", uncommented)
+        return (f"\\{cmd}{{", prefix, _filter_sorted(labels, prefix))
+
+    return ("", "", [])
 
 
 def _resolve_find_replace_bar():
@@ -244,6 +416,10 @@ class OverleafMarkdownEditor(QWidget):
         self._font_size: int = self.DEFAULT_FONT_SIZE
         self._last_rendered_hash = None
         self._web_page_loaded = False
+        self._typewriter_mode: bool = False
+        self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
+        self._completer = None
+        self._completer_model = None
 
         self._main_layout = QVBoxLayout(self)
         self._main_layout.setContentsMargins(0, 0, 0, 0)
@@ -334,6 +510,10 @@ class OverleafMarkdownEditor(QWidget):
             pass
         self.editor.setPlaceholderText("Write your manuscript, LaTeX math, or markdown notes here...")
         self.editor.textChanged.connect(self._on_text_modified)
+        self.editor.cursorPositionChanged.connect(self._on_typewriter_cursor_moved)
+
+        # Inline Citation & Cross-Reference Completer (Ctrl+Space + typing trigger)
+        self._init_completer()
 
         # Inline Find & Replace Bar (attached to self.editor)
         self.find_bar = None
@@ -564,6 +744,111 @@ class OverleafMarkdownEditor(QWidget):
         cursor.insertText(text)
         self.editor.setTextCursor(cursor)
 
+    def _init_completer(self) -> None:
+        if not PYQT_AVAILABLE:
+            return
+        try:
+            self._completer_model = QStringListModel([], self)
+            self._completer = QCompleter(self._completer_model, self)
+            self._completer.setWidget(self.editor)
+            self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            if hasattr(QCompleter, "CompletionMode"):
+                self._completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+            self._completer.activated.connect(self.apply_completion)
+            self.sc_autocomplete = QShortcut(QKeySequence("Ctrl+Space"), self)
+            if hasattr(Qt, "ShortcutContext"):
+                self.sc_autocomplete.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            self.sc_autocomplete.activated.connect(self.trigger_autocomplete)
+        except Exception:
+            self._completer = None
+            self._completer_model = None
+
+    def set_typewriter_mode(self, enabled: bool) -> None:
+        """Enable or disable center-locked typewriter scrolling on the Markdown editor."""
+        self._typewriter_mode = bool(enabled)
+        if hasattr(self.editor, "setCenterOnScroll"):
+            try:
+                self.editor.setCenterOnScroll(self._typewriter_mode)
+            except Exception:
+                pass
+        if self._typewriter_mode:
+            self._on_typewriter_cursor_moved()
+
+    def is_typewriter_mode(self) -> bool:
+        return bool(self._typewriter_mode)
+
+    def _on_typewriter_cursor_moved(self) -> None:
+        if self._typewriter_mode:
+            center_cursor_in_viewport(self.editor)
+
+    def trigger_autocomplete(self) -> List[str]:
+        """Compute citation/cross-ref completion candidates at the cursor and show popup if available."""
+        full_text = self.editor.toPlainText()
+        try:
+            cursor = self.editor.textCursor()
+            pos = cursor.position() if hasattr(cursor, "position") else len(full_text)
+        except Exception:
+            pos = len(full_text)
+        before = full_text[:pos]
+        trigger, prefix, matches = get_completion_candidates(before, self.references_dict, full_text)
+        self._completion_context = (trigger, prefix, matches)
+
+        if self._completer is not None and self._completer_model is not None:
+            try:
+                if not matches:
+                    popup = self._completer.popup()
+                    if popup is not None:
+                        popup.hide()
+                else:
+                    self._completer_model.setStringList(matches)
+                    self._completer.setCompletionPrefix("")
+                    rect = self.editor.cursorRect()
+                    rect.setWidth(240)
+                    self._completer.complete(rect)
+            except Exception:
+                pass
+        return matches
+
+    def apply_completion(self, candidate: str) -> bool:
+        """Insert selected citation/cross-reference completion cleanly at cursor."""
+        if not candidate:
+            return False
+        trigger, prefix, _ = self._completion_context
+        if PYQT_AVAILABLE:
+            try:
+                cursor = self.editor.textCursor()
+                if prefix:
+                    cursor.movePosition(
+                        QTextCursor.MoveOperation.Left,
+                        QTextCursor.MoveMode.KeepAnchor,
+                        len(prefix),
+                    )
+                full_text = self.editor.toPlainText()
+                end_pos = cursor.selectionEnd() if hasattr(cursor, "selectionEnd") else cursor.position()
+                next_ch = full_text[end_pos:end_pos + 1] if 0 <= end_pos < len(full_text) else ""
+                suffix = ""
+                if trigger == "[@" and next_ch not in ("]", ";"):
+                    suffix = "]"
+                elif trigger.startswith("\\") and next_ch not in ("}", ","):
+                    suffix = "}"
+                cursor.insertText(f"{candidate}{suffix}")
+                self.editor.setTextCursor(cursor)
+                self._completion_context = ("", "", [])
+                return True
+            except Exception:
+                return False
+
+        # Headless text update fallback
+        full_text = self.editor.toPlainText()
+        if prefix and full_text.endswith(prefix):
+            base = full_text[:-len(prefix)]
+        else:
+            base = full_text
+        suffix = "]" if trigger == "[@" else ("}" if trigger.startswith("\\") else "")
+        self.set_text(f"{base}{candidate}{suffix}")
+        self._completion_context = ("", "", [])
+        return True
+
     def _on_text_modified(self):
         self.preview_timer.start(250)
         self.stats_timer.start(500)
@@ -572,6 +857,8 @@ class OverleafMarkdownEditor(QWidget):
         words = len(txt.split()) if txt else 0
         chars = len(txt)
         self.lbl_stats.setText(f"Words: {words:,} | Chars: {chars:,} | Updating metrics...")
+        if PYQT_AVAILABLE and hasattr(self.editor, "hasFocus") and self.editor.hasFocus():
+            self.trigger_autocomplete()
         self.text_changed.emit()
 
     def _update_full_stats(self):

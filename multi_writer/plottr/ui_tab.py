@@ -7,7 +7,7 @@ and full atomic JSON persistence to `project.plottr_file`.
 import os
 import json
 import logging
-from typing import Optional
+from typing import Optional, Tuple
 try:
     from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
                                  QTableWidgetItem, QPushButton, QComboBox, QLabel,
@@ -166,14 +166,24 @@ class SceneCardDialog(QDialog):
         btn_del = QPushButton("Delete Card")
         btn_del.clicked.connect(self._on_delete)
         self.deleted = False
+        self.link_action: Optional[str] = None
+
+        link_label = "🔗 Open Linked Chapter" if self.card.binder_item_id else "🔗 Create & Link Chapter"
+        self.btn_link_chapter = QPushButton(link_label)
+        self.btn_link_chapter.clicked.connect(self._on_link_chapter)
 
         btns.addWidget(btn_del)
+        btns.addWidget(self.btn_link_chapter)
         btns.addStretch()
         btns.addWidget(btn_save)
         layout.addRow(btns)
 
     def _on_delete(self):
         self.deleted = True
+        self.accept()
+
+    def _on_link_chapter(self):
+        self.link_action = "open" if self.card.binder_item_id else "create"
         self.accept()
 
     def get_card(self) -> SceneCard:
@@ -186,12 +196,16 @@ class SceneCardDialog(QDialog):
 
 class PlottrTimelineTab(QWidget):
     open_binder_scene = pyqtSignal(str)
+    open_binder_item_requested = pyqtSignal(str)
+    create_linked_scene_requested = pyqtSignal(str, str)  # (title, synopsis)
 
     def __init__(self, data: Optional[PlotTimelineData] = None, parent=None):
         super().__init__(parent)
         self.data = data or PlotTimelineData.create_template("save_the_cat")
         self.project: Optional[MultiWriterProject] = None
         self._is_dark_theme: bool = True
+        self._last_edited_cell: Optional[Tuple[str, str]] = None
+        self._last_edited_card: Optional[SceneCard] = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -338,8 +352,11 @@ class PlottrTimelineTab(QWidget):
                 card = self.data.get_card(line.id, col.id)
                 if card:
                     preview = (card.description[:40] + "...") if len(card.description) > 40 else card.description
-                    item = QTableWidgetItem(f"{card.title}\n{preview}" if preview else card.title)
-                    item.setToolTip(f"{card.title}\n\n{card.description}")
+                    linked_prefix = "🔗 " if card.binder_item_id else ""
+                    title_line = f"{linked_prefix}{card.title}"
+                    item = QTableWidgetItem(f"{title_line}\n{preview}" if preview else title_line)
+                    tooltip_suffix = "\n[Linked to Binder Chapter]" if card.binder_item_id else ""
+                    item.setToolTip(f"{card.title}\n\n{card.description}{tooltip_suffix}")
                     item.setBackground(QBrush(card_bg))
                     item.setForeground(QBrush(card_fg))
                 else:
@@ -349,6 +366,42 @@ class PlottrTimelineTab(QWidget):
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r_idx, c_idx, item)
 
+    def bind_last_card_to_item(self, item_id: str) -> bool:
+        """Binds the most recently edited/requested scene card to a Binder item ID and refreshes."""
+        clean_id = str(item_id or "").strip()
+        if not clean_id:
+            return False
+        target_card = self._last_edited_card
+        if target_card is None and self._last_edited_cell is not None:
+            line_id, col_id = self._last_edited_cell
+            target_card = self.data.get_card(line_id, col_id)
+        if target_card is None:
+            return False
+        target_card.binder_item_id = clean_id
+        if self.project:
+            self.project.mark_dirty()
+            self.save_to_project()
+        self._refresh_matrix()
+        return True
+
+    def request_open_or_create_for_cell(self, row: int, col: int) -> bool:
+        """Programmatically opens the linked Binder chapter or requests creation for a cell's card."""
+        if not (0 <= row < len(self.data.plotlines) and 0 <= col < len(self.data.columns)):
+            return False
+        line = self.data.plotlines[row]
+        column = self.data.columns[col]
+        card = self.data.get_card(line.id, column.id)
+        if card is None:
+            return False
+        self._last_edited_cell = (line.id, column.id)
+        self._last_edited_card = card
+        if card.binder_item_id:
+            self.open_binder_item_requested.emit(card.binder_item_id)
+            self.open_binder_scene.emit(card.binder_item_id)
+        else:
+            self.create_linked_scene_requested.emit(card.title, card.description)
+        return True
+
     def _on_cell_double_click(self, table_item):
         r = table_item.row()
         c = table_item.column()
@@ -356,17 +409,28 @@ class PlottrTimelineTab(QWidget):
             line = self.data.plotlines[r]
             col = self.data.columns[c]
             card = self.data.get_card(line.id, col.id)
+            self._last_edited_cell = (line.id, col.id)
 
             diag = SceneCardDialog(card, self)
             if diag.exec() == QDialog.DialogCode.Accepted:
                 if diag.deleted:
                     self.data.remove_card(line.id, col.id)
+                    self._last_edited_card = None
+                    if self.project:
+                        self.project.mark_dirty()
+                    self._refresh_matrix()
                 else:
                     updated = diag.get_card()
                     self.data.set_card(line.id, col.id, updated)
-                if self.project:
-                    self.project.mark_dirty()
-                self._refresh_matrix()
+                    self._last_edited_card = updated
+                    if self.project:
+                        self.project.mark_dirty()
+                    self._refresh_matrix()
+                    if diag.link_action == "open" and updated.binder_item_id:
+                        self.open_binder_item_requested.emit(updated.binder_item_id)
+                        self.open_binder_scene.emit(updated.binder_item_id)
+                    elif diag.link_action == "create":
+                        self.create_linked_scene_requested.emit(updated.title, updated.description)
 
     def _add_plotline(self):
         title, ok = QInputDialog.getText(self, "New Plotline", "Plotline name (e.g., Subplot B, Mystery):")
@@ -444,4 +508,5 @@ class PlottrTimelineTab(QWidget):
 
         self.save_to_project()
         self.project.save()
+        self._refresh_matrix()
         QMessageBox.information(self, "Sync Complete", f"Successfully synced {created_count} scene cards into your Scrivener Binder!")

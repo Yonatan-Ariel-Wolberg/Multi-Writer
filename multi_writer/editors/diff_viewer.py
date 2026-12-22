@@ -1,17 +1,18 @@
 """
 Visual Manuscript Diff Viewer (Legal and revision tracking).
-Displays side-by-side comparison of drafts and snapshots with theme-aware HTML highlighting.
+Displays side-by-side comparison of project chapters, document snapshots, and external drafts
+with theme-aware HTML highlighting.
 """
 
 import difflib
 import html
 import os
-from typing import Optional
+from typing import Any, List, Optional, Tuple
 
 try:
     from PyQt6.QtWidgets import (
         QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-        QFileDialog, QLabel, QTextBrowser, QScrollArea, QFrame,
+        QFileDialog, QLabel, QTextBrowser, QScrollArea, QFrame, QComboBox,
     )
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QColor
@@ -26,7 +27,7 @@ except ImportError:
         def __init__(self): self._cbs = []
         def connect(self, cb): self._cbs.append(cb)
         def emit(self, *a, **k):
-            for cb in self._cbs: cb(*a, **k)
+            for cb in list(self._cbs): cb(*a, **k)
 
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
@@ -34,9 +35,10 @@ except ImportError:
             self._html = ""
             self._text = ""
             self._stylesheet = ""
+            self._signals_blocked = False
 
         def __getattr__(self, name):
-            if name in ("clicked",):
+            if name in ("clicked", "currentIndexChanged", "currentTextChanged"):
                 if name not in self._signals:
                     self._signals[name] = _DummySignal()
                 return self._signals[name]
@@ -62,7 +64,56 @@ except ImportError:
         def setHorizontalScrollBarPolicy(self, *a, **k): pass
         def setFixedHeight(self, *a, **k): pass
         def setMinimumWidth(self, *a, **k): pass
+        def blockSignals(self, b): self._signals_blocked = bool(b)
+        def viewport(self): return self
         def page(self): return _DummyPage()
+
+    class _DummyComboBox(_DummyWidget):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._entries: List[Tuple[str, Any]] = []
+            self._index: int = -1
+
+        def clear(self):
+            self._entries.clear()
+            self._index = -1
+
+        def addItem(self, text: str, userData: Any = None):
+            self._entries.append((str(text), userData))
+            if self._index == -1:
+                self._index = 0
+
+        def addItems(self, items):
+            for it in items:
+                self.addItem(str(it), None)
+
+        def count(self) -> int:
+            return len(self._entries)
+
+        def itemText(self, idx: int) -> str:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][0]
+            return ""
+
+        def itemData(self, idx: int) -> Any:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][1]
+            return None
+
+        def currentIndex(self) -> int:
+            return self._index
+
+        def setCurrentIndex(self, idx: int):
+            if 0 <= idx < len(self._entries):
+                self._index = idx
+                if not self._signals_blocked and "currentIndexChanged" in self._signals:
+                    self._signals["currentIndexChanged"].emit(idx)
+
+        def currentText(self) -> str:
+            return self.itemText(self._index)
+
+        def currentData(self) -> Any:
+            return self.itemData(self._index)
 
     QWidget = _DummyWidget
     QVBoxLayout = _DummyWidget
@@ -72,6 +123,7 @@ except ImportError:
     QLabel = _DummyWidget
     QTextBrowser = _DummyWidget
     QScrollArea = _DummyWidget
+    QComboBox = _DummyComboBox
 
     class QFrame(_DummyWidget):
         class Shape:
@@ -95,13 +147,15 @@ except ImportError:
 
 
 class ManuscriptDiffViewer(QWidget):
-    """Side-by-side HTML manuscript revision diff viewer with dark/light theme support."""
+    """Side-by-side HTML manuscript revision diff viewer with project chapter/snapshot awareness and dark/light theme support."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._is_dark_theme: bool = True
         self._has_diff: bool = False
         self._last_html: str = ""
+        self._project: Any = None
+        self._active_doc_id: Optional[str] = None
 
         self.orig_text: str = ""
         self.rev_text: str = ""
@@ -112,23 +166,68 @@ class ManuscriptDiffViewer(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Compact scrollable toolbar
+        # Row 1: Project Chapters & Snapshots Comparison Bar
+        self.project_bar_scroll = QScrollArea()
+        self.project_bar_scroll.setObjectName("DiffProjectBarScroll")
+        self.project_bar_scroll.setWidgetResizable(True)
+        self.project_bar_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.project_bar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.project_bar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.project_bar_scroll.setFixedHeight(38)
+        self.project_bar_scroll.setMinimumWidth(0)
+
+        self.project_bar_widget = QWidget()
+        self.project_bar_widget.setObjectName("DiffProjectBar")
+        pb = QHBoxLayout(self.project_bar_widget)
+        pb.setContentsMargins(10, 3, 10, 3)
+        pb.setSpacing(6)
+
+        self.lbl_left = QLabel("<b>Left:</b>")
+        pb.addWidget(self.lbl_left)
+
+        self.cb_left_source = QComboBox()
+        self.cb_left_source.setMinimumWidth(180)
+        pb.addWidget(self.cb_left_source)
+
+        self.lbl_right = QLabel("<b>Right:</b>")
+        pb.addWidget(self.lbl_right)
+
+        self.cb_right_source = QComboBox()
+        self.cb_right_source.setMinimumWidth(180)
+        pb.addWidget(self.cb_right_source)
+
+        self.btn_compare_selected = QPushButton("⇄ Compare Selected")
+        self.btn_compare_selected.setObjectName("DiffCompareButton")
+        self.btn_compare_selected.setToolTip("Compare the selected project chapters, snapshots, or external drafts")
+        self.btn_compare_selected.clicked.connect(self.compare_selected)
+        pb.addWidget(self.btn_compare_selected)
+
+        self.btn_refresh_sources = QPushButton("↻ Refresh")
+        self.btn_refresh_sources.setToolTip("Refresh project chapters and snapshots list")
+        self.btn_refresh_sources.clicked.connect(self.refresh_sources)
+        pb.addWidget(self.btn_refresh_sources)
+
+        pb.addStretch()
+        self.project_bar_scroll.setWidget(self.project_bar_widget)
+        layout.addWidget(self.project_bar_scroll)
+
+        # Row 2: External File Comparison Toolbar (backward-compatible)
         self.toolbar_scroll = QScrollArea()
         self.toolbar_scroll.setObjectName("DiffToolbarScroll")
         self.toolbar_scroll.setWidgetResizable(True)
         self.toolbar_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.toolbar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.toolbar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.toolbar_scroll.setFixedHeight(40)
+        self.toolbar_scroll.setFixedHeight(36)
         self.toolbar_scroll.setMinimumWidth(0)
 
         self.toolbar_widget = QWidget()
         self.toolbar_widget.setObjectName("DiffToolbar")
         tb = QHBoxLayout(self.toolbar_widget)
-        tb.setContentsMargins(10, 4, 10, 4)
+        tb.setContentsMargins(10, 3, 10, 3)
         tb.setSpacing(8)
 
-        self.lbl_info = QLabel("<b>Side-by-Side Manuscript Diff</b>")
+        self.lbl_info = QLabel("<b>External Files:</b>")
         tb.addWidget(self.lbl_info)
 
         self.btn_load_orig = QPushButton("📂 Select Original Draft")
@@ -137,7 +236,7 @@ class ManuscriptDiffViewer(QWidget):
         self.btn_load_rev = QPushButton("📂 Select Revised Draft")
         self.btn_load_rev.clicked.connect(self._select_revised)
 
-        self.btn_compare = QPushButton("⚡ Compare")
+        self.btn_compare = QPushButton("⚡ Compare Files")
         self.btn_compare.setObjectName("DiffCompareButton")
         self.btn_compare.clicked.connect(self._compare_files)
 
@@ -171,7 +270,162 @@ class ManuscriptDiffViewer(QWidget):
             self.viewer = QTextBrowser()
 
         layout.addWidget(self.viewer)
+        self.refresh_sources()
         self.apply_theme(self._is_dark_theme)
+
+    # ------------------------------------------------------------------
+    # Project & Snapshot Source Integration
+    # ------------------------------------------------------------------
+
+    def set_project(self, project: Any) -> None:
+        """Bind a MultiWriterProject so Diff Viewer can compare project chapters and snapshots."""
+        self._project = project
+        if self._active_doc_id and (
+            project is None or self._active_doc_id not in getattr(project, "items", {})
+        ):
+            self._active_doc_id = None
+        self.refresh_sources()
+
+    def set_active_document(self, item_id: Optional[str]) -> None:
+        """Set the active Binder document so its snapshots appear in Left/Right comparison pickers."""
+        self._active_doc_id = item_id
+        self.refresh_sources()
+
+    def _collect_project_documents(self) -> List[Tuple[str, str]]:
+        """Collects non-trash document (item_id, title) pairs in Binder DFS order."""
+        proj = self._project
+        if proj is None or not hasattr(proj, "items"):
+            return []
+
+        docs: List[Tuple[str, str]] = []
+        visited = set()
+        items = getattr(proj, "items", {})
+        is_in_trash = getattr(proj, "is_in_trash", None)
+
+        def _walk(item_id: str) -> None:
+            if item_id in visited or item_id not in items:
+                return
+            visited.add(item_id)
+            item = items[item_id]
+            if callable(is_in_trash) and is_in_trash(item_id):
+                return
+            item_type = getattr(item, "type", "text")
+            if item_type == "trash":
+                return
+            if item_type != "folder":
+                docs.append((item_id, str(getattr(item, "title", item_id))))
+            for child_id in getattr(item, "children", []) or []:
+                _walk(child_id)
+
+        root_ids = getattr(proj, "root_item_ids", None)
+        if root_ids:
+            for rid in root_ids:
+                _walk(rid)
+        for iid in list(items.keys()):
+            if iid not in visited:
+                _walk(iid)
+        return docs
+
+    def refresh_sources(self) -> None:
+        """Populate cb_left_source and cb_right_source with project chapters, snapshots, and External File."""
+        entries: List[Tuple[str, Tuple[Any, ...]]] = []
+
+        # 1. Project chapters / text documents
+        docs = self._collect_project_documents()
+        for item_id, title in docs:
+            entries.append((f"📄 {title}", ("doc", item_id, title)))
+
+        # 2. Snapshots of the active document (plus any document if active has none)
+        proj = self._project
+        snap_doc_id = self._active_doc_id
+        if proj is not None and snap_doc_id and hasattr(proj, "list_snapshots"):
+            active_item = getattr(proj, "items", {}).get(snap_doc_id)
+            active_title = str(getattr(active_item, "title", snap_doc_id)) if active_item else str(snap_doc_id)
+            try:
+                snaps = proj.list_snapshots(snap_doc_id) or []
+            except Exception:
+                snaps = []
+            for snap in snaps:
+                snap_id = snap.get("id", "")
+                if not snap_id:
+                    continue
+                date_str = snap.get("date_str") or snap_id
+                note = (snap.get("note") or "").strip()
+                suffix = f" — {note}" if note else ""
+                label = f"📸 Snapshot: {active_title} ({date_str}{suffix})"
+                display_title = f"{active_title} [Snapshot {date_str}]"
+                entries.append((label, ("snap", snap_doc_id, snap_id, display_title)))
+
+        # 3. External File fallback option
+        entries.append(("External File...", ("external",)))
+
+        for cb in (self.cb_left_source, self.cb_right_source):
+            cb.blockSignals(True)
+            cb.clear()
+            for label, payload in entries:
+                cb.addItem(label, payload)
+            cb.blockSignals(False)
+
+        # Smart default selection: latest snapshot vs active doc, or first two docs
+        snap_indices = [i for i, (_, p) in enumerate(entries) if p[0] == "snap"]
+        doc_indices = [i for i, (_, p) in enumerate(entries) if p[0] == "doc"]
+        active_doc_idx = next(
+            (i for i, (_, p) in enumerate(entries) if p[0] == "doc" and p[1] == self._active_doc_id),
+            None,
+        )
+
+        if snap_indices and active_doc_idx is not None:
+            self.cb_left_source.setCurrentIndex(snap_indices[0])
+            self.cb_right_source.setCurrentIndex(active_doc_idx)
+        elif len(doc_indices) >= 2:
+            left_idx = doc_indices[0]
+            right_idx = active_doc_idx if (active_doc_idx is not None and active_doc_idx != left_idx) else doc_indices[1]
+            self.cb_left_source.setCurrentIndex(left_idx)
+            self.cb_right_source.setCurrentIndex(right_idx)
+        elif doc_indices:
+            self.cb_left_source.setCurrentIndex(doc_indices[0])
+            self.cb_right_source.setCurrentIndex(doc_indices[0])
+
+    def _resolve_source_payload(self, payload: Any, side: str) -> Optional[Tuple[str, str]]:
+        if not payload or not isinstance(payload, tuple):
+            return None
+        kind = payload[0]
+        if kind == "doc":
+            item_id, title = payload[1], payload[2]
+            if self._project is None:
+                return None
+            return (self._project.get_text(item_id), str(title))
+        if kind == "snap":
+            item_id, snap_id, title = payload[1], payload[2], payload[3]
+            if self._project is None:
+                return None
+            return (self._project.get_snapshot_text(item_id, snap_id), str(title))
+        if kind == "external":
+            if side == "left":
+                return (self.orig_text, self.orig_title)
+            return (self.rev_text, self.rev_title)
+        return None
+
+    def compare_selected(self) -> bool:
+        """Compare the currently selected Left and Right sources and render the diff."""
+        left_res = self._resolve_source_payload(self.cb_left_source.currentData(), side="left")
+        right_res = self._resolve_source_payload(self.cb_right_source.currentData(), side="right")
+        if left_res is None or right_res is None:
+            self._render_empty_state()
+            return False
+        left_text, left_title = left_res
+        right_text, right_title = right_res
+        self.set_diff(
+            left_text,
+            right_text,
+            original_title=left_title,
+            revised_title=right_title,
+        )
+        return True
+
+    # ------------------------------------------------------------------
+    # Theme & Rendering
+    # ------------------------------------------------------------------
 
     def apply_theme(self, dark: bool) -> None:
         """Applies Dark or Light styling to toolbar, diff viewer surface, and rendered HTML."""
@@ -179,6 +433,7 @@ class ManuscriptDiffViewer(QWidget):
 
         if self._is_dark_theme:
             bar_bg = "#111827"
+            bar_alt = "#1e293b"
             bar_border = "#1f2937"
             btn_bg = "#1f2937"
             btn_hover = "#374151"
@@ -188,6 +443,7 @@ class ManuscriptDiffViewer(QWidget):
             scroll_handle = "#334155"
         else:
             bar_bg = "#f8fafc"
+            bar_alt = "#f1f5f9"
             bar_border = "#e2e8f0"
             btn_bg = "#ffffff"
             btn_hover = "#e2e8f0"
@@ -195,6 +451,29 @@ class ManuscriptDiffViewer(QWidget):
             text_fg = "#0f172a"
             viewer_bg = "#ffffff"
             scroll_handle = "#cbd5e1"
+
+        self.project_bar_scroll.setStyleSheet(
+            f"QScrollArea#DiffProjectBarScroll {{ background-color: {bar_alt}; border: none; border-bottom: 1px solid {bar_border}; }}"
+            f"QScrollArea#DiffProjectBarScroll QScrollBar:horizontal {{ height: 4px; background: transparent; }}"
+            f"QScrollArea#DiffProjectBarScroll QScrollBar::handle:horizontal {{ background: {scroll_handle}; border-radius: 2px; }}"
+        )
+        if hasattr(self.project_bar_scroll, "viewport"):
+            try:
+                self.project_bar_scroll.viewport().setStyleSheet(f"background-color: {bar_alt};")
+            except Exception:
+                pass
+        self.project_bar_widget.setStyleSheet(
+            f"QWidget#DiffProjectBar {{ background-color: {bar_alt}; color: {text_fg}; }}"
+            f"QWidget#DiffProjectBar QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
+            f"QWidget#DiffProjectBar QComboBox {{ background-color: {btn_bg}; color: {text_fg}; "
+            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 8px; font-size: 11px; max-height: 25px; }}"
+            f"QWidget#DiffProjectBar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
+            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; max-height: 25px; }}"
+            f"QWidget#DiffProjectBar QPushButton:hover {{ background-color: {btn_hover}; }}"
+            f"QWidget#DiffProjectBar QPushButton#DiffCompareButton {{ background-color: #4f46e5; color: #ffffff; "
+            f"border: 1px solid #4338ca; font-weight: 600; }}"
+            f"QWidget#DiffProjectBar QPushButton#DiffCompareButton:hover {{ background-color: #4338ca; }}"
+        )
 
         self.toolbar_scroll.setStyleSheet(
             f"QScrollArea#DiffToolbarScroll {{ background-color: {bar_bg}; border: none; border-bottom: 1px solid {bar_border}; }}"
@@ -208,9 +487,9 @@ class ManuscriptDiffViewer(QWidget):
                 pass
         self.toolbar_widget.setStyleSheet(
             f"QWidget#DiffToolbar {{ background-color: {bar_bg}; color: {text_fg}; }}"
-            f"QWidget#DiffToolbar QLabel {{ color: {text_fg}; background: transparent; font-size: 12px; }}"
+            f"QWidget#DiffToolbar QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
             f"QWidget#DiffToolbar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
-            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 4px 10px; font-size: 11px; }}"
+            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; max-height: 25px; }}"
             f"QWidget#DiffToolbar QPushButton:hover {{ background-color: {btn_hover}; }}"
             f"QWidget#DiffToolbar QPushButton#DiffCompareButton {{ background-color: #4f46e5; color: #ffffff; "
             f"border: 1px solid #4338ca; font-weight: 600; }}"
@@ -310,8 +589,8 @@ class ManuscriptDiffViewer(QWidget):
         <h2>Compare Manuscript Drafts &amp; Snapshots</h2>
         <p>Inspect exact line-by-line additions, edits, and deletions side by side.</p>
         <ol>
-            <li>Click <b>Select Original Draft</b> and <b>Select Revised Draft</b> above to load two files, or compare any saved <b>Snapshot</b> from the Inspector panel.</li>
-            <li>Click <b>Compare</b> to highlight insertions, changes, and deletions across both drafts.</li>
+            <li>Choose any two project chapters or saved <b>Snapshots</b> from the <b>Left</b> and <b>Right</b> dropdowns above and click <b>Compare Selected</b>.</li>
+            <li>Or load two external draft files below and click <b>Compare Files</b>.</li>
         </ol>
         {status_note}
     </div>
