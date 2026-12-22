@@ -109,15 +109,11 @@ SUMS_URL="https://github.com/${REPO}/releases/latest/download/SHA256SUMS.txt"
 echo -e "Detected OS: ${GREEN}${OS}${NC} (${ARCH})"
 
 if [ "$OS" = "Darwin" ]; then
-    echo -e "Preparing installation for ${CYAN}macOS${NC}..."
+    echo -e "Preparing strictly rootless per-user installation for ${CYAN}macOS${NC}..."
     INSTALL_DIR="$HOME/.local/share/multi-writer"
     DEST_DIR="$HOME/Applications/Multi-Writer"
-    if [ -d "/Applications" ] && [ -w "/Applications" ]; then
-        APPS_DIR="/Applications"
-    else
-        APPS_DIR="$HOME/Applications"
-    fi
-    mkdir -p "$APPS_DIR" "$HOME/Applications" "$INSTALL_DIR" "$HOME/.local/bin"
+    APPS_DIR="$HOME/Applications"
+    mkdir -p "$APPS_DIR" "$INSTALL_DIR" "$HOME/.local/bin"
 
     ARTIFACT="Multi-Writer-macOS.zip"
     RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
