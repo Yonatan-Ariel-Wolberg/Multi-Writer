@@ -4,7 +4,7 @@
 ; ==============================================================================
 
 #define MyAppName "Multi-Writer"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Yonatan Ariel Wolberg"
 #define MyAppURL "https://yonatan-ariel-wolberg.github.io/Multi-Writer/"
 #define MyAppExeName "Multi-Writer.exe"
@@ -62,6 +62,9 @@ Root: HKCU; Subkey: "Software\MultiWriterStudio"; Flags: uninsdeletekeyifempty d
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+Type: filesandordirs; Name: "{localappdata}\Multi-Writer\ollama_models"
+Type: filesandordirs; Name: "{localappdata}\Multi-Writer\ollama_bundle"
+Type: dirifempty; Name: "{localappdata}\Multi-Writer"
 Type: filesandordirs; Name: "{localappdata}\MultiWriterStudio\Multi-Writer"
 Type: dirifempty; Name: "{localappdata}\MultiWriterStudio"
 Type: filesandordirs; Name: "{userappdata}\MultiWriterStudio\Multi-Writer"

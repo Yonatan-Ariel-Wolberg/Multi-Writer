@@ -6,13 +6,17 @@ bundling, Inno Setup configuration, and cross-file mirror parity.
 
 import base64
 import hashlib
+import io
+import json
 import os
 import re
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -484,7 +488,7 @@ class TestInstallerGuiAndCleanUninstall(unittest.TestCase):
             with open(docs_proj_file, "w", encoding="utf-8") as fh:
                 fh.write('{"title": "Doctoral Thesis"}')
 
-            # Populate shortcuts, wrappers, icons, and caches across platforms
+            # Populate shortcuts, wrappers, icons, caches, and offline AI model caches across platforms
             removable_files = [
                 os.path.join(fake_home, ".local", "share", "applications", "multi-writer.desktop"),
                 os.path.join(fake_home, "Desktop", "multi-writer.desktop"),
@@ -492,10 +496,15 @@ class TestInstallerGuiAndCleanUninstall(unittest.TestCase):
                 os.path.join(fake_home, ".local", "bin", "multi-writer"),
                 os.path.join(fake_home, ".local", "bin", "uninstall-multi-writer"),
                 os.path.join(fake_home, ".local", "share", "icons", "hicolor", "256x256", "apps", "multi-writer.png"),
+                os.path.join(fake_home, ".local", "share", "multi-writer", "ollama_models", "blobs", "sha256-test"),
+                os.path.join(fake_home, ".local", "share", "multi-writer", "ollama_bundle", "bin", "ollama"),
                 os.path.join(fake_home, "Applications", "Multi-Writer.app", "Contents", "Info.plist"),
+                os.path.join(fake_home, "Library", "Application Support", "Multi-Writer", "ollama_models", "blobs", "sha256-mac"),
                 os.path.join(fake_home, ".config", "MultiWriterStudio", "Multi-Writer.conf"),
                 os.path.join(fake_home, ".cache", "MultiWriterStudio", "cache.bin"),
                 os.path.join(fake_localappdata, "MultiWriterStudio", "Multi-Writer", "state.json"),
+                os.path.join(fake_localappdata, "Multi-Writer", "ollama_models", "blobs", "sha256-win"),
+                os.path.join(fake_localappdata, "Multi-Writer", "ollama_bundle", "bin", "ollama.exe"),
                 os.path.join(fake_appdata, "MultiWriterStudio", "settings.ini"),
                 os.path.join(fake_appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Multi-Writer", "Multi-Writer.lnk"),
             ]
@@ -600,6 +609,8 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
 
             # 2. Test uninstall.sh preserving manuscripts by default and purging on --purge-user-data --yes
             app_dir = os.path.join(tmp_home, ".local", "share", "multi-writer")
+            ollama_models_blob = os.path.join(app_dir, "ollama_models", "blobs", "sha256-gemma3")
+            ollama_bundle_bin = os.path.join(app_dir, "ollama_bundle", "bin", "ollama")
             bin_wrapper = os.path.join(tmp_home, ".local", "bin", "multi-writer")
             unins_wrapper = os.path.join(tmp_home, ".local", "bin", "uninstall-multi-writer")
             cache_dir = os.path.join(tmp_home, ".cache", "MultiWriterStudio")
@@ -608,6 +619,8 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
 
             for path in (
                 os.path.join(app_dir, "run.py"),
+                ollama_models_blob,
+                ollama_bundle_bin,
                 bin_wrapper,
                 unins_wrapper,
                 desktop_file,
@@ -623,6 +636,8 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
             res_unins = subprocess.run(["bash", uninstall_sh, "--yes"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(res_unins.returncode, 0, res_unins.stderr)
             self.assertFalse(os.path.exists(app_dir))
+            self.assertFalse(os.path.exists(ollama_models_blob))
+            self.assertFalse(os.path.exists(ollama_bundle_bin))
             self.assertFalse(os.path.exists(bin_wrapper))
             self.assertFalse(os.path.exists(unins_wrapper))
             self.assertFalse(os.path.exists(desktop_file))
@@ -678,8 +693,12 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("RestartApplications=no", iss)
         self.assertIn('WorkingDir: "{userdocs}"', iss)
         self.assertIn(r'Source: "..\uninstall.ps1"; DestDir: "{app}"', iss)
+        self.assertIn('#define MyAppVersion "1.3.0"', iss)
         self.assertIn("[UninstallDelete]", iss)
         self.assertIn(r'Type: filesandordirs; Name: "{app}"', iss)
+        self.assertIn(r'Type: filesandordirs; Name: "{localappdata}\Multi-Writer\ollama_models"', iss)
+        self.assertIn(r'Type: filesandordirs; Name: "{localappdata}\Multi-Writer\ollama_bundle"', iss)
+        self.assertIn(r'Type: dirifempty; Name: "{localappdata}\Multi-Writer"', iss)
         self.assertIn(r'Type: filesandordirs; Name: "{localappdata}\MultiWriterStudio\Multi-Writer"', iss)
         self.assertIn(r'Type: dirifempty; Name: "{localappdata}\MultiWriterStudio"', iss)
         self.assertIn(r'Type: filesandordirs; Name: "{userappdata}\MultiWriterStudio\Multi-Writer"', iss)
@@ -724,9 +743,17 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("choco install innosetup", wf_text)
         self.assertIn("gh release upload", wf_text)
         self.assertNotIn("actions/upload-artifact", wf_text)
-        self.assertIn("v1.2.0", wf_text)
+        self.assertIn("v1.3.0", wf_text)
+        self.assertNotIn("v1.2.0", wf_text)
         self.assertNotIn("v1.1.3", wf_text)
         self.assertNotIn("v1.1.0", wf_text)
+        self.assertIn("scripts/bundle_offline_ollama.py", wf_text)
+        self.assertIn("--model gemma3:1b", wf_text)
+        self.assertIn("--cpu-only-eco", wf_text)
+        self.assertIn("-OfflineAI.", wf_text)
+        self.assertIn("2_000_000_000", wf_text)
+        self.assertIn("SHA256SUMS-${PLATFORM_ID}-offlineai.txt", wf_text)
+        self.assertIn("unset GH_TOKEN GITHUB_TOKEN", wf_text)
 
         for script_rel in ("build_windows.bat", "build_macos.sh", "build_unix.sh"):
             with open(os.path.join(REPO_ROOT, script_rel), "r", encoding="utf-8") as fh:
@@ -773,6 +800,22 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("uninstall.sh", html)
         self.assertIn("switchTerminalMode", html)
         self.assertIn("Documents/Multi-Writer Projects", html)
+        self.assertIn("Multi-Writer-Windows-OfflineAI.zip", html)
+        self.assertIn("Multi-Writer-macOS-OfflineAI.zip", html)
+        self.assertIn("Multi-Writer-Linux-OfflineAI.tar.gz", html)
+        self.assertIn("gemma3:1b", html)
+        self.assertIn("llama3.2:1b", html)
+        self.assertIn("smollm2:360m", html)
+
+        with open(os.path.join(REPO_ROOT, "uninstall.ps1"), "r", encoding="utf-8") as fh:
+            unins_ps1 = fh.read()
+        self.assertIn(r'Multi-Writer\ollama_models', unins_ps1)
+        self.assertIn(r'Multi-Writer\ollama_bundle', unins_ps1)
+
+        with open(os.path.join(REPO_ROOT, "uninstall.sh"), "r", encoding="utf-8") as fh:
+            unins_sh = fh.read()
+        self.assertIn("$HOME/.local/share/multi-writer/ollama_models", unins_sh)
+        self.assertIn("$HOME/Library/Application Support/Multi-Writer/ollama_models", unins_sh)
 
     def test_strictly_rootless_installers_no_sudo_or_admin(self):
         """Verify install.sh and install.ps1 are 100% rootless (zero sudo, zero HKLM, zero RunAs)."""
@@ -796,6 +839,237 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
                 f"Rootless violation: '-Verb RunAs' found in {ps_rel}",
             )
             self.assertIn("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Multi-Writer", ps_text, ps_rel)
+
+
+class TestOfflineOllamaBundleBuilder(unittest.TestCase):
+    """Verify scripts/bundle_offline_ollama.py dry-run, CPU-only eco stripping, traversal guards, and provenance."""
+
+    @classmethod
+    def setUpClass(cls):
+        scripts_dir = os.path.join(REPO_ROOT, "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import bundle_offline_ollama as mod
+        cls.bundle_mod = mod
+
+    def test_dry_run_cli_all_platforms_no_network(self):
+        script_path = os.path.join(REPO_ROOT, "scripts", "bundle_offline_ollama.py")
+        expected_assets = {
+            "windows": "ollama-windows-amd64.zip",
+            "macos": "ollama-darwin.tgz",
+            "linux": "ollama-linux-amd64.tar.zst",
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for plat, first_asset in expected_assets.items():
+                out_dir = os.path.join(tmp_dir, f"bundle_{plat}")
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        script_path,
+                        "--out-dir",
+                        out_dir,
+                        "--platform",
+                        plat,
+                        "--cpu-only-eco",
+                        "--dry-run",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"dry-run failed for {plat}: {proc.stderr}")
+                plan = json.loads(proc.stdout)
+                self.assertTrue(plan["dry_run"])
+                self.assertEqual(plan["platform"], plat)
+                self.assertEqual(plan["model"], "gemma3:1b")
+                self.assertEqual(plan["model_origin"], "Google (USA/UK)")
+                self.assertTrue(plan["cpu_only_eco"])
+                self.assertTrue(plan["airgapped_ready"])
+                self.assertIn(first_asset, plan["asset_candidates"])
+                self.assertEqual(plan["licenses"]["Ollama"], "MIT")
+                self.assertEqual(plan["licenses"]["Gemma 3"], "Gemma Terms")
+                # Dry-run must not create files or download anything
+                self.assertFalse(os.path.exists(out_dir))
+
+    def test_cpu_only_eco_gpu_stripping_filter(self):
+        mod = self.bundle_mod
+        # Must keep CPU binaries and ggml CPU libraries
+        kept = [
+            "ollama.exe",
+            "bin/ollama",
+            "lib/ollama/libggml-base.so",
+            "lib/ollama/libggml-cpu-haswell.so",
+            "lib/ollama/ggml-base.dll",
+            "lib/ollama/ggml-cpu-sse42.dll",
+        ]
+        for path in kept:
+            self.assertFalse(mod.should_strip_for_cpu_eco(path, cpu_only_eco=True), f"Should keep {path}")
+
+        # Must strip CUDA, cuBLAS, cudart, ROCm, hipBLAS, rocBLAS, Vulkan
+        stripped = [
+            "lib/ollama/cuda_v12/libggml-cuda.so",
+            "lib/ollama/cuda_v12/cublas64_12.dll",
+            "lib/ollama/cuda_v12/cudart64_12.dll",
+            "lib/ollama/rocm/libggml-rocm.so",
+            "lib/ollama/rocm/libhipblas.so",
+            "lib/ollama/rocm/rocblas/library/TensileLibrary.dat",
+            "lib/ollama/libggml-vulkan.so",
+            "lib/ollama/ggml-vulkan.dll",
+        ]
+        for path in stripped:
+            self.assertTrue(mod.should_strip_for_cpu_eco(path, cpu_only_eco=True), f"Should strip {path}")
+            self.assertFalse(mod.should_strip_for_cpu_eco(path, cpu_only_eco=False), f"Should keep when eco disabled: {path}")
+
+    def test_safe_zip_and_tar_extraction_filters_gpu_and_blocks_traversal(self):
+        mod = self.bundle_mod
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # 1. Clean Windows zip with CPU libs + GPU libs
+            win_zip = os.path.join(tmp_dir, "ollama-windows-amd64.zip")
+            with zipfile.ZipFile(win_zip, "w") as zf:
+                zf.writestr("ollama.exe", b"MZ-fake-exe")
+                zf.writestr("lib/ollama/ggml-base.dll", b"cpu-base")
+                zf.writestr("lib/ollama/ggml-cpu-x64.dll", b"cpu-runner")
+                zf.writestr("lib/ollama/cuda_v12/cublas64_12.dll", b"huge-cuda-blob")
+                zf.writestr("lib/ollama/rocm/hipblas.dll", b"huge-rocm-blob")
+                zf.writestr("lib/ollama/ggml-vulkan.dll", b"vulkan-blob")
+
+            win_out = os.path.join(tmp_dir, "win_bundle")
+            stats = mod.extract_ollama_archive_safe(win_zip, win_out, "windows", cpu_only_eco=True)
+            self.assertEqual(stats["stripped_count"], 3)
+            self.assertTrue(os.path.isfile(os.path.join(win_out, "bin", "ollama.exe")))
+            self.assertTrue(os.path.isfile(os.path.join(win_out, "lib", "ollama", "ggml-base.dll")))
+            self.assertTrue(os.path.isfile(os.path.join(win_out, "lib", "ollama", "ggml-cpu-x64.dll")))
+            self.assertFalse(os.path.exists(os.path.join(win_out, "lib", "ollama", "cuda_v12")))
+            self.assertFalse(os.path.exists(os.path.join(win_out, "lib", "ollama", "rocm")))
+            self.assertFalse(os.path.exists(os.path.join(win_out, "lib", "ollama", "ggml-vulkan.dll")))
+
+            # Write manifest and verify fields
+            manifest = mod.write_bundle_manifest(
+                win_out,
+                ollama_release_tag="v0.6.5",
+                model="gemma3:1b",
+                cpu_only_eco=True,
+                target_platform="windows",
+                asset_name="ollama-windows-amd64.zip",
+                stripped_gpu_files=stats["stripped_count"],
+            )
+            self.assertTrue(os.path.isfile(os.path.join(win_out, "BUNDLE_MANIFEST.json")))
+            self.assertEqual(manifest["ollama_release_tag"], "v0.6.5")
+            self.assertEqual(manifest["model"], "gemma3:1b")
+            self.assertEqual(manifest["model_origin"], "Google (USA/UK)")
+            self.assertTrue(manifest["cpu_only_eco"])
+            self.assertTrue(manifest["airgapped_ready"])
+            self.assertEqual(manifest["licenses"], {"Ollama": "MIT", "Gemma 3": "Gemma Terms"})
+
+            # 2. Zip-slip traversal MUST raise ValueError
+            evil_zip = os.path.join(tmp_dir, "evil.zip")
+            with zipfile.ZipFile(evil_zip, "w") as zf:
+                zf.writestr("../escape.txt", b"pwned")
+            with self.assertRaises(ValueError):
+                mod.extract_ollama_archive_safe(evil_zip, os.path.join(tmp_dir, "evil_win_out"), "windows")
+
+            # 3. Tar traversal MUST raise ValueError
+            evil_tgz = os.path.join(tmp_dir, "evil.tgz")
+            with tarfile.open(evil_tgz, "w:gz") as tf:
+                payload = b"pwned"
+                info = tarfile.TarInfo(name="../../escape.sh")
+                info.size = len(payload)
+                tf.addfile(info, io.BytesIO(payload))
+            with self.assertRaises(ValueError):
+                mod.extract_ollama_archive_safe(evil_tgz, os.path.join(tmp_dir, "evil_tar_out"), "linux")
+
+    def test_tar_zst_streaming_drains_trailing_zero_padding_without_sigpipe(self):
+        """Regression test: .tar.zst streaming must drain trailing tar zero-padding blocks before closing stdout."""
+        mod = self.bundle_mod
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # Build a real tar stream followed by 256 KB of trailing zero-padding blocks (> OS pipe buffer)
+            padded_tar_zst = os.path.join(tmp_dir, "ollama-linux-amd64.tar.zst")
+            tar_buf = io.BytesIO()
+            with tarfile.open(fileobj=tar_buf, mode="w:") as tf:
+                for name, data in (
+                    ("bin/ollama", b"#!/bin/sh\necho ollama\n"),
+                    ("lib/ollama/libggml-base.so", b"cpu-base"),
+                    ("lib/ollama/libggml-cpu-x64.so", b"cpu-x64"),
+                    ("lib/ollama/cuda_v12/libggml-cuda.so", b"huge-cuda"),
+                    ("lib/ollama/rocm/libhipblas.so", b"huge-rocm"),
+                ):
+                    info = tarfile.TarInfo(name=name)
+                    info.size = len(data)
+                    tf.addfile(info, io.BytesIO(data))
+            with open(padded_tar_zst, "wb") as fh:
+                fh.write(tar_buf.getvalue())
+                fh.write(b"\x00" * (256 * 1024))
+
+            # Cross-platform fake zstd -dc subprocess that writes 8 KB chunks and fails on BrokenPipeError
+            fake_zstd_py = os.path.join(tmp_dir, "fake_zstd.py")
+            with open(fake_zstd_py, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "import sys\n"
+                    "path = sys.argv[-1]\n"
+                    "with open(path, 'rb') as src:\n"
+                    "    while True:\n"
+                    "        chunk = src.read(8192)\n"
+                    "        if not chunk:\n"
+                    "            break\n"
+                    "        sys.stdout.buffer.write(chunk)\n"
+                    "        sys.stdout.buffer.flush()\n"
+                )
+
+            real_popen = subprocess.Popen
+
+            def fake_popen(cmd, *args, **kwargs):
+                if cmd and cmd[0] == "FAKE_ZSTD_BIN":
+                    return real_popen([sys.executable, fake_zstd_py, *cmd[1:]], *args, **kwargs)
+                return real_popen(cmd, *args, **kwargs)
+
+            out_dir = os.path.join(tmp_dir, "zst_out")
+            with mock.patch.object(mod.shutil, "which", side_effect=lambda name: "FAKE_ZSTD_BIN" if name == "zstd" else None), \
+                 mock.patch.object(mod.subprocess, "Popen", side_effect=fake_popen):
+                stats = mod.extract_ollama_archive_safe(padded_tar_zst, out_dir, "linux", cpu_only_eco=True)
+
+            self.assertEqual(stats["stripped_count"], 2)
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "bin", "ollama")))
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "lib", "ollama", "libggml-base.so")))
+            self.assertTrue(os.path.isfile(os.path.join(out_dir, "lib", "ollama", "libggml-cpu-x64.so")))
+            self.assertFalse(os.path.exists(os.path.join(out_dir, "lib", "ollama", "cuda_v12")))
+            self.assertFalse(os.path.exists(os.path.join(out_dir, "lib", "ollama", "rocm")))
+
+            # Also verify a traversal entry inside a streamed .tar.zst raises ValueError cleanly
+            evil_tar_zst = os.path.join(tmp_dir, "evil.tar.zst")
+            evil_buf = io.BytesIO()
+            with tarfile.open(fileobj=evil_buf, mode="w:") as tf:
+                payload = b"pwned"
+                info = tarfile.TarInfo(name="../escape_zst.sh")
+                info.size = len(payload)
+                tf.addfile(info, io.BytesIO(payload))
+            with open(evil_tar_zst, "wb") as fh:
+                fh.write(evil_buf.getvalue())
+                fh.write(b"\x00" * (128 * 1024))
+
+            with mock.patch.object(mod.shutil, "which", side_effect=lambda name: "FAKE_ZSTD_BIN" if name == "zstd" else None), \
+                 mock.patch.object(mod.subprocess, "Popen", side_effect=fake_popen):
+                with self.assertRaises(ValueError):
+                    mod.extract_ollama_archive_safe(evil_tar_zst, os.path.join(tmp_dir, "evil_zst_out"), "linux")
+
+    def test_trusted_model_provenance_no_untrusted_models_in_bundle_ci_or_docs(self):
+        disallowed_prefixes = (
+            "".join(["q", "w", "e", "n"]),
+            "".join(["d", "e", "e", "p", "s", "e", "e", "k"]),
+            "".join(["b", "a", "i", "c", "h", "u", "a", "n"]),
+            "".join(["c", "h", "a", "t", "g", "l", "m"]),
+        )
+        checked_files = (
+            "scripts/bundle_offline_ollama.py",
+            ".github/workflows/build-release.yml",
+            "docs/index.html",
+            "index.html",
+            "README.md",
+        )
+        for rel in checked_files:
+            with open(os.path.join(REPO_ROOT, rel), "r", encoding="utf-8") as fh:
+                lower_text = fh.read().lower()
+            for token in disallowed_prefixes:
+                self.assertNotIn(token, lower_text, f"Disallowed model token found in {rel}")
 
 
 if __name__ == "__main__":

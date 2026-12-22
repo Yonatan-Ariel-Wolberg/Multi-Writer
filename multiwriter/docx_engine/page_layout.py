@@ -4,8 +4,10 @@ Ensures landscape/portrait section transitions unlink headers & footers from pre
 sections (`is_linked_to_previous = False`) so earlier sections are never mutated.
 """
 
+from typing import Any, Dict, Optional
+
 from docx import Document
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Inches, Mm, Pt, RGBColor
 from docx.enum.section import WD_SECTION, WD_ORIENTATION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import parse_xml
@@ -15,20 +17,104 @@ from docx.oxml.ns import nsdecls, qn
 def enable_update_fields_on_open(doc: Document) -> None:
     """Set `<w:updateFields w:val="true"/>` in `word/settings.xml` so Word refreshes TOC/fields."""
     settings_el = doc.settings.element
-    if settings_el.find(qn("w:updateFields")) is None:
+    existing = settings_el.find(qn("w:updateFields"))
+    if existing is None:
         settings_el.append(parse_xml(f'<w:updateFields {nsdecls("w")} w:val="true"/>'))
+    else:
+        existing.set(qn("w:val"), "true")
 
 
-def setup_page_geometry(doc: Document, title: str = "") -> None:
-    """Configure default portrait A4 page margins, running header, and footer."""
+def _clamp_mm(val: float, lo: float = 5.0, hi: float = 80.0) -> float:
+    return max(lo, min(hi, float(val)))
+
+
+def apply_layout_margins_and_size(
+    sec,
+    layout: Optional[Dict[str, Any]] = None,
+    landscape: bool = False,
+) -> None:
+    """Apply paper dimensions, orientation, and margins from extracted LaTeX layout to a Word section."""
+    if not layout:
+        if landscape:
+            sec.orientation = WD_ORIENTATION.LANDSCAPE
+            sec.page_width = Inches(11.69)
+            sec.page_height = Inches(8.27)
+            sec.top_margin = Inches(0.8)
+            sec.bottom_margin = Inches(0.8)
+            sec.left_margin = Inches(1.0)
+            sec.right_margin = Inches(1.0)
+        else:
+            sec.orientation = WD_ORIENTATION.PORTRAIT
+            sec.page_width = Inches(8.27)    # A4 Width
+            sec.page_height = Inches(11.69)  # A4 Height
+            sec.top_margin = Inches(1.0)
+            sec.bottom_margin = Inches(1.0)
+            sec.left_margin = Inches(1.2)    # 3.0 cm binding margin
+            sec.right_margin = Inches(1.0)
+        return
+
+    # Determine base portrait dimensions in mm
+    if "page_width_mm" in layout and "page_height_mm" in layout:
+        base_w_mm = float(layout["page_width_mm"])
+        base_h_mm = float(layout["page_height_mm"])
+    elif "page_width_in" in layout and "page_height_in" in layout:
+        base_w_mm = float(layout["page_width_in"]) * 25.4
+        base_h_mm = float(layout["page_height_in"]) * 25.4
+    elif str(layout.get("paper_size", "")).lower() == "letterpaper":
+        base_w_mm, base_h_mm = 215.9, 279.4
+    else:
+        base_w_mm, base_h_mm = 210.0, 297.0
+
+    short_mm = min(base_w_mm, base_h_mm)
+    long_mm = max(base_w_mm, base_h_mm)
+
+    use_landscape = landscape or (layout.get("orientation") == "landscape" and not layout.get("_force_portrait"))
+    if use_landscape:
+        sec.orientation = WD_ORIENTATION.LANDSCAPE
+        sec.page_width = Mm(long_mm)
+        sec.page_height = Mm(short_mm)
+    else:
+        sec.orientation = WD_ORIENTATION.PORTRAIT
+        sec.page_width = Mm(short_mm)
+        sec.page_height = Mm(long_mm)
+
+    # Determine margins in mm
+    m_mm = layout.get("margins_mm")
+    m_in = layout.get("margins_in")
+    if isinstance(m_mm, dict) and all(k in m_mm for k in ("top", "bottom", "left", "right")):
+        top_mm = _clamp_mm(m_mm["top"])
+        bot_mm = _clamp_mm(m_mm["bottom"])
+        left_mm = _clamp_mm(m_mm["left"])
+        right_mm = _clamp_mm(m_mm["right"])
+    elif isinstance(m_in, dict) and all(k in m_in for k in ("top", "bottom", "left", "right")):
+        top_mm = _clamp_mm(float(m_in["top"]) * 25.4)
+        bot_mm = _clamp_mm(float(m_in["bottom"]) * 25.4)
+        left_mm = _clamp_mm(float(m_in["left"]) * 25.4)
+        right_mm = _clamp_mm(float(m_in["right"]) * 25.4)
+    else:
+        top_mm, bot_mm, left_mm, right_mm = 25.4, 25.4, 30.48, 25.4
+
+    if landscape and not layout.get("has_explicit_geometry"):
+        sec.top_margin = Inches(0.8)
+        sec.bottom_margin = Inches(0.8)
+        sec.left_margin = Inches(1.0)
+        sec.right_margin = Inches(1.0)
+    else:
+        sec.top_margin = Mm(top_mm)
+        sec.bottom_margin = Mm(bot_mm)
+        sec.left_margin = Mm(left_mm)
+        sec.right_margin = Mm(right_mm)
+
+
+def setup_page_geometry(
+    doc: Document,
+    title: str = "",
+    layout: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Configure page size, margins, running header, and footer (syncing LaTeX preamble layout if supplied)."""
     sec = doc.sections[0]
-    sec.orientation = WD_ORIENTATION.PORTRAIT
-    sec.page_width = Inches(8.27)    # A4 Width
-    sec.page_height = Inches(11.69)  # A4 Height
-    sec.top_margin = Inches(1.0)
-    sec.bottom_margin = Inches(1.0)
-    sec.left_margin = Inches(1.2)    # 3.0 cm binding margin
-    sec.right_margin = Inches(1.0)
+    is_land = bool(layout and layout.get("orientation") == "landscape")
+    apply_layout_margins_and_size(sec, layout=layout, landscape=is_land)
 
     # Title page unlinking
     if sec._sectPr.find(qn("w:titlePg")) is None:
@@ -88,31 +174,28 @@ def _unlink_section_headers_footers(sec) -> None:
     sec.first_page_footer.is_linked_to_previous = False
 
 
-def start_landscape_section(doc: Document, title: str = ""):
-    """Add a new landscape section for wide tables (11.69 x 8.27 in) with unlinked headers/footers."""
+def start_landscape_section(
+    doc: Document,
+    title: str = "",
+    layout: Optional[Dict[str, Any]] = None,
+):
+    """Add a new landscape section for wide tables/figures with unlinked headers/footers."""
     sec = doc.add_section(WD_SECTION.NEW_PAGE)
-    sec.orientation = WD_ORIENTATION.LANDSCAPE
-    sec.page_width = Inches(11.69)
-    sec.page_height = Inches(8.27)
-    sec.top_margin = Inches(0.8)
-    sec.bottom_margin = Inches(0.8)
-    sec.left_margin = Inches(1.0)
-    sec.right_margin = Inches(1.0)
+    apply_layout_margins_and_size(sec, layout=layout, landscape=True)
     _unlink_section_headers_footers(sec)
     setup_section_header_footer(sec, title)
     return sec
 
 
-def end_landscape_section(doc: Document, title: str = ""):
-    """Return to default portrait orientation with unlinked headers/footers."""
+def end_landscape_section(
+    doc: Document,
+    title: str = "",
+    layout: Optional[Dict[str, Any]] = None,
+):
+    """Return to portrait orientation matching the document layout with unlinked headers/footers."""
     sec = doc.add_section(WD_SECTION.NEW_PAGE)
-    sec.orientation = WD_ORIENTATION.PORTRAIT
-    sec.page_width = Inches(8.27)
-    sec.page_height = Inches(11.69)
-    sec.top_margin = Inches(1.0)
-    sec.bottom_margin = Inches(1.0)
-    sec.left_margin = Inches(1.2)
-    sec.right_margin = Inches(1.0)
+    portrait_layout = dict(layout, _force_portrait=True) if layout else None
+    apply_layout_margins_and_size(sec, layout=portrait_layout, landscape=False)
     _unlink_section_headers_footers(sec)
     setup_section_header_footer(sec, title)
     return sec

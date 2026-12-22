@@ -51,10 +51,10 @@ Multi-Writer consists of three cleanly bounded components:
 Visit **[yonatan-ariel-wolberg.github.io/Multi-Writer/](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)** to use the interactive browser playground with local auto-save persistence (`localStorage`) and registered Service Worker offline caching. On iOS/iPadOS and Android, use **Add to Home Screen** to install the Web PWA directly.
 
 ### Desktop Releases (Windows, macOS, Linux)
-Pre-built PyInstaller desktop packages and `SHA256SUMS.txt` checksums are published on [GitHub Releases](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases):
-- **Windows (x64):** `Multi-Writer-Setup.exe` (Inno Setup wizard) or `Multi-Writer-Windows.zip`
-- **macOS:** `Multi-Writer-macOS.zip` (`.app` bundle built for runner architecture)
-- **Linux (x64):** `Multi-Writer-Linux.tar.gz` or automated installer (`install.sh`)
+Pre-built PyInstaller desktop packages (both **Lean Installers** and **All-in-One Offline-AI Bundles** with portable Ollama + `gemma3:1b` pre-packed) and `SHA256SUMS.txt` checksums are published on [GitHub Releases](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases):
+- **Windows (x64):** `Multi-Writer-Setup.exe` (lean Inno Setup wizard), `Multi-Writer-Windows.zip` (lean portable), or `Multi-Writer-Windows-OfflineAI.zip` (All-in-One Offline AI Bundle)
+- **macOS:** `Multi-Writer-macOS.zip` (lean `.app` bundle) or `Multi-Writer-macOS-OfflineAI.zip` (All-in-One Offline AI `.app` Bundle)
+- **Linux (x64):** `Multi-Writer-Linux.tar.gz` (lean binary), `Multi-Writer-Linux-OfflineAI.tar.gz` (All-in-One Offline AI Bundle), or automated installer (`install.sh`)
 
 One-line installers (PEP 668 isolated `.venv` fallback + `SHA256SUMS.txt` verification):
 ```bash
@@ -65,6 +65,33 @@ curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bas
 # Windows (PowerShell)
 irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
 ```
+
+---
+
+## 🤖 Offline Eco-Mode AI (`gemma3:1b`)
+
+Multi-Writer ships with a **100% air-gapped, thermal-safe local AI assistant** with full project-wide context across all Binder chapters, synopses, Character & World Bible dossiers, Plottr timelines, Reference Library entries, Data Studio datasets, and Figures/Tables assets.
+
+### Lean Installer vs. All-in-One Offline-AI Bundle
+
+| Distribution | Included Runtime & Weights | Approximate Size | Internet Required | Admin / `sudo` Required |
+|---|---|---|---|---|
+| **Lean Installer** (`Setup.exe` / `Windows.zip` / `macOS.zip` / `Linux.tar.gz`) | Built-in pure-Python heuristic editorial assistant + optional one-time model pull | ~120–180 MB | None (optional opt-in once if pulling a local model) | None (100% rootless) |
+| **All-in-One Offline-AI Bundle** (`*-OfflineAI.zip` / `*-OfflineAI.tar.gz`) | Multi-Writer + portable CPU-only **Ollama** (MIT) + pre-packed **`gemma3:1b`** weights | ~1.0 GB | **Zero — works air-gapped out of the box** | None (100% rootless) |
+
+### Trusted US/European Open-Source Model Catalog
+- **`gemma3:1b`** *(Default Recommended)* — **Google (USA/UK)** • ~815 MB disk • ~1.2 GB RAM • Gemma Terms
+- **`llama3.2:1b`** — **Meta (USA)** • ~1.3 GB disk • ~1.6 GB RAM • Llama 3.2 Community License
+- **`smollm2:360m`** — **Hugging Face (USA/France)** • ~270 MB disk • ~500 MB RAM • Apache-2.0 (ultra-minimal hardware)
+
+### Hardware Thermal Safety & Air-Gap Guarantees
+- **Cool & Quiet CPU Eco Defaults:** Caps CPU usage to **2 threads** (clamped `1..4`), `num_ctx=2048`, `num_predict=512`, `cpu_eco_mode=True` (`num_gpu=0` to avoid heating laptop GPUs), and runs the managed Ollama daemon at low OS priority (`BELOW_NORMAL_PRIORITY_CLASS` on Windows, `nice +10` on POSIX).
+- **Zero Idle RAM Bloat:** Automatically unloads model weights after **2 minutes** (`keep_alive=2m`), provides one-click **Unload & Cool Down** (`keep_alive=0`), and cleanly shuts down its managed daemon when Multi-Writer exits.
+- **Strict Loopback Air-Gap:** Binds strictly to `127.0.0.1:11434`, sets `DO_NOT_TRACK=1` and `OLLAMA_NOHISTORY=1`, injects loopback discard proxies (`HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:9`) during serve, and keeps optional Cloud Gemini disabled unless explicitly opted in.
+- **Reproducible Offline Bundle Builder:** Build your own CPU-only air-gapped `ollama_bundle/` locally using Python 3 stdlib only:
+  ```bash
+  python3 scripts/bundle_offline_ollama.py --out-dir ollama_bundle --model gemma3:1b --cpu-only-eco
+  ```
 
 ---
 
@@ -112,7 +139,7 @@ multi-writer
 ---
 
 ### Clean Uninstall / Removal
-Multi-Writer can be completely removed at any time without leaving stray shortcuts, desktop entries, caches, or Windows registry keys. **By default, your manuscripts in `Documents/Multi-Writer Projects` are preserved safely.**
+Multi-Writer can be completely removed at any time without leaving stray shortcuts, desktop entries, caches, offline AI model caches (`ollama_models` / `ollama_bundle`), or Windows registry keys. **By default, your manuscripts in `Documents/Multi-Writer Projects` are preserved safely.**
 
 - **Windows (Settings or PowerShell):**
   - Uninstall cleanly via **Settings → Apps → Installed Apps → Multi-Writer** (or Start Menu → *Uninstall Multi-Writer*), **or** run the 1-line uninstaller:

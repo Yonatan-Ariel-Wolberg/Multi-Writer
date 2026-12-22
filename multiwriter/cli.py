@@ -64,9 +64,11 @@ def dual_command(args: argparse.Namespace) -> int:
         return 1
 
     out_dir = args.output_dir or os.path.join(os.getcwd(), "multiwriter_dual_output")
+    pdf_engine = getattr(args, "pdf_engine", "auto") or "auto"
     print(f"[*] Dual-Engine Compilation (LaTeX Overleaf PDF + Native Word DOCX)")
     print(f"    Source     : {input_path}")
     print(f"    Output Dir : {out_dir}")
+    print(f"    PDF Engine : {pdf_engine}")
 
     summary = dual_compile_and_certify(
         source_path=input_path,
@@ -74,6 +76,7 @@ def dual_command(args: argparse.Namespace) -> int:
         stem=args.stem,
         render_dpi=args.dpi,
         timeout_sec=args.timeout,
+        pdf_engine=pdf_engine,
     )
 
     pdf_r = summary["pdf_compile"]
@@ -83,6 +86,7 @@ def dual_command(args: argparse.Namespace) -> int:
     print("=" * 72)
     print("MULTI-WRITER DUAL-ENGINE CERTIFICATION SUMMARY")
     print("=" * 72)
+    print(f"PDF Engine   : {summary.get('pdf_engine_used') or pdf_r.get('engine') or 'none'}")
     print(f"LaTeX PDF    : {'PASS' if pdf_r.get('passed') else 'FAIL'} ({pdf_r.get('pages', 0)} pp, {pdf_r.get('latex_errors', 0)} errors, {pdf_r.get('undefined_refs', 0)} undef refs)")
     print(f"Word DOCX    : {'PASS' if ox_r.get('passed') else 'FAIL'} ({ox_r.get('total_tables', 0)} tables, {ox_r.get('media_assets', 0)} media, {ox_r.get('omml_math_blocks', 0)} OMML, 0 frames={ox_r.get('floating_frames_detected', 0) == 0})")
     print(f"Body Font #38: {'PASS' if ox_r.get('body_font_consistent') else 'DRIFT'} ({ox_r.get('dominant_body_font')} @ {ox_r.get('dominant_body_size_pt')} pt)")
@@ -185,6 +189,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     dual_p.add_argument("--stem", help="Output filename stem (default: input filename stem)")
     dual_p.add_argument("--dpi", type=int, default=300, help="Ghostscript PDF figure render DPI (default: 300)")
     dual_p.add_argument("--timeout", type=int, default=300, help="LaTeX compilation timeout in seconds (default: 300)")
+    dual_p.add_argument(
+        "--pdf-engine",
+        choices=["auto", "latex", "tectonic", "docx-exact", "builtin"],
+        default="auto",
+        help="PDF compilation engine (auto, latex, tectonic, docx-exact, builtin; default: auto)",
+    )
     dual_p.set_defaults(func=dual_command)
 
     # Audit subparser

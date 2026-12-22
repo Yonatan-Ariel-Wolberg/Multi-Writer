@@ -774,6 +774,7 @@ from ..scrivener.binder import BinderTreeWidget
 from .theme import LIGHT_THEME, DARK_THEME, get_theme_tokens
 from .project_search import ProjectSearchDialog
 from .compile_dialog import CompileDialog
+from .assistant_pane import AntigravityDock
 
 try:
     from ..scrivener.scrivenings import ScriveningsEditor
@@ -794,7 +795,7 @@ if PYQT_AVAILABLE:
     from ..references.ui_tab import ReferenceLibraryTab
     from ..references.picker import CitationPickerDialog
     from ..plottr.ui_tab import PlottrTimelineTab
-    from .assistant_pane import LocalContextDock, AntigravityDock
+    from .assistant_pane import LocalContextDock
 else:
     class _HeadlessStubWidget:
         """Feature-complete headless stand-in for editor/panel/dock tabs when PyQt6 is absent."""
@@ -944,7 +945,6 @@ else:
     CitationPickerDialog = _HeadlessStubWidget
     PlottrTimelineTab = _HeadlessStubWidget
     LocalContextDock = _HeadlessStubWidget
-    AntigravityDock = _HeadlessStubWidget
 
 
 def _coerce_bool(value: Any, default: bool = False) -> bool:
@@ -1524,6 +1524,8 @@ class MultiWriterApp(QMainWindow):
         self.assistant_dock = AntigravityDock(self)
         if hasattr(self.assistant_dock, "review_requested"):
             self.assistant_dock.review_requested.connect(self._request_ai_review)
+        if hasattr(self.assistant_dock, "set_project_provider"):
+            self.assistant_dock.set_project_provider(self._get_ai_project_context)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.assistant_dock)
 
         self.asset_shelf = FigureTableAssetShelfDock(self)
@@ -2067,6 +2069,7 @@ class MultiWriterApp(QMainWindow):
 
         self.update_session_goal_chip()
         self._update_breadcrumb()
+        self._refresh_assistant_project_index()
         return doc.id
 
     def _on_context_entity_clicked(self, entity_type: str, name: str) -> Optional[str]:
@@ -2083,6 +2086,7 @@ class MultiWriterApp(QMainWindow):
         elif chars_tab is not None:
             self.tabs.setCurrentWidget(chars_tab)
         self._update_breadcrumb()
+        self._refresh_assistant_project_index()
         return focused_id
 
     def _right_docks(self) -> List[Any]:
@@ -2154,6 +2158,7 @@ class MultiWriterApp(QMainWindow):
         self._update_breadcrumb()
         if self.project:
             self.setWindowTitle(f"Multi-Writer — {self.project.title}")
+        self._refresh_assistant_project_index()
 
     def _build_doc_breadcrumb_segments(self) -> List[str]:
         if not self.project:
@@ -2448,7 +2453,7 @@ class MultiWriterApp(QMainWindow):
         act_grammar.triggered.connect(self._check_grammar)
         menu_tools.addAction(act_grammar)
 
-        act_ai_review = QAction("AI Manuscript Review...", self)
+        act_ai_review = QAction("Offline AI Manuscript Review...", self)
         act_ai_review.triggered.connect(self._request_ai_review)
         menu_tools.addAction(act_ai_review)
 
@@ -2674,6 +2679,7 @@ class MultiWriterApp(QMainWindow):
         self._refresh_scrivenings()
         self.update_session_goal_chip()
         self._update_breadcrumb()
+        self._refresh_assistant_project_index()
 
     def show_snowflake_wizard(self) -> Optional[SnowflakeWizardDialog]:
         """Launch the Snowflake Structuring Wizard modal dialog."""
@@ -2851,6 +2857,7 @@ class MultiWriterApp(QMainWindow):
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._update_breadcrumb()
         self.add_recent_project(self.project.root_dir)
+        self._refresh_assistant_project_index()
         return True
 
     def open_project(self, directory: str) -> bool:
@@ -2911,6 +2918,7 @@ class MultiWriterApp(QMainWindow):
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._update_breadcrumb()
         self.add_recent_project(self.project.root_dir)
+        self._refresh_assistant_project_index()
         self._check_recovery()
         return True
 
@@ -2940,6 +2948,7 @@ class MultiWriterApp(QMainWindow):
             if hasattr(self, "inspector") and self.inspector and hasattr(self.inspector, "update_progress"):
                 self.inspector.update_progress()
             self.update_session_goal_chip()
+            self._refresh_assistant_project_index()
 
     def _restore_ready_status(self) -> None:
         if not hasattr(self, "status_lbl") or self.status_lbl is None:
@@ -2982,6 +2991,7 @@ class MultiWriterApp(QMainWindow):
         CrashRecoveryJournal(self.project.root_dir).clear_all(committed=True)
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self.update_session_goal_chip()
+        self._refresh_assistant_project_index()
 
         # Non-blocking status confirmation (zero modal popup on Ctrl+S!)
         self.last_save_message = "Saved — manuscripts, datasets, references, and plots."
@@ -3040,6 +3050,7 @@ class MultiWriterApp(QMainWindow):
 
         self.update_session_goal_chip()
         self._update_breadcrumb()
+        self._refresh_assistant_project_index()
 
     def _on_binder_item_selected(self, item_id: str):
         self._open_document_by_id(item_id)
@@ -3321,10 +3332,61 @@ class MultiWriterApp(QMainWindow):
 
         QMessageBox.information(self, "ProWritingAid / Grammarly Style Report", "\n".join(msg_lines))
 
+    def _get_ai_project_context(self) -> Dict[str, Any]:
+        """Collect live cross-module project state for full-project Offline AI access."""
+        if not self.project:
+            return {}
+
+        plottr_tab = getattr(self, "plottr_tab", None)
+        plottr_data = getattr(plottr_tab, "data", None) if plottr_tab is not None else None
+
+        data_studio_state: Optional[Dict[str, Any]] = None
+        ds_tab = getattr(self, "data_studio_tab", None)
+        if ds_tab is not None and hasattr(ds_tab, "get_workspace_state"):
+            try:
+                state = ds_tab.get_workspace_state()
+                if isinstance(state, dict) and (
+                    state.get("dataset") or (state.get("last_math_report") or "").strip()
+                ):
+                    data_studio_state = state
+            except Exception:
+                data_studio_state = None
+
+        asset_shelf_assets: Optional[List[Any]] = None
+        shelf = getattr(self, "asset_shelf", None)
+        raw_assets = getattr(shelf, "assets", None) if shelf is not None else None
+        if isinstance(raw_assets, list):
+            asset_shelf_assets = list(raw_assets)
+        elif isinstance(raw_assets, dict):
+            asset_shelf_assets = list(raw_assets.values())
+
+        return {
+            "project": self.project,
+            "active_doc_id": self.active_doc_id,
+            "ref_manager": self.ref_manager,
+            "data_studio_state": data_studio_state,
+            "plottr_data": plottr_data,
+            "asset_shelf_assets": asset_shelf_assets,
+        }
+
+    def _refresh_assistant_project_index(self) -> None:
+        dock = getattr(self, "assistant_dock", None)
+        if dock is not None and hasattr(dock, "refresh_project_index"):
+            try:
+                dock.refresh_project_index()
+            except Exception:
+                pass
+
     def _request_ai_review(self):
+        self._flush_pending_doc_write()
         self._show_specific_dock(getattr(self, "assistant_dock", None))
         if hasattr(self, "assistant_dock") and self.assistant_dock is not None:
-            self.assistant_dock.request_review(self._get_active_document_text())
+            self._refresh_assistant_project_index()
+            active_text = self._get_active_document_text()
+            if hasattr(self.assistant_dock, "run_review"):
+                self.assistant_dock.run_review(active_text)
+            else:
+                self.assistant_dock.request_review(active_text)
 
     def _prompt_new_project(self, template: str):
         path = QFileDialog.getExistingDirectory(
@@ -3731,4 +3793,6 @@ class MultiWriterApp(QMainWindow):
             journal = CrashRecoveryJournal(self.project.root_dir)
             journal.clear_all(committed=True)
         self._save_preferences()
+        if hasattr(self, "assistant_dock") and hasattr(self.assistant_dock, "shutdown_runtime"):
+            self.assistant_dock.shutdown_runtime()
         super().closeEvent(event)

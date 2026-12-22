@@ -35,6 +35,671 @@ class TableBlock:
     is_landscape: bool = False
 
 
+@dataclass
+class TikzBlock:
+    """Parsed inline TikZ / PGFPlots / Forest / CircuiTikZ diagram block."""
+
+    env: str = "tikzpicture"
+    code: str = ""
+    caption: str = ""
+    raw_caption: str = ""
+    labels: List[str] = field(default_factory=list)
+    is_landscape: bool = False
+
+
+_PAPER_DIMENSIONS_MM: Dict[str, Tuple[float, float]] = {
+    "a4paper": (210.0, 297.0),
+    "letterpaper": (215.9, 279.4),
+    "a5paper": (148.0, 210.0),
+    "b5paper": (176.0, 250.0),
+    "legalpaper": (215.9, 355.6),
+    "executivepaper": (184.15, 266.7),
+}
+
+_CHAPTER_CLASSES = frozenset({
+    "book", "report", "memoir", "scrbook", "scrreprt", "thesis", "tufte-book", "amsbook",
+})
+
+_PROTECTED_BUILTIN_COMMANDS = frozenset({
+    # Document & sectioning
+    "documentclass", "usepackage", "begin", "end", "input", "include", "appendix",
+    "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph",
+    "title", "author", "date", "maketitle", "tableofcontents", "listoffigures", "listoftables",
+    "printbibliography", "printnomenclature", "bibliography", "bibliographystyle", "addbibresource",
+    # Cross-refs, citations & floats
+    "label", "ref", "eqref", "pageref", "nameref", "autoref", "cref", "Cref",
+    "caption", "includegraphics", "includepdf", "footnote", "nomenclature",
+    "cite", "cites", "parencite", "parencites", "textcite", "textcites", "autocite", "autocites",
+    "citep", "citet", "citealp", "citealt", "citeauthor", "citeyear", "citeyearpar",
+    # Formatting & hyperlinks
+    "textbf", "textit", "emph", "underline", "texttt", "textrm", "textsf", "textsc",
+    "textsuperscript", "textsubscript", "MakeUppercase", "textcolor", "href", "url", "path",
+    "enquote", "mbox", "fbox", "resizebox", "shortstack", "makecell", "multicolumn", "multirow",
+    "item", "num", "SI", "qty", "texorpdfstring", "operatorname", "mathrm", "mathbf", "mathit",
+    "mathcal", "mathbb", "text", "frac", "dfrac", "tfrac", "sqrt",
+    # Structural / layout hooks commonly redefined via \renewcommand in preambles
+    "nomname", "contentsname", "listfigurename", "listtablename", "figurename", "tablename",
+    "bibname", "refname", "abstractname", "appendixname", "chaptername", "partname",
+    "arraystretch", "baselinestretch", "familydefault", "rmdefault", "sfdefault", "ttdefault",
+    "headrulewidth", "footrulewidth", "footnoterule", "qedsymbol", "UrlFont",
+    "labelenumi", "labelenumii", "labelenumiii", "labelitemi", "labelitemii", "labelitemiii",
+    "chaptermark", "sectionmark", "subsectionmark", "maketitle", "today", "and",
+    "toprule", "midrule", "bottomrule", "hline", "cline", "cmidrule",
+    "setstretch", "linespread", "onehalfspacing", "doublespacing", "singlespacing",
+    "geometry", "hypersetup", "captionsetup", "graphicspath", "DeclareGraphicsExtensions",
+    "newcommand", "renewcommand", "providecommand", "DeclareMathOperator",
+    "setlength", "addtolength", "setcounter", "addtocounter", "definecolor", "colorlet",
+    "usetikzlibrary", "usepgfplotslibrary", "pgfplotsset", "tikzset", "tikzstyle",
+    "newpage", "clearpage", "cleardoublepage", "pagebreak", "noindent", "centering",
+    "raggedright", "raggedleft", "par", "vspace", "hspace", "hfill", "vfill",
+    "quad", "qquad", "xspace", "relax", "protect",
+})
+
+
+def _parse_latex_length_to_mm(raw_val: str) -> Optional[float]:
+    """Parse a LaTeX length specification (`cm`, `mm`, `in`, `pt`, `bp`, `pc`) into millimetres."""
+    if not raw_val:
+        return None
+    s = raw_val.strip().strip("{}").strip()
+    m = re.match(r"^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(cm|mm|in|pt|bp|pc)\b", s, re.IGNORECASE)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if val <= 0:
+        return None
+    if unit == "mm":
+        return val
+    if unit == "cm":
+        return val * 10.0
+    if unit == "in":
+        return val * 25.4
+    if unit == "pt":
+        # TeX point: 72.27 pt = 1 in = 25.4 mm
+        return (val / 72.27) * 25.4
+    if unit == "bp":
+        # PostScript big point: 72 bp = 1 in = 25.4 mm
+        return (val / 72.0) * 25.4
+    if unit == "pc":
+        # 1 pica = 12 TeX pt
+        return (val * 12.0 / 72.27) * 25.4
+    return None
+
+
+def _split_top_level_options(opt_str: str) -> List[str]:
+    """Split comma-separated LaTeX key=value options while respecting `{...}` nesting."""
+    parts: List[str] = []
+    cur: List[str] = []
+    depth = 0
+    for ch in opt_str or "":
+        if ch == "{":
+            depth += 1
+            cur.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            tok = "".join(cur).strip()
+            if tok:
+                parts.append(tok)
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _apply_geometry_option_list(opt_str: str, state: Dict[str, Any]) -> None:
+    """Parse a single `geometry` option string into `state` (margin, top/bottom/left/right/inner/outer, paper)."""
+    tokens = _split_top_level_options(opt_str)
+    # Apply broad shorthands first, then axis shorthands, then individual sides
+    broad: List[Tuple[str, str]] = []
+    axis_pairs: List[Tuple[str, str]] = []
+    specific: List[Tuple[str, str]] = []
+
+    for tok in tokens:
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            k = k.strip().lower()
+            v = v.strip()
+            if k == "margin":
+                broad.append((k, v))
+            elif k in ("hmargin", "vmargin"):
+                axis_pairs.append((k, v))
+            else:
+                specific.append((k, v))
+        else:
+            flag = tok.strip().lower()
+            if flag in _PAPER_DIMENSIONS_MM:
+                w_mm, h_mm = _PAPER_DIMENSIONS_MM[flag]
+                state["paper_size"] = flag
+                state["page_width_mm"] = w_mm
+                state["page_height_mm"] = h_mm
+                state["has_explicit_paper_size"] = True
+            elif flag == "landscape":
+                state["orientation"] = "landscape"
+            elif flag == "portrait":
+                state["orientation"] = "portrait"
+
+    def _set_side(side: str, mm_val: Optional[float]) -> None:
+        if mm_val is not None:
+            state["margins_mm"][side] = mm_val
+            state["has_explicit_geometry"] = True
+
+    for _, v in broad:
+        mm_v = _parse_latex_length_to_mm(v)
+        if mm_v is not None:
+            for side in ("top", "bottom", "left", "right"):
+                _set_side(side, mm_v)
+
+    for k, v in axis_pairs:
+        inner_v = v.strip()
+        if inner_v.startswith("{") and inner_v.endswith("}"):
+            sub_vals = _split_top_level_options(inner_v[1:-1])
+        else:
+            sub_vals = [inner_v]
+        if k == "hmargin":
+            if len(sub_vals) >= 2:
+                _set_side("left", _parse_latex_length_to_mm(sub_vals[0]))
+                _set_side("right", _parse_latex_length_to_mm(sub_vals[1]))
+            elif len(sub_vals) == 1:
+                mm_v = _parse_latex_length_to_mm(sub_vals[0])
+                _set_side("left", mm_v)
+                _set_side("right", mm_v)
+        elif k == "vmargin":
+            if len(sub_vals) >= 2:
+                _set_side("top", _parse_latex_length_to_mm(sub_vals[0]))
+                _set_side("bottom", _parse_latex_length_to_mm(sub_vals[1]))
+            elif len(sub_vals) == 1:
+                mm_v = _parse_latex_length_to_mm(sub_vals[0])
+                _set_side("top", mm_v)
+                _set_side("bottom", mm_v)
+
+    for k, v in specific:
+        if k in ("top", "tmargin"):
+            _set_side("top", _parse_latex_length_to_mm(v))
+        elif k in ("bottom", "bmargin"):
+            _set_side("bottom", _parse_latex_length_to_mm(v))
+        elif k in ("left", "lmargin", "inner"):
+            _set_side("left", _parse_latex_length_to_mm(v))
+        elif k in ("right", "rmargin", "outer"):
+            _set_side("right", _parse_latex_length_to_mm(v))
+        elif k == "paper":
+            p_low = v.strip().lower()
+            if p_low in _PAPER_DIMENSIONS_MM:
+                w_mm, h_mm = _PAPER_DIMENSIONS_MM[p_low]
+                state["paper_size"] = p_low
+                state["page_width_mm"] = w_mm
+                state["page_height_mm"] = h_mm
+                state["has_explicit_paper_size"] = True
+            elif f"{p_low}paper" in _PAPER_DIMENSIONS_MM:
+                pk = f"{p_low}paper"
+                w_mm, h_mm = _PAPER_DIMENSIONS_MM[pk]
+                state["paper_size"] = pk
+                state["page_width_mm"] = w_mm
+                state["page_height_mm"] = h_mm
+                state["has_explicit_paper_size"] = True
+        elif k == "paperwidth":
+            mm_v = _parse_latex_length_to_mm(v)
+            if mm_v is not None:
+                state["page_width_mm"] = mm_v
+                state["has_explicit_paper_size"] = True
+        elif k == "paperheight":
+            mm_v = _parse_latex_length_to_mm(v)
+            if mm_v is not None:
+                state["page_height_mm"] = mm_v
+                state["has_explicit_paper_size"] = True
+
+
+def extract_document_layout(tex_source: str) -> Dict[str, Any]:
+    """Extract paper size, margins, base font size, line spacing, and documentclass from LaTeX source.
+
+    Returns safe sensible defaults (A4 210x297mm, 11pt, 1.35 line spacing, 1.0/1.0/1.2/1.0 in margins)
+    whenever the LaTeX preamble omits explicit directives, while flagging `has_explicit_*` booleans.
+    """
+    cleaned = _strip_line_comments(tex_source or "")
+    doc_m = re.search(r"\\begin\{document\}", cleaned)
+    preamble = cleaned[: doc_m.start()] if doc_m else cleaned
+    early_body = cleaned[doc_m.end() :] if doc_m else ""
+
+    # Default layout matching existing Multi-Writer Word defaults
+    state: Dict[str, Any] = {
+        "documentclass": "report",
+        "chapter_page_break": False,
+        "paper_size": "a4paper",
+        "orientation": "portrait",
+        "page_width_mm": 210.0,
+        "page_height_mm": 297.0,
+        "base_font_size_pt": 11.0,
+        "line_spacing": 1.35,
+        "line_spacing_source": "default",
+        "margins_mm": {
+            "top": 25.4,     # 1.0 in
+            "bottom": 25.4,  # 1.0 in
+            "left": 30.48,   # 1.2 in (3.0 cm binding default)
+            "right": 25.4,   # 1.0 in
+        },
+        "has_explicit_geometry": False,
+        "has_explicit_spacing": False,
+        "has_explicit_font_size": False,
+        "has_explicit_paper_size": False,
+    }
+
+    # 1. Parse \documentclass[options]{class}
+    dc_m = re.search(r"\\documentclass\s*(?:\[([^\]]*)\])?\s*\{([^}]+)\}", preamble, flags=re.DOTALL)
+    if dc_m:
+        cls_opts = dc_m.group(1) or ""
+        cls_name = dc_m.group(2).strip()
+        state["documentclass"] = cls_name
+        state["chapter_page_break"] = cls_name.lower() in _CHAPTER_CLASSES
+        for tok in _split_top_level_options(cls_opts):
+            tl = tok.strip().lower()
+            if tl in _PAPER_DIMENSIONS_MM:
+                w_mm, h_mm = _PAPER_DIMENSIONS_MM[tl]
+                state["paper_size"] = tl
+                state["page_width_mm"] = w_mm
+                state["page_height_mm"] = h_mm
+                state["has_explicit_paper_size"] = True
+            elif tl == "landscape":
+                state["orientation"] = "landscape"
+            else:
+                fm = re.match(r"^(?:fontsize\s*=\s*)?(9|10|11|12|14|17)pt$", tl)
+                if fm:
+                    state["base_font_size_pt"] = float(fm.group(1))
+                    state["has_explicit_font_size"] = True
+    elif re.search(r"\\chapter(?:\*)?(?:\[[^\]]*\])?\s*\{", early_body):
+        state["chapter_page_break"] = True
+
+    # 2. Parse \usepackage[...]{geometry} and \geometry{...} in order of declaration
+    geom_pat = re.compile(
+        r"\\usepackage\s*\[([^\]]*)\]\s*\{geometry\}|\\geometry\s*\{",
+        flags=re.DOTALL,
+    )
+    pos = 0
+    plen = len(preamble)
+    while pos < plen:
+        gm = geom_pat.search(preamble, pos)
+        if not gm:
+            break
+        if gm.group(1) is not None:
+            _apply_geometry_option_list(gm.group(1), state)
+            pos = gm.end()
+        else:
+            inner_g, next_p = extract_balanced_arg(preamble, gm.end() - 1)
+            if inner_g is not None:
+                _apply_geometry_option_list(inner_g, state)
+                pos = next_p
+            else:
+                pos = gm.end()
+
+    # 3. Parse \usepackage[onehalfspacing|doublespacing|singlespacing]{setspace}
+    ss_pkg = re.search(r"\\usepackage\s*\[([^\]]*)\]\s*\{setspace\}", preamble, flags=re.DOTALL)
+    if ss_pkg:
+        for tok in _split_top_level_options(ss_pkg.group(1)):
+            tl = tok.strip().lower()
+            if tl == "onehalfspacing":
+                state["line_spacing"] = 1.5
+                state["line_spacing_source"] = "onehalfspacing"
+                state["has_explicit_spacing"] = True
+            elif tl == "doublespacing":
+                state["line_spacing"] = 2.0
+                state["line_spacing_source"] = "doublespacing"
+                state["has_explicit_spacing"] = True
+            elif tl == "singlespacing":
+                state["line_spacing"] = 1.0
+                state["line_spacing_source"] = "singlespacing"
+                state["has_explicit_spacing"] = True
+
+    # 4. Parse explicit spacing commands in preamble and top-level opening of body
+    #    (strip table/figure/minipage/quote/spacing environments from body scan to avoid local overrides)
+    body_prefix = early_body
+    first_struct = re.search(r"\\(?:chapter|section|begin\{table|begin\{figure|begin\{minipage)", body_prefix)
+    if first_struct:
+        body_prefix = body_prefix[: first_struct.start()]
+    spacing_scan = preamble + "\n" + body_prefix
+
+    spacing_pat = re.compile(
+        r"\\(onehalfspacing|doublespacing|singlespacing)(?![a-zA-Z])|"
+        r"\\(setstretch|linespread)\s*\{\s*([0-9]+(?:\.[0-9]+)?)\s*\}"
+    )
+    for sm in spacing_pat.finditer(spacing_scan):
+        if sm.group(1):
+            cmd = sm.group(1)
+            if cmd == "onehalfspacing":
+                state["line_spacing"] = 1.5
+            elif cmd == "doublespacing":
+                state["line_spacing"] = 2.0
+            elif cmd == "singlespacing":
+                state["line_spacing"] = 1.0
+            state["line_spacing_source"] = cmd
+            state["has_explicit_spacing"] = True
+        elif sm.group(2):
+            try:
+                val = float(sm.group(3))
+                if 0.8 <= val <= 3.5:
+                    state["line_spacing"] = round(val, 4)
+                    state["line_spacing_source"] = sm.group(2)
+                    state["has_explicit_spacing"] = True
+            except ValueError:
+                pass
+
+    state["page_width_in"] = round(state["page_width_mm"] / 25.4, 4)
+    state["page_height_in"] = round(state["page_height_mm"] / 25.4, 4)
+    state["margins_mm"] = {k: round(v, 4) for k, v in state["margins_mm"].items()}
+    state["margins_in"] = {k: round(v / 25.4, 4) for k, v in state["margins_mm"].items()}
+    return state
+
+
+def _is_protected_macro_name(name: str) -> bool:
+    """Return True if a LaTeX command name is a built-in/structural command that must not be expanded."""
+    if not name or "@" in name:
+        return True
+    if name in _PROTECTED_BUILTIN_COMMANDS:
+        return True
+    if name.startswith("the") and len(name) > 3 and name[3:].lower() in (
+        "chapter", "section", "subsection", "subsubsection", "paragraph",
+        "figure", "table", "equation", "page", "enumi", "enumii", "footnote",
+    ):
+        return True
+    return False
+
+
+def _parse_macro_definition_at(text: str, start_idx: int) -> Optional[Tuple[Dict[str, Any], int]]:
+    """Parse a single `\\newcommand`/`\\renewcommand`/`\\providecommand`/`\\DeclareMathOperator` at `start_idx`."""
+    n = len(text)
+    m = re.match(
+        r"\\(newcommand|renewcommand|providecommand|DeclareMathOperator)(\*?)",
+        text[start_idx:],
+    )
+    if not m:
+        return None
+    kind = m.group(1)
+    pos = start_idx + m.end()
+    while pos < n and text[pos].isspace():
+        pos += 1
+
+    # Macro name: either {\foo} or \foo
+    macro_name = ""
+    if pos < n and text[pos] == "{":
+        inner_name, pos = extract_balanced_arg(text, pos)
+        if inner_name is None:
+            return None
+        nm = re.match(r"^\s*\\([a-zA-Z]+)\s*$", inner_name)
+        if not nm:
+            return None
+        macro_name = nm.group(1)
+    elif pos < n and text[pos] == "\\":
+        nm = re.match(r"\\([a-zA-Z]+)", text[pos:])
+        if not nm:
+            return None
+        macro_name = nm.group(1)
+        pos += nm.end()
+    else:
+        return None
+
+    while pos < n and text[pos].isspace():
+        pos += 1
+
+    if kind == "DeclareMathOperator":
+        body, end_pos = extract_balanced_arg(text, pos)
+        if body is None:
+            return None
+        return (
+            {
+                "name": macro_name,
+                "nargs": 0,
+                "default": None,
+                "body": f"\\operatorname{{{body.strip()}}}",
+                "kind": kind,
+            },
+            end_pos,
+        )
+
+    # Optional [nargs] and optional [default]
+    nargs = 0
+    default_arg: Optional[str] = None
+    if pos < n and text[pos] == "[":
+        n_str, next_p = extract_balanced_arg(text, pos, "[", "]")
+        if n_str is None:
+            return None
+        n_clean = n_str.strip()
+        if not n_clean.isdigit():
+            return None
+        nargs = int(n_clean)
+        pos = next_p
+        while pos < n and text[pos].isspace():
+            pos += 1
+        if pos < n and text[pos] == "[":
+            def_str, next_p2 = extract_balanced_arg(text, pos, "[", "]")
+            if def_str is None:
+                return None
+            default_arg = def_str
+            pos = next_p2
+            while pos < n and text[pos].isspace():
+                pos += 1
+
+    body, end_pos = extract_balanced_arg(text, pos)
+    if body is None:
+        return None
+
+    return (
+        {
+            "name": macro_name,
+            "nargs": nargs,
+            "default": default_arg,
+            "body": body,
+            "kind": kind,
+        },
+        end_pos,
+    )
+
+
+def extract_user_macros(tex_source: str) -> Dict[str, Dict[str, Any]]:
+    """Extract user-defined 0-arg and parameterized (`[1]`..`[4]`+) macros from LaTeX source.
+
+    Supports `\\newcommand`, `\\renewcommand`, `\\providecommand`, and `\\DeclareMathOperator`
+    while strictly skipping built-in structural commands.
+    """
+    cleaned = _strip_line_comments(tex_source or "")
+    macros: Dict[str, Dict[str, Any]] = {}
+    pat = re.compile(r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?(?![a-zA-Z])")
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        m = pat.search(cleaned, pos)
+        if not m:
+            break
+        parsed = _parse_macro_definition_at(cleaned, m.start())
+        if parsed is None:
+            pos = m.end()
+            continue
+        info, end_pos = parsed
+        pos = end_pos
+        name = info["name"]
+        nargs = info["nargs"]
+        if _is_protected_macro_name(name) or nargs < 0 or nargs > 9:
+            continue
+        if info["kind"] == "providecommand" and name in macros:
+            continue
+        macros[name] = info
+    return macros
+
+
+def _expand_macros_single_pass(
+    text: str,
+    macros: Dict[str, Dict[str, Any]],
+    macro_re: re.Pattern,
+    max_output_chars: int,
+) -> Tuple[str, bool]:
+    """Run one bounded macro-expansion pass, protecting definitions and verbatim/listing blocks."""
+    out: List[str] = []
+    out_len = 0
+    changed = False
+    pos = 0
+    n = len(text)
+
+    # Protected regions: macro definitions + verbatim/lstlisting environments
+    protect_pat = re.compile(
+        r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?(?![a-zA-Z])|"
+        r"\\begin\{(verbatim|lstlisting\*?)\}"
+    )
+
+    def _emit_str(chunk: str) -> None:
+        nonlocal out_len
+        out.append(chunk)
+        out_len += len(chunk)
+
+    while pos < n:
+        if out_len > max_output_chars:
+            _emit_str(text[pos:])
+            return "".join(out), False
+
+        m_prot = protect_pat.search(text, pos)
+        m_mac = macro_re.search(text, pos)
+
+        # Pick earliest match between protected region and macro call
+        if m_prot is not None and (m_mac is None or m_prot.start() <= m_mac.start()):
+            if m_prot.start() > pos:
+                _emit_str(text[pos : m_prot.start()])
+            if m_prot.group(1):
+                env_name = m_prot.group(1)
+                end_env = _find_matching_env_end(text, env_name, m_prot.end())
+                if end_env == -1:
+                    _emit_str(text[m_prot.start() :])
+                    return "".join(out), changed
+                _emit_str(text[m_prot.start() : end_env])
+                pos = end_env
+            else:
+                parsed = _parse_macro_definition_at(text, m_prot.start())
+                if parsed is not None:
+                    _, end_def = parsed
+                    _emit_str(text[m_prot.start() : end_def])
+                    pos = end_def
+                else:
+                    _emit_str(text[m_prot.start() : m_prot.end()])
+                    pos = m_prot.end()
+            continue
+
+        if m_mac is None:
+            _emit_str(text[pos:])
+            break
+
+        if m_mac.start() > pos:
+            _emit_str(text[pos : m_mac.start()])
+
+        name = m_mac.group(1)
+        spec = macros.get(name)
+        if spec is None:
+            _emit_str(m_mac.group(0))
+            pos = m_mac.end()
+            continue
+
+        cur = m_mac.end()
+        nargs = int(spec.get("nargs", 0))
+        default_arg = spec.get("default")
+        body = spec.get("body", "")
+        # Strip \xspace helper inside macro body
+        body_clean = re.sub(r"\\xspace(?![a-zA-Z])", "", body)
+
+        if nargs == 0:
+            # Consume empty trailing {} commonly written after 0-arg macros (e.g. \cohort{})
+            if cur + 1 < n and text[cur] == "{" and text[cur + 1] == "}":
+                cur += 2
+            _emit_str(body_clean)
+            pos = cur
+            changed = True
+            continue
+
+        # Collect parameterized arguments (#1 .. #nargs)
+        args_vals: List[str] = []
+        ok = True
+        arg_start_idx = 0
+        if default_arg is not None:
+            look = cur
+            while look < n and text[look].isspace():
+                look += 1
+            if look < n and text[look] == "[":
+                opt_val, next_p = extract_balanced_arg(text, look, "[", "]")
+                if opt_val is not None:
+                    args_vals.append(opt_val)
+                    cur = next_p
+                else:
+                    args_vals.append(default_arg)
+            else:
+                args_vals.append(default_arg)
+            arg_start_idx = 1
+
+        for _ in range(arg_start_idx, nargs):
+            look = cur
+            while look < n and text[look].isspace():
+                look += 1
+            if look < n and text[look] == "{":
+                val, next_p = extract_balanced_arg(text, look)
+                if val is None:
+                    ok = False
+                    break
+                args_vals.append(val)
+                cur = next_p
+            elif look < n and text[look] not in ("\\", "%", "}", "\n"):
+                args_vals.append(text[look])
+                cur = look + 1
+            else:
+                ok = False
+                break
+
+        if not ok or len(args_vals) != nargs:
+            _emit_str(m_mac.group(0))
+            pos = m_mac.end()
+            continue
+
+        # Single-pass substitution of #1..#9 so args containing #k are never double-substituted
+        expanded_call = re.sub(
+            r"#([1-9])",
+            lambda pm: args_vals[int(pm.group(1)) - 1] if int(pm.group(1)) <= len(args_vals) else pm.group(0),
+            body_clean,
+        )
+        _emit_str(expanded_call)
+        pos = cur
+        changed = True
+
+    return "".join(out), changed
+
+
+def expand_user_macros(
+    tex_source: str,
+    max_depth: int = 8,
+    macros: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> str:
+    """Expand user-defined LaTeX macros safely with bounded recursion depth against macro bombs.
+
+    If `macros` is omitted, extracts definitions automatically from `tex_source` via
+    `extract_user_macros(tex_source)`. Protects macro definitions themselves and verbatim/listing blocks.
+    """
+    if not tex_source:
+        return ""
+    active_macros = dict(macros) if macros is not None else extract_user_macros(tex_source)
+    active_macros = {k: v for k, v in active_macros.items() if not _is_protected_macro_name(k)}
+    if not active_macros:
+        return tex_source
+
+    depth_cap = max(1, min(int(max_depth), 32))
+    max_output_chars = max(len(tex_source) * 16, 2_000_000)
+
+    # Longest-first alternation with strict alphabetic boundary
+    names_sorted = sorted(active_macros.keys(), key=len, reverse=True)
+    macro_re = re.compile(r"\\(" + "|".join(re.escape(nm) for nm in names_sorted) + r")(?![a-zA-Z])")
+
+    cur_text = tex_source
+    for _ in range(depth_cap):
+        next_text, changed = _expand_macros_single_pass(cur_text, active_macros, macro_re, max_output_chars)
+        cur_text = next_text
+        if not changed or len(cur_text) > max_output_chars:
+            break
+    return cur_text
+
+
 def sanitize_bookmark_name(label: str) -> str:
     """Convert any LaTeX `\\label{...}` into a valid ISO/IEC 29500 Word bookmark name (<=40 chars)."""
     raw = (label or "").strip()
@@ -687,7 +1352,7 @@ def parse_latex_to_runs(
                             continue
 
                 # Formatting macros
-                if cmd in ("textbf", "textit", "emph", "underline", "MakeUppercase", "textsuperscript", "textsubscript", "textsc", "textrm", "textsf", "mbox", "fbox"):
+                if cmd in ("textbf", "textit", "emph", "underline", "MakeUppercase", "textsuperscript", "textsubscript", "textsc", "textrm", "textsf", "mbox", "fbox", "operatorname"):
                     cur = after_cmd
                     while cur < n and s[cur].isspace():
                         cur += 1
@@ -903,6 +1568,13 @@ def parse_latex_to_runs(
                         _flush_plain()
                         _parse(body_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
                         i = end_p
+                        continue
+
+                # Macro definition directives (skip cleanly even with [nargs][default])
+                if cmd in ("newcommand", "renewcommand", "providecommand", "DeclareMathOperator"):
+                    parsed_def = _parse_macro_definition_at(s, i)
+                    if parsed_def is not None:
+                        i = parsed_def[1]
                         continue
 
                 # Layout-only commands with 2 braced args
@@ -1436,6 +2108,7 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
 
     top_pat = re.compile(
         r"\\begin\{(titlepage|landscape|refsegment|figure\*?|sidewaysfigure\*?|"
+        r"tikzpicture|pgfpicture|forest|circuitikz|"
         r"table\*?|sidewaystable\*?|longtable\*?|xltabular\*?|tabularx\*?|tabular\*?|"
         r"lstlisting\*?|verbatim|tcolorbox|subequations|equation\*?|align\*?|gather\*?|"
         r"displaymath|itemize|enumerate|description)\}|"
@@ -1449,6 +2122,8 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
         r"\\(chapter|section|subsection|subsubsection|paragraph)(\*?)(?:\[[^\]]*\])?\s*\{",
         re.DOTALL,
     )
+
+    tikz_inner_pat = re.compile(r"\\begin\{(tikzpicture|pgfpicture|forest|circuitikz)\}")
 
     pos = 0
     n = len(cleaned)
@@ -1486,8 +2161,47 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
             base_env = env.rstrip("*")
             if base_env == "titlepage":
                 elements.append({"type": "titlepage", "content": block})
+            elif base_env in ("tikzpicture", "pgfpicture", "forest", "circuitikz"):
+                tblock = TikzBlock(env=base_env, code=block)
+                elements.append(
+                    {
+                        "type": "tikz",
+                        "env": base_env,
+                        "content": block,
+                        "tikz_block": tblock,
+                        "is_figure": False,
+                    }
+                )
             elif base_env in ("figure", "sidewaysfigure"):
-                elements.append({"type": "figure", "content": block})
+                tm = tikz_inner_pat.search(block)
+                has_inc = bool(re.search(r"\\includegraphics(?:\[[^\]]*\])?\{", block))
+                has_subfig = bool(re.search(r"\\begin\{subfigure\*?\}", block))
+                if tm and not has_inc and not has_subfig:
+                    t_env = tm.group(1)
+                    t_end = _find_matching_env_end(block, t_env, tm.end())
+                    tikz_code = block[tm.start() : t_end] if t_end != -1 else block[tm.start() :]
+                    raw_cap = extract_latex_caption(block)
+                    parent_blk = strip_nested_subfloats(block)
+                    fig_lbls = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", parent_blk)]
+                    tblock = TikzBlock(
+                        env=t_env,
+                        code=tikz_code,
+                        caption=clean_plain_text(raw_cap) if raw_cap else "",
+                        raw_caption=raw_cap,
+                        labels=fig_lbls,
+                        is_landscape=(base_env == "sidewaysfigure"),
+                    )
+                    elements.append(
+                        {
+                            "type": "tikz",
+                            "env": t_env,
+                            "content": block,
+                            "tikz_block": tblock,
+                            "is_figure": True,
+                        }
+                    )
+                else:
+                    elements.append({"type": "figure", "content": block})
             elif base_env in ("table", "sidewaystable", "longtable", "xltabular", "tabularx", "tabular"):
                 elements.append({"type": "table", "content": block, "standalone_tabular": base_env in ("tabularx", "tabular")})
             elif base_env in ("lstlisting", "verbatim"):

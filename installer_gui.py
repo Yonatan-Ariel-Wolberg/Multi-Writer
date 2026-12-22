@@ -513,7 +513,7 @@ def _create_macos_app_launcher(apps_dir: str, target_dir: str) -> str:
         "    <key>CFBundleIdentifier</key>\n"
         "    <string>com.yonatanwolberg.multiwriter</string>\n"
         "    <key>CFBundleVersion</key>\n"
-        "    <string>1.2.0</string>\n"
+        "    <string>1.3.0</string>\n"
         "    <key>CFBundlePackageType</key>\n"
         "    <string>APPL</string>\n"
         "    <key>CFBundleExecutable</key>\n"
@@ -834,7 +834,7 @@ def perform_clean_uninstall(
     for target in shortcut_targets:
         _safe_delete(target)
 
-    # 3. Remove application caches & config metadata (never user manuscripts)
+    # 3. Remove application caches, offline AI bundles/models & config metadata (never user manuscripts)
     if remove_caches:
         cache_targets = [
             os.path.join(effective_home, ".config", "MultiWriterStudio"),
@@ -842,8 +842,15 @@ def perform_clean_uninstall(
             os.path.join(effective_home, ".cache", "MultiWriterStudio"),
             os.path.join(effective_home, ".cache", "Multi-Writer"),
             os.path.join(effective_home, ".local", "share", "MultiWriterStudio"),
+            os.path.join(effective_home, ".local", "share", "multi-writer", "ollama_models"),
+            os.path.join(effective_home, ".local", "share", "multi-writer", "ollama_bundle"),
+            os.path.join(effective_home, ".local", "share", "Multi-Writer", "ollama_models"),
+            os.path.join(effective_home, ".local", "share", "Multi-Writer", "ollama_bundle"),
             os.path.join(effective_home, ".local", "share", "Multi-Writer"),
+            os.path.join(effective_home, "Applications", "Multi-Writer", "ollama_bundle"),
             os.path.join(effective_home, "Library", "Application Support", "MultiWriterStudio"),
+            os.path.join(effective_home, "Library", "Application Support", "Multi-Writer", "ollama_models"),
+            os.path.join(effective_home, "Library", "Application Support", "Multi-Writer", "ollama_bundle"),
             os.path.join(effective_home, "Library", "Application Support", "Multi-Writer"),
             os.path.join(effective_home, "Library", "Caches", "MultiWriterStudio"),
             os.path.join(effective_home, "Library", "Caches", "Multi-Writer"),
@@ -863,7 +870,15 @@ def perform_clean_uninstall(
             ),
         ]
         if effective_localappdata:
-            cache_targets.append(os.path.join(effective_localappdata, "MultiWriterStudio"))
+            cache_targets.extend(
+                [
+                    os.path.join(effective_localappdata, "MultiWriterStudio"),
+                    os.path.join(effective_localappdata, "Multi-Writer", "ollama_models"),
+                    os.path.join(effective_localappdata, "Multi-Writer", "ollama_bundle"),
+                    os.path.join(effective_localappdata, "Programs", "Multi-Writer", "ollama_bundle"),
+                    os.path.join(effective_localappdata, "Programs", "Multi-Writer", "ollama_models"),
+                ]
+            )
         if effective_appdata:
             cache_targets.extend(
                 [
@@ -949,7 +964,7 @@ class WelcomePage(QWizardPage):
             icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(icon_label)
 
-        title = QLabel("<h2>Install Multi-Writer v1.2.0</h2>")
+        title = QLabel("<h2>Install Multi-Writer v1.3.0</h2>")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
@@ -1204,7 +1219,7 @@ class MultiWriterSetupWizard(QWizard):
 def cli_installer(setup_venv: bool = True) -> int:
     """Text-based interactive setup wizard fallback when GUI is unavailable."""
     print("=" * 60)
-    print("Multi-Writer v1.2.0 Setup Wizard")
+    print("Multi-Writer v1.3.0 Setup Wizard")
     print("=" * 60)
 
     src_dir = os.path.abspath(os.path.dirname(__file__))
@@ -1262,7 +1277,7 @@ def cli_uninstaller(
     """Command-line clean uninstaller wrapper around `perform_clean_uninstall`."""
     install_dir = target_dir or get_default_install_dir()
     print("=" * 60)
-    print("Multi-Writer v1.2.0 Clean Uninstaller")
+    print("Multi-Writer v1.3.0 Clean Uninstaller")
     print("=" * 60)
     print(f"\nTarget install directory: {install_dir}")
     print(f"Purge user manuscripts: {'YES' if purge_user_data else 'NO (preserved safely)'}")

@@ -11,7 +11,7 @@ import os
 import re
 import zipfile
 import xml.etree.ElementTree as ET
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
 
 W_URI = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -78,6 +78,34 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
                 if "heading" in sval.lower():
                     headings.append(ptxt)
 
+    # Extract physical page size & margins from first section <w:sectPr>
+    docx_geometry: Dict[str, Any] = {}
+    sect_pr = root.find(".//w:sectPr", NS)
+    if sect_pr is not None:
+        pg_sz = sect_pr.find("w:pgSz", NS)
+        if pg_sz is not None:
+            try:
+                w_in = round(int(pg_sz.get(W + "w", "0")) / 1440.0, 4)
+                h_in = round(int(pg_sz.get(W + "h", "0")) / 1440.0, 4)
+                docx_geometry["page_width_in"] = w_in
+                docx_geometry["page_height_in"] = h_in
+                docx_geometry["page_width_mm"] = round(w_in * 25.4, 2)
+                docx_geometry["page_height_mm"] = round(h_in * 25.4, 2)
+            except ValueError:
+                pass
+        pg_mar = sect_pr.find("w:pgMar", NS)
+        if pg_mar is not None:
+            margins_in: Dict[str, float] = {}
+            for side in ("top", "bottom", "left", "right"):
+                raw_v = pg_mar.get(W + side)
+                if raw_v is not None:
+                    try:
+                        margins_in[side] = round(int(raw_v) / 1440.0, 4)
+                    except ValueError:
+                        pass
+            if margins_in:
+                docx_geometry["margins_in"] = margins_in
+
     return {
         "text": "\n".join(all_para_texts),
         "prose_text": "\n".join(prose_texts),
@@ -86,6 +114,7 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
         "tables": tables_count,
         "media": media_count,
         "omml_blocks": omml_count,
+        "geometry": docx_geometry,
     }
 
 
@@ -94,9 +123,24 @@ def _extract_pdf_full(pdf_path: str) -> Dict[str, Any]:
 
     reader = PdfReader(pdf_path)
     pages_txt = [(p.extract_text() or "") for p in reader.pages]
+    pdf_geometry: Dict[str, Any] = {}
+    if reader.pages:
+        try:
+            mb = reader.pages[0].mediabox
+            w_in = round(float(mb.width) / 72.0, 4)
+            h_in = round(float(mb.height) / 72.0, 4)
+            pdf_geometry = {
+                "page_width_in": w_in,
+                "page_height_in": h_in,
+                "page_width_mm": round(w_in * 25.4, 2),
+                "page_height_mm": round(h_in * 25.4, 2),
+            }
+        except Exception:
+            pass
     return {
         "pages": len(reader.pages),
         "text": "\n".join(pages_txt),
+        "geometry": pdf_geometry,
     }
 
 
@@ -118,11 +162,18 @@ def _extract_numbered_items(text: str, prefix: str) -> Set[str]:
     return {m.group(1) for m in pat.finditer(norm)}
 
 
-def audit_pdf_docx_parity(pdf_path: str, docx_path: str) -> Dict[str, Any]:
+def audit_pdf_docx_parity(
+    pdf_path: str,
+    docx_path: str,
+    pdf_engine_used: Optional[str] = None,
+    layout_geometry: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Verify structural, textual, numerical, and typographic parity between PDF and DOCX."""
     results: Dict[str, Any] = {
         "pdf_path": pdf_path,
         "docx_path": docx_path,
+        "pdf_engine_used": pdf_engine_used,
+        "layout_geometry": dict(layout_geometry) if layout_geometry else {},
         "pdf_pages": 0,
         "pdf_word_count": 0,
         "docx_word_count": 0,
@@ -169,6 +220,11 @@ def audit_pdf_docx_parity(pdf_path: str, docx_path: str) -> Dict[str, Any]:
 
     pdf_data = _extract_pdf_full(pdf_path)
     docx_data = _extract_docx_full(docx_path)
+
+    if pdf_data.get("geometry"):
+        results["layout_geometry"]["pdf"] = pdf_data["geometry"]
+    if docx_data.get("geometry"):
+        results["layout_geometry"]["docx"] = docx_data["geometry"]
 
     pdf_norm = _normalize_text(pdf_data["text"])
     docx_norm = _normalize_text(docx_data["text"])
@@ -279,6 +335,12 @@ def audit_pdf_docx_parity(pdf_path: str, docx_path: str) -> Dict[str, Any]:
         r"\\begin\{align",
         r"\\begin\{equation",
         r"\\begin\{[pbvBV]?matrix",
+        r"\\begin\{tikzpicture",
+        r"\\begin\{pgfpicture",
+        r"\\begin\{forest",
+        r"\\begin\{circuitikz",
+        r"\\draw\s*[\[\(]",
+        r"\\node\s*[\[\(]",
         r"\\toprule",
         r"\\midrule",
         r"\\bottomrule",

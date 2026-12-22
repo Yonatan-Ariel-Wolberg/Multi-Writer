@@ -43,12 +43,14 @@ from multiwriter.parser.bib_resolver import (
     format_bibliography_entry,
 )
 from multiwriter.parser.latex_ast import (
+    TikzBlock,
     clean_plain_text,
     extract_latex_caption,
     extract_subfigures,
     parse_latex_table_block_rich,
     parse_latex_to_runs,
 )
+from multiwriter.parser.tikz_renderer import render_tikz_block
 
 
 def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: int = 300) -> Optional[str]:
@@ -113,24 +115,63 @@ class DocxBuilder:
         graphics_extensions: Optional[List[str]] = None,
         graphics_paths: Optional[List[str]] = None,
         render_dpi: int = 300,
+        layout: Optional[Dict[str, Any]] = None,
+        tikz_preamble_extras: str = "",
     ):
         self.title = title
         self.project_root = os.path.abspath(project_root) if project_root else os.getcwd()
         self.graphics_extensions = graphics_extensions or [".pdf", ".png", ".jpg", ".jpeg"]
         self.graphics_paths = list(graphics_paths or [])
         self.render_dpi = render_dpi
+        self.layout: Dict[str, Any] = dict(layout) if layout else {}
+        self.tikz_preamble_extras: str = tikz_preamble_extras or ""
+        self.body_font_size_pt: float = max(
+            8.0, min(18.0, float(self.layout.get("base_font_size_pt", 11.0)))
+        )
+        self.line_spacing: float = max(
+            1.0, min(3.0, float(self.layout.get("line_spacing", 1.35)))
+        )
+        self.chapter_page_break: bool = bool(self.layout.get("chapter_page_break", False))
         self.doc = Document()
-        self.is_landscape = False
+        self.is_landscape = bool(self.layout.get("orientation") == "landscape")
         self.images: List[str] = []
         self.equations_rendered: int = 0
         self.omml_equations_rendered: int = 0
+        self.tikz_rendered: int = 0
+        self._has_body_content: bool = False
+        self._at_fresh_page: bool = True
         self._bookmark_state: Dict[str, Any] = {"next_id": 1, "seen": set()}
         self._cache_tmp = tempfile.TemporaryDirectory(prefix="multiwriter_figs_")
         self._init_layout()
 
     def _init_layout(self) -> None:
         setup_document_styles(self.doc)
-        setup_page_geometry(self.doc, self.title)
+        # Synchronize Normal body style with extracted LaTeX font size & line spacing
+        normal = self.doc.styles["Normal"]
+        normal.font.size = Pt(self.body_font_size_pt)
+        normal.paragraph_format.line_spacing = self.line_spacing
+        normal.paragraph_format.widow_control = True
+
+        # Keep Caption and EquationText styles cleanly widow-controlled
+        if "Caption" in self.doc.styles:
+            self.doc.styles["Caption"].paragraph_format.widow_control = True
+        if "EquationText" in self.doc.styles:
+            self.doc.styles["EquationText"].paragraph_format.widow_control = True
+
+        setup_page_geometry(self.doc, self.title, layout=self.layout or None)
+        # Always inject <w:updateFields w:val="true"/> in word/settings.xml so Word refreshes TOC/LOF/LOT/pages on open
+        enable_update_fields_on_open(self.doc)
+
+    def _available_content_width_in(self) -> float:
+        """Compute exact usable text width in inches from the active Word section geometry."""
+        try:
+            sec = self.doc.sections[-1]
+            avail = sec.page_width.inches - sec.left_margin.inches - sec.right_margin.inches
+            if 3.0 <= avail <= 12.0:
+                return avail
+        except Exception:
+            pass
+        return 9.0 if self.is_landscape else 6.2
 
     def cleanup(self) -> None:
         try:
@@ -161,16 +202,19 @@ class DocxBuilder:
 
     def add_page_break(self) -> None:
         self.doc.add_page_break()
+        self._at_fresh_page = True
 
     def start_landscape(self) -> None:
         if not self.is_landscape:
-            start_landscape_section(self.doc, self.title)
+            start_landscape_section(self.doc, self.title, layout=self.layout or None)
             self.is_landscape = True
+            self._at_fresh_page = True
 
     def end_landscape(self) -> None:
         if self.is_landscape:
-            end_landscape_section(self.doc, self.title)
+            end_landscape_section(self.doc, self.title, layout=self.layout or None)
             self.is_landscape = False
+            self._at_fresh_page = True
 
     def resolve_figure_path(self, rel_img: str, inc_opts: str = "") -> Optional[str]:
         """Resolve a LaTeX `\\includegraphics` path using project root and `\\graphicspath`."""
@@ -243,6 +287,7 @@ class DocxBuilder:
         nameref_map: Optional[Dict[str, str]] = None,
         prefix: str = "",
         labels: Optional[List[str]] = None,
+        page_break_before: bool = False,
     ) -> None:
         """Add a native Heading 1 through 4 with w:outlineLvl, w:keepNext, and native bookmarks."""
         lvl_bounded = max(1, min(level, 4))
@@ -250,6 +295,8 @@ class DocxBuilder:
 
         p = self.doc.add_paragraph(style=style_name)
         p.paragraph_format.keep_with_next = True
+        if page_break_before and self._has_body_content and not self._at_fresh_page:
+            p.paragraph_format.page_break_before = True
         pPr = p._p.get_or_add_pPr()
         pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
@@ -267,6 +314,8 @@ class DocxBuilder:
 
         if labels:
             add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def add_paragraph(
         self,
@@ -304,7 +353,7 @@ class DocxBuilder:
             p.alignment = alignment
 
         style_sizes = {
-            "Normal": 11.0,
+            "Normal": self.body_font_size_pt,
             "Title": 16.0,
             "Subtitle": 11.5,
             "Caption": 9.5,
@@ -314,8 +363,8 @@ class DocxBuilder:
             "CalloutQuote": 10.5,
             "EquationText": 10.5,
         }
-        font_sz = style_sizes.get(style, 11.0)
-        mono_sz = 9.5 if style == "Normal" else max(8.0, font_sz - 1.0)
+        font_sz = style_sizes.get(style, self.body_font_size_pt)
+        mono_sz = max(8.0, self.body_font_size_pt - 1.5) if style == "Normal" else max(8.0, font_sz - 1.0)
 
         if bullet or numbered or list_label:
             left_in = 0.35 + (0.25 * max(0, ilvl))
@@ -333,6 +382,8 @@ class DocxBuilder:
         self._apply_runs(p, runs, font_name="Calibri", font_size_pt=font_sz, mono_size_pt=mono_sz)
         if labels:
             add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def add_latex_list(
         self,
@@ -543,6 +594,7 @@ class DocxBuilder:
         eq_num: Optional[str] = None,
         labels: Optional[List[str]] = None,
         trailing_space_pt: float = 4.0,
+        keep_with_next: bool = False,
     ) -> None:
         tbl = self.doc.add_table(rows=1, cols=2)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -560,23 +612,34 @@ class DocxBuilder:
         trPr = tbl.rows[0]._tr.get_or_add_trPr()
         trPr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
 
-        avail = 9.0 if self.is_landscape else 6.2
+        avail = self._available_content_width_in()
         c_eq = tbl.rows[0].cells[0]
         c_num = tbl.rows[0].cells[1]
-        c_eq.width = Inches(avail - 0.85)
+        c_eq.width = Inches(max(2.5, avail - 0.85))
         c_num.width = Inches(0.85)
 
         for c in (c_eq, c_num):
             c._tc.get_or_add_tcPr().append(parse_xml(f'<w:vAlign {nsdecls("w")} w:val="center"/>'))
 
+        def _harden_eq_para(para, kwn: bool = False) -> None:
+            para.paragraph_format.widow_control = True
+            para.paragraph_format.keep_together = True
+            if kwn:
+                para.paragraph_format.keep_with_next = True
+            pPr = para._p.get_or_add_pPr()
+            if pPr.find(qn("w:widowControl")) is None:
+                pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+
         p_eq = c_eq.paragraphs[0]
         p_eq.style = "EquationText"
         p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _harden_eq_para(p_eq, kwn=keep_with_next)
 
         if omml_paras:
             for idx, omp in enumerate(omml_paras):
                 target_p = p_eq if idx == 0 else c_eq.add_paragraph(style="EquationText")
                 target_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                _harden_eq_para(target_p, kwn=(keep_with_next or idx < len(omml_paras) - 1))
                 target_p._p.append(omp)
         elif fallback_latex:
             clean_eq = clean_plain_text(fallback_latex)
@@ -590,6 +653,7 @@ class DocxBuilder:
         p_num = c_num.paragraphs[0]
         p_num.style = "EquationText"
         p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        _harden_eq_para(p_num, kwn=keep_with_next)
         if eq_num:
             rn = p_num.add_run(f"({eq_num})")
             rn.font.name = "Calibri"
@@ -600,6 +664,9 @@ class DocxBuilder:
             p_sp = self.doc.add_paragraph(style="EquationText")
             p_sp.paragraph_format.space_before = Pt(0)
             p_sp.paragraph_format.space_after = Pt(trailing_space_pt)
+            _harden_eq_para(p_sp, kwn=False)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def add_equation(
         self,
@@ -628,6 +695,7 @@ class DocxBuilder:
                         eq_num=sub_num,
                         labels=combined_labels,
                         trailing_space_pt=4.0 if is_last else 0.0,
+                        keep_with_next=not is_last,
                     )
                 return
 
@@ -794,6 +862,8 @@ class DocxBuilder:
         if caption:
             p_cap = self.doc.add_paragraph(style="Caption")
             p_cap.paragraph_format.keep_with_next = True
+            p_cap.paragraph_format.widow_control = True
+            p_cap._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
             r_c = p_cap.add_run(caption)
             r_c.font.name = "Calibri"
             r_c.font.size = Pt(9.5)
@@ -844,10 +914,15 @@ class DocxBuilder:
         label_map: Optional[Dict[str, str]] = None,
         nameref_map: Optional[Dict[str, str]] = None,
         labels: Optional[List[str]] = None,
+        keep_with_next: bool = False,
     ) -> None:
         p_cap = self.doc.add_paragraph(style="Caption")
         p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p_cap.paragraph_format.space_after = Pt(8)
+        p_cap.paragraph_format.widow_control = True
+        p_cap.paragraph_format.keep_together = True
+        if keep_with_next:
+            p_cap.paragraph_format.keep_with_next = True
         pPr = p_cap._p.get_or_add_pPr()
         pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
         if prefix_label:
@@ -866,6 +941,8 @@ class DocxBuilder:
         self._apply_runs(p_cap, runs, font_name="Calibri", font_size_pt=9.5, mono_size_pt=9.0, color_rgb=(71, 85, 105))
         if labels:
             add_bookmarks_to_paragraph(p_cap, labels, self._bookmark_state)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def add_image(
         self,
@@ -881,7 +958,7 @@ class DocxBuilder:
         labels: Optional[List[str]] = None,
         caption_prefix_override: Optional[str] = None,
     ) -> None:
-        """Add an image with aspect-safe bounds, keep_with_next, bookmarks, and styled caption."""
+        """Add an image with aspect-safe bounds, keep_with_next, widow_control, bookmarks, and styled caption."""
         cap_source = raw_caption if raw_caption is not None else caption
         prefix_lbl = caption_prefix_override if caption_prefix_override is not None else (f"Figure {fig_num}: " if fig_num else None)
 
@@ -898,6 +975,8 @@ class DocxBuilder:
                 )
             elif labels:
                 p_bm = self.doc.add_paragraph(style="Caption")
+                p_bm.paragraph_format.widow_control = True
+                p_bm._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
                 add_bookmarks_to_paragraph(p_bm, labels, self._bookmark_state)
             return
 
@@ -906,12 +985,17 @@ class DocxBuilder:
         p.paragraph_format.space_before = Pt(8)
         p.paragraph_format.space_after = Pt(4)
         p.paragraph_format.keep_with_next = True
+        p.paragraph_format.widow_control = True
+        p._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
-        max_w = width_override_in or (8.6 if self.is_landscape else 6.0)
+        avail_w = self._available_content_width_in()
+        max_w = width_override_in or max(3.5, min(avail_w, 8.6 if self.is_landscape else 6.0))
         max_h = 5.4 if self.is_landscape else 7.6
         fit_w, _ = self._fit_image_dimensions(img_path, max_w, max_h)
         p.add_run().add_picture(img_path, width=Inches(fit_w))
         self.images.append(img_path)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
         if cap_source:
             self._add_caption_paragraph(
@@ -926,6 +1010,60 @@ class DocxBuilder:
         elif labels:
             add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
 
+    def add_tikz_diagram(
+        self,
+        tikz_block: Any,
+        fig_num: Optional[str] = None,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+        labels: Optional[List[str]] = None,
+    ) -> Optional[str]:
+        """Render an inline `TikzBlock` (or raw TikZ code) to a 300-DPI PNG and embed cleanly into Word."""
+        if isinstance(tikz_block, TikzBlock):
+            code = tikz_block.code
+            raw_cap = tikz_block.raw_caption or tikz_block.caption
+            eff_labels = list(labels) if labels is not None else list(tikz_block.labels)
+            is_land = bool(tikz_block.is_landscape)
+        else:
+            code = str(tikz_block or "")
+            raw_cap = ""
+            eff_labels = list(labels or [])
+            is_land = False
+
+        if not code.strip():
+            return None
+
+        opened_land = False
+        if is_land and not self.is_landscape:
+            self.start_landscape()
+            opened_land = True
+
+        png_path = render_tikz_block(
+            code,
+            preamble_extras=self.tikz_preamble_extras,
+            out_dir=self._cache_tmp.name,
+            dpi=self.render_dpi,
+            caption=clean_plain_text(raw_cap, bib_db, None, label_map, nameref_map) if raw_cap else "",
+        )
+        self.tikz_rendered += 1
+
+        self.add_image(
+            png_path,
+            fig_num=fig_num if raw_cap else None,
+            raw_caption=raw_cap if raw_cap else None,
+            bib_db=bib_db,
+            cited_keys=cited_keys,
+            label_map=label_map,
+            nameref_map=nameref_map,
+            labels=eff_labels,
+        )
+
+        if opened_land:
+            self.end_landscape()
+        return png_path
+
     def add_latex_figure(
         self,
         figure_block: str,
@@ -936,7 +1074,7 @@ class DocxBuilder:
         nameref_map: Optional[Dict[str, str]] = None,
         labels: Optional[List[str]] = None,
     ) -> None:
-        """Parse and embed a LaTeX `figure` / `sidewaysfigure` block (with full subfigure isolation)."""
+        """Parse and embed a LaTeX `figure` / `sidewaysfigure` block (with full subfigure & TikZ isolation)."""
         raw_cap = extract_latex_caption(figure_block)
         subfigs = extract_subfigures(figure_block)
         is_sideways = "sidewaysfigure" in figure_block
@@ -945,6 +1083,8 @@ class DocxBuilder:
         if is_sideways and not self.is_landscape:
             self.start_landscape()
             opened_land = True
+
+        tikz_re = re.compile(r"\\begin\{(tikzpicture|pgfpicture|forest|circuitikz)\}.*?\\end\{\1\}", re.DOTALL)
 
         if subfigs:
             for s_idx, sf in enumerate(subfigs):
@@ -979,6 +1119,30 @@ class DocxBuilder:
             return
 
         inc_matches = list(re.finditer(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}", figure_block))
+        tikz_matches = list(tikz_re.finditer(figure_block))
+        if not inc_matches and tikz_matches:
+            for idx, tm in enumerate(tikz_matches):
+                is_last = idx == len(tikz_matches) - 1
+                tb = TikzBlock(
+                    env=tm.group(1),
+                    code=tm.group(0),
+                    raw_caption=raw_cap if is_last else "",
+                    labels=list(labels or []) if is_last else [],
+                    is_landscape=False,
+                )
+                self.add_tikz_diagram(
+                    tb,
+                    fig_num=fig_num if is_last else None,
+                    bib_db=bib_db,
+                    cited_keys=cited_keys,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
+                    labels=labels if is_last else None,
+                )
+            if opened_land:
+                self.end_landscape()
+            return
+
         if not inc_matches:
             if r"\begin{tcolorbox}" in figure_block:
                 self.add_callout_box(figure_block, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
@@ -1001,12 +1165,31 @@ class DocxBuilder:
             inc_opts = m.group(1) or ""
             rel_img = m.group(2).strip()
             img_path = self.resolve_figure_path(rel_img, inc_opts)
-            is_last = idx == len(inc_matches) - 1
+            is_last = idx == len(inc_matches) - 1 and not tikz_matches
             show_cap = raw_cap if is_last else None
             self.add_image(
                 img_path or "",
                 fig_num=fig_num if show_cap else None,
                 raw_caption=show_cap,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+                labels=labels if is_last else None,
+            )
+
+        for idx, tm in enumerate(tikz_matches):
+            is_last = idx == len(tikz_matches) - 1
+            tb = TikzBlock(
+                env=tm.group(1),
+                code=tm.group(0),
+                raw_caption=raw_cap if is_last else "",
+                labels=list(labels or []) if is_last else [],
+                is_landscape=False,
+            )
+            self.add_tikz_diagram(
+                tb,
+                fig_num=fig_num if is_last else None,
                 bib_db=bib_db,
                 cited_keys=cited_keys,
                 label_map=label_map,

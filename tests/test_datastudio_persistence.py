@@ -580,22 +580,23 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
 
 
 class TestVersionBumpParity(unittest.TestCase):
-    """Task 4: Verify 1.2.0 version bump across all desktop/installer metadata files."""
+    """Task 4: Verify 1.3.0 version bump across all desktop/installer metadata files."""
 
-    def test_version_1_2_0_across_packaging_and_installers(self):
+    def test_version_1_3_0_across_packaging_and_installers(self):
         expected_snippets = {
-            "pyproject.toml": 'version = "1.2.0"',
-            "setup.py": 'version="1.2.0"',
-            "installer/setup.iss": '#define MyAppVersion "1.2.0"',
-            "install.ps1": '$appVersion = "1.2.0"',
-            "docs/install.ps1": '$appVersion = "1.2.0"',
-            "installer_gui.py": "Multi-Writer v1.2.0",
+            "pyproject.toml": 'version = "1.3.0"',
+            "setup.py": 'version="1.3.0"',
+            "installer/setup.iss": '#define MyAppVersion "1.3.0"',
+            "install.ps1": '$appVersion = "1.3.0"',
+            "docs/install.ps1": '$appVersion = "1.3.0"',
+            "installer_gui.py": "Multi-Writer v1.3.0",
         }
         for rel_path, snippet in expected_snippets.items():
             full_path = os.path.join(REPO_ROOT, rel_path)
             with open(full_path, "r", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn(snippet, content, f"Expected {snippet!r} in {rel_path}")
+            self.assertNotIn("1.2.0", content, f"Stale 1.2.0 found in {rel_path}")
             self.assertNotIn("1.1.3", content, f"Stale 1.1.3 found in {rel_path}")
             self.assertNotIn("1.1.0", content, f"Stale 1.1.0 found in {rel_path}")
 

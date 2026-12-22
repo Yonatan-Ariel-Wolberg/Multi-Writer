@@ -40,8 +40,13 @@ try {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $_.ProcessId -ne $PID -and
         $_.CommandLine -and
-        ($_.Name -match '^pythonw?(\.exe)?$') -and
-        ($_.CommandLine -match 'Multi-Writer[\\/]+run\.py')
+        (
+            (($_.Name -match '^pythonw?(\.exe)?$') -and ($_.CommandLine -match 'Multi-Writer[\\/]+run\.py')) -or
+            (($_.Name -match '^ollama(\.exe)?$') -and (
+                ($_.ExecutablePath -and $_.ExecutablePath -match 'Multi-Writer|ollama_bundle') -or
+                ($_.CommandLine -match 'Multi-Writer|ollama_bundle')
+            ))
+        )
     } | ForEach-Object {
         Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
     }
@@ -89,9 +94,14 @@ if ($env:ProgramFiles) {
     }
 }
 
-# 3. Clean per-user application directories & caches
-Write-Host "Removing application files and caches..." -ForegroundColor Yellow
+# 3. Clean per-user application directories, offline AI models & caches
+Write-Host "Removing application files, offline AI models, and caches..." -ForegroundColor Yellow
 if ($env:LOCALAPPDATA) {
+    Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Multi-Writer\ollama_models")
+    Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Multi-Writer\ollama_bundle")
+    Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Programs\Multi-Writer\ollama_bundle")
+    Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Programs\Multi-Writer\ollama_models")
+
     $localAppDir = Join-Path $env:LOCALAPPDATA "Multi-Writer"
     $localProjectsDir = Join-Path $localAppDir "Projects"
     if (Test-Path -LiteralPath $localAppDir) {

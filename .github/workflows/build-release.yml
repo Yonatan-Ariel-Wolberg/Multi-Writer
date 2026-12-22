@@ -51,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.2.0' }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.0' }}
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --title "Multi-Writer $RELEASE_TAG" --generate-notes
@@ -206,7 +206,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.2.0' }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.0' }}
           PLATFORM_ID: ${{ matrix.platform_id }}
           ARCHIVE_FILE: ${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
         run: |
@@ -242,6 +242,104 @@ jobs:
           done
           exit 1
 
+      - name: Package & Upload All-in-One Offline-AI Bundle (Portable Ollama + gemma3:1b)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          RELEASE_GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.0' }}
+          RUNNER_OS_MATRIX: ${{ matrix.os }}
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          OFFLINE_ARCHIVE: ${{ matrix.artifact_name }}-OfflineAI.${{ matrix.archive_ext }}
+        run: |
+          set -euo pipefail
+          PY_BIN="$(command -v python || command -v python3 || command -v py)"
+
+          if [ "$RUNNER_OS_MATRIX" = "ubuntu-latest" ] && ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zstd
+          fi
+
+          rm -rf dist/offline_stage
+          mkdir -p dist/offline_stage
+
+          # Do NOT pass repo-scoped GITHUB_TOKEN/GH_TOKEN to ollama/ollama GitHub API!
+          (
+            unset GH_TOKEN GITHUB_TOKEN
+            "$PY_BIN" scripts/bundle_offline_ollama.py \
+              --out-dir dist/offline_stage/ollama_bundle \
+              --model gemma3:1b \
+              --platform "$PLATFORM_ID" \
+              --cpu-only-eco
+          )
+
+          test -f dist/offline_stage/ollama_bundle/BUNDLE_MANIFEST.json
+          cat dist/offline_stage/ollama_bundle/BUNDLE_MANIFEST.json
+
+          if [ "$RUNNER_OS_MATRIX" = "windows-latest" ]; then
+            cp -R dist/Multi-Writer dist/offline_stage/Multi-Writer
+            cp uninstall.ps1 dist/offline_stage/Multi-Writer/uninstall.ps1
+            mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer/ollama_bundle
+            "$PY_BIN" - "dist/offline_stage" "$OFFLINE_ARCHIVE" <<'PYEOF'
+          import os, sys, zipfile
+          stage_root, out_zip = sys.argv[1], sys.argv[2]
+          src_folder = os.path.join(stage_root, "Multi-Writer")
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as zf:
+              for root, _, files in os.walk(src_folder):
+                  for fname in files:
+                      fpath = os.path.join(root, fname)
+                      arcname = os.path.relpath(fpath, stage_root)
+                      zf.write(fpath, arcname)
+          PYEOF
+          elif [ "$RUNNER_OS_MATRIX" = "macos-latest" ]; then
+            cp -R dist/Multi-Writer.app dist/offline_stage/Multi-Writer.app
+            mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer.app/Contents/MacOS/ollama_bundle
+            cp uninstall.sh dist/offline_stage/uninstall.sh
+            chmod +x dist/offline_stage/uninstall.sh
+            (cd dist/offline_stage && zip -y -1 -r "../../${OFFLINE_ARCHIVE}" "Multi-Writer.app" "uninstall.sh")
+          else
+            cp -a dist/Multi-Writer dist/offline_stage/Multi-Writer
+            cp uninstall.sh dist/offline_stage/Multi-Writer/uninstall.sh
+            chmod +x dist/offline_stage/Multi-Writer/uninstall.sh
+            mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer/ollama_bundle
+            (cd dist/offline_stage && GZIP=-1 tar -czf "../../${OFFLINE_ARCHIVE}" "Multi-Writer")
+          fi
+
+          rm -rf dist/offline_stage
+
+          OFFLINE_CHECKSUM_FILE="SHA256SUMS-${PLATFORM_ID}-offlineai.txt"
+          "$PY_BIN" - "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" <<'PYEOF'
+          import hashlib, os, sys
+          archive_path, out_path = sys.argv[1], sys.argv[2]
+          size = os.path.getsize(archive_path)
+          max_bytes = 2_000_000_000
+          size_mb = size / (1024 * 1024)
+          print(f"Verified {archive_path}: {size} bytes ({size_mb:.2f} MB)")
+          if size <= 0:
+              raise SystemExit(f"ERROR: Offline-AI archive {archive_path} is empty!")
+          if size >= max_bytes:
+              raise SystemExit(f"ERROR: Offline-AI archive {archive_path} ({size} bytes) exceeds 2 GB GitHub release cap!")
+          h = hashlib.sha256()
+          with open(archive_path, "rb") as fh:
+              for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                  h.update(chunk)
+          line = f"{h.hexdigest()}  {os.path.basename(archive_path)}\n"
+          with open(out_path, "w", encoding="utf-8", newline="\n") as out:
+              out.write(line)
+          print("Generated", out_path)
+          print(line, end="")
+          PYEOF
+
+          for attempt in 1 2 3; do
+            if GH_TOKEN="$RELEASE_GH_TOKEN" gh release upload "$RELEASE_TAG" "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" --clobber; then
+              exit 0
+            fi
+            echo "Offline-AI upload attempt $attempt failed; retrying in 5s..."
+            sleep 5
+          done
+          exit 1
+
   publish-checksums:
     name: Publish Combined SHA256SUMS.txt
     needs: [ build ]
@@ -254,7 +352,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.2.0' }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.0' }}
         run: |
           mkdir -p checksums
           gh release download "$RELEASE_TAG" --pattern "SHA256SUMS-*.txt" --dir checksums

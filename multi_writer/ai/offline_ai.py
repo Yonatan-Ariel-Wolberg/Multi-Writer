@@ -1,47 +1,206 @@
 """
-Lightweight Offline AI Model Client & Heuristic Language Assistant.
+Lightweight Offline AI Model Client, Thermal-Safe Air-Gapped Ollama Runtime,
+Whole-Project Context Builder & Heuristic Assistant.
 Features:
+- Strictly air-gapped, rootless local Ollama runtime manager (zero Admin/sudo, loopback-only,
+  discard outbound proxy during serve, Eco CPU thread cap, GPU off by default, low OS priority,
+  automatic 2-minute idle unload + explicit RAM cooldown).
+- Trusted US/European provenance small-model catalog sized for cool, low-RAM laptop inference
+  (gemma3:1b, llama3.2:1b, smollm2:360m).
 - Connects ONLY to validated loopback/localhost local AI runtimes (Ollama, llama.cpp, LM Studio)
   by default (strictly blocking file:// and SSRF to non-loopback hosts).
+- Whole-project context aggregation (`ProjectContextBuilder` / `build_full_project_context`)
+  indexing Binder chapters/synopses/notes, Research notes, Character & World Bible dossiers,
+  Plottr timelines, Reference Library, Data Studio datasets/stats, and Asset Shelf figures/tables
+  with BM25 relevance ranking so even 100k-word projects fit cleanly within num_ctx=2048.
 - Sliding-window chunking for long manuscripts (no silent 2,500-character truncation).
-- Seamless offline rule-based heuristic fallback when no local AI daemon is running.
-- Narrative tasks:
-  * Extract Characters, Organizations, Locations, Items, and Concepts for Entity Bible
-  * Auto-split manuscript into Arcs, Acts, Chapters, and Scenes
-  * Attribute ambiguous dialogue lines to speakers
+- Seamless pure-Python offline heuristic fallback (whole-project cross-module audit, editorial
+  review, entity extraction, structural splitting, dialogue attribution) when no local AI daemon
+  is running.
 """
 
-import re
-import json
+import atexit
+import functools
 import ipaddress
+import json
+import math
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
-import urllib.error
-from typing import List, Dict, Any, Optional
+from collections import Counter
 from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..core.entity_bible import (
-    EntityBible, EntityProfile, DialogueTracker, DialogueLine,
-    ManuscriptStructureEngine, StructuredNode
+    DialogueLine,
+    DialogueTracker,
+    EntityBible,
+    EntityProfile,
+    ManuscriptStructureEngine,
+    StructuredNode,
 )
-from ..core.security import SecurityError
+from ..core.security import PathSecurity, SecurityError
+
+
+DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_HOST = "127.0.0.1:11434"
+DEFAULT_OFFLINE_MODEL = "gemma3:1b"
+AIRGAP_DISCARD_PROXY = "http://127.0.0.1:9"
+AIRGAP_NO_PROXY = "127.0.0.1,localhost,::1"
+
+# Strictly US/European trusted-provenance lightweight models sized for cool, low-RAM inference
+SAFE_OFFLINE_MODELS: List[Dict[str, Any]] = [
+    {
+        "name": "gemma3:1b",
+        "label": "Gemma 3 1B (Recommended — Google USA/UK, ~1.2 GB RAM)",
+        "origin": "Google (USA/UK)",
+        "disk_mb": 815,
+        "ram_mb": 1200,
+        "license": "Gemma Terms",
+    },
+    {
+        "name": "llama3.2:1b",
+        "label": "Llama 3.2 1B (Meta USA — ~1.6 GB RAM)",
+        "origin": "Meta (USA)",
+        "disk_mb": 1300,
+        "ram_mb": 1600,
+        "license": "Llama 3.2 Community",
+    },
+    {
+        "name": "smollm2:360m",
+        "label": "SmolLM2 360M (Minimal Hardware — Hugging Face USA/France, ~500 MB RAM)",
+        "origin": "Hugging Face (USA/France)",
+        "disk_mb": 270,
+        "ram_mb": 500,
+        "license": "Apache-2.0",
+    },
+]
+
+_SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+_WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9]{2,}")
+_STOPWORDS = frozenset({
+    "about", "above", "after", "again", "against", "because", "before", "being",
+    "below", "between", "could", "doing", "during", "every", "first", "found",
+    "great", "having", "however", "might", "never", "other", "should", "since",
+    "still", "their", "there", "these", "thing", "think", "those", "through",
+    "under", "until", "using", "where", "which", "while", "without", "would",
+    "years", "people", "within", "around", "always", "another", "little",
+    "this", "that", "with", "from", "have", "were", "what", "when", "your",
+    "into", "also", "more", "some", "such", "than", "then", "them", "they",
+    "very", "will", "just", "over", "only", "been", "does", "make", "like",
+})
+_PASSIVE_VOICE_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been|being)\s+(?:[a-z]+ly\s+)?"
+    r"(?:[a-z]{3,}ed|written|done|made|taken|given|seen|shown|found|built|sent|"
+    r"kept|held|told|known|drawn|broken|driven|chosen|spoken|brought|bought|"
+    r"caught|felt|heard|left|lost|met|paid|put|read|run|said|set|sold|spent|"
+    r"taught|thought|understood|won)\b",
+    re.IGNORECASE,
+)
+_IMMEDIATE_REPEAT_RE = re.compile(r"\b([A-Za-z]{2,})\s+\1\b", re.IGNORECASE)
+_ABBREV_PROTECT_RE = re.compile(
+    r"\b(Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|Fig|Eq|No|Vol|vs|etc|e\.g|i\.e|et\s+al)\.",
+    re.IGNORECASE,
+)
+_MD_CITE_RE = re.compile(r"@([A-Za-z0-9_\-:.]+)")
+_LATEX_CITE_RE = re.compile(
+    r"\\(?:cite|parencite|textcite|autocite|footcite|citet|citep|citealp|citealt|parencites|textcites)"
+    r"\*?(?:\[[^\]]*\])*\{([^}]+)\}"
+)
+_LATEX_REF_RE = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref)\{([^}]+)\}")
+
+
+def _lower_posix_priority() -> None:
+    """Safely lowers child process scheduling priority on POSIX systems (nice +10)."""
+    try:
+        os.nice(10)
+    except Exception:
+        pass
+
+
+class _ClassOrInstanceMethod:
+    """Descriptor allowing a method to be called on either the class (self=None) or an instance."""
+
+    def __init__(self, func: Callable[..., Any]):
+        self._func = func
+        functools.update_wrapper(self, func)
+
+    def __get__(self, instance: Any, owner: Any = None) -> Callable[..., Any]:
+        return functools.partial(self._func, instance)
 
 
 @dataclass
 class LocalAIConfig:
     backend: str = "ollama"  # 'ollama', 'openai_compatible', 'heuristic_only'
-    endpoint: str = "http://127.0.0.1:11434"
-    model: str = "llama3.2:1b"
+    endpoint: str = DEFAULT_OLLAMA_ENDPOINT
+    model: str = DEFAULT_OFFLINE_MODEL
     temperature: float = 0.3
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 90.0
     allow_remote: bool = False
     max_chunk_chars: int = 2500
     chunk_overlap_chars: int = 200
     max_chunks: int = 20
+    max_threads: int = 2       # Eco CPU cap — clamped 1..4 via effective_num_threads()
+    num_ctx: int = 2048        # RAM cap — clamped 512..4096
+    num_predict: int = 512     # Generation cap — clamped 64..2048
+    cpu_eco_mode: bool = True  # num_gpu: 0 when True — avoids heating laptop GPU
+    keep_alive: str = "2m"     # Auto-unloads model after 2 min idle
 
     @classmethod
-    def default_config(cls) -> 'LocalAIConfig':
+    def default_config(cls) -> "LocalAIConfig":
         return cls()
+
+    def effective_num_threads(self) -> int:
+        """Returns Eco CPU thread cap strictly clamped to 1..4."""
+        try:
+            val = int(self.max_threads)
+        except (TypeError, ValueError):
+            val = 2
+        return max(1, min(4, val))
+
+    def effective_num_ctx(self) -> int:
+        """Returns context window RAM cap strictly clamped to 512..4096."""
+        try:
+            val = int(self.num_ctx)
+        except (TypeError, ValueError):
+            val = 2048
+        return max(512, min(4096, val))
+
+    def effective_num_predict(self) -> int:
+        """Returns maximum generated token count strictly clamped to 64..2048."""
+        try:
+            val = int(self.num_predict)
+        except (TypeError, ValueError):
+            val = 512
+        return max(64, min(2048, val))
+
+    def effective_temperature(self) -> float:
+        """Returns safe sampling temperature clamped to 0.0..2.0."""
+        try:
+            val = float(self.temperature)
+            if math.isnan(val) or math.isinf(val):
+                return 0.3
+        except (TypeError, ValueError):
+            return 0.3
+        return max(0.0, min(2.0, val))
+
+    def build_safe_ollama_options(self) -> Dict[str, Any]:
+        """Builds thermal-safe, low-RAM Ollama inference options."""
+        return {
+            "temperature": self.effective_temperature(),
+            "num_thread": self.effective_num_threads(),
+            "num_ctx": self.effective_num_ctx(),
+            "num_predict": self.effective_num_predict(),
+            "num_gpu": 0 if self.cpu_eco_mode else -1,
+        }
 
 
 @dataclass
@@ -50,6 +209,1391 @@ class AIAnalysisResult:
     source: str  # 'ollama', 'openai_compatible', 'heuristic_engine'
     data: Dict[str, Any]
     error_message: Optional[str] = None
+
+
+class ManagedOllamaRuntime:
+    """
+    Pure-Python stdlib manager for bundled or user-installed rootless Ollama (zero Admin/sudo).
+    Enforces strict loopback binding, air-gapped discard proxy during serve, low OS process
+    priority, thermal/RAM caps, and safe child-only lifecycle cleanup.
+    """
+
+    def __init__(
+        self,
+        endpoint: str = DEFAULT_OLLAMA_ENDPOINT,
+        app_root: Optional[str] = None,
+        keep_alive: str = "2m",
+        active_model: str = DEFAULT_OFFLINE_MODEL,
+    ):
+        self.endpoint = OfflineAIEngine.validate_endpoint_url(endpoint, allow_remote=False)
+        self.app_root = app_root
+        self.keep_alive = str(keep_alive or "2m")
+        self.active_model = str(active_model or DEFAULT_OFFLINE_MODEL)
+        self._process: Optional[subprocess.Popen] = None
+        self._lock = threading.RLock()
+        self._atexit_registered = False
+        self._models_dir_override: Optional[str] = None
+
+    @staticmethod
+    def find_app_root() -> str:
+        """Resolves application root (executable dir when frozen, else repository root)."""
+        if getattr(sys, "frozen", False):
+            return os.path.dirname(os.path.abspath(sys.executable))
+        return os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+    @staticmethod
+    def _binary_names() -> List[str]:
+        if sys.platform == "win32" or os.name == "nt":
+            return ["ollama.exe", "ollama"]
+        return ["ollama", "ollama.exe"]
+
+    @staticmethod
+    def _user_bundle_bin_candidates() -> List[str]:
+        """Returns rootless user-space bundled Ollama binary candidate paths across OSes."""
+        home = os.path.expanduser("~")
+        candidates: List[str] = []
+
+        local_app_data = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+        xdg_data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+
+        if sys.platform == "win32" or os.name == "nt":
+            candidates.append(os.path.join(local_app_data, "Multi-Writer", "ollama_bundle", "bin", "ollama.exe"))
+            candidates.append(os.path.join(local_app_data, "Multi-Writer", "ollama_bundle", "bin", "ollama"))
+        elif sys.platform == "darwin":
+            candidates.append(os.path.join(home, "Applications", "Multi-Writer", "ollama_bundle", "bin", "ollama"))
+            candidates.append(
+                os.path.join(home, "Library", "Application Support", "Multi-Writer", "ollama_bundle", "bin", "ollama")
+            )
+            candidates.append(os.path.join(xdg_data_home, "multi-writer", "ollama_bundle", "bin", "ollama"))
+        else:
+            candidates.append(os.path.join(xdg_data_home, "multi-writer", "ollama_bundle", "bin", "ollama"))
+            candidates.append(os.path.join(home, ".local", "share", "multi-writer", "ollama_bundle", "bin", "ollama"))
+            candidates.append(os.path.join(home, "Applications", "Multi-Writer", "ollama_bundle", "bin", "ollama"))
+
+        seen = set()
+        unique: List[str] = []
+        for path in candidates:
+            norm = os.path.normpath(path)
+            if norm not in seen:
+                seen.add(norm)
+                unique.append(norm)
+        return unique
+
+    @staticmethod
+    def get_user_models_dir() -> str:
+        """Returns the writable rootless user-space directory for Ollama model weights."""
+        home = os.path.expanduser("~")
+        if sys.platform == "win32" or os.name == "nt":
+            local_app_data = os.environ.get("LOCALAPPDATA") or os.path.join(home, "AppData", "Local")
+            return os.path.join(local_app_data, "Multi-Writer", "ollama_models")
+        if sys.platform == "darwin":
+            return os.path.join(home, "Library", "Application Support", "Multi-Writer", "ollama_models")
+        xdg_data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+        return os.path.join(xdg_data_home, "multi-writer", "ollama_models")
+
+    @staticmethod
+    def _has_populated_models_store(models_dir: str) -> bool:
+        """Checks whether a models directory exists and contains manifests or blobs."""
+        if not models_dir or not os.path.isdir(models_dir):
+            return False
+        for subdir in ("manifests", "blobs"):
+            sub_path = os.path.join(models_dir, subdir)
+            if os.path.isdir(sub_path):
+                try:
+                    for _root, _dirs, files in os.walk(sub_path):
+                        if files:
+                            return True
+                except OSError:
+                    continue
+        return False
+
+    @staticmethod
+    def _candidate_bundle_roots(app_root: str) -> List[str]:
+        """Returns candidate bundle root dirs relative to app_root (including macOS .app layouts)."""
+        roots = [os.path.join(app_root, "ollama_bundle")]
+        norm = os.path.normpath(app_root)
+        if norm.endswith(os.path.join("Contents", "MacOS")):
+            contents_dir = os.path.dirname(norm)
+            app_bundle_dir = os.path.dirname(contents_dir)
+            roots.append(os.path.join(contents_dir, "Resources", "ollama_bundle"))
+            roots.append(os.path.join(os.path.dirname(app_bundle_dir), "ollama_bundle"))
+        return roots
+
+    @_ClassOrInstanceMethod
+    def find_ollama_binary(self, app_root: Optional[str] = None) -> Optional[str]:
+        """
+        Locates a bundled, user-space, or PATH-installed Ollama executable:
+        1. <app_root>/ollama_bundle/bin/ollama[.exe] (plus macOS .app sibling bundle locations)
+        2. User-space Multi-Writer bundle directories (Windows/Linux/macOS)
+        3. shutil.which("ollama")
+        """
+        resolved_root = app_root or (self.app_root if self is not None else None) or ManagedOllamaRuntime.find_app_root()
+        bin_names = ManagedOllamaRuntime._binary_names()
+
+        for bundle_root in ManagedOllamaRuntime._candidate_bundle_roots(resolved_root):
+            for name in bin_names:
+                candidate = os.path.join(bundle_root, "bin", name)
+                if os.path.isfile(candidate):
+                    return candidate
+            for name in bin_names:
+                candidate = os.path.join(bundle_root, name)
+                if os.path.isfile(candidate):
+                    return candidate
+
+        for candidate in ManagedOllamaRuntime._user_bundle_bin_candidates():
+            if os.path.isfile(candidate):
+                return candidate
+
+        return shutil.which("ollama")
+
+    @_ClassOrInstanceMethod
+    def find_models_dir(self, app_root: Optional[str] = None) -> str:
+        """
+        Prefers <app_root>/ollama_bundle/models if it exists and has manifests/blobs,
+        else returns the rootless user-space models directory.
+        """
+        if app_root is None and self is not None and self._models_dir_override:
+            if ManagedOllamaRuntime._has_populated_models_store(self._models_dir_override):
+                return self._models_dir_override
+
+        resolved_root = app_root or (self.app_root if self is not None else None) or ManagedOllamaRuntime.find_app_root()
+        for bundle_root in ManagedOllamaRuntime._candidate_bundle_roots(resolved_root):
+            bundled_models = os.path.join(bundle_root, "models")
+            if ManagedOllamaRuntime._has_populated_models_store(bundled_models):
+                return bundled_models
+
+        return ManagedOllamaRuntime.get_user_models_dir()
+
+    @staticmethod
+    def _manifest_exists_in_dir(models_dir: str, model_name: str) -> bool:
+        """Inspects <models_dir>/manifests/... cleanly offline for an installed model manifest."""
+        if not models_dir or not model_name or not isinstance(model_name, str):
+            return False
+        raw = model_name.strip()
+        if not raw or not _SAFE_MODEL_NAME_RE.match(raw) or ".." in raw:
+            return False
+
+        manifests_root = os.path.join(models_dir, "manifests")
+        if not os.path.isdir(manifests_root):
+            return False
+
+        last_slash = raw.rfind("/")
+        last_colon = raw.rfind(":")
+        if last_colon > last_slash:
+            name_part = raw[:last_colon]
+            tag = raw[last_colon + 1 :] or "latest"
+        else:
+            name_part = raw
+            tag = "latest"
+
+        parts = [p for p in name_part.split("/") if p]
+        if not parts:
+            return False
+
+        if len(parts) == 1:
+            registry, namespace, repo_parts = "registry.ollama.ai", "library", [parts[0]]
+        elif len(parts) == 2:
+            registry, namespace, repo_parts = "registry.ollama.ai", parts[0], [parts[1]]
+        else:
+            registry, namespace, repo_parts = parts[0], parts[1], parts[2:]
+
+        candidate_rel_paths = [
+            (registry, namespace, *repo_parts, tag),
+            (namespace, *repo_parts, tag),
+            (*repo_parts, tag),
+        ]
+
+        for rel_parts in candidate_rel_paths:
+            try:
+                candidate = PathSecurity.safe_join(manifests_root, *rel_parts)
+            except SecurityError:
+                continue
+            if os.path.isfile(candidate):
+                return True
+        return False
+
+    @_ClassOrInstanceMethod
+    def has_bundled_model(
+        self,
+        model_name: str = DEFAULT_OFFLINE_MODEL,
+        app_root: Optional[str] = None,
+    ) -> bool:
+        """Returns True if the model manifest exists offline in the resolved models directory."""
+        if self is not None:
+            models_dir = self.find_models_dir(app_root=app_root)
+        else:
+            models_dir = ManagedOllamaRuntime.find_models_dir(app_root=app_root)
+
+        if ManagedOllamaRuntime._manifest_exists_in_dir(models_dir, model_name):
+            return True
+
+        if app_root is None:
+            user_dir = ManagedOllamaRuntime.get_user_models_dir()
+            if os.path.normpath(user_dir) != os.path.normpath(models_dir):
+                return ManagedOllamaRuntime._manifest_exists_in_dir(user_dir, model_name)
+
+        return False
+
+    @staticmethod
+    def _extract_host_port(endpoint: str) -> str:
+        """Extracts normalized loopback host:port string from a validated URL or host string."""
+        raw = (endpoint or DEFAULT_OLLAMA_HOST).strip()
+        url = raw if "://" in raw else f"http://{raw}"
+        validated = OfflineAIEngine.validate_endpoint_url(url, allow_remote=False)
+        parsed = urllib.parse.urlparse(validated)
+        hostname = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 11434
+        if ":" in hostname and not hostname.startswith("["):
+            return f"[{hostname}]:{port}"
+        return f"{hostname}:{port}"
+
+    @staticmethod
+    def build_airgapped_serve_env(
+        models_dir: str,
+        host: str = DEFAULT_OLLAMA_HOST,
+        keep_alive: str = "2m",
+    ) -> Dict[str, str]:
+        """
+        Builds a strictly air-gapped, thermal-safe environment dictionary for `ollama serve`.
+        Enforces loopback host binding, single-request/single-model RAM caps, telemetry opt-out,
+        and a loopback discard proxy (127.0.0.1:9) blocking any accidental outbound internet calls.
+        """
+        host_port = ManagedOllamaRuntime._extract_host_port(host)
+        env = os.environ.copy()
+        env.update({
+            "OLLAMA_HOST": host_port,
+            "OLLAMA_MODELS": str(models_dir),
+            "OLLAMA_NUM_PARALLEL": "1",
+            "OLLAMA_MAX_LOADED_MODELS": "1",
+            "OLLAMA_KEEP_ALIVE": str(keep_alive or "2m"),
+            "OLLAMA_FLASH_ATTENTION": "1",
+            "OLLAMA_NOHISTORY": "1",
+            "DO_NOT_TRACK": "1",
+            "OLLAMA_ORIGINS": "http://127.0.0.1,http://localhost",
+            "HTTP_PROXY": AIRGAP_DISCARD_PROXY,
+            "HTTPS_PROXY": AIRGAP_DISCARD_PROXY,
+            "ALL_PROXY": AIRGAP_DISCARD_PROXY,
+            "NO_PROXY": AIRGAP_NO_PROXY,
+            "http_proxy": AIRGAP_DISCARD_PROXY,
+            "https_proxy": AIRGAP_DISCARD_PROXY,
+            "all_proxy": AIRGAP_DISCARD_PROXY,
+            "no_proxy": AIRGAP_NO_PROXY,
+        })
+        return env
+
+    @staticmethod
+    def _build_low_priority_popen_kwargs() -> Dict[str, Any]:
+        """Returns platform-appropriate subprocess kwargs for quiet low-priority execution."""
+        if sys.platform == "win32" or os.name == "nt":
+            below_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
+            no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            return {"creationflags": below_normal | no_window}
+        return {"preexec_fn": _lower_posix_priority}
+
+    @_ClassOrInstanceMethod
+    def is_daemon_running(
+        self,
+        endpoint: Optional[str] = None,
+        timeout: float = 1.2,
+    ) -> bool:
+        """Checks whether a local Ollama daemon is responding on validated loopback /api/tags."""
+        target = endpoint if endpoint is not None else (self.endpoint if self is not None else DEFAULT_OLLAMA_ENDPOINT)
+        base_url = OfflineAIEngine.validate_endpoint_url(target, allow_remote=False)
+        url = f"{base_url}/api/tags"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return getattr(resp, "status", 200) == 200
+        except Exception:
+            return False
+
+    def start_managed_daemon(self, wait_seconds: float = 6.0) -> Tuple[bool, str]:
+        """
+        Ensures a loopback-only Ollama daemon is available.
+        If an Ollama daemon is already running on loopback, connects to it without spawning another.
+        Otherwise launches a low-priority, air-gapped managed `ollama serve` child process and
+        registers automatic atexit cleanup.
+        """
+        with self._lock:
+            base_url = OfflineAIEngine.validate_endpoint_url(self.endpoint, allow_remote=False)
+            if self.is_daemon_running(endpoint=base_url):
+                return True, "Connected to local Ollama"
+
+            ollama_bin = self.find_ollama_binary()
+            if not ollama_bin:
+                return (
+                    False,
+                    "Ollama runtime binary not found. Install Ollama or use the All-in-One Offline-AI Bundle.",
+                )
+
+            models_dir = self.find_models_dir()
+            try:
+                os.makedirs(models_dir, exist_ok=True)
+            except OSError:
+                if not os.path.isdir(models_dir):
+                    return False, f"Cannot access or create Ollama models directory: {models_dir}"
+
+            host_port = self._extract_host_port(base_url)
+            env = self.build_airgapped_serve_env(models_dir, host=host_port, keep_alive=self.keep_alive)
+            popen_kwargs = self._build_low_priority_popen_kwargs()
+
+            if os.name == "posix" and os.path.isfile(ollama_bin) and not os.access(ollama_bin, os.X_OK):
+                try:
+                    os.chmod(ollama_bin, os.stat(ollama_bin).st_mode | 0o755)
+                except OSError:
+                    pass
+
+            try:
+                proc = subprocess.Popen(
+                    [ollama_bin, "serve"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    **popen_kwargs,
+                )
+            except Exception as exc:
+                return False, f"Failed to launch air-gapped local Ollama: {exc}"
+
+            self._process = proc
+            if not self._atexit_registered:
+                atexit.register(self.stop_managed_daemon)
+                self._atexit_registered = True
+
+            deadline = time.monotonic() + max(0.2, float(wait_seconds))
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    rc = proc.returncode
+                    self._process = None
+                    return False, f"Local Ollama daemon exited early (exit code {rc})."
+                if self.is_daemon_running(endpoint=base_url, timeout=0.8):
+                    return True, f"Started air-gapped local Ollama on {host_port}"
+                time.sleep(0.15)
+
+            self.stop_managed_daemon()
+            return False, f"Timed out waiting {wait_seconds:.1f}s for local Ollama on {host_port}."
+
+    @_ClassOrInstanceMethod
+    def unload_model(
+        self,
+        model_name: str,
+        endpoint: Optional[str] = None,
+    ) -> bool:
+        """
+        Immediately unloads a model from RAM by POSTing keep_alive=0 to validated loopback /api/generate.
+        Raises SecurityError if endpoint is non-loopback or unsafe.
+        """
+        target = endpoint if endpoint is not None else (self.endpoint if self is not None else DEFAULT_OLLAMA_ENDPOINT)
+        base_url = OfflineAIEngine.validate_endpoint_url(target, allow_remote=False)
+        if not model_name or not str(model_name).strip():
+            return False
+
+        url = f"{base_url}/api/generate"
+        payload = {
+            "model": str(model_name).strip(),
+            "prompt": "",
+            "keep_alive": 0,
+            "stream": False,
+        }
+        try:
+            data_bytes = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=data_bytes,
+                headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
+            )
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                return getattr(resp, "status", 200) == 200
+        except Exception:
+            return False
+
+    def stop_managed_daemon(self) -> bool:
+        """
+        Unloads the active model and cleanly terminates ONLY the child process spawned by this
+        ManagedOllamaRuntime instance. Never kills an external user-managed Ollama daemon.
+        """
+        with self._lock:
+            if self.active_model:
+                try:
+                    self.unload_model(self.active_model, endpoint=self.endpoint)
+                except Exception:
+                    pass
+
+            proc = self._process
+            if proc is None:
+                return False
+
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        try:
+                            proc.wait(timeout=3.0)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            finally:
+                self._process = None
+                if self._atexit_registered:
+                    try:
+                        atexit.unregister(self.stop_managed_daemon)
+                    except Exception:
+                        pass
+                    self._atexit_registered = False
+            return True
+
+    @staticmethod
+    def _find_free_loopback_port() -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            return int(sock.getsockname()[1])
+
+    def pull_model_once(
+        self,
+        model_name: str,
+        progress_callback: Optional[Callable[[str], None]] = None,
+    ) -> Tuple[bool, str]:
+        """
+        Explicit user-initiated one-time model download helper (NEVER called automatically).
+        Temporarily launches a rootless `ollama serve` pointing at the user-space models directory
+        WITHOUT the air-gap discard proxy, runs `ollama pull <model_name>`, terminates the temporary
+        server immediately afterwards, and returns to strictly air-gapped serve mode.
+        """
+        clean_name = (model_name or "").strip()
+        if not clean_name or not _SAFE_MODEL_NAME_RE.match(clean_name) or ".." in clean_name:
+            return False, f"Invalid model identifier: '{model_name}'"
+
+        ollama_bin = self.find_ollama_binary()
+        if not ollama_bin:
+            return False, "Ollama binary not found. Please install Ollama or use the All-in-One Offline-AI Bundle."
+
+        user_models_dir = self.get_user_models_dir()
+        try:
+            os.makedirs(user_models_dir, exist_ok=True)
+        except OSError as exc:
+            return False, f"Cannot create user models directory '{user_models_dir}': {exc}"
+
+        def _notify(msg: str) -> None:
+            if progress_callback is not None:
+                try:
+                    progress_callback(msg)
+                except Exception:
+                    pass
+
+        with self._lock:
+            was_managed_running = self._process is not None and self._process.poll() is None
+            if was_managed_running:
+                self.stop_managed_daemon()
+
+            temp_port = self._find_free_loopback_port()
+            temp_host = f"127.0.0.1:{temp_port}"
+            temp_endpoint = f"http://{temp_host}"
+
+            pull_env = os.environ.copy()
+            for proxy_var in (
+                "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+                "http_proxy", "https_proxy", "all_proxy",
+            ):
+                if pull_env.get(proxy_var) == AIRGAP_DISCARD_PROXY:
+                    pull_env.pop(proxy_var, None)
+            pull_env.update({
+                "OLLAMA_HOST": temp_host,
+                "OLLAMA_MODELS": user_models_dir,
+                "OLLAMA_NUM_PARALLEL": "1",
+                "OLLAMA_MAX_LOADED_MODELS": "1",
+                "OLLAMA_KEEP_ALIVE": "0",
+                "OLLAMA_NOHISTORY": "1",
+                "DO_NOT_TRACK": "1",
+                "NO_PROXY": AIRGAP_NO_PROXY,
+                "no_proxy": AIRGAP_NO_PROXY,
+            })
+
+            popen_kwargs = self._build_low_priority_popen_kwargs()
+            temp_serve: Optional[subprocess.Popen] = None
+            pull_ok = False
+            pull_msg = ""
+
+            try:
+                _notify(f"Starting temporary rootless Ollama service for one-time pull of {clean_name}...")
+                temp_serve = subprocess.Popen(
+                    [ollama_bin, "serve"],
+                    env=pull_env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    **popen_kwargs,
+                )
+
+                deadline = time.monotonic() + 8.0
+                serve_ready = False
+                while time.monotonic() < deadline:
+                    if temp_serve.poll() is not None:
+                        break
+                    if self.is_daemon_running(endpoint=temp_endpoint, timeout=0.6):
+                        serve_ready = True
+                        break
+                    time.sleep(0.15)
+
+                if not serve_ready:
+                    pull_msg = "Temporary Ollama service failed to start for model download."
+                else:
+                    _notify(f"Downloading {clean_name} into {user_models_dir}...")
+                    pull_proc = subprocess.Popen(
+                        [ollama_bin, "pull", clean_name],
+                        env=pull_env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        **popen_kwargs,
+                    )
+                    last_lines: List[str] = []
+                    if pull_proc.stdout is not None:
+                        for raw_line in pull_proc.stdout:
+                            line = raw_line.strip()
+                            if line:
+                                last_lines.append(line)
+                                if len(last_lines) > 10:
+                                    last_lines.pop(0)
+                                _notify(line)
+                    rc = pull_proc.wait()
+                    if rc == 0:
+                        pull_ok = True
+                        self._models_dir_override = user_models_dir
+                        self.active_model = clean_name
+                        pull_msg = f"Downloaded {clean_name} to {user_models_dir}. Returning to air-gapped offline mode."
+                    else:
+                        tail = " | ".join(last_lines[-3:]) if last_lines else f"exit code {rc}"
+                        pull_msg = f"Failed to pull {clean_name}: {tail}"
+            except Exception as exc:
+                pull_msg = f"Model download error: {exc}"
+            finally:
+                if temp_serve is not None:
+                    try:
+                        if temp_serve.poll() is None:
+                            temp_serve.terminate()
+                            try:
+                                temp_serve.wait(timeout=5.0)
+                            except subprocess.TimeoutExpired:
+                                temp_serve.kill()
+                                temp_serve.wait(timeout=3.0)
+                    except Exception:
+                        pass
+
+            if pull_ok or was_managed_running:
+                self.start_managed_daemon()
+
+            return pull_ok, pull_msg
+
+
+class ProjectContextBuilder:
+    """
+    Aggregates full cross-module project state across Multi-Writer (Binder outline, active chapter,
+    BM25-ranked excerpts from all non-trash chapters & research notes, Character & World Bible,
+    Plottr timeline, Reference Library, Data Studio dataset/stats/math report, and Figures & Tables
+    Asset Shelf) into a thermally safe, bounded context window (default <= 4,500 chars for num_ctx=2048).
+    """
+
+    @staticmethod
+    def _tokenize(text: str) -> List[str]:
+        if not text:
+            return []
+        return [
+            tok.lower()
+            for tok in _WORD_TOKEN_RE.findall(text)
+            if tok.lower() not in _STOPWORDS
+        ]
+
+    @staticmethod
+    def _truncate_text(text: str, max_chars: int) -> str:
+        clean = (text or "").strip()
+        if max_chars <= 0:
+            return ""
+        if len(clean) <= max_chars:
+            return clean
+        if max_chars <= 4:
+            return clean[:max_chars]
+        cut = clean[: max_chars - 3]
+        nl = cut.rfind("\n")
+        if nl > max_chars // 2:
+            cut = cut[:nl]
+        else:
+            sp = cut.rfind(" ")
+            if sp > max_chars // 2:
+                cut = cut[:sp]
+        return cut.rstrip() + "..."
+
+    @classmethod
+    def _bm25_rank_documents(
+        cls,
+        docs: List[Dict[str, Any]],
+        query: str,
+        k1: float = 1.5,
+        b: float = 0.75,
+    ) -> List[Tuple[float, int, Dict[str, Any]]]:
+        """Ranks documents via pure-Python Okapi BM25 over title, synopsis, notes, and text."""
+        if not docs:
+            return []
+        q_tokens = cls._tokenize(query)
+        if not q_tokens:
+            return [(0.0, idx, doc) for idx, doc in enumerate(docs)]
+
+        tokenized_docs: List[Counter] = []
+        doc_lens: List[int] = []
+        df: Counter = Counter()
+
+        for doc in docs:
+            corpus = " ".join([
+                str(doc.get("title", "")),
+                str(doc.get("title", "")),  # light title boost
+                str(doc.get("synopsis", "")),
+                str(doc.get("notes", "")),
+                str(doc.get("text", "")),
+            ])
+            toks = cls._tokenize(corpus)
+            tf = Counter(toks)
+            tokenized_docs.append(tf)
+            doc_lens.append(len(toks))
+            for term in tf:
+                df[term] += 1
+
+        n_docs = len(docs)
+        avgdl = sum(doc_lens) / max(1, n_docs)
+        q_unique = list(dict.fromkeys(q_tokens))
+
+        scored: List[Tuple[float, int, Dict[str, Any]]] = []
+        for idx, (doc, tf, dl) in enumerate(zip(docs, tokenized_docs, doc_lens)):
+            score = 0.0
+            for term in q_unique:
+                f = tf.get(term, 0)
+                if f <= 0:
+                    continue
+                n_qi = df.get(term, 0)
+                idf = math.log(1.0 + (n_docs - n_qi + 0.5) / (n_qi + 0.5))
+                denom = f + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
+                score += idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
+            scored.append((score, idx, doc))
+
+        scored.sort(key=lambda tup: (-tup[0], tup[1]))
+        return scored
+
+    @classmethod
+    def _extract_best_excerpt(cls, text: str, query: str, max_chars: int) -> str:
+        """Selects the paragraph(s) best matching `query` (or the opening prose when query is empty)."""
+        clean = (text or "").strip()
+        if not clean or max_chars <= 0:
+            return ""
+        if len(clean) <= max_chars:
+            return clean
+
+        q_tokens = set(cls._tokenize(query))
+        if not q_tokens:
+            return cls._truncate_text(clean, max_chars)
+
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", clean) if p.strip()]
+        if not paragraphs:
+            return cls._truncate_text(clean, max_chars)
+
+        best_idx = 0
+        best_hits = -1
+        for idx, para in enumerate(paragraphs):
+            p_toks = set(cls._tokenize(para))
+            hits = len(p_toks & q_tokens)
+            if hits > best_hits:
+                best_hits = hits
+                best_idx = idx
+
+        if best_hits <= 0:
+            return cls._truncate_text(clean, max_chars)
+
+        # Include best matching paragraph and immediately following context if space allows
+        excerpt = paragraphs[best_idx]
+        if best_idx + 1 < len(paragraphs) and len(excerpt) + len(paragraphs[best_idx + 1]) + 2 <= max_chars:
+            excerpt = excerpt + "\n\n" + paragraphs[best_idx + 1]
+        return cls._truncate_text(excerpt, max_chars)
+
+    @staticmethod
+    def _read_json_safe(path: str) -> Any:
+        if not path or not os.path.isfile(path):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _collect_binder_items(project: Any) -> Dict[str, Any]:
+        """Walks non-trash project binder items in hierarchical order."""
+        if project is None or not hasattr(project, "items"):
+            return {
+                "outline_entries": [],
+                "chapters": [],
+                "research_notes": [],
+                "characters_world": [],
+                "total_words": 0,
+                "active_doc": None,
+            }
+
+        items_map = getattr(project, "items", {}) or {}
+        root_ids = list(getattr(project, "root_item_ids", []) or [])
+        trash_id = project.get_trash_folder_id() if hasattr(project, "get_trash_folder_id") else None
+
+        visited = set()
+        ordered: List[Tuple[int, Any]] = []
+
+        def _walk(item_id: str, depth: int) -> None:
+            if item_id in visited or item_id not in items_map:
+                return
+            item = items_map[item_id]
+            if item_id == trash_id or getattr(item, "type", "") == "trash":
+                return
+            if hasattr(project, "is_in_trash") and project.is_in_trash(item_id):
+                return
+            visited.add(item_id)
+            ordered.append((depth, item))
+            for child_id in list(getattr(item, "children", []) or []):
+                _walk(child_id, depth + 1)
+
+        for rid in root_ids:
+            _walk(rid, 0)
+        for iid in items_map:
+            if iid not in visited:
+                _walk(iid, 0)
+
+        outline_entries: List[str] = []
+        chapters: List[Dict[str, Any]] = []
+        research_notes: List[Dict[str, Any]] = []
+        characters_world: List[Dict[str, Any]] = []
+        total_words = 0
+
+        for depth, item in ordered:
+            itype = str(getattr(item, "type", "text") or "text").lower()
+            title = str(getattr(item, "title", "Untitled") or "Untitled")
+            status = str(getattr(item, "status", "") or "")
+            synopsis = str(getattr(item, "synopsis", "") or "").strip()
+            notes = str(getattr(item, "notes", "") or "").strip()
+            text = ""
+            word_count = 0
+            if itype != "folder" and hasattr(project, "get_text"):
+                try:
+                    text = project.get_text(item.id) or ""
+                except Exception:
+                    text = ""
+                word_count = len(text.split())
+
+            indent = "  " * min(depth, 4)
+            meta_bits = [itype]
+            if status and itype != "folder":
+                meta_bits.append(status)
+            if itype != "folder":
+                meta_bits.append(f"{word_count}w")
+            entry = f"{indent}- [{', '.join(meta_bits)}] {title}"
+            if synopsis:
+                entry += f" — Synopsis: {ProjectContextBuilder._truncate_text(synopsis, 110)}"
+            if notes:
+                entry += f" | Notes: {ProjectContextBuilder._truncate_text(notes, 90)}"
+            outline_entries.append(entry)
+
+            doc_record = {
+                "id": item.id,
+                "title": title,
+                "type": itype,
+                "status": status,
+                "synopsis": synopsis,
+                "notes": notes,
+                "pov_character": str(getattr(item, "pov_character", "") or ""),
+                "location": str(getattr(item, "location", "") or ""),
+                "goal": str(getattr(item, "goal", "") or ""),
+                "conflict": str(getattr(item, "conflict", "") or ""),
+                "outcome": str(getattr(item, "outcome", "") or ""),
+                "is_unused": bool(getattr(item, "is_unused", False)),
+                "word_count": word_count,
+                "text": text,
+            }
+
+            if itype == "text":
+                chapters.append(doc_record)
+                if not doc_record["is_unused"]:
+                    total_words += word_count
+            elif itype == "research":
+                research_notes.append(doc_record)
+            elif itype in ("character", "location", "organization"):
+                characters_world.append(doc_record)
+
+        return {
+            "outline_entries": outline_entries,
+            "chapters": chapters,
+            "research_notes": research_notes,
+            "characters_world": characters_world,
+            "total_words": total_words,
+        }
+
+    @classmethod
+    def _extract_references(cls, project: Any, ref_manager: Any) -> List[Dict[str, Any]]:
+        refs: List[Dict[str, Any]] = []
+        raw_items: List[Any] = []
+
+        if ref_manager is not None:
+            if hasattr(ref_manager, "all_items") and callable(ref_manager.all_items):
+                raw_items = list(ref_manager.all_items())
+            elif hasattr(ref_manager, "references") and isinstance(ref_manager.references, dict):
+                raw_items = list(ref_manager.references.values())
+            elif isinstance(ref_manager, dict):
+                raw_items = list(ref_manager.values())
+            elif isinstance(ref_manager, (list, tuple)):
+                raw_items = list(ref_manager)
+        elif project is not None:
+            ref_path = getattr(project, "references_file", None)
+            if not ref_path and getattr(project, "root_dir", None):
+                ref_path = os.path.join(project.root_dir, "references.json")
+            loaded = cls._read_json_safe(ref_path or "")
+            if isinstance(loaded, dict):
+                raw_items = list(loaded.values())
+            elif isinstance(loaded, list):
+                raw_items = loaded
+
+        for item in raw_items:
+            if hasattr(item, "to_dict"):
+                d = item.to_dict()
+            elif isinstance(item, dict):
+                d = item
+            else:
+                continue
+            citekey = str(d.get("citekey", "") or "").strip()
+            title = str(d.get("title", "") or "").strip()
+            authors = d.get("authors") or []
+            if isinstance(authors, str):
+                authors = [authors]
+            refs.append({
+                "citekey": citekey,
+                "title": title,
+                "authors": [str(a) for a in authors if a],
+                "year": str(d.get("year", "") or ""),
+                "journal": str(d.get("journal", "") or d.get("booktitle", "") or ""),
+                "doi": str(d.get("doi", "") or ""),
+                "notes": str(d.get("notes", "") or ""),
+                "abstract": str(d.get("abstract", "") or ""),
+            })
+        return refs
+
+    @classmethod
+    def _extract_plottr(cls, project: Any, plottr_data: Any) -> Dict[str, Any]:
+        raw: Optional[Dict[str, Any]] = None
+        if plottr_data is not None:
+            source = getattr(plottr_data, "data", plottr_data)
+            if hasattr(source, "to_dict") and callable(source.to_dict):
+                raw = source.to_dict()
+            elif isinstance(source, dict):
+                raw = source
+        elif project is not None:
+            plottr_path = getattr(project, "plottr_file", None)
+            if not plottr_path and getattr(project, "root_dir", None):
+                plottr_path = os.path.join(project.root_dir, "plottr.json")
+            loaded = cls._read_json_safe(plottr_path or "")
+            if isinstance(loaded, dict):
+                raw = loaded
+
+        if not isinstance(raw, dict):
+            return {"plotlines": [], "columns": [], "cards": []}
+
+        plotlines = [p for p in (raw.get("plotlines") or []) if isinstance(p, dict)]
+        columns = [c for c in (raw.get("columns") or []) if isinstance(c, dict)]
+        raw_cards = raw.get("cards") or {}
+        plotline_titles = {p.get("id", ""): p.get("title", "Plotline") for p in plotlines}
+        column_titles = {c.get("id", ""): c.get("title", "Beat") for c in columns}
+
+        cards: List[Dict[str, Any]] = []
+        if isinstance(raw_cards, dict):
+            for key, card in raw_cards.items():
+                if not isinstance(card, dict):
+                    continue
+                line_title, col_title = "", ""
+                if "::" in str(key):
+                    lid, cid = str(key).split("::", 1)
+                    line_title = plotline_titles.get(lid, "")
+                    col_title = column_titles.get(cid, "")
+                cards.append({
+                    "title": str(card.get("title", "Scene") or "Scene"),
+                    "description": str(card.get("description", "") or ""),
+                    "act": str(card.get("act", "") or ""),
+                    "plotline": line_title,
+                    "beat": col_title,
+                    "characters": list(card.get("characters") or []),
+                    "places": list(card.get("places") or []),
+                    "tags": list(card.get("tags") or []),
+                    "completed": bool(card.get("completed", False)),
+                })
+        elif isinstance(raw_cards, list):
+            for card in raw_cards:
+                if isinstance(card, dict):
+                    cards.append({
+                        "title": str(card.get("title", "Scene") or "Scene"),
+                        "description": str(card.get("description", "") or ""),
+                        "act": str(card.get("act", "") or ""),
+                        "plotline": "",
+                        "beat": "",
+                        "characters": list(card.get("characters") or []),
+                        "places": list(card.get("places") or []),
+                        "tags": list(card.get("tags") or []),
+                        "completed": bool(card.get("completed", False)),
+                    })
+
+        return {"plotlines": plotlines, "columns": columns, "cards": cards}
+
+    @classmethod
+    def _extract_data_studio(cls, project: Any, data_studio_state: Any) -> Optional[Dict[str, Any]]:
+        state: Optional[Dict[str, Any]] = None
+        if data_studio_state is not None:
+            if hasattr(data_studio_state, "get_workspace_state") and callable(data_studio_state.get_workspace_state):
+                state = data_studio_state.get_workspace_state()
+            elif isinstance(data_studio_state, dict):
+                state = data_studio_state
+        elif project is not None and getattr(project, "root_dir", None):
+            ws_path = os.path.join(project.root_dir, "data_studio", "workspace.json")
+            loaded = cls._read_json_safe(ws_path)
+            if isinstance(loaded, dict):
+                state = loaded
+
+        if not isinstance(state, dict):
+            return None
+
+        ds_raw = state.get("dataset")
+        if hasattr(ds_raw, "to_dict") and callable(ds_raw.to_dict):
+            ds_dict = ds_raw.to_dict()
+        elif isinstance(ds_raw, dict):
+            ds_dict = ds_raw
+        else:
+            ds_dict = None
+
+        last_math = str(state.get("last_math_report", "") or "").strip()
+        if ds_dict is None and not last_math:
+            return None
+
+        info: Dict[str, Any] = {
+            "has_dataset": ds_dict is not None,
+            "name": "",
+            "columns": [],
+            "col_types": {},
+            "row_count": 0,
+            "sample_rows": [],
+            "numeric_stats": {},
+            "plot_config": state.get("plot_config") if isinstance(state.get("plot_config"), dict) else {},
+            "last_math_report": last_math,
+        }
+
+        if ds_dict is not None:
+            cols = [str(c) for c in (ds_dict.get("columns") or [])]
+            rows = ds_dict.get("rows") or []
+            col_types = ds_dict.get("col_types") if isinstance(ds_dict.get("col_types"), dict) else {}
+            info["name"] = str(ds_dict.get("name", "Dataset") or "Dataset")
+            info["columns"] = cols
+            info["col_types"] = col_types
+            info["row_count"] = len(rows) if isinstance(rows, list) else 0
+            info["sample_rows"] = rows[:3] if isinstance(rows, list) else []
+
+            # Compute compact numeric summary stats (min, max, mean) per numeric column
+            if isinstance(rows, list) and cols:
+                for ci, col_name in enumerate(cols[:12]):
+                    vals: List[float] = []
+                    for r in rows[:2000]:
+                        if isinstance(r, (list, tuple)) and ci < len(r):
+                            raw_v = r[ci]
+                        elif isinstance(r, dict):
+                            raw_v = r.get(col_name)
+                        else:
+                            continue
+                        if isinstance(raw_v, bool) or raw_v in (None, "", "NA", "NaN", "null"):
+                            continue
+                        try:
+                            fv = float(str(raw_v).replace(",", ""))
+                            if math.isfinite(fv):
+                                vals.append(fv)
+                        except (ValueError, TypeError):
+                            continue
+                    if vals and len(vals) >= max(1, int(0.5 * min(len(rows), 2000))):
+                        info["numeric_stats"][col_name] = {
+                            "n": len(vals),
+                            "min": round(min(vals), 4),
+                            "max": round(max(vals), 4),
+                            "mean": round(sum(vals) / len(vals), 4),
+                        }
+
+        return info
+
+    @classmethod
+    def _extract_asset_shelf(cls, project: Any, asset_shelf_assets: Any) -> List[Dict[str, Any]]:
+        raw_list: List[Any] = []
+        if asset_shelf_assets is not None:
+            if hasattr(asset_shelf_assets, "assets") and isinstance(asset_shelf_assets.assets, list):
+                raw_list = list(asset_shelf_assets.assets)
+            elif isinstance(asset_shelf_assets, (list, tuple)):
+                raw_list = list(asset_shelf_assets)
+        elif project is not None and getattr(project, "root_dir", None):
+            shelf_path = os.path.join(project.root_dir, "figures", "assets_shelf.json")
+            loaded = cls._read_json_safe(shelf_path)
+            if isinstance(loaded, list):
+                raw_list = loaded
+
+        assets: List[Dict[str, Any]] = []
+        for item in raw_list:
+            if hasattr(item, "to_dict") and callable(item.to_dict):
+                d = item.to_dict()
+            elif isinstance(item, dict):
+                d = item
+            else:
+                continue
+            assets.append({
+                "id": str(d.get("id", "") or ""),
+                "title": str(d.get("title", "Untitled Asset") or "Untitled Asset"),
+                "caption": str(d.get("caption", "") or ""),
+                "label": str(d.get("label", "") or ""),
+                "asset_type": str(d.get("asset_type", "figure") or "figure"),
+                "file_path": str(d.get("file_path", "") or ""),
+            })
+        return assets
+
+    @classmethod
+    def _extract_raw_project_bundle(
+        cls,
+        project: Any,
+        *,
+        active_doc_id: Optional[str] = None,
+        ref_manager: Any = None,
+        data_studio_state: Any = None,
+        plottr_data: Any = None,
+        asset_shelf_assets: Any = None,
+    ) -> Dict[str, Any]:
+        binder = cls._collect_binder_items(project)
+        references = cls._extract_references(project, ref_manager)
+        plottr = cls._extract_plottr(project, plottr_data)
+        data_studio = cls._extract_data_studio(project, data_studio_state)
+        shelf_assets = cls._extract_asset_shelf(project, asset_shelf_assets)
+
+        summary = {
+            "chapters": len(binder["chapters"]),
+            "research_notes": len(binder["research_notes"]),
+            "characters_world": len(binder["characters_world"]),
+            "references": len(references),
+            "plottr_cards": len(plottr["cards"]),
+            "datasets": 1 if (data_studio and data_studio.get("has_dataset")) else 0,
+            "figures_tables": len(shelf_assets),
+            "total_words": binder["total_words"],
+        }
+        return {
+            "binder": binder,
+            "references": references,
+            "plottr": plottr,
+            "data_studio": data_studio,
+            "shelf_assets": shelf_assets,
+            "summary": summary,
+            "active_doc_id": active_doc_id,
+        }
+
+    @classmethod
+    def build_full_project_context(
+        cls,
+        project: Any,
+        *,
+        active_doc_id: Optional[str] = None,
+        ref_manager: Any = None,
+        data_studio_state: Any = None,
+        plottr_data: Any = None,
+        asset_shelf_assets: Any = None,
+        query: str = "",
+        max_chars: int = 4500,
+    ) -> Dict[str, Any]:
+        """
+        Builds a compact, BM25-ranked cross-module context string + structured summary across
+        the entire Multi-Writer project (Binder, Research Notes, Character/World Bible, Plottr,
+        References, Data Studio, and Figures & Tables Asset Shelf).
+        """
+        budget = max(400, int(max_chars or 4500))
+        bundle = cls._extract_raw_project_bundle(
+            project,
+            active_doc_id=active_doc_id,
+            ref_manager=ref_manager,
+            data_studio_state=data_studio_state,
+            plottr_data=plottr_data,
+            asset_shelf_assets=asset_shelf_assets,
+        )
+        binder = bundle["binder"]
+        references = bundle["references"]
+        plottr = bundle["plottr"]
+        data_studio = bundle["data_studio"]
+        shelf_assets = bundle["shelf_assets"]
+        summary = bundle["summary"]
+
+        # 1. Project Metadata & Binder Outline
+        proj_title = str(getattr(project, "title", "Untitled Project") or "Untitled Project") if project else "No Active Project"
+        proj_author = str(getattr(project, "author", "Author") or "Author") if project else ""
+        target_wc = int(getattr(project, "target_word_count", 0) or 0) if project else 0
+
+        meta_lines = [
+            f"## Project Overview: {proj_title}",
+            f"- Author: {proj_author or 'Unknown'} | Total Manuscript Words: {summary['total_words']:,}"
+            + (f" / Target: {target_wc:,}" if target_wc > 0 else ""),
+            (
+                f"- Scope Counts: {summary['chapters']} chapters, {summary['research_notes']} research notes, "
+                f"{summary['characters_world']} bible dossiers, {summary['plottr_cards']} plottr cards, "
+                f"{summary['references']} references, {summary['datasets']} datasets, "
+                f"{summary['figures_tables']} figures/tables"
+            ),
+        ]
+        if binder["outline_entries"]:
+            meta_lines.append("### Binder Outline")
+            meta_lines.extend(binder["outline_entries"][:35])
+            if len(binder["outline_entries"]) > 35:
+                meta_lines.append(f"  ... (+{len(binder['outline_entries']) - 35} more binder items)")
+        sec_overview = "\n".join(meta_lines)
+
+        # 2. Active Chapter + BM25-Ranked Excerpts from Other Chapters & Research Notes
+        all_prose_docs = list(binder["chapters"]) + list(binder["research_notes"])
+        active_doc = None
+        other_docs: List[Dict[str, Any]] = []
+        for d in all_prose_docs:
+            if active_doc_id and d["id"] == active_doc_id:
+                active_doc = d
+            else:
+                other_docs.append(d)
+
+        prose_lines: List[str] = []
+        if active_doc is not None:
+            prose_lines.append(f"## Active Chapter: {active_doc['title']} ({active_doc['word_count']}w)")
+            if active_doc["synopsis"]:
+                prose_lines.append(f"Synopsis: {active_doc['synopsis']}")
+            if active_doc["notes"]:
+                prose_lines.append(f"Notes: {active_doc['notes']}")
+            prose_lines.append(cls._extract_best_excerpt(active_doc["text"], query, max_chars=max(500, int(budget * 0.22))))
+
+        ranked_others = cls._bm25_rank_documents(other_docs, query)
+        if ranked_others:
+            prose_lines.append("## Relevant Manuscript Chapters & Research Excerpts")
+            per_doc_cap = max(180, min(420, int(budget * 0.25) // max(1, min(len(ranked_others), 5))))
+            for score, _idx, doc in ranked_others[:6]:
+                tag = "Research" if doc["type"] == "research" else "Chapter"
+                excerpt = cls._extract_best_excerpt(doc["text"], query, max_chars=per_doc_cap)
+                header = f"- **{doc['title']}** [{tag}, {doc['word_count']}w"
+                if score > 0:
+                    header += f", rel={score:.2f}"
+                header += "]"
+                if doc["synopsis"]:
+                    header += f" — {cls._truncate_text(doc['synopsis'], 100)}"
+                prose_lines.append(header)
+                if excerpt:
+                    prose_lines.append(f"  > {excerpt.replace(chr(10), ' ')}")
+        sec_prose = "\n".join(prose_lines)
+
+        # 3. Character & World Bible Dossiers
+        sec_bible = ""
+        if binder["characters_world"]:
+            bible_lines = ["## Character & World Bible"]
+            for ent in binder["characters_world"][:15]:
+                snippet = cls._truncate_text(ent["text"].replace("\n", " "), 160)
+                line = f"- **{ent['title']}** ({ent['type']})"
+                if ent["synopsis"]:
+                    line += f": {cls._truncate_text(ent['synopsis'], 100)}"
+                if snippet:
+                    line += f" | {snippet}"
+                bible_lines.append(line)
+            sec_bible = "\n".join(bible_lines)
+
+        # 4. Plottr Timeline
+        sec_plottr = ""
+        if plottr["plotlines"] or plottr["cards"]:
+            pl_lines = ["## Plottr Timeline & Story Beats"]
+            if plottr["plotlines"]:
+                pl_names = ", ".join(p.get("title", "Plotline") for p in plottr["plotlines"][:8])
+                pl_lines.append(f"- Plotlines: {pl_names}")
+            if plottr["columns"]:
+                col_names = ", ".join(c.get("title", "Beat") for c in plottr["columns"][:12])
+                pl_lines.append(f"- Beats/Columns: {col_names}")
+            for card in plottr["cards"][:12]:
+                mark = "done" if card["completed"] else "draft"
+                loc = f" [{card['plotline']} / {card['beat']}]" if (card["plotline"] or card["beat"]) else ""
+                bits = [f"- **{card['title']}** ({card['act'] or 'Act'}, {mark}){loc}"]
+                if card["description"]:
+                    bits.append(cls._truncate_text(card["description"], 120))
+                if card["characters"]:
+                    bits.append(f"Chars: {', '.join(card['characters'][:4])}")
+                if card["places"]:
+                    bits.append(f"Places: {', '.join(card['places'][:3])}")
+                pl_lines.append(" — ".join(bits))
+            sec_plottr = "\n".join(pl_lines)
+
+        # 5. Reference Library (query-prioritized)
+        sec_refs = ""
+        if references:
+            q_toks = set(cls._tokenize(query))
+            if q_toks:
+                ranked_refs = sorted(
+                    references,
+                    key=lambda r: (
+                        -len(q_toks & set(cls._tokenize(f"{r['citekey']} {r['title']} {' '.join(r['authors'])} {r['journal']} {r['abstract']}"))),
+                        r["citekey"].lower(),
+                    ),
+                )
+            else:
+                ranked_refs = references
+            ref_lines = [f"## Reference Library ({len(references)} entries)"]
+            for r in ranked_refs[:15]:
+                auth_str = ", ".join(r["authors"][:2]) + (" et al." if len(r["authors"]) > 2 else "")
+                ref_lines.append(
+                    f"- `@{r['citekey']}`: {auth_str or 'Unknown'} ({r['year'] or 'n.d.'}). "
+                    f"{cls._truncate_text(r['title'], 110)}"
+                    + (f" *{r['journal']}*" if r["journal"] else "")
+                )
+            sec_refs = "\n".join(ref_lines)
+
+        # 6. Data Studio Workspace
+        sec_data = ""
+        if data_studio is not None:
+            ds_lines = ["## Data Studio Workspace"]
+            if data_studio.get("has_dataset"):
+                col_desc = ", ".join(
+                    f"{c} ({data_studio['col_types'].get(c, 'text')})"
+                    for c in data_studio["columns"][:12]
+                )
+                ds_lines.append(
+                    f"- Dataset: **{data_studio['name']}** ({data_studio['row_count']:,} rows x {len(data_studio['columns'])} cols)"
+                )
+                if col_desc:
+                    ds_lines.append(f"- Schema: {col_desc}")
+                if data_studio["numeric_stats"]:
+                    stat_bits = [
+                        f"{col}: mean={st['mean']}, min={st['min']}, max={st['max']} (n={st['n']})"
+                        for col, st in list(data_studio["numeric_stats"].items())[:5]
+                    ]
+                    ds_lines.append(f"- Numeric Stats: {'; '.join(stat_bits)}")
+                if data_studio["sample_rows"]:
+                    sample_strs = [str(r[:6]) for r in data_studio["sample_rows"][:2]]
+                    ds_lines.append(f"- Sample Rows: {' | '.join(sample_strs)}")
+                plot_cfg = data_studio.get("plot_config") or {}
+                if plot_cfg.get("chart_type"):
+                    ds_lines.append(
+                        f"- Active Chart: {plot_cfg.get('chart_type')} "
+                        f"(X={plot_cfg.get('x_col', '')}, Y={plot_cfg.get('y_col', '')}, title={plot_cfg.get('title', '')})"
+                    )
+            if data_studio.get("last_math_report"):
+                ds_lines.append(
+                    f"- Latest Math/Stats Report: {cls._truncate_text(data_studio['last_math_report'].replace(chr(10), ' '), 240)}"
+                )
+            sec_data = "\n".join(ds_lines)
+
+        # 7. Figures & Tables Asset Shelf
+        sec_assets = ""
+        if shelf_assets:
+            as_lines = [f"## Figures & Tables Asset Shelf ({len(shelf_assets)} items)"]
+            for asset in shelf_assets[:12]:
+                lbl = f" [label: `{asset['label']}`]" if asset["label"] else ""
+                cap = f" — {cls._truncate_text(asset['caption'], 100)}" if asset["caption"] else ""
+                as_lines.append(f"- **{asset['title']}** ({asset['asset_type']}){lbl}{cap}")
+            sec_assets = "\n".join(as_lines)
+
+        # Assemble sections with dynamic proportional budget redistribution so no populated module is starved
+        weighted_sections: List[Tuple[str, float, str]] = [
+            ("overview", 0.20, sec_overview),
+            ("prose", 0.32, sec_prose),
+            ("bible", 0.12, sec_bible),
+            ("plottr", 0.10, sec_plottr),
+            ("refs", 0.10, sec_refs),
+            ("data", 0.10, sec_data),
+            ("assets", 0.06, sec_assets),
+        ]
+        present = [(name, weight, text) for name, weight, text in weighted_sections if text.strip()]
+        total_weight = sum(w for _, w, _ in present) or 1.0
+
+        # Reserve separator overhead ("\n\n" between sections)
+        sep_overhead = max(0, (len(present) - 1) * 2)
+        usable_budget = max(200, budget - sep_overhead)
+
+        # First pass: assign proportional share; collect surplus from short sections
+        allocations: Dict[str, int] = {}
+        surplus = 0
+        needy: List[Tuple[str, float, str]] = []
+        for name, weight, text in present:
+            share = int(usable_budget * (weight / total_weight))
+            if len(text) <= share:
+                allocations[name] = len(text)
+                surplus += share - len(text)
+            else:
+                allocations[name] = share
+                needy.append((name, weight, text))
+
+        # Second pass: distribute surplus proportionally to sections that were clipped
+        if surplus > 0 and needy:
+            needy_weight = sum(w for _, w, _ in needy) or 1.0
+            for name, weight, text in needy:
+                extra = int(surplus * (weight / needy_weight))
+                allocations[name] = min(len(text), allocations[name] + extra)
+
+        rendered_parts: List[str] = []
+        for name, _weight, text in present:
+            cap = max(80, allocations.get(name, 80))
+            rendered_parts.append(cls._truncate_text(text, cap))
+
+        context_text = "\n\n".join(rendered_parts)
+        if len(context_text) > budget:
+            context_text = cls._truncate_text(context_text, budget)
+
+        return {
+            "context_text": context_text,
+            "summary": summary,
+        }
+
+    def build(
+        self,
+        project: Any,
+        *,
+        active_doc_id: Optional[str] = None,
+        ref_manager: Any = None,
+        data_studio_state: Any = None,
+        plottr_data: Any = None,
+        asset_shelf_assets: Any = None,
+        query: str = "",
+        max_chars: int = 4500,
+    ) -> Dict[str, Any]:
+        """Instance convenience wrapper around `build_full_project_context`."""
+        return self.build_full_project_context(
+            project,
+            active_doc_id=active_doc_id,
+            ref_manager=ref_manager,
+            data_studio_state=data_studio_state,
+            plottr_data=plottr_data,
+            asset_shelf_assets=asset_shelf_assets,
+            query=query,
+            max_chars=max_chars,
+        )
+
+
+def build_full_project_context(
+    project: Any,
+    *,
+    active_doc_id: Optional[str] = None,
+    ref_manager: Any = None,
+    data_studio_state: Any = None,
+    plottr_data: Any = None,
+    asset_shelf_assets: Any = None,
+    query: str = "",
+    max_chars: int = 4500,
+) -> Dict[str, Any]:
+    """Module-level convenience function delegating to `ProjectContextBuilder.build_full_project_context`."""
+    return ProjectContextBuilder.build_full_project_context(
+        project,
+        active_doc_id=active_doc_id,
+        ref_manager=ref_manager,
+        data_studio_state=data_studio_state,
+        plottr_data=plottr_data,
+        asset_shelf_assets=asset_shelf_assets,
+        query=query,
+        max_chars=max_chars,
+    )
 
 
 class OfflineAIEngine:
@@ -125,7 +1669,6 @@ class OfflineAIEngine:
 
             end = min(start + chunk_size, n)
             if end < n:
-                # Prefer breaking on paragraph boundary, then sentence boundary, then whitespace
                 window = text[start:end]
                 para_break = window.rfind("\n\n")
                 if para_break > chunk_size // 2:
@@ -156,7 +1699,7 @@ class OfflineAIEngine:
                 "available": False,
                 "backend": "Built-in Heuristic NLP Engine (Pure Offline Python)",
                 "installed_models": ["heuristic-v1"],
-                "active_model": "heuristic-v1"
+                "active_model": "heuristic-v1",
             }
 
         base_url = self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
@@ -164,16 +1707,23 @@ class OfflineAIEngine:
         if self.config.backend == "ollama":
             url = f"{base_url}/api/tags"
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.1"})
+                req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
                 with urllib.request.urlopen(req, timeout=1.5) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
-                        models = [m.get("name") for m in data.get("models", [])]
+                        models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+                        active = (
+                            self.config.model
+                            if self.config.model in models
+                            else (models[0] if models else self.config.model)
+                        )
                         return {
                             "available": True,
                             "backend": "Ollama (Offline)",
                             "installed_models": models,
-                            "active_model": self.config.model if self.config.model in models else (models[0] if models else self.config.model)
+                            "active_model": active,
+                            "eco_mode": bool(self.config.cpu_eco_mode),
+                            "threads": self.config.effective_num_threads(),
                         }
             except Exception:
                 pass
@@ -181,16 +1731,16 @@ class OfflineAIEngine:
         elif self.config.backend == "openai_compatible":
             url = f"{base_url}/v1/models"
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.1"})
+                req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
                 with urllib.request.urlopen(req, timeout=1.5) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
-                        models = [m.get("id") for m in data.get("data", [])]
+                        models = [m.get("id") for m in data.get("data", []) if m.get("id")]
                         return {
                             "available": True,
                             "backend": "Local OpenAI-Compatible Server (llama.cpp / LM Studio)",
                             "installed_models": models,
-                            "active_model": self.config.model
+                            "active_model": self.config.model,
                         }
             except Exception:
                 pass
@@ -199,11 +1749,17 @@ class OfflineAIEngine:
             "available": False,
             "backend": "Built-in Heuristic NLP Engine (Pure Offline Python)",
             "installed_models": ["heuristic-v1"],
-            "active_model": "heuristic-v1"
+            "active_model": "heuristic-v1",
         }
 
+    def unload_active_model(self) -> bool:
+        """Immediately unloads the configured local model from RAM (keep_alive=0)."""
+        if self.config.backend == "heuristic_only":
+            return False
+        return ManagedOllamaRuntime.unload_model(self.config.model, endpoint=self.config.endpoint)
+
     def _query_local_llm(self, prompt: str, system_prompt: str = "", json_mode: bool = False) -> Optional[str]:
-        """Queries validated localhost Ollama or OpenAI-compatible server."""
+        """Queries validated localhost Ollama (with thermal/RAM caps) or OpenAI-compatible server."""
         if self.config.backend == "heuristic_only":
             return None
 
@@ -216,15 +1772,18 @@ class OfflineAIEngine:
                 "prompt": prompt,
                 "system": system_prompt,
                 "stream": False,
-                "options": {
-                    "temperature": self.config.temperature
-                }
+                "keep_alive": self.config.keep_alive,
+                "options": self.config.build_safe_ollama_options(),
             }
             if json_mode:
                 payload["format"] = "json"
             try:
                 data_bytes = json.dumps(payload).encode("utf-8")
-                req = urllib.request.Request(url, data=data_bytes, headers={"Content-Type": "application/json"})
+                req = urllib.request.Request(
+                    url,
+                    data=data_bytes,
+                    headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
+                )
                 with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
                     if resp.status == 200:
                         res = json.loads(resp.read().decode("utf-8"))
@@ -238,13 +1797,18 @@ class OfflineAIEngine:
                 "model": self.config.model,
                 "messages": [
                     {"role": "system", "content": system_prompt or "You are a concise fiction editor assistant."},
-                    {"role": "user", "content": prompt}
+                    {"role": "user", "content": prompt},
                 ],
-                "temperature": self.config.temperature
+                "temperature": self.config.effective_temperature(),
+                "max_tokens": self.config.effective_num_predict(),
             }
             try:
                 data_bytes = json.dumps(payload).encode("utf-8")
-                req = urllib.request.Request(url, data=data_bytes, headers={"Content-Type": "application/json"})
+                req = urllib.request.Request(
+                    url,
+                    data=data_bytes,
+                    headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
+                )
                 with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
                     if resp.status == 200:
                         res = json.loads(resp.read().decode("utf-8"))
@@ -255,6 +1819,525 @@ class OfflineAIEngine:
                 return None
 
         return None
+
+    # ==========================================================================
+    # Task 0: Editorial Manuscript Review & Whole-Project Q&A (Air-Gapped)
+    # ==========================================================================
+    @staticmethod
+    def _build_heuristic_editorial_review(text: str, instruction: str) -> Tuple[str, Dict[str, Any]]:
+        """
+        Pure-Python offline editorial review analyzer computing word count, sentence pacing,
+        long-sentence flags, passive-voice hints, repeated-word flags, paragraph pacing,
+        and heading density with zero external libraries or RAM overhead.
+        """
+        words = re.findall(r"\b[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*\b", text)
+        word_count = len(words)
+
+        lines = text.splitlines()
+        heading_count = sum(
+            1
+            for ln in lines
+            if re.match(
+                r"^\s*(?:#{1,6}\s+\S|\\(?:chapter|section|subsection|subsubsection)\*?\{|chapter\s+[0-9ivxlcdm]+)",
+                ln,
+                re.IGNORECASE,
+            )
+        )
+
+        raw_paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+        paragraph_count = len(raw_paragraphs)
+        para_word_counts = [
+            len(re.findall(r"\b[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*\b", p))
+            for p in raw_paragraphs
+        ]
+        dense_paragraphs = [wc for wc in para_word_counts if wc > 150]
+        short_paragraphs = [wc for wc in para_word_counts if 0 < wc < 40]
+        avg_paragraph_words = round(sum(para_word_counts) / max(1, paragraph_count), 1) if para_word_counts else 0.0
+
+        protected = _ABBREV_PROTECT_RE.sub(r"\1<DOT>", text)
+        protected = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", protected)
+        raw_sentences = [
+            s.replace("<DOT>", ".").strip()
+            for s in re.split(r"(?<=[.!?])\s+|\n{2,}", protected)
+            if s.strip()
+        ]
+        sentences = [s for s in raw_sentences if re.search(r"[A-Za-z0-9]", s)]
+        sentence_count = len(sentences)
+        sentence_lengths = [
+            len(re.findall(r"\b[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*\b", s))
+            for s in sentences
+        ]
+        avg_sentence_words = round(sum(sentence_lengths) / max(1, sentence_count), 1) if sentence_lengths else 0.0
+
+        long_sentences: List[Dict[str, Any]] = []
+        for s, slen in zip(sentences, sentence_lengths):
+            if slen >= 32:
+                snippet = s[:110].rstrip() + ("..." if len(s) > 110 else "")
+                long_sentences.append({"words": slen, "snippet": snippet})
+
+        passive_matches = [m.group(0) for m in _PASSIVE_VOICE_RE.finditer(text)]
+        immediate_repeats = [m.group(0) for m in _IMMEDIATE_REPEAT_RE.finditer(text)]
+
+        content_words = [
+            w.lower()
+            for w in words
+            if len(w) >= 5 and w.isalpha() and w.lower() not in _STOPWORDS
+        ]
+        freq = Counter(content_words)
+        overused_words = [
+            {"word": w, "count": cnt}
+            for w, cnt in freq.most_common(6)
+            if cnt >= 4
+        ]
+
+        metrics: Dict[str, Any] = {
+            "word_count": word_count,
+            "sentence_count": sentence_count,
+            "avg_sentence_words": avg_sentence_words,
+            "long_sentence_count": len(long_sentences),
+            "passive_voice_count": len(passive_matches),
+            "immediate_repeat_count": len(immediate_repeats),
+            "overused_words": overused_words,
+            "paragraph_count": paragraph_count,
+            "avg_paragraph_words": avg_paragraph_words,
+            "dense_paragraph_count": len(dense_paragraphs),
+            "short_paragraph_count": len(short_paragraphs),
+            "heading_count": heading_count,
+        }
+
+        fb_lines: List[str] = [
+            "### Offline Editorial Review (Heuristic Engine)",
+            f"*Instruction:* {instruction}",
+            "",
+            "#### 1. Structural & Pacing Overview",
+            f"- **Word Count:** {word_count:,} words across **{paragraph_count}** paragraph(s) and **{heading_count}** heading(s).",
+            f"- **Sentence Rhythm:** {sentence_count} sentence(s), averaging **{avg_sentence_words} words/sentence** (target: 14–22 words for crisp readability).",
+            f"- **Paragraph Pacing:** Average **{avg_paragraph_words} words/paragraph** ({len(short_paragraphs)} brisk <40w, {len(dense_paragraphs)} dense >150w).",
+            "",
+            "#### 2. Clarity & Long-Sentence Flags",
+        ]
+        if long_sentences:
+            fb_lines.append(
+                f"- Found **{len(long_sentences)} long sentence(s)** (32+ words). Consider splitting for breath and clarity:"
+            )
+            for item in long_sentences[:3]:
+                fb_lines.append(f"  - ({item['words']} words) \"{item['snippet']}\"")
+        else:
+            fb_lines.append("- No overly long sentences (32+ words) detected. Sentence length is well-paced.")
+
+        fb_lines.append("")
+        fb_lines.append("#### 3. Active Voice & Directness")
+        if passive_matches:
+            unique_passive = list(dict.fromkeys(passive_matches))[:5]
+            fb_lines.append(
+                f"- Detected **{len(passive_matches)} possible passive-voice construction(s)** "
+                f"(e.g., {', '.join(f'`{p}`' for p in unique_passive)}). Prefer active subjects where stronger impact is desired."
+            )
+        else:
+            fb_lines.append("- Strong active voice throughout (no passive-voice chains flagged).")
+
+        fb_lines.append("")
+        fb_lines.append("#### 4. Repetition & Lexical Echoes")
+        if immediate_repeats:
+            fb_lines.append(
+                f"- **Immediate duplicated word(s):** {', '.join(f'`{r}`' for r in immediate_repeats[:5])}."
+            )
+        if overused_words:
+            summary_rep = ", ".join(f"`{o['word']}` ({o['count']}x)" for o in overused_words)
+            fb_lines.append(f"- **Frequently repeated content words:** {summary_rep}. Consider varying vocabulary where unintended.")
+        if not immediate_repeats and not overused_words:
+            fb_lines.append("- Good lexical variety with no immediate word duplications detected.")
+
+        fb_lines.append("")
+        fb_lines.append("#### 5. Paragraph Density & Structure Tips")
+        if dense_paragraphs:
+            fb_lines.append(
+                f"- **{len(dense_paragraphs)} dense paragraph(s)** exceed 150 words; splitting them will improve visual scannability."
+            )
+        if word_count >= 500 and heading_count == 0:
+            fb_lines.append("- Draft exceeds 500 words without section headings; consider adding subheadings or scene breaks.")
+        if not dense_paragraphs and (word_count < 500 or heading_count > 0):
+            fb_lines.append("- Paragraph breaks and structural signposting look balanced.")
+
+        fb_lines.append("")
+        fb_lines.append(
+            f"> *Ran 100% offline via Pure-Python Heuristic Mode (0% extra RAM, zero internet). "
+            f"Start local Ollama (`{DEFAULT_OFFLINE_MODEL}`) for deep semantic critique.*"
+        )
+        return "\n".join(fb_lines), metrics
+
+    def review_manuscript(
+        self,
+        text: str,
+        instruction: str = "Provide concise editorial feedback on clarity, structure, and flow.",
+    ) -> AIAnalysisResult:
+        """
+        Reviews manuscript prose using strictly air-gapped local Ollama (with Eco CPU/RAM caps
+        and bounded sliding-window chunking). Falls back seamlessly to a pure-Python offline
+        editorial heuristic review whenever Ollama is unavailable or heuristic_only is selected.
+        """
+        if not text or not text.strip():
+            return AIAnalysisResult(
+                success=False,
+                source="heuristic_engine",
+                data={"feedback": "No manuscript text provided to review.", "metrics": {}},
+                error_message="Input text is empty.",
+            )
+
+        review_max_chunks = max(1, min(int(self.config.max_chunks), 6))
+        chunks, was_capped = self._chunk_text(
+            text,
+            chunk_size=self.config.max_chunk_chars,
+            overlap=self.config.chunk_overlap_chars,
+            max_chunks=review_max_chunks,
+        )
+
+        if self.config.backend != "heuristic_only" and chunks:
+            self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
+            chunk_feedbacks: List[str] = []
+            system_prompt = (
+                "You are a concise, constructive offline literary and academic editor. "
+                "Provide actionable bullet-point feedback grounded strictly in the excerpt."
+            )
+            total = len(chunks)
+            for idx, chunk in enumerate(chunks, start=1):
+                prompt = (
+                    f"Editorial focus: {instruction}\n"
+                    f"Section {idx} of {total}:\n\n{chunk}"
+                )
+                reply = self._query_local_llm(prompt, system_prompt=system_prompt, json_mode=False)
+                if not reply:
+                    if not chunk_feedbacks:
+                        break
+                    continue
+                if total == 1:
+                    chunk_feedbacks.append(reply)
+                else:
+                    chunk_feedbacks.append(f"### Section {idx}/{total}\n{reply}")
+
+            if chunk_feedbacks:
+                combined = "\n\n".join(chunk_feedbacks)
+                if was_capped:
+                    combined += (
+                        f"\n\n> *Note: Review capped at the first {review_max_chunks} sections "
+                        "to preserve thermal and memory safety.*"
+                    )
+                return AIAnalysisResult(
+                    success=True,
+                    source=self.config.backend,
+                    data={
+                        "feedback": combined,
+                        "model": self.config.model,
+                        "eco_mode": bool(self.config.cpu_eco_mode),
+                        "threads": self.config.effective_num_threads(),
+                        "chunks_processed": len(chunk_feedbacks),
+                        "truncated": was_capped,
+                    },
+                )
+
+        feedback_md, metrics = self._build_heuristic_editorial_review(text, instruction)
+        return AIAnalysisResult(
+            success=True,
+            source="heuristic_engine",
+            data={
+                "feedback": feedback_md,
+                "metrics": metrics,
+            },
+        )
+
+    @classmethod
+    def _build_whole_project_heuristic_report(
+        cls,
+        project: Any,
+        question: str,
+        bundle: Dict[str, Any],
+    ) -> Tuple[str, Dict[str, Any]]:
+        """
+        Pure-Python offline whole-project diagnostic & cross-module consistency audit covering
+        chapters, research notes, Character & World Bible, Plottr timeline, Reference Library,
+        Data Studio datasets, and Figures & Tables Asset Shelf.
+        """
+        binder = bundle["binder"]
+        references = bundle["references"]
+        plottr = bundle["plottr"]
+        data_studio = bundle["data_studio"]
+        shelf_assets = bundle["shelf_assets"]
+        summary = bundle["summary"]
+
+        proj_title = str(getattr(project, "title", "Untitled Project") or "Untitled Project") if project else "Untitled Project"
+        target_wc = int(getattr(project, "target_word_count", 0) or 0) if project else 0
+        all_chapters_text = "\n\n".join(ch["text"] for ch in binder["chapters"] if ch["text"])
+
+        # Cross-check 1: Citations used in manuscript vs Reference Library
+        cited_keys: set = set()
+        for m in _MD_CITE_RE.finditer(all_chapters_text):
+            # Ignore email-like tokens preceded by word char
+            start = m.start()
+            if start > 0 and (all_chapters_text[start - 1].isalnum() or all_chapters_text[start - 1] in "._"):
+                continue
+            cited_keys.add(m.group(1).strip())
+        for m in _LATEX_CITE_RE.finditer(all_chapters_text):
+            for k in m.group(1).split(","):
+                if k.strip():
+                    cited_keys.add(k.strip())
+        known_ref_keys = {r["citekey"] for r in references if r["citekey"]}
+        undefined_citations = sorted(cited_keys - known_ref_keys)
+        uncited_references = sorted(known_ref_keys - cited_keys)
+
+        # Cross-check 2: Character & World Bible mentions across chapters
+        lower_corpus = all_chapters_text.lower()
+        unmentioned_entities = [
+            ent["title"]
+            for ent in binder["characters_world"]
+            if ent["title"] and ent["title"].lower() not in lower_corpus
+        ]
+
+        # Cross-check 3: Figures & Tables labels referenced in manuscript
+        referenced_labels: set = set()
+        for m in _LATEX_REF_RE.finditer(all_chapters_text):
+            referenced_labels.add(m.group(1).strip())
+        unreferenced_assets = [
+            a["title"]
+            for a in shelf_assets
+            if a["label"]
+            and a["label"] not in referenced_labels
+            and a["label"] not in all_chapters_text
+            and a["title"].lower() not in lower_corpus
+        ]
+
+        # Cross-check 4: Query-relevant passages via BM25
+        searchable_docs = list(binder["chapters"]) + list(binder["research_notes"]) + list(binder["characters_world"])
+        ranked_hits = [
+            (score, doc)
+            for score, _idx, doc in ProjectContextBuilder._bm25_rank_documents(searchable_docs, question)
+            if score > 0
+        ][:4]
+
+        # Cross-check 5: Plottr completion
+        total_cards = len(plottr["cards"])
+        completed_cards = sum(1 for c in plottr["cards"] if c.get("completed"))
+
+        # Prose stats across all chapters
+        prose_metrics: Dict[str, Any] = {}
+        if all_chapters_text.strip():
+            _prose_fb, prose_metrics = cls._build_heuristic_editorial_review(all_chapters_text, question)
+
+        metrics: Dict[str, Any] = {
+            "summary": summary,
+            "undefined_citations": undefined_citations,
+            "uncited_references": uncited_references,
+            "unmentioned_entities": unmentioned_entities,
+            "unreferenced_assets": unreferenced_assets,
+            "plottr_completed_cards": completed_cards,
+            "plottr_total_cards": total_cards,
+            "prose_metrics": prose_metrics,
+        }
+
+        lines: List[str] = [
+            f"### Whole-Project Offline Analysis: {proj_title}",
+            f"*Question / Focus:* {question}",
+            "",
+            "#### 1. Cross-Module Project Inventory",
+            f"- **Manuscript Progress:** {summary['total_words']:,} words across **{summary['chapters']}** chapter(s)"
+            + (f" ({round(100.0 * summary['total_words'] / target_wc, 1)}% of {target_wc:,}-word target)" if target_wc > 0 else ""),
+            (
+                f"- **Connected Assets:** {summary['research_notes']} research note(s) • "
+                f"{summary['characters_world']} Character/World Bible dossier(s) • "
+                f"{summary['plottr_cards']} Plottr card(s) • {summary['references']} reference(s) • "
+                f"{summary['datasets']} Data Studio dataset(s) • {summary['figures_tables']} shelf figure(s)/table(s)"
+            ),
+        ]
+
+        if ranked_hits:
+            lines.append("")
+            lines.append("#### 2. Most Relevant Project Sections for Your Query")
+            for score, doc in ranked_hits:
+                excerpt = ProjectContextBuilder._extract_best_excerpt(doc["text"], question, max_chars=180)
+                lines.append(f"- **{doc['title']}** ({doc['type']}, score {score:.2f}): {excerpt.replace(chr(10), ' ')}")
+
+        lines.append("")
+        lines.append("#### 3. Cross-Module Consistency & Continuity Checks")
+        if references or cited_keys:
+            if undefined_citations:
+                lines.append(
+                    f"- **Undefined Citation Keys ({len(undefined_citations)}):** "
+                    + ", ".join(f"`{k}`" for k in undefined_citations[:8])
+                )
+            else:
+                lines.append(f"- **Citations:** All {len(cited_keys)} cited key(s) match the Reference Library.")
+            if uncited_references:
+                lines.append(
+                    f"- **Uncited Library References ({len(uncited_references)}):** "
+                    + ", ".join(f"`{k}`" for k in uncited_references[:8])
+                )
+        else:
+            lines.append("- **Citations:** No references or citation keys present yet.")
+
+        if binder["characters_world"]:
+            if unmentioned_entities:
+                lines.append(
+                    f"- **Unreferenced Bible Entities ({len(unmentioned_entities)}):** "
+                    + ", ".join(f"`{e}`" for e in unmentioned_entities[:8])
+                )
+            else:
+                lines.append(f"- **Character & World Bible:** All {len(binder['characters_world'])} dossiers appear in the manuscript.")
+
+        if total_cards > 0:
+            lines.append(f"- **Plottr Timeline:** {completed_cards}/{total_cards} scene card(s) marked complete across {len(plottr['plotlines'])} plotline(s).")
+
+        if data_studio is not None:
+            if data_studio.get("has_dataset"):
+                lines.append(
+                    f"- **Data Studio:** Active dataset **{data_studio['name']}** "
+                    f"({data_studio['row_count']:,} rows × {len(data_studio['columns'])} cols)."
+                )
+            if data_studio.get("last_math_report"):
+                lines.append(
+                    f"- **Math/Stats Output:** {ProjectContextBuilder._truncate_text(data_studio['last_math_report'].replace(chr(10), ' '), 160)}"
+                )
+
+        if shelf_assets:
+            if unreferenced_assets:
+                lines.append(
+                    f"- **Unreferenced Shelf Figures/Tables ({len(unreferenced_assets)}):** "
+                    + ", ".join(f"`{a}`" for a in unreferenced_assets[:6])
+                )
+            else:
+                lines.append(f"- **Figures & Tables Shelf:** All {len(shelf_assets)} labelled asset(s) are referenced in manuscript text.")
+
+        if prose_metrics:
+            lines.append("")
+            lines.append("#### 4. Manuscript-Wide Prose Health")
+            lines.append(
+                f"- Avg sentence length: **{prose_metrics.get('avg_sentence_words', 0)} words** | "
+                f"Long sentences (32+w): **{prose_metrics.get('long_sentence_count', 0)}** | "
+                f"Passive hints: **{prose_metrics.get('passive_voice_count', 0)}** | "
+                f"Dense paragraphs (>150w): **{prose_metrics.get('dense_paragraph_count', 0)}**"
+            )
+
+        lines.append("")
+        lines.append(
+            f"> *Ran 100% offline via Whole-Project Heuristic Engine (0% extra RAM, zero internet). "
+            f"Start local Ollama (`{DEFAULT_OFFLINE_MODEL}`) for full cross-chapter semantic synthesis.*"
+        )
+        return "\n".join(lines), metrics
+
+    def ask_project(
+        self,
+        project: Any,
+        question: str,
+        *,
+        active_doc_id: Optional[str] = None,
+        ref_manager: Any = None,
+        data_studio_state: Any = None,
+        plottr_data: Any = None,
+        asset_shelf_assets: Any = None,
+        scope: str = "entire_project",
+    ) -> AIAnalysisResult:
+        """
+        Answers questions or performs editorial audits across the entire Multi-Writer project
+        (`scope="entire_project"`, default) or focused on the active chapter (`scope="active_chapter"`).
+        Queries air-gapped local Ollama on loopback with bounded project context, falling back
+        seamlessly to a comprehensive pure-Python whole-project heuristic report when offline.
+        """
+        clean_question = (question or "").strip() or "Audit consistency, structure, and flow across the project."
+        norm_scope = "active_chapter" if str(scope or "").strip().lower() == "active_chapter" else "entire_project"
+
+        bundle = ProjectContextBuilder._extract_raw_project_bundle(
+            project,
+            active_doc_id=active_doc_id,
+            ref_manager=ref_manager,
+            data_studio_state=data_studio_state,
+            plottr_data=plottr_data,
+            asset_shelf_assets=asset_shelf_assets,
+        )
+        summary = bundle["summary"]
+
+        if norm_scope == "active_chapter":
+            active_text = ""
+            active_title = "Active Chapter"
+            if project is not None and active_doc_id and hasattr(project, "items") and active_doc_id in project.items:
+                active_title = project.items[active_doc_id].title
+                active_text = project.get_text(active_doc_id)
+            elif bundle["binder"]["chapters"]:
+                first_ch = bundle["binder"]["chapters"][0]
+                active_title = first_ch["title"]
+                active_text = first_ch["text"]
+
+            if not active_text.strip():
+                return AIAnalysisResult(
+                    success=False,
+                    source="heuristic_engine",
+                    data={
+                        "feedback": "No active chapter prose found to review.",
+                        "scope": norm_scope,
+                        "summary": summary,
+                        "metrics": {},
+                    },
+                    error_message="Active chapter text is empty.",
+                )
+
+            res = self.review_manuscript(active_text, instruction=f"[{active_title}] {clean_question}")
+            res.data["scope"] = norm_scope
+            res.data["summary"] = summary
+            return res
+
+        # Entire Project Scope: assemble cross-module context bounded to fit num_ctx=2048 cleanly
+        ctx_pack = ProjectContextBuilder.build_full_project_context(
+            project,
+            active_doc_id=active_doc_id,
+            ref_manager=ref_manager,
+            data_studio_state=data_studio_state,
+            plottr_data=plottr_data,
+            asset_shelf_assets=asset_shelf_assets,
+            query=clean_question,
+            max_chars=4500,
+        )
+        context_text = ctx_pack["context_text"]
+        summary = ctx_pack["summary"]
+
+        if self.config.backend != "heuristic_only":
+            self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
+            system_prompt = (
+                "You are an offline literary, structural, and research editor with full read access "
+                "to the writer's entire Multi-Writer project (chapters, Character & World Bible, Plottr "
+                "timeline, Reference Library, Data Studio datasets, and Figures & Tables shelf). "
+                "Ground every observation strictly in the provided project context and cite chapter, "
+                "entity, reference, dataset, or figure names explicitly."
+            )
+            prompt = (
+                f"USER QUESTION / AUDIT REQUEST:\n{clean_question}\n\n"
+                f"FULL PROJECT CONTEXT:\n{context_text}\n\n"
+                "Provide a concise, well-structured Markdown response referencing exact project items."
+            )
+            reply = self._query_local_llm(prompt, system_prompt=system_prompt, json_mode=False)
+            if reply:
+                return AIAnalysisResult(
+                    success=True,
+                    source=self.config.backend,
+                    data={
+                        "feedback": reply,
+                        "model": self.config.model,
+                        "eco_mode": bool(self.config.cpu_eco_mode),
+                        "threads": self.config.effective_num_threads(),
+                        "scope": norm_scope,
+                        "summary": summary,
+                        "context_chars": len(context_text),
+                    },
+                )
+
+        # Pure-Python offline whole-project heuristic fallback
+        report_md, metrics = self._build_whole_project_heuristic_report(project, clean_question, bundle)
+        return AIAnalysisResult(
+            success=True,
+            source="heuristic_engine",
+            data={
+                "feedback": report_md,
+                "scope": norm_scope,
+                "summary": summary,
+                "metrics": metrics,
+            },
+        )
 
     # ==========================================================================
     # Task 1: Auto-Extract Entities and Populate Entity Bible
@@ -282,7 +2365,6 @@ class OfflineAIEngine:
         llm_succeeded_any = False
 
         if self.config.backend != "heuristic_only" and chunks:
-            # Validate endpoint once upfront so SSRF / file:// raises SecurityError immediately
             self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
             for chunk in chunks:
                 prompt = (
@@ -298,13 +2380,12 @@ class OfflineAIEngine:
                     json_mode=True,
                 )
                 if not llm_response:
-                    # Daemon offline -> fall back cleanly to full-text heuristic engine
                     if not llm_succeeded_any:
                         break
                     continue
                 try:
-                    clean_json = re.sub(r'```json\s*', '', llm_response)
-                    clean_json = re.sub(r'```', '', clean_json).strip()
+                    clean_json = re.sub(r"```json\s*", "", llm_response)
+                    clean_json = re.sub(r"```", "", clean_json).strip()
                     extracted = json.loads(clean_json)
                     if isinstance(extracted, dict) and isinstance(extracted.get("entities"), list):
                         extracted = extracted["entities"]
@@ -340,10 +2421,9 @@ class OfflineAIEngine:
                     "chunks_processed": len(chunks),
                     "truncated": was_capped,
                     "warnings": warnings,
-                }
+                },
             )
 
-        # Heuristic Rule-Based Fallback scans the ENTIRE text without any 2,500-char truncation!
         candidates = entity_bible.auto_register_untracked_names(text)
         added_entities = []
         for name in candidates:
@@ -351,7 +2431,7 @@ class OfflineAIEngine:
                 profile = entity_bible.add_entity(
                     name=name,
                     entity_type="character",
-                    short_desc="Discovered automatically from scene manuscript."
+                    short_desc="Discovered automatically from scene manuscript.",
                 )
                 added_entities.append(profile.to_dict())
 
@@ -364,7 +2444,7 @@ class OfflineAIEngine:
                 "chunks_processed": len(chunks) if chunks else 1,
                 "truncated": False,
                 "warnings": [],
-            }
+            },
         )
 
     # ==========================================================================
@@ -385,8 +2465,8 @@ class OfflineAIEngine:
         current_scene: Optional[StructuredNode] = None
         scene_lines: List[str] = []
 
-        chapter_pattern = re.compile(r'^(Chapter|CHAPTER)\s+([0-9IVXLCDM]+|[A-Za-z]+)(?::?\s*(.*))?$', re.IGNORECASE)
-        scene_divider_pattern = re.compile(r'^(?:\*\*\*|\* \* \*|---|___|\#\#\#)\s*$')
+        chapter_pattern = re.compile(r"^(Chapter|CHAPTER)\s+([0-9IVXLCDM]+|[A-Za-z]+)(?::?\s*(.*))?$", re.IGNORECASE)
+        scene_divider_pattern = re.compile(r"^(?:\*\*\*|\* \* \*|---|___|\#\#\#)\s*$")
 
         def flush_curr_scene():
             nonlocal current_scene, scene_lines
@@ -438,7 +2518,7 @@ class OfflineAIEngine:
         self,
         scene_text: str,
         dialogue_lines: List[DialogueLine],
-        entity_bible: Optional[EntityBible] = None
+        entity_bible: Optional[EntityBible] = None,
     ) -> List[DialogueLine]:
         """
         Attributes unknown dialogue speakers using surrounding conversational flow.
