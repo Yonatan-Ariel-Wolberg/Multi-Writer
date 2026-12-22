@@ -661,6 +661,12 @@ else:
         def close(self):
             pass
 
+        def accept(self):
+            pass
+
+        def reject(self):
+            pass
+
         def exec(self):
             return 0
 
@@ -1462,7 +1468,7 @@ class DualSplitEditorPane(QFrame):
         self._on_doc_selected_cb = on_doc_selected
         self._on_save_cb = on_save_clicked
         self._on_close_cb = on_close_clicked
-        self._is_dark_theme: bool = True
+        self._is_dark_theme: bool = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1499,7 +1505,7 @@ class DualSplitEditorPane(QFrame):
         self.editor.textChanged.connect(self._handle_text_changed)
         layout.addWidget(self.editor, 1)
 
-        self.apply_theme(True)
+        self.apply_theme(False)
 
     def _handle_doc_selected(self, *_args) -> None:
         if callable(self._on_doc_selected_cb):
@@ -1560,6 +1566,154 @@ class DualSplitEditorPane(QFrame):
             f"background-color: {t['editor_bg']}; color: {t['text']}; border: none; padding: 16px 22px; "
             f"selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']};"
         )
+
+
+class CommandPaletteDialog(QDialog):
+    """Minimalist Universal Command Palette (Ctrl+K) for 1-keystroke access to every feature & document."""
+
+    def __init__(
+        self,
+        commands: List[Dict[str, Any]],
+        dark: bool = False,
+        mode: Optional[str] = "light",
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self._all_commands: List[Dict[str, Any]] = list(commands or [])
+        self._filtered_commands: List[Dict[str, Any]] = list(self._all_commands)
+        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self.last_executed_id: Optional[str] = None
+
+        self.setWindowTitle("Command Palette — Multi-Writer")
+        self.resize(580, 440)
+        self._init_ui()
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+        self.filter_commands("")
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 12)
+        layout.setSpacing(8)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Type a command, workspace, tool, or chapter name...")
+        if hasattr(self.search_input, "setClearButtonEnabled"):
+            self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(self.filter_commands)
+        if hasattr(self.search_input, "returnPressed"):
+            self.search_input.returnPressed.connect(self.execute_selected)
+        layout.addWidget(self.search_input)
+
+        self.lbl_count = QLabel("")
+        layout.addWidget(self.lbl_count)
+
+        self.results_list = QListWidget()
+        if hasattr(self.results_list, "itemDoubleClicked"):
+            self.results_list.itemDoubleClicked.connect(lambda _item=None: self.execute_selected())
+        if hasattr(self.results_list, "itemActivated"):
+            self.results_list.itemActivated.connect(lambda _item=None: self.execute_selected())
+        layout.addWidget(self.results_list, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(0, 2, 0, 0)
+        self.lbl_hint = QLabel("Enter to run · Esc to close · Every feature stays 1 keystroke away")
+        btn_row.addWidget(self.lbl_hint, 1)
+
+        self.btn_run = QPushButton("Run")
+        self.btn_run.setProperty("variant", "primary")
+        self.btn_run.clicked.connect(self.execute_selected)
+        btn_row.addWidget(self.btn_run)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.setProperty("variant", "subtle")
+        self.btn_close.clicked.connect(self.reject)
+        btn_row.addWidget(self.btn_close)
+        layout.addLayout(btn_row)
+
+        if hasattr(self.search_input, "setFocus"):
+            self.search_input.setFocus()
+
+    def filter_commands(self, query: str) -> List[Dict[str, Any]]:
+        tokens = [tok for tok in str(query or "").strip().lower().split() if tok]
+        scored: List[Tuple[int, int, Dict[str, Any]]] = []
+        for idx, cmd in enumerate(self._all_commands):
+            label = str(cmd.get("label", ""))
+            category = str(cmd.get("category", ""))
+            shortcut = str(cmd.get("shortcut", ""))
+            keywords = str(cmd.get("keywords", ""))
+            haystack = f"{label} {category} {shortcut} {keywords}".lower()
+            if tokens and not all(tok in haystack for tok in tokens):
+                continue
+            rank = 0
+            if tokens:
+                low_label = label.lower()
+                if low_label.startswith(tokens[0]):
+                    rank = 0
+                elif tokens[0] in low_label:
+                    rank = 1
+                else:
+                    rank = 2
+            scored.append((rank, idx, cmd))
+        scored.sort(key=lambda entry: (entry[0], entry[1]))
+        self._filtered_commands = [entry[2] for entry in scored]
+
+        self.results_list.clear()
+        for cmd in self._filtered_commands:
+            cat = str(cmd.get("category", "Action"))
+            lbl = str(cmd.get("label", ""))
+            sc = str(cmd.get("shortcut", "") or "").strip()
+            display = f"[{cat}]  {lbl}" + (f"   ({sc})" if sc else "")
+            item = QListWidgetItem(display)
+            if hasattr(item, "setData") and hasattr(Qt, "ItemDataRole"):
+                item.setData(Qt.ItemDataRole.UserRole, cmd.get("id"))
+            self.results_list.addItem(item)
+
+        if self._filtered_commands and hasattr(self.results_list, "setCurrentRow"):
+            self.results_list.setCurrentRow(0)
+
+        total = len(self._all_commands)
+        shown = len(self._filtered_commands)
+        self.lbl_count.setText(f"{shown} of {total} commands" if tokens else f"{total} commands & documents available")
+        return list(self._filtered_commands)
+
+    def execute_command(self, cmd_id: str) -> bool:
+        for cmd in self._all_commands:
+            if cmd.get("id") == cmd_id:
+                cb = cmd.get("callback")
+                self.last_executed_id = cmd_id
+                if hasattr(self, "accept"):
+                    self.accept()
+                if callable(cb):
+                    cb()
+                return True
+        return False
+
+    def execute_selected(self) -> bool:
+        if not self._filtered_commands:
+            return False
+        row = self.results_list.currentRow() if hasattr(self.results_list, "currentRow") else 0
+        if row < 0 or row >= len(self._filtered_commands):
+            row = 0
+        cmd = self._filtered_commands[row]
+        return self.execute_command(str(cmd.get("id", "")))
+
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLineEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 7px; padding: 8px 12px; font-size: 13px; }}"
+            f"QLineEdit:focus {{ border-color: {t['accent']}; }}"
+            f"QListWidget {{ background-color: {t['editor_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['divider']}; border-radius: 7px; padding: 4px; outline: none; }}"
+            f"QListWidget::item {{ padding: 7px 10px; border-radius: 5px; }}"
+            f"QListWidget::item:selected {{ background-color: {t['selection_bg']}; color: {t['selection_text']}; }}"
+        )
+        self.lbl_count.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-weight: 600;")
+        self.lbl_hint.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px;")
 
 
 class KnowledgeGraphDialog(QDialog):
@@ -2291,8 +2445,9 @@ class MultiWriterApp(QMainWindow):
         super().__init__()
         self.setWindowTitle("Multi-Writer — Offline Academic & Creative Studio")
         self.resize(1400, 900)
-        self.is_dark_theme: bool = True
-        self.theme_mode: str = "dark"
+        self.is_dark_theme: bool = False
+        self.theme_mode: str = "light"
+        self.minimalist_mode: bool = True
         self._theme_actions: Dict[str, Any] = {}
         self.is_focus_mode: bool = False
         self.is_typewriter_mode: bool = False
@@ -2379,6 +2534,7 @@ class MultiWriterApp(QMainWindow):
             self.set_theme_mode("sepia", persist=False)
         else:
             self.apply_theme(dark=self.is_dark_theme)
+        self.set_minimalist_mode(self.minimalist_mode, persist=False)
 
     # ------------------------------------------------------------------
     # Preferences & Recent Projects Persistence (Rootless QSettings)
@@ -2447,7 +2603,7 @@ class MultiWriterApp(QMainWindow):
         if settings is None:
             return
         try:
-            legacy_dark = _coerce_bool(settings.value("ui/is_dark_theme", True), default=True)
+            legacy_dark = _coerce_bool(settings.value("ui/is_dark_theme", False), default=False)
             saved_mode = settings.value("ui/theme_mode", None)
             if saved_mode is not None and str(saved_mode).strip().lower() in THEME_MODES:
                 self.theme_mode = normalize_theme_mode(mode=str(saved_mode))
@@ -2456,6 +2612,7 @@ class MultiWriterApp(QMainWindow):
             self.is_dark_theme = (self.theme_mode == "dark")
             saved_binder = _coerce_bool(settings.value("ui/binder_visible", True), default=True)
             saved_inspector = _coerce_bool(settings.value("ui/inspector_visible", False), default=False)
+            saved_minimalist = _coerce_bool(settings.value("ui/minimalist_mode", True), default=True)
             saved_typewriter = _coerce_bool(settings.value("ui/typewriter_mode", False), default=False)
             saved_split = _coerce_bool(settings.value("ui/split_editor_enabled", False), default=False)
             self.auto_version_enabled = _coerce_bool(settings.value("writing/auto_version_enabled", True), default=True)
@@ -2487,6 +2644,7 @@ class MultiWriterApp(QMainWindow):
                 self.binder_visible = saved_binder
 
             self.set_inspector_visible(saved_inspector)
+            self.set_minimalist_mode(saved_minimalist, persist=False)
             self.set_typewriter_mode(saved_typewriter, persist=False)
             if hasattr(self, "split_editor_pane"):
                 self.toggle_split_editor(saved_split, persist=False)
@@ -2508,6 +2666,7 @@ class MultiWriterApp(QMainWindow):
         try:
             settings.setValue("ui/theme_mode", str(self.theme_mode))
             settings.setValue("ui/is_dark_theme", bool(self.is_dark_theme))
+            settings.setValue("ui/minimalist_mode", bool(self.minimalist_mode))
             settings.setValue("ui/binder_visible", bool(self.binder_visible))
             settings.setValue("ui/inspector_visible", bool(self.inspector_visible))
             settings.setValue("ui/typewriter_mode", bool(self.is_typewriter_mode))
@@ -2801,10 +2960,20 @@ class MultiWriterApp(QMainWindow):
         self.btn_rail_theme = QToolButton(rail)
         self.btn_rail_theme.setObjectName("ActivityUtilButton")
         self.btn_rail_theme.setText("◐")
-        self.btn_rail_theme.setToolTip("Switch Theme — Midnight Slate / Warm Paper (Ctrl+Shift+T; Book Sepia in View → Appearance)")
+        self.btn_rail_theme.setToolTip("Switch Theme — Warm Paper / Midnight Slate (Ctrl+Shift+T; Book Sepia in View → Appearance)")
         self.btn_rail_theme.setFixedHeight(36)
         self.btn_rail_theme.clicked.connect(self.toggle_theme)
         layout.addWidget(self.btn_rail_theme)
+
+        self.btn_rail_minimal = QToolButton(rail)
+        self.btn_rail_minimal.setObjectName("ActivityUtilButton")
+        self.btn_rail_minimal.setCheckable(True)
+        self.btn_rail_minimal.setChecked(self.minimalist_mode)
+        self.btn_rail_minimal.setText("◌")
+        self.btn_rail_minimal.setToolTip("Toggle Minimalist / Full Studio Chrome (Ctrl+Shift+M)")
+        self.btn_rail_minimal.setFixedHeight(36)
+        self.btn_rail_minimal.clicked.connect(self.toggle_minimalist_mode)
+        layout.addWidget(self.btn_rail_minimal)
 
         self.btn_rail_focus = QToolButton(rail)
         self.btn_rail_focus.setObjectName("ActivityUtilButton")
@@ -2833,11 +3002,43 @@ class MultiWriterApp(QMainWindow):
         hdr_layout.setContentsMargins(10, 10, 10, 8)
         hdr_layout.setSpacing(6)
 
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(4)
         self.binder_title_lbl = QLabel("PROJECT BINDER")
         self.binder_title_lbl.setStyleSheet("font-size: 10px; font-weight: 700; letter-spacing: 0.8px;")
-        hdr_layout.addWidget(self.binder_title_lbl)
+        title_row.addWidget(self.binder_title_lbl)
+        title_row.addStretch(1)
 
-        btn_row = QHBoxLayout()
+        self.btn_binder_compact_menu = QToolButton(self.binder_header)
+        self.btn_binder_compact_menu.setText("+ ▾")
+        self.btn_binder_compact_menu.setToolTip("Binder Actions — New Doc, Folder, Rename, Trash & Collections")
+        if hasattr(self.btn_binder_compact_menu, "setPopupMode"):
+            self.btn_binder_compact_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        binder_compact_menu = QMenu("Binder", self.btn_binder_compact_menu)
+        act_b_doc = QAction("New Document", self)
+        act_b_doc.triggered.connect(lambda: self.binder.prompt_add_document())
+        binder_compact_menu.addAction(act_b_doc)
+        act_b_folder = QAction("New Folder", self)
+        act_b_folder.triggered.connect(lambda: self.binder.prompt_add_folder())
+        binder_compact_menu.addAction(act_b_folder)
+        act_b_ren = QAction("Rename Selected", self)
+        act_b_ren.triggered.connect(lambda: self.binder.prompt_rename_selected())
+        binder_compact_menu.addAction(act_b_ren)
+        act_b_del = QAction("Move to Trash", self)
+        act_b_del.triggered.connect(lambda: self.binder.prompt_delete_selected())
+        binder_compact_menu.addAction(act_b_del)
+        binder_compact_menu.addSeparator()
+        for col_label, col_rule in BinderTreeWidget.BUILTIN_COLLECTIONS:
+            act_bc = QAction(f"Collection: {col_label}", self)
+            act_bc.triggered.connect(lambda _c=False, r=col_rule: self.select_binder_collection(r))
+            binder_compact_menu.addAction(act_bc)
+        self.btn_binder_compact_menu.setMenu(binder_compact_menu)
+        title_row.addWidget(self.btn_binder_compact_menu)
+        hdr_layout.addLayout(title_row)
+
+        self.binder_actions_wrap = QWidget(self.binder_header)
+        btn_row = QHBoxLayout(self.binder_actions_wrap)
         btn_row.setContentsMargins(0, 0, 0, 0)
         btn_row.setSpacing(3)
 
@@ -2862,7 +3063,7 @@ class MultiWriterApp(QMainWindow):
         btn_row.addWidget(self.btn_binder_delete)
 
         btn_row.addStretch(1)
-        hdr_layout.addLayout(btn_row)
+        hdr_layout.addWidget(self.binder_actions_wrap)
         layout.addWidget(self.binder_header)
 
         # Inline Binder Search Filter
@@ -2880,15 +3081,15 @@ class MultiWriterApp(QMainWindow):
         layout.addWidget(search_wrap)
 
         # Binder Smart & Static Collections Selector
-        col_wrap = QWidget(panel)
-        col_layout = QHBoxLayout(col_wrap)
+        self.binder_collection_wrap = QWidget(panel)
+        col_layout = QHBoxLayout(self.binder_collection_wrap)
         col_layout.setContentsMargins(8, 2, 8, 6)
         col_layout.setSpacing(4)
         self.binder_collection_combo = QComboBox()
         self.binder_collection_combo.setToolTip("Filter Binder by Smart or Static Collection")
         self.binder_collection_combo.currentIndexChanged.connect(self._on_binder_collection_changed)
         col_layout.addWidget(self.binder_collection_combo, 1)
-        layout.addWidget(col_wrap)
+        layout.addWidget(self.binder_collection_wrap)
 
         # Binder Tree
         self.binder = BinderTreeWidget()
@@ -2923,6 +3124,79 @@ class MultiWriterApp(QMainWindow):
         self.breadcrumb_mode_pill = QLabel("Markdown")
         self.breadcrumb_mode_pill.setObjectName("BreadcrumbModePill")
         layout.addWidget(self.breadcrumb_mode_pill)
+
+        # Minimalist Chrome progressive-disclosure action cluster
+        self.btn_cmd_palette = QPushButton("⌘ Commands  Ctrl+K")
+        self.btn_cmd_palette.setProperty("variant", "subtle")
+        self.btn_cmd_palette.setToolTip("Open Universal Command Palette — access every feature & chapter (Ctrl+K)")
+        self.btn_cmd_palette.clicked.connect(self.show_command_palette)
+        layout.addWidget(self.btn_cmd_palette)
+
+        self.btn_minimal_save = QPushButton("Save")
+        self.btn_minimal_save.setProperty("variant", "subtle")
+        self.btn_minimal_save.setToolTip("Save project (Ctrl+S)")
+        self.btn_minimal_save.clicked.connect(lambda: self.save_project())
+        layout.addWidget(self.btn_minimal_save)
+
+        self.btn_minimal_export = QToolButton(bar)
+        self.btn_minimal_export.setText("Export ▾")
+        self.btn_minimal_export.setToolTip("Export or Compile Manuscript (Ctrl+Shift+E)")
+        if hasattr(self.btn_minimal_export, "setPopupMode"):
+            self.btn_minimal_export.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        min_export_menu = QMenu("Export", self.btn_minimal_export)
+        act_me_compile = QAction("Compile & Dual-Engine Export...", self)
+        act_me_compile.triggered.connect(self.show_compile_dialog)
+        min_export_menu.addAction(act_me_compile)
+        min_export_menu.addSeparator()
+        act_me_docx = QAction("Word Document (.docx)...", self)
+        act_me_docx.triggered.connect(self._export_docx)
+        min_export_menu.addAction(act_me_docx)
+        act_me_ol = QAction("Overleaf Package (.zip)...", self)
+        act_me_ol.triggered.connect(self._export_overleaf_zip)
+        min_export_menu.addAction(act_me_ol)
+        act_me_tex = QAction("LaTeX Document (.tex)...", self)
+        act_me_tex.triggered.connect(self._export_latex)
+        min_export_menu.addAction(act_me_tex)
+        act_me_md = QAction("Markdown Document (.md)...", self)
+        act_me_md.triggered.connect(self._export_markdown)
+        min_export_menu.addAction(act_me_md)
+        min_export_menu.addSeparator()
+        act_me_vault = QAction("Encrypted Vault (.mwvault)...", self)
+        act_me_vault.triggered.connect(self._export_encrypted_vault)
+        min_export_menu.addAction(act_me_vault)
+        self.btn_minimal_export.setMenu(min_export_menu)
+        layout.addWidget(self.btn_minimal_export)
+
+        self.btn_minimal_more = QToolButton(bar)
+        self.btn_minimal_more.setText("⋯")
+        self.btn_minimal_more.setToolTip("More Studio Actions & Chrome Density")
+        if hasattr(self.btn_minimal_more, "setPopupMode"):
+            self.btn_minimal_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_menu = QMenu("Actions", self.btn_minimal_more)
+        act_mm_sec = QAction("+ New Section", self)
+        act_mm_sec.triggered.connect(self._prompt_add_document)
+        more_menu.addAction(act_mm_sec)
+        act_mm_find = QAction("Find & Replace (Ctrl+H)", self)
+        act_mm_find.triggered.connect(lambda: self.open_find_in_active_editor(show_replace=True))
+        more_menu.addAction(act_mm_find)
+        act_mm_snap = QAction("Take Snapshot (Ctrl+Shift+S)", self)
+        act_mm_snap.triggered.connect(self._take_quick_snapshot)
+        more_menu.addAction(act_mm_snap)
+        act_mm_cite = QAction("Insert Citation (Ctrl+Shift+C)", self)
+        act_mm_cite.triggered.connect(self.show_citation_picker)
+        more_menu.addAction(act_mm_cite)
+        act_mm_split = QAction("Toggle Split Editor (Ctrl+\\)", self)
+        act_mm_split.triggered.connect(lambda: self.toggle_split_editor(not self.is_split_editor_enabled))
+        more_menu.addAction(act_mm_split)
+        act_mm_folder = QAction("Open Project Folder", self)
+        act_mm_folder.triggered.connect(self.open_project_folder)
+        more_menu.addAction(act_mm_folder)
+        more_menu.addSeparator()
+        act_mm_full = QAction("Switch to Full Studio Toolbar (Ctrl+Shift+M)", self)
+        act_mm_full.triggered.connect(self.toggle_minimalist_mode)
+        more_menu.addAction(act_mm_full)
+        self.btn_minimal_more.setMenu(more_menu)
+        layout.addWidget(self.btn_minimal_more)
 
         self.btn_open_folder = QPushButton("Open Folder")
         self.btn_open_folder.setProperty("variant", "subtle")
@@ -4283,6 +4557,22 @@ class MultiWriterApp(QMainWindow):
 
         # --- &View Menu ---
         menu_view = mb.addMenu("&View")
+
+        self.act_command_palette = QAction("Command Palette...", self)
+        self.act_command_palette.setShortcut(QKeySequence("Ctrl+K"))
+        self.act_command_palette.triggered.connect(self.show_command_palette)
+        menu_view.addAction(self.act_command_palette)
+
+        self.act_minimalist_mode = QAction("Minimalist Chrome", self)
+        self.act_minimalist_mode.setCheckable(True)
+        self.act_minimalist_mode.setChecked(self.minimalist_mode)
+        self.act_minimalist_mode.setShortcut(QKeySequence("Ctrl+Shift+M"))
+        self.act_minimalist_mode.triggered.connect(
+            lambda checked=False: self.set_minimalist_mode(checked, persist=True)
+        )
+        menu_view.addAction(self.act_minimalist_mode)
+
+        menu_view.addSeparator()
 
         for idx, (ws_key, ws_label, _glyph, _tip) in enumerate(self.WORKSPACES, start=1):
             act_ws = QAction(f"Workspace: {ws_label}", self)
@@ -5710,13 +6000,130 @@ class MultiWriterApp(QMainWindow):
             if hasattr(self, "breadcrumb_bar") and self.breadcrumb_bar is not None:
                 self.breadcrumb_bar.setVisible(True)
             if hasattr(self, "main_toolbar") and self.main_toolbar is not None:
-                self.main_toolbar.setVisible(True)
+                self.main_toolbar.setVisible(not self.minimalist_mode)
             self.set_binder_visible(self._pre_focus_binder_visible)
             self.set_inspector_visible(self._pre_focus_inspector_visible)
             self.showNormal()
 
         if hasattr(self, "btn_rail_focus") and self.btn_rail_focus is not None:
             self.btn_rail_focus.setChecked(self.is_focus_mode)
+
+    def set_minimalist_mode(self, enabled: bool, *, persist: bool = True) -> bool:
+        """Toggle Minimalist Chrome (progressive disclosure) without removing any capability."""
+        self.minimalist_mode = bool(enabled)
+        is_min = self.minimalist_mode
+
+        if hasattr(self, "main_toolbar") and self.main_toolbar is not None:
+            self.main_toolbar.setVisible((not is_min) and (not self.is_focus_mode))
+        if hasattr(self, "binder_actions_wrap") and self.binder_actions_wrap is not None:
+            self.binder_actions_wrap.setVisible(not is_min)
+        if hasattr(self, "binder_collection_wrap") and self.binder_collection_wrap is not None:
+            self.binder_collection_wrap.setVisible(not is_min)
+        if hasattr(self, "btn_binder_compact_menu") and self.btn_binder_compact_menu is not None:
+            self.btn_binder_compact_menu.setVisible(is_min)
+
+        if hasattr(self, "breadcrumb_mode_pill") and self.breadcrumb_mode_pill is not None:
+            self.breadcrumb_mode_pill.setVisible(not is_min)
+        if hasattr(self, "btn_open_folder") and self.btn_open_folder is not None:
+            self.btn_open_folder.setVisible(not is_min)
+        if hasattr(self, "btn_minimal_save") and self.btn_minimal_save is not None:
+            self.btn_minimal_save.setVisible(is_min)
+        if hasattr(self, "btn_minimal_export") and self.btn_minimal_export is not None:
+            self.btn_minimal_export.setVisible(is_min)
+        if hasattr(self, "btn_minimal_more") and self.btn_minimal_more is not None:
+            self.btn_minimal_more.setVisible(is_min)
+
+        for chip_attr in ("goal_chip", "pace_chip", "vault_chip"):
+            chip = getattr(self, chip_attr, None)
+            if chip is not None and hasattr(chip, "setVisible"):
+                chip.setVisible(not is_min)
+
+        if hasattr(self, "btn_rail_minimal") and self.btn_rail_minimal is not None:
+            self.btn_rail_minimal.setChecked(is_min)
+        if hasattr(self, "act_minimalist_mode") and self.act_minimalist_mode is not None:
+            self.act_minimalist_mode.setChecked(is_min)
+
+        if persist:
+            self._save_preferences()
+        return self.minimalist_mode
+
+    def toggle_minimalist_mode(self) -> bool:
+        return self.set_minimalist_mode(not self.minimalist_mode, persist=True)
+
+    def build_command_palette_entries(self) -> List[Dict[str, Any]]:
+        """Return the complete searchable registry of Multi-Writer workspaces, tools, exports & documents."""
+        entries: List[Dict[str, Any]] = [
+            # Workspaces & Editors (all 5-way synced)
+            {"id": "ws:markdown", "category": "Write", "label": "Markdown Editor & Live Viewer", "shortcut": "Ctrl+1", "keywords": "md write draft editor preview", "callback": lambda: self.set_workspace("write", self.editor_tab)},
+            {"id": "ws:latex", "category": "Write", "label": "LaTeX / Overleaf Editor & Viewer", "shortcut": "", "keywords": "tex overleaf equation pdf biblatex", "callback": lambda: self.set_workspace("write", self.latex_editor_tab)},
+            {"id": "ws:docx", "category": "Write", "label": "Microsoft Word (.docx) WYSIWYG Editor", "shortcut": "", "keywords": "word docx office print paper", "callback": lambda: self.set_workspace("write", self.docx_tab)},
+            {"id": "ws:scrivenings", "category": "Write", "label": "Scrivenings Composite Scene Editor & Viewer", "shortcut": "", "keywords": "scrivener composite scenes chapter", "callback": lambda: self.set_workspace("write", self.scrivenings_tab)},
+            {"id": "ws:corkboard", "category": "Plan", "label": "Scrivener Corkboard Index Cards", "shortcut": "Ctrl+2", "keywords": "cards synopsis index scenes", "callback": lambda: self.set_workspace("plan", self.corkboard)},
+            {"id": "ws:outliner", "category": "Plan", "label": "Outliner Table View", "shortcut": "", "keywords": "outline table status words", "callback": lambda: self.set_workspace("plan", self.outliner)},
+            {"id": "ws:timeline", "category": "Plan", "label": "Plottr Visual Timeline Matrix", "shortcut": "", "keywords": "plottr beats plotlines tracks", "callback": lambda: self.set_workspace("plan", self.plottr_tab)},
+            {"id": "ws:characters", "category": "Plan", "label": "Character & World-Building Bible", "shortcut": "", "keywords": "characters world locations dossier", "callback": lambda: self.set_workspace("plan", self.chars_tab)},
+            {"id": "ws:references", "category": "Cite", "label": "Zotero / Mendeley / BibTeX Reference Library", "shortcut": "Ctrl+3", "keywords": "cite bibtex doi pmid zotero mendeley", "callback": lambda: self.set_workspace("cite", self.ref_tab)},
+            {"id": "ws:datastudio", "category": "Data", "label": "Data Studio — Spreadsheets, Statistics & Tableau Plots", "shortcut": "Ctrl+4", "keywords": "csv excel calc tableau plotly stats knime", "callback": lambda: self.set_workspace("data", self.data_studio_tab)},
+            {"id": "ws:diff", "category": "Review", "label": "Visual Diff & Version History Viewer", "shortcut": "Ctrl+5", "keywords": "diff compare snapshot history", "callback": lambda: self.set_workspace("review", self.diff_tab)},
+            # Progressive-Disclosure Chrome & Layout
+            {"id": "view:minimalist", "category": "View", "label": "Toggle Minimalist / Full Studio Chrome", "shortcut": "Ctrl+Shift+M", "keywords": "minimal clean toolbar dense chrome", "callback": self.toggle_minimalist_mode},
+            {"id": "view:focus", "category": "View", "label": "Distraction-Free Focus Mode", "shortcut": "F11", "keywords": "zen fullscreen distraction free", "callback": self.toggle_focus_mode},
+            {"id": "view:binder", "category": "View", "label": "Toggle Project Binder Sidebar", "shortcut": "Ctrl+B", "keywords": "sidebar files tree binder", "callback": self.toggle_binder},
+            {"id": "view:inspector", "category": "View", "label": "Toggle Right Side Panels (Inspector, AI, Context, Assets)", "shortcut": "Ctrl+Shift+I", "keywords": "inspector dock assistant ai entities shelf", "callback": self.toggle_inspector},
+            {"id": "view:split", "category": "View", "label": "Toggle Side-by-Side Split Editor", "shortcut": "Ctrl+\\", "keywords": "split dual side by side", "callback": lambda: self.toggle_split_editor(not self.is_split_editor_enabled)},
+            {"id": "view:typewriter", "category": "View", "label": "Toggle Typewriter Scrolling", "shortcut": "Ctrl+Shift+Y", "keywords": "typewriter center scroll", "callback": self.toggle_typewriter_mode},
+            {"id": "theme:light", "category": "Appearance", "label": "Theme: Warm Paper (Light)", "shortcut": "", "keywords": "light paper day theme color", "callback": lambda: self.set_theme_mode("light")},
+            {"id": "theme:dark", "category": "Appearance", "label": "Theme: Midnight Slate (Dark)", "shortcut": "", "keywords": "dark night slate theme color", "callback": lambda: self.set_theme_mode("dark")},
+            {"id": "theme:sepia", "category": "Appearance", "label": "Theme: Book Sepia (Warm)", "shortcut": "", "keywords": "sepia warm parchment book theme", "callback": lambda: self.set_theme_mode("sepia")},
+            # Tools, AI & Editorial Suites
+            {"id": "tool:ai", "category": "AI", "label": "Open Offline Air-Gapped AI Assistant", "shortcut": "", "keywords": "ollama smollm2 gemma3 ai review assistant skills", "callback": lambda: self._show_specific_dock(getattr(self, "assistant_dock", None))},
+            {"id": "tool:kg", "category": "Tools", "label": "Knowledge Graph & Bidirectional Backlinks", "shortcut": "", "keywords": "obsidian wikilinks graph nodes", "callback": lambda: self.show_knowledge_graph_dialog(mode="graph")},
+            {"id": "tool:canvas", "category": "Tools", "label": "Infinite Visual Canvas Board", "shortcut": "", "keywords": "canvas board pins arrows diagram", "callback": lambda: self.show_knowledge_graph_dialog(mode="canvas")},
+            {"id": "tool:chronology", "category": "Tools", "label": "Aeon Chronology Timeline & Paradox Checker", "shortcut": "", "keywords": "aeon timeline calendar ages paradox", "callback": self.show_chronology_dialog},
+            {"id": "tool:snowflake", "category": "Tools", "label": "Manuskript Snowflake Structuring Wizard", "shortcut": "", "keywords": "snowflake plot outline steps", "callback": self.show_snowflake_wizard},
+            {"id": "tool:readability", "category": "Review", "label": "Hemingway / Vale Readability & Style Linter", "shortcut": "", "keywords": "hemingway vale readability passive style", "callback": self.show_readability_linter_dialog},
+            {"id": "tool:comments", "category": "Review", "label": "Margin Comments & Track Changes", "shortcut": "", "keywords": "comments review track changes author", "callback": self.show_review_comments_dialog},
+            {"id": "tool:wordfreq", "category": "Review", "label": "Word-Frequency Heatmap", "shortcut": "", "keywords": "frequency repetition heatmap words", "callback": self.show_word_frequency_dialog},
+            {"id": "tool:grammar", "category": "Review", "label": "Offline Grammar Check", "shortcut": "", "keywords": "grammar spelling check", "callback": self._check_grammar},
+            {"id": "tool:search", "category": "Edit", "label": "Project-Wide Search & Replace", "shortcut": "Ctrl+Shift+F", "keywords": "find search replace project", "callback": self.show_project_search},
+            {"id": "tool:cite", "category": "Edit", "label": "Insert Citation Picker", "shortcut": "Ctrl+Shift+C", "keywords": "cite reference parencite textcite", "callback": self.show_citation_picker},
+            {"id": "tool:snapshot", "category": "File", "label": "Take Immutable Document Snapshot", "shortcut": "Ctrl+Shift+S", "keywords": "snapshot version backup", "callback": self._take_quick_snapshot},
+            {"id": "tool:wordcount", "category": "Tools", "label": "Word Count & Deadline Pace Scheduler", "shortcut": "", "keywords": "goal target deadline words", "callback": self.show_deadline_scheduler_dialog},
+            # File & Export
+            {"id": "file:save", "category": "File", "label": "Save Project", "shortcut": "Ctrl+S", "keywords": "save disk persist", "callback": lambda: self.save_project()},
+            {"id": "file:newdoc", "category": "File", "label": "Add New Section to Binder", "shortcut": "", "keywords": "new chapter scene document", "callback": self._prompt_add_document},
+            {"id": "file:compile", "category": "Export", "label": "Compile & Dual-Engine Export (PDF + Word + EPUB + Slides)", "shortcut": "Ctrl+Shift+E", "keywords": "compile export pdf docx epub reveal beamer overleaf", "callback": self.show_compile_dialog},
+            {"id": "file:folder", "category": "File", "label": "Open Project Folder in File Explorer", "shortcut": "", "keywords": "explorer finder folder directory", "callback": self.open_project_folder},
+        ]
+
+        # Append every Binder document so Ctrl+K doubles as Quick Switcher
+        if self.project and getattr(self.project, "items", None):
+            for iid, item in self.project.items.items():
+                kind = getattr(item, "type", getattr(item, "item_type", ""))
+                if kind == "text":
+                    title = str(getattr(item, "title", iid))
+                    entries.append({
+                        "id": f"doc:{iid}",
+                        "category": "Document",
+                        "label": f"Jump to: {title}",
+                        "shortcut": "",
+                        "keywords": f"open chapter scene binder {title}",
+                        "callback": lambda doc_id=iid: self._open_document_by_id(doc_id),
+                    })
+        return entries
+
+    def show_command_palette(self, *, execute_dialog: bool = True) -> CommandPaletteDialog:
+        """Open the Universal Command Palette (Ctrl+K)."""
+        dlg = CommandPaletteDialog(
+            commands=self.build_command_palette_entries(),
+            dark=self.is_dark_theme,
+            mode=self.theme_mode,
+            parent=self,
+        )
+        self._last_command_palette = dlg
+        if execute_dialog and PYQT_AVAILABLE and hasattr(dlg, "exec"):
+            dlg.exec()
+        return dlg
 
     def set_theme_mode(self, mode: str, *, persist: bool = True) -> str:
         """Apply a named editorial theme (`'dark'`, `'light'`, or `'sepia'`) and persist."""
@@ -5773,6 +6180,16 @@ class MultiWriterApp(QMainWindow):
             self.binder_collection_combo.setStyleSheet(
                 f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px;"
             )
+        compact_tb_css = (
+            f"QToolButton {{ background: transparent; color: {t['text_muted']}; border: 1px solid transparent; "
+            f"border-radius: 5px; padding: 2px 7px; font-size: 12px; font-weight: 500; }}"
+            f"QToolButton:hover {{ background: {t['hover_bg']}; color: {t['text']}; border-color: {t['border']}; }}"
+            f"QToolButton::menu-indicator {{ image: none; }}"
+        )
+        for tb_attr in ("btn_binder_compact_menu", "btn_minimal_export", "btn_minimal_more"):
+            tb = getattr(self, tb_attr, None)
+            if tb is not None and hasattr(tb, "setStyleSheet"):
+                tb.setStyleSheet(compact_tb_css)
 
         # Propagate theme to every tab, editor, binder, and dock panel
         theme_targets = (

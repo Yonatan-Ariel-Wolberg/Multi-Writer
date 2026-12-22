@@ -97,7 +97,8 @@ class TestThemeSystemContract(unittest.TestCase):
             self.assertIn(selector, LIGHT_THEME, f"Missing {selector!r} in LIGHT_THEME")
             self.assertIn(selector, SEPIA_THEME, f"Missing {selector!r} in SEPIA_THEME")
 
-        self.assertEqual(THEME_MODES, ("dark", "light", "sepia"))
+        self.assertEqual(THEME_MODES, ("light", "dark", "sepia"))
+        self.assertEqual(get_theme_stylesheet(), LIGHT_THEME)
         self.assertEqual(get_theme_stylesheet("dark"), DARK_THEME)
         self.assertEqual(get_theme_stylesheet("light"), LIGHT_THEME)
         self.assertEqual(get_theme_stylesheet("sepia"), SEPIA_THEME)
@@ -343,7 +344,12 @@ class TestMainWindowShellWorkspacesAndPersistence(unittest.TestCase):
             os.makedirs(proj_dir, exist_ok=True)
             app, _settings = self._make_isolated_app(proj_dir)
             try:
-                # 1. Activity Rail has all 5 workspaces
+                # 1. Default theme is Warm Paper Light on fresh startup
+                self.assertEqual(app.theme_mode, "light")
+                self.assertFalse(app.is_dark_theme)
+                self.assertTrue(app._theme_actions["light"].isChecked())
+
+                # 2. Activity Rail has all 5 workspaces
                 ws_keys = [k for k, *_ in app.WORKSPACES]
                 self.assertEqual(ws_keys, ["write", "plan", "cite", "data", "review"])
                 self.assertEqual(set(app.activity_buttons.keys()), set(ws_keys))
@@ -864,6 +870,143 @@ class TestUnifiedFiveWayDocumentSync(unittest.TestCase):
                 self.assertEqual(app.docx_tab.get_text(), "External standalone Word content.")
                 self.assertIn(r"\section{Binder Chapter}", app.latex_editor_tab.get_text())
                 self.assertEqual(app.scrivenings_tab.get_scene_content(app.active_doc_id), md_update)
+            finally:
+                self._cleanup_app(app)
+
+
+class TestMinimalistChromeAndCommandPalette(unittest.TestCase):
+    """Verify Minimalist Mode progressive disclosure + Universal Command Palette (Ctrl+K)."""
+
+    def setUp(self):
+        _ensure_qt_app_if_available()
+
+    def _cleanup_app(self, app):
+        for timer_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer", "auto_version_timer"):
+            tmr = getattr(app, timer_attr, None)
+            if tmr is not None and hasattr(tmr, "stop"):
+                tmr.stop()
+        if getattr(app, "project", None) is not None:
+            app.project._dirty = False
+        ds_tab = getattr(app, "data_studio_tab", None)
+        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
+            ds_tab._is_dirty = False
+        if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
+            app.close()
+            app.deleteLater()
+
+    def test_minimalist_default_toggle_focus_preservation_and_qsettings_persistence(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proj_dir = os.path.join(tmpdir, "MinimalistProj")
+            proj = MultiWriterProject(proj_dir)
+            proj.initialize_new(title="Minimalist Novel", template="novel")
+            proj.save()
+
+            mem_settings = _InMemorySettings()
+            with mock.patch.object(
+                main_window_mod.MultiWriterApp,
+                "_create_settings",
+                staticmethod(lambda: mem_settings),
+            ):
+                app = main_window_mod.MultiWriterApp(project_path=proj_dir)
+            try:
+                # Fresh launch defaults to Warm Paper Light + Minimalist Chrome
+                self.assertEqual(app.theme_mode, "light")
+                self.assertTrue(app.minimalist_mode)
+                self.assertTrue(app.main_toolbar.isHidden())
+                self.assertTrue(app.binder_actions_wrap.isHidden())
+                self.assertTrue(app.binder_collection_wrap.isHidden())
+                self.assertFalse(app.btn_binder_compact_menu.isHidden())
+                self.assertFalse(app.btn_cmd_palette.isHidden())
+                self.assertFalse(app.btn_minimal_save.isHidden())
+                self.assertFalse(app.btn_minimal_export.isHidden())
+                self.assertTrue(app.goal_chip.isHidden())
+
+                # Entering and exiting Focus Mode preserves Minimalist Chrome (main_toolbar remains hidden)
+                app.toggle_focus_mode()
+                self.assertTrue(app.is_focus_mode)
+                app.toggle_focus_mode()
+                self.assertFalse(app.is_focus_mode)
+                self.assertTrue(app.main_toolbar.isHidden())
+
+                # Switching to Full Studio Chrome restores all expanded controls cleanly
+                app.set_minimalist_mode(False, persist=True)
+                self.assertFalse(app.minimalist_mode)
+                self.assertFalse(app.main_toolbar.isHidden())
+                self.assertFalse(app.binder_actions_wrap.isHidden())
+                self.assertFalse(app.binder_collection_wrap.isHidden())
+                self.assertTrue(app.btn_binder_compact_menu.isHidden())
+                self.assertFalse(app.goal_chip.isHidden())
+                self.assertEqual(mem_settings.value("ui/minimalist_mode"), False)
+            finally:
+                self._cleanup_app(app)
+
+            # Re-opening restores persisted Full Studio Chrome preference
+            with mock.patch.object(
+                main_window_mod.MultiWriterApp,
+                "_create_settings",
+                staticmethod(lambda: mem_settings),
+            ):
+                app2 = main_window_mod.MultiWriterApp(project_path=proj_dir)
+            try:
+                self.assertFalse(app2.minimalist_mode)
+                self.assertFalse(app2.main_toolbar.isHidden())
+            finally:
+                self._cleanup_app(app2)
+
+    def test_command_palette_indexes_all_features_and_documents_and_executes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proj_dir = os.path.join(tmpdir, "CmdPaletteProj")
+            proj = MultiWriterProject(proj_dir)
+            proj.initialize_new(title="Palette Thesis", template="novel")
+            proj.save()
+
+            mem_settings = _InMemorySettings()
+            with mock.patch.object(
+                main_window_mod.MultiWriterApp,
+                "_create_settings",
+                staticmethod(lambda: mem_settings),
+            ):
+                app = main_window_mod.MultiWriterApp(project_path=proj_dir)
+            try:
+                entries = app.build_command_palette_entries()
+                ids = {e["id"] for e in entries}
+                for expected_id in (
+                    "ws:markdown",
+                    "ws:latex",
+                    "ws:docx",
+                    "ws:scrivenings",
+                    "ws:corkboard",
+                    "ws:datastudio",
+                    "ws:references",
+                    "ws:diff",
+                    "view:minimalist",
+                    "theme:light",
+                    "theme:dark",
+                    "theme:sepia",
+                    "tool:ai",
+                    "tool:kg",
+                    "file:compile",
+                ):
+                    self.assertIn(expected_id, ids)
+                self.assertTrue(any(eid.startswith("doc:") for eid in ids))
+
+                dlg = app.show_command_palette(execute_dialog=False)
+                self.assertIsInstance(dlg, main_window_mod.CommandPaletteDialog)
+
+                # Filter & execute workspace switch to Data Studio
+                matches = dlg.filter_commands("tableau")
+                self.assertTrue(any(m["id"] == "ws:datastudio" for m in matches))
+                self.assertTrue(dlg.execute_command("ws:datastudio"))
+                self.assertEqual(app.current_workspace, "data")
+
+                # Execute Book Sepia theme switch via palette
+                self.assertTrue(dlg.execute_command("theme:sepia"))
+                self.assertEqual(app.theme_mode, "sepia")
+
+                # Execute minimalist toggle via palette
+                self.assertTrue(app.minimalist_mode)
+                self.assertTrue(dlg.execute_command("view:minimalist"))
+                self.assertFalse(app.minimalist_mode)
             finally:
                 self._cleanup_app(app)
 

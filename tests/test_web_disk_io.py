@@ -106,6 +106,37 @@ class TestWebDiskIO(unittest.TestCase):
         ):
             self.assertIn(offline_asset, self.html, f"Missing Offline-AI download reference: {offline_asset}")
 
+    def test_default_warm_paper_light_theme_and_manifest(self):
+        manifest_path = os.path.join(REPO_ROOT, "docs", "manifest.json")
+        with open(manifest_path, "r", encoding="utf-8") as fh:
+            manifest_text = fh.read()
+        self.assertIn('"background_color": "#f3f2ee"', manifest_text)
+        self.assertIn('"theme_color": "#f3f2ee"', manifest_text)
+
+        for token in (
+            '<meta name="theme-color" content="#f3f2ee">',
+            "--bg-body: #f3f2ee;",
+            "--bg-surface: #f9f8f4;",
+            "--bg-canvas: #fdfcf9;",
+            'html[data-theme="dark"]',
+            'html[data-theme="sepia"]',
+            'id="theme-toggle-btn"',
+            'onclick="cycleWebTheme()"',
+            "function applyWebTheme(",
+            "function cycleWebTheme()",
+            "Full Interactive Desktop UI Preview",
+            'id="desktop-studio-preview"',
+            "desktop-activity-rail",
+            "desktop-binder-panel",
+            "desktop-inspector-panel",
+            "openWebCommandPalette",
+            "setPreviewMinimalist",
+            "selectBinderPreviewDoc",
+            "syncPreviewEditorsFromActive",
+            'id="tab-diff"',
+        ):
+            self.assertIn(token, self.html, f"Missing light-default/preview token in docs/index.html: {token}")
+
     def test_service_worker_v3_and_network_first_html(self):
         self.assertIn("multiwriter-v3", self.sw)
         self.assertNotIn("multiwriter-v2", self.sw)
@@ -257,10 +288,23 @@ class TestWebDiskIO(unittest.TestCase):
                 'tab-plottr': makeEl('tab-plottr', 'div', { classes: ['studio-tab-content'] }),
                 'tab-chapters': makeEl('tab-chapters', 'div', { classes: ['studio-tab-content'] }),
                 'tab-snowflake': makeEl('tab-snowflake', 'div', { classes: ['studio-tab-content'] }),
-                'tab-corkboard': makeEl('tab-corkboard', 'div', { classes: ['studio-tab-content'] })
+                'tab-corkboard': makeEl('tab-corkboard', 'div', { classes: ['studio-tab-content'] }),
+                'tab-diff': makeEl('tab-diff', 'div', { classes: ['studio-tab-content'] }),
+                'tab-zotero': makeEl('tab-zotero', 'div', { classes: ['studio-tab-content'] }),
+                'tab-assetshelf': makeEl('tab-assetshelf', 'div', { classes: ['studio-tab-content'] }),
+                'desktop-studio-preview': makeEl('desktop-studio-preview', 'div', { classes: ['studio-preview', 'is-minimalist'] }),
+                'desktop-binder-panel': makeEl('desktop-binder-panel', 'aside'),
+                'desktop-inspector-panel': makeEl('desktop-inspector-panel', 'aside', { classes: ['collapsed'] }),
+                'desktop-breadcrumb-path': makeEl('desktop-breadcrumb-path', 'span'),
+                'studio-window-doc-title': makeEl('studio-window-doc-title', 'span'),
+                'studio-zoom-label': makeEl('studio-zoom-label', 'button', { textContent: '100%' }),
+                'web-cmd-palette-backdrop': makeEl('web-cmd-palette-backdrop', 'div'),
+                'web-cmd-input': makeEl('web-cmd-input', 'input'),
+                'web-cmd-list': makeEl('web-cmd-list', 'div'),
+                'preview-ai-output': makeEl('preview-ai-output', 'div')
             };
 
-            const tabButtons = ['editor', 'latex', 'docx', 'datastudio', 'knime', 'plottr', 'chapters', 'snowflake', 'corkboard'].map(
+            const tabButtons = ['editor', 'latex', 'docx', 'datastudio', 'knime', 'plottr', 'chapters', 'snowflake', 'corkboard', 'diff', 'zotero', 'assetshelf'].map(
                 t => makeEl('btn-' + t, 'button', { classes: ['studio-tab-btn'], attrs: { onclick: `showStudioTab('${t}')` } })
             );
 
@@ -479,6 +523,45 @@ class TestWebDiskIO(unittest.TestCase):
                     preventDefault: () => { preventedInside = true; }
                 }));
                 assert.strictEqual(preventedInside, true, 'Ctrl+S inside .studio-preview MUST preventDefault and save');
+
+                // 11. Test Full Interactive Desktop UI Preview: Minimalist toggle, Binder/Inspector, Sync, Zoom & Ctrl+K Palette
+                assert.strictEqual(elements['desktop-studio-preview'].classList.contains('is-minimalist'), true);
+                sandbox.togglePreviewMinimalist();
+                assert.strictEqual(elements['desktop-studio-preview'].classList.contains('is-minimalist'), false);
+                assert.strictEqual(storageMap.get('mw_web_minimalist'), '0');
+                sandbox.setPreviewMinimalist(true);
+                assert.strictEqual(elements['desktop-studio-preview'].classList.contains('is-minimalist'), true);
+
+                sandbox.togglePreviewBinder();
+                assert.strictEqual(elements['desktop-binder-panel'].classList.contains('collapsed'), true);
+                sandbox.togglePreviewBinder();
+                assert.strictEqual(elements['desktop-binder-panel'].classList.contains('collapsed'), false);
+
+                assert.strictEqual(elements['desktop-inspector-panel'].classList.contains('collapsed'), true);
+                sandbox.togglePreviewInspector();
+                assert.strictEqual(elements['desktop-inspector-panel'].classList.contains('collapsed'), false);
+
+                sandbox.selectBinderPreviewDoc('ch2');
+                assert.ok(elements['desktop-breadcrumb-path'].textContent.includes('Ch 2: Severed Line'));
+                assert.ok(elements['live-markdown-input'].value.includes('Severed Line'));
+                assert.ok(elements['live-latex-input'].value.includes('\\section{Chapter 2: The Severed Line}'));
+                assert.ok(elements['live-docx-input'].value.includes('Severed Line'));
+
+                sandbox.adjustPreviewZoom(10);
+                assert.strictEqual(elements['studio-zoom-label'].textContent, '110%');
+                sandbox.adjustPreviewZoom(0);
+                assert.strictEqual(elements['studio-zoom-label'].textContent, '100%');
+
+                sandbox.runPreviewOfflineAi('clarity');
+                assert.ok(elements['preview-ai-output'].textContent.includes('SmolLM2'));
+
+                sandbox.openWebCommandPalette();
+                assert.strictEqual(elements['web-cmd-palette-backdrop'].classList.contains('open'), true);
+                const matches = sandbox.renderWebCommandPalette('diff');
+                assert.ok(matches.length >= 1 && matches[0].id === 'ws-diff');
+                assert.strictEqual(sandbox.executeWebCommand('ws-diff'), true);
+                assert.strictEqual(sandbox.getActiveStudioTabId(), 'diff');
+                assert.strictEqual(elements['web-cmd-palette-backdrop'].classList.contains('open'), false);
 
                 console.log('ALL_NODE_RUNTIME_CHECKS_PASSED');
             })().catch(err => {

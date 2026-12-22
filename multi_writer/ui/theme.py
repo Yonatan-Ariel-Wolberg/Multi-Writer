@@ -29,7 +29,8 @@ Key Invariants & Design Notes:
 
 from typing import Dict, Optional, Tuple
 
-THEME_MODES: Tuple[str, ...] = ("dark", "light", "sepia")
+THEME_MODES: Tuple[str, ...] = ("light", "dark", "sepia")
+DEFAULT_THEME_MODE: str = "light"
 
 THEME_LABELS: Dict[str, str] = {
     "dark": "Midnight Slate (Dark)",
@@ -695,7 +696,7 @@ _THEMES_BY_MODE: Dict[str, str] = {
 }
 
 
-def get_theme_stylesheet(mode: str = "dark") -> str:
-    """Return the complete QSS stylesheet for `'dark'`, `'light'`, or `'sepia'`."""
+def get_theme_stylesheet(mode: str = DEFAULT_THEME_MODE) -> str:
+    """Return the complete QSS stylesheet for `'light'`, `'dark'`, or `'sepia'`."""
     key = normalize_theme_mode(mode=mode)
     return _THEMES_BY_MODE[key]
