@@ -2,15 +2,53 @@
 # ==============================================================================
 # Multi-Writer Automated One-Line Installer (macOS & Linux)
 # Usage:
-#   curl -sSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
+#   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
 # ==============================================================================
-set -e
+set -euo pipefail
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
+YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
+
+TMP_DIR="$(mktemp -d)"
+cleanup() {
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+verify_checksum() {
+    local file_path="$1"
+    local artifact_name="$2"
+    local sums_url="$3"
+    local sums_file="$TMP_DIR/SHA256SUMS.txt"
+
+    if curl -fsSL "$sums_url" -o "$sums_file" 2>/dev/null; then
+        local expected
+        expected="$(grep -E "[[:space:]]${artifact_name}$" "$sums_file" | awk '{print $1}' | head -n 1 || true)"
+        if [ -n "$expected" ]; then
+            local actual=""
+            if command -v sha256sum >/dev/null 2>&1; then
+                actual="$(sha256sum "$file_path" | awk '{print $1}')"
+            elif command -v shasum >/dev/null 2>&1; then
+                actual="$(shasum -a 256 "$file_path" | awk '{print $1}')"
+            fi
+            if [ -n "$actual" ]; then
+                if [ "$actual" != "$expected" ]; then
+                    echo -e "${RED}ERROR: SHA-256 mismatch for ${artifact_name}!${NC}" >&2
+                    echo "Expected: $expected" >&2
+                    echo "Actual:   $actual" >&2
+                    exit 1
+                fi
+                echo -e "${GREEN}✓ SHA-256 verified (${artifact_name})${NC}"
+            fi
+        fi
+    else
+        echo -e "${YELLOW}Notice: SHA256SUMS.txt not yet published for this release; skipping checksum verification.${NC}"
+    fi
+}
 
 echo -e "${CYAN}"
 echo "  __  __       _ _   _      __          __    _ _             "
@@ -25,29 +63,46 @@ echo -e "${BLUE}=== Multi-Writer Automated Installer ===${NC}\n"
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 REPO="Yonatan-Ariel-Wolberg/Multi-Writer"
+SUMS_URL="https://github.com/${REPO}/releases/latest/download/SHA256SUMS.txt"
 
 echo -e "Detected OS: ${GREEN}${OS}${NC} (${ARCH})"
 
 if [ "$OS" = "Darwin" ]; then
     echo -e "Preparing installation for ${CYAN}macOS${NC}..."
     DEST_DIR="$HOME/Applications/Multi-Writer"
-    mkdir -p "$DEST_DIR"
+    mkdir -p "$HOME/Applications" "$DEST_DIR"
 
-    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/Multi-Writer-macOS.zip"
-    TMP_ZIP="/tmp/Multi-Writer-macOS.zip"
+    ARTIFACT="Multi-Writer-macOS.zip"
+    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
+    TMP_ZIP="$TMP_DIR/${ARTIFACT}"
 
     echo "Downloading Multi-Writer for macOS..."
-    if curl -fL --progress-bar "$RELEASE_URL" -o "$TMP_ZIP"; then
+    if curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_ZIP"; then
+        verify_checksum "$TMP_ZIP" "$ARTIFACT" "$SUMS_URL"
         echo "Extracting Multi-Writer.app..."
         unzip -q -o "$TMP_ZIP" -d "$HOME/Applications"
-        rm -f "$TMP_ZIP"
         echo -e "${GREEN}✓ Successfully installed Multi-Writer to ~/Applications/Multi-Writer.app${NC}"
     else
-        echo -e "${RED}Online release asset not yet available or network unreachable.${NC}"
-        echo "Cloning and configuring Python launcher..."
-        git clone "https://github.com/${REPO}.git" "$DEST_DIR"
-        pip3 install -r "$DEST_DIR/requirements.txt" || true
-        echo -e "${GREEN}✓ Ready! Run using: python3 $DEST_DIR/run.py${NC}"
+        echo -e "${YELLOW}Online release asset not yet available or network unreachable.${NC}"
+        echo "Cloning repository and configuring PEP 668 isolated virtual environment..."
+        if [ ! -d "$DEST_DIR/.git" ]; then
+            git clone "https://github.com/${REPO}.git" "$DEST_DIR"
+        else
+            (cd "$DEST_DIR" && git pull --ff-only)
+        fi
+        python3 -m venv "$DEST_DIR/.venv"
+        "$DEST_DIR/.venv/bin/pip" install --upgrade pip
+        "$DEST_DIR/.venv/bin/pip" install -r "$DEST_DIR/requirements.txt"
+        "$DEST_DIR/.venv/bin/pip" install -e "$DEST_DIR"
+
+        cat << 'EOF' > "$DEST_DIR/launch.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$DIR/.venv/bin/python" "$DIR/run.py" "$@"
+EOF
+        chmod +x "$DEST_DIR/launch.sh"
+        echo -e "${GREEN}✓ Ready! Launch using: $DEST_DIR/launch.sh${NC}"
     fi
 
 elif [ "$OS" = "Linux" ]; then
@@ -56,22 +111,57 @@ elif [ "$OS" = "Linux" ]; then
     BIN_DIR="$HOME/.local/bin"
     mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 
-    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/Multi-Writer-Linux.tar.gz"
-    TMP_TAR="/tmp/Multi-Writer-Linux.tar.gz"
+    ARTIFACT="Multi-Writer-Linux.tar.gz"
+    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
+    TMP_TAR="$TMP_DIR/${ARTIFACT}"
 
     echo "Downloading Multi-Writer for Linux..."
-    if curl -fL --progress-bar "$RELEASE_URL" -o "$TMP_TAR"; then
+    if curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_TAR"; then
+        verify_checksum "$TMP_TAR" "$ARTIFACT" "$SUMS_URL"
         echo "Extracting application files..."
         tar -xzf "$TMP_TAR" -C "$INSTALL_DIR" --strip-components=1 2>/dev/null || tar -xzf "$TMP_TAR" -C "$INSTALL_DIR"
-        rm -f "$TMP_TAR"
-        ln -sf "$INSTALL_DIR/Multi-Writer" "$BIN_DIR/multi-writer" || true
         chmod +x "$INSTALL_DIR/Multi-Writer" 2>/dev/null || true
     else
-        echo -e "${RED}Online binary package not yet available or network unreachable.${NC}"
-        echo "Configuring source workspace..."
-        git clone "https://github.com/${REPO}.git" "$INSTALL_DIR" || (cd "$INSTALL_DIR" && git pull)
-        pip3 install -r "$INSTALL_DIR/requirements.txt" || true
+        echo -e "${YELLOW}Online binary package not yet available or network unreachable.${NC}"
+        echo "Configuring source workspace in PEP 668 isolated virtual environment..."
+        if [ ! -d "$INSTALL_DIR/.git" ]; then
+            git clone "https://github.com/${REPO}.git" "$INSTALL_DIR"
+        else
+            (cd "$INSTALL_DIR" && git pull --ff-only)
+        fi
+        python3 -m venv "$INSTALL_DIR/.venv"
+        "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
+        "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
+        "$INSTALL_DIR/.venv/bin/pip" install -e "$INSTALL_DIR"
     fi
+
+    # Ensure icon.png exists at expected top-level path
+    if [ ! -f "$INSTALL_DIR/icon.png" ]; then
+        for candidate in \
+            "$INSTALL_DIR/multi_writer/ui/assets/icon.png" \
+            "$INSTALL_DIR/_internal/icon.png" \
+            "$INSTALL_DIR/_internal/multi_writer/ui/assets/icon.png"; do
+            if [ -f "$candidate" ]; then
+                cp "$candidate" "$INSTALL_DIR/icon.png"
+                break
+            fi
+        done
+    fi
+
+    # Create robust launcher wrapper in BIN_DIR
+    cat << 'EOF' > "$BIN_DIR/multi-writer"
+#!/usr/bin/env bash
+set -euo pipefail
+APP_DIR="$HOME/.local/share/multi-writer"
+if [ -f "$APP_DIR/Multi-Writer" ] && [ -x "$APP_DIR/Multi-Writer" ]; then
+    exec "$APP_DIR/Multi-Writer" "$@"
+elif [ -f "$APP_DIR/.venv/bin/python" ]; then
+    exec "$APP_DIR/.venv/bin/python" "$APP_DIR/run.py" "$@"
+else
+    exec python3 "$APP_DIR/run.py" "$@"
+fi
+EOF
+    chmod +x "$BIN_DIR/multi-writer"
 
     # Create Desktop Entry
     DESKTOP_DIR="$HOME/.local/share/applications"
@@ -85,7 +175,7 @@ Type=Application
 Name=Multi-Writer
 GenericName=Writing Studio
 Comment=Offline Academic & Creative Writing Studio
-Exec=$INSTALL_DIR/Multi-Writer %F
+Exec=$BIN_DIR/multi-writer %F
 Icon=$ICON_PATH
 Terminal=false
 Categories=Office;WordProcessor;TextEditor;
@@ -93,17 +183,16 @@ StartupWMClass=Multi-Writer
 EOF
     chmod +x "$DESKTOP_DIR/multi-writer.desktop"
 
-    # Also place on ~/Desktop if directory exists
     if [ -d "$HOME/Desktop" ]; then
         cp "$DESKTOP_DIR/multi-writer.desktop" "$HOME/Desktop/"
         chmod +x "$HOME/Desktop/multi-writer.desktop"
     fi
 
     echo -e "${GREEN}✓ Multi-Writer has been successfully installed on your system!${NC}"
-    echo -e "You can launch it from your Applications menu or run: ${CYAN}multi-writer${NC}\n"
+    echo -e "You can launch it from your Applications menu or run: ${CYAN}$BIN_DIR/multi-writer${NC}\n"
 
 else
-    echo -e "${RED}Unsupported OS: $OS. Please visit https://yonatan-ariel-wolberg.github.io/Multi-Writer/ to download for Windows.${NC}"
+    echo -e "${RED}Unsupported OS: $OS. Please visit https://yonatan-ariel-wolberg.github.io/Multi-Writer/ for supported platforms.${NC}" >&2
     exit 1
 fi
 

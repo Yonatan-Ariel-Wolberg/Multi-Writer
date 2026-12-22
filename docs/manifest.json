@@ -1,19 +1,27 @@
 {
-  "name": "Multi Writer",
+  "name": "Multi-Writer Studio",
   "short_name": "MultiWriter",
-  "description": "Dual-Engine Academic Authoring & Formatting Framework (LaTeX PDF <-> Word DOCX)",
+  "description": "Offline Academic & Creative Writing Studio and Dual-Engine LaTeX PDF <-> Native Microsoft Word (DOCX) Framework",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#0F172A",
-  "theme_color": "#1E3A8A",
+  "background_color": "#080c14",
+  "theme_color": "#080c14",
   "icons": [
     {
       "src": "./assets/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.png",
       "sizes": "512x512",
       "type": "image/png"
     }
