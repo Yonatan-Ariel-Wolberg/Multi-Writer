@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Multi-Writer — The Ultimate Offline Academic & Creative Writing Studio</title>
     <meta name="description" content="100% Offline writing studio uniting Overleaf (LaTeX/Markdown), Scrivener (Binder & Corkboard), Microsoft Word (DOCX), Zotero/Mendeley (BibTeX), and Plottr (Timeline Matrix).">
-    <link rel="icon" type="image/png" href="icon.png">
+    <link id="dynamic-favicon" rel="icon" type="image/png" href="icon.png">
     <link rel="apple-touch-icon" href="assets/icon-192.png">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#f3f2ee">
@@ -217,7 +217,8 @@
             width: 36px;
             height: 36px;
             border-radius: 8px;
-            box-shadow: 0 4px 12px rgba(43, 100, 168, 0.22);
+            box-shadow: 0 4px 12px var(--primary-soft);
+            transition: box-shadow 0.2s ease, transform 0.2s ease;
         }
 
         .nav-links {
@@ -655,6 +656,15 @@
             align-items: center;
             padding: 8px 4px 10px;
             gap: 3px;
+        }
+
+        .preview-rail-logo {
+            width: 34px;
+            height: 34px;
+            border-radius: 8px;
+            margin: 2px 0 8px;
+            box-shadow: 0 2px 8px var(--primary-soft);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
         }
 
         .rail-ws-btn {
@@ -2052,7 +2062,7 @@
     <header>
         <div class="container nav-inner">
             <a href="#" class="brand">
-                <img src="icon.png" alt="Multi-Writer Logo">
+                <img id="brand-logo-img" src="icon.png" alt="Multi-Writer Logo">
                 <span>Multi-Writer</span>
             </a>
             <div class="nav-links">
@@ -2175,6 +2185,7 @@
             <div class="desktop-shell-body">
                 <!-- 1. Left Activity Rail (identical to MultiWriterApp) -->
                 <nav class="desktop-activity-rail" aria-label="Multi-Writer Workspaces">
+                    <img id="preview-rail-logo-img" class="preview-rail-logo" src="icon.png" alt="Multi-Writer Studio Logo" title="Multi-Writer Studio — Theme-Adaptive Logo">
                     <button type="button" class="rail-ws-btn active" data-workspace="write" onclick="selectPreviewWorkspace('write')" title="Write — Markdown, LaTeX, Word, Scrivenings">
                         <span class="rail-glyph">✎</span><span>Write</span>
                     </button>
@@ -6322,6 +6333,72 @@ ${bodyHtml}
             dark: { label: "☾ Dark", color: "#14171d" },
             sepia: { label: "▤ Sepia", color: "#eee6d4" }
         };
+        const WEB_LOGO_PALETTES = {
+            light: {
+                shieldBg: "#efede7",
+                shieldBorder: "#2b64a8",
+                cardBg: "#fdfcf9",
+                nibFill: "#2b64a8",
+                nibHighlight: "#fdfcf9",
+                slitInk: "#171a20",
+                collarFill: "#b57415"
+            },
+            dark: {
+                shieldBg: "#0f172a",
+                shieldBorder: "#5c9ce6",
+                cardBg: "#1e293b",
+                nibFill: "#3b82f6",
+                nibHighlight: "#f8fafc",
+                slitInk: "#0f172a",
+                collarFill: "#f59e0b"
+            },
+            sepia: {
+                shieldBg: "#e5dcc6",
+                shieldBorder: "#994c24",
+                cardBg: "#faf4e6",
+                nibFill: "#994c24",
+                nibHighlight: "#fbf6ea",
+                slitInk: "#2f251b",
+                collarFill: "#a66712"
+            }
+        };
+
+        function buildThemedLogoSvgDataUri(mode) {
+            const safeMode = WEB_THEME_ORDER.includes(mode) ? mode : "light";
+            const p = WEB_LOGO_PALETTES[safeMode];
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">` +
+                `<rect x="32" y="32" width="448" height="448" rx="96" fill="${p.shieldBg}" stroke="${p.shieldBorder}" stroke-width="10"/>` +
+                `<rect x="56" y="56" width="400" height="400" rx="80" fill="${p.cardBg}"/>` +
+                `<polygon points="256,110 340,230 300,380 212,380 172,230" fill="${p.nibFill}"/>` +
+                `<polygon points="256,160 290,240 270,360 242,360 222,240" fill="${p.nibHighlight}" fill-opacity="0.95"/>` +
+                `<line x1="256" y1="120" x2="256" y2="250" stroke="${p.slitInk}" stroke-width="7" stroke-linecap="round"/>` +
+                `<circle cx="256" cy="262" r="12" fill="${p.slitInk}"/>` +
+                `<rect x="212" y="380" width="88" height="30" rx="4" fill="${p.collarFill}"/>` +
+                `</svg>`;
+            return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        }
+
+        function updateWebBrandLogos(mode) {
+            const safeMode = WEB_THEME_ORDER.includes(mode) ? mode : "light";
+            const dataUri = buildThemedLogoSvgDataUri(safeMode);
+            if (typeof document.getElementById === "function") {
+                const navLogo = document.getElementById("brand-logo-img");
+                if (navLogo) navLogo.setAttribute ? navLogo.setAttribute("src", dataUri) : (navLogo.src = dataUri);
+                const railLogo = document.getElementById("preview-rail-logo-img");
+                if (railLogo) railLogo.setAttribute ? railLogo.setAttribute("src", dataUri) : (railLogo.src = dataUri);
+                const favicon = document.getElementById("dynamic-favicon");
+                if (favicon) {
+                    if (typeof favicon.setAttribute === "function") {
+                        favicon.setAttribute("type", "image/svg+xml");
+                        favicon.setAttribute("href", dataUri);
+                    } else {
+                        favicon.type = "image/svg+xml";
+                        favicon.href = dataUri;
+                    }
+                }
+            }
+            return dataUri;
+        }
 
         function applyWebTheme(mode, persist = false) {
             const safeMode = WEB_THEME_ORDER.includes(mode) ? mode : "light";
@@ -6336,6 +6413,7 @@ ${bodyHtml}
             if (btn) btn.textContent = WEB_THEME_META[safeMode].label;
             const metaTheme = typeof document.querySelector === "function" ? document.querySelector('meta[name="theme-color"]') : null;
             if (metaTheme) metaTheme.setAttribute("content", WEB_THEME_META[safeMode].color);
+            updateWebBrandLogos(safeMode);
             if (persist) {
                 try { localStorage.setItem("mw_web_theme", safeMode); } catch (_) {}
             }
