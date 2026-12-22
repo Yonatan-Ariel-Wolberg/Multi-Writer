@@ -71,6 +71,21 @@ class TestWorkflowSecurityAndCIContract(unittest.TestCase):
                     {"contents": "read"},
                     f"{rel} must enforce strict top-level permissions: contents: read",
                 )
+                # Every step with a bash heredoc on a Windows-capable job MUST explicitly set shell: bash
+                for jname, jdef in parsed["jobs"].items():
+                    runs_on = str(jdef.get("runs-on", ""))
+                    mat_os = str((jdef.get("strategy") or {}).get("matrix", {}).get("os", ""))
+                    may_run_windows = ("windows" in runs_on.lower()) or ("windows" in mat_os.lower())
+                    if not may_run_windows:
+                        continue
+                    for step in jdef.get("steps", []):
+                        run_cmd = str(step.get("run", ""))
+                        if "<<'PYEOF'" in run_cmd or "<<'EOF'" in run_cmd:
+                            self.assertEqual(
+                                step.get("shell"),
+                                "bash",
+                                f"{rel} job {jname} step '{step.get('name')}' uses bash heredoc on Windows without shell: bash",
+                            )
 
     def test_ci_workflow_four_jobs_and_least_privilege(self):
         ci_text = _read(".github/workflows/ci.yml")

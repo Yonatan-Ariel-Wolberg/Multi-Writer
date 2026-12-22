@@ -47,6 +47,7 @@ jobs:
           pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml
 
       - name: Bytecode Compile All Python Sources (py_compile)
+        shell: bash
         run: |
           python - <<'PYEOF'
           import pathlib, py_compile, sys
@@ -65,6 +66,7 @@ jobs:
           python -m unittest discover -s tests -v
 
       - name: Verify JavaScript Syntax (node --check on Web PWA & Service Worker)
+        shell: bash
         run: |
           python - <<'PYEOF'
           import os, re, subprocess, tempfile
@@ -102,6 +104,7 @@ jobs:
           done
 
       - name: Verify 5/5 Root <-> docs/ SHA-256 Mirror Parity
+        shell: bash
         run: |
           python - <<'PYEOF'
           import hashlib, pathlib
@@ -120,6 +123,7 @@ jobs:
           PYEOF
 
       - name: Commercial License & Trusted Model Gate
+        shell: bash
         run: |
           python - <<'PYEOF'
           import pathlib
@@ -305,8 +309,74 @@ jobs:
           bandit -r multi_writer multiwriter -lll -ii -s B324
 
       - name: Run Dependency CVE Audit (pip-audit)
+        shell: bash
         run: |
-          pip-audit --local --skip-editable --progress-spinner off
+          set -euo pipefail
+          set +e
+          pip-audit --local --skip-editable --progress-spinner off --format json --output /tmp/pip_audit.json
+          AUDIT_RC=$?
+          set -e
+          test -s /tmp/pip_audit.json
+          python - <<'PYEOF'
+          import json, os, pathlib, sys
+
+          # Explicitly audited unpatched upstream advisories with verified zero reachability:
+          # CVE-2026-137940 (Pillow <= 13.1.0, no Fix Version yet): DoS strictly in PIL.ImageMath
+          # DIV_I/MOD_I on crafted INT32_MIN TIFFs. Multi-Writer never imports or calls ImageMath.
+          AUDITED_UNPATCHED = {
+              "CVE-2026-137940": ("pillow", "ImageMath"),
+          }
+
+          report = json.loads(pathlib.Path("/tmp/pip_audit.json").read_text(encoding="utf-8"))
+          blocking = []
+          advisories = []
+
+          for dep in report.get("dependencies", []):
+              pkg = dep.get("name", "")
+              ver = dep.get("version", "")
+              for vuln in dep.get("vulns", []):
+                  vid = vuln.get("id", "")
+                  fixes = vuln.get("fix_versions") or []
+                  if fixes:
+                      blocking.append(f"{pkg}=={ver} {vid} (PATCH AVAILABLE: {', '.join(fixes)})")
+                      continue
+                  if vid in AUDITED_UNPATCHED and AUDITED_UNPATCHED[vid][0] == pkg.lower():
+                      forbidden_sym = AUDITED_UNPATCHED[vid][1]
+                      # Actively prove zero reachability in Multi-Writer source trees
+                      for root_dir in ("multi_writer", "multiwriter"):
+                          for py_file in pathlib.Path(root_dir).rglob("*.py"):
+                              txt = py_file.read_text(encoding="utf-8", errors="ignore")
+                              if forbidden_sym in txt:
+                                  blocking.append(
+                                      f"{pkg}=={ver} {vid}: forbidden symbol {forbidden_sym} referenced in {py_file}"
+                                  )
+                      advisories.append((pkg, ver, vid, f"No upstream fix yet; verified {forbidden_sym} unused"))
+                  else:
+                      blocking.append(f"{pkg}=={ver} {vid} (unpatched & unreviewed)")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if advisories:
+              lines = [
+                  "### pip-audit Audited Unpatched Upstream Advisories (Non-Reachable)",
+                  "",
+                  "| Package | Version | Advisory | Status |",
+                  "|---|---|---|---|",
+              ]
+              for pkg, ver, vid, note in advisories:
+                  print(f"::warning::Unpatched upstream advisory {vid} in {pkg}=={ver}: {note}")
+                  lines.append(f"| `{pkg}` | `{ver}` | `{vid}` | {note} |")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write("\n".join(lines) + "\n\n")
+
+          if blocking:
+              print("BLOCKING pip-audit vulnerabilities detected:")
+              for b in blocking:
+                  print("  -", b)
+              sys.exit(1)
+
+          print(f"pip-audit policy gate PASSED (0 fixable CVEs, {len(advisories)} audited non-reachable upstream advisory).")
+          PYEOF
 
       - name: Scan Repository for Leaked Secrets, API Keys & Private Keys
         run: |
