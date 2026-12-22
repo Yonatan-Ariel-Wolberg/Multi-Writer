@@ -12,9 +12,10 @@ pybtex>=0.24.0
 cryptography>=42.0.0
 defusedxml>=0.7.1
 
-# Optional Legacy Desktop GUI (NOTE: PyQt6 / PyQt6-WebEngine are GPLv3, not MIT)
-PyQt6>=6.4.0
-PyQt6-WebEngine>=6.4.0
+# Official Commercial-Safe Desktop GUI (Qt for Python — LGPLv3 dynamic linking)
+# NOTE: Legacy PyQt6 (GPLv3) is NOT installed here; see optional `[pyqt6]` extra in pyproject.toml.
+PySide6>=6.6.0
+PySide6-Addons>=6.6.0
 
 # Optional Analytics & Plotting
 plotly>=5.18.0

@@ -1,7 +1,29 @@
 """
-Main Application Window for Multi-Writer.
-Harmonizes Overleaf, Scrivener, Markdown, DOCX, Zotero, Mendeley, Plottr, and Data Studio
-inside a cohesive, VS Code / Scrivener-grade studio shell.
+Multi-Writer — Main Desktop Studio Shell & Workspace Coordinator
+======================================================================
+Module:       multi_writer.ui.main_window
+Layer:        Desktop UI
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os, re, sys, time, tempfile, pathlib); multi_writer.*; PySide6 via qt_compat
+
+Purpose:
+    Implements `MultiWriterApp` (`MainWindow`), the unified VS Code / Scrivener-
+    grade studio shell coordinating the Activity Rail, Binder tree, Dual Split
+    Editor, Markdown/LaTeX/Word editors, Corkboard, Outliner, Scrivenings,
+    Plottr, Reference Library, Data Studio, Knowledge Graph, Review/Readability
+    dialogs, and the Air-Gapped Offline AI dock.
+
+Key Invariants & Design Notes:
+    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) and routes every
+      HTML/SVG modal viewer through `_create_html_view_widget()` guarded by
+      `can_use_webengine()` so offscreen/CI sessions never instantiate WebEngine.
+    - Coalesces keystrokes with an 800 ms `save_debounce_timer`, persists crash-
+      recovery journals every 25 s, and runs a rolling 5-minute + on-save
+      SHA-256 content-deduplicated `auto_version_timer` (retaining last 30).
+    - Credits active co-author/reviewer identity (`get_active_author()`, stored
+      in `QSettings`) across saves, snapshots, comments, and tracked changes.
+    - Stops all Qt timers, flushes pending writes, clears committed recovery
+      journals, and shuts down managed Ollama runtimes cleanly in `closeEvent`.
 """
 
 import os
@@ -9,42 +31,65 @@ import re
 import sys
 import time
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-try:
-    from PyQt6.QtWidgets import (
-        QMainWindow,
-        QWidget,
-        QFrame,
-        QHBoxLayout,
-        QVBoxLayout,
-        QSplitter,
-        QTabWidget,
-        QMenuBar,
-        QMenu,
-        QFileDialog,
-        QMessageBox,
-        QInputDialog,
-        QApplication,
-        QLineEdit,
-        QLabel,
-        QToolBar,
-        QToolButton,
-        QPushButton,
-        QStatusBar,
-        QSizePolicy,
-        QDialog,
-        QPlainTextEdit,
-        QSpinBox,
-        QFormLayout,
-    )
-    from PyQt6.QtCore import Qt, QTimer, QStandardPaths, QSettings, QUrl
-    from PyQt6.QtGui import QAction, QKeySequence, QIcon, QDesktopServices
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from multi_writer.ui.qt_compat import (
+    QtWidgets,
+    QtCore,
+    QtGui,
+    QtWebEngineWidgets,
+    Signal,
+    pyqtSignal,
+    Slot,
+    pyqtSlot,
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    WEBENGINE_AVAILABLE,
+    can_use_webengine,
+)
 
+if QT_AVAILABLE:
+    QMainWindow = QtWidgets.QMainWindow
+    QWidget = QtWidgets.QWidget
+    QFrame = QtWidgets.QFrame
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QSplitter = QtWidgets.QSplitter
+    QTabWidget = QtWidgets.QTabWidget
+    QMenuBar = QtWidgets.QMenuBar
+    QMenu = QtWidgets.QMenu
+    QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QInputDialog = QtWidgets.QInputDialog
+    QApplication = QtWidgets.QApplication
+    QLineEdit = QtWidgets.QLineEdit
+    QLabel = QtWidgets.QLabel
+    QToolBar = QtWidgets.QToolBar
+    QToolButton = QtWidgets.QToolButton
+    QPushButton = QtWidgets.QPushButton
+    QStatusBar = QtWidgets.QStatusBar
+    QSizePolicy = QtWidgets.QSizePolicy
+    QDialog = QtWidgets.QDialog
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QTextBrowser = QtWidgets.QTextBrowser
+    QComboBox = QtWidgets.QComboBox
+    QListWidget = QtWidgets.QListWidget
+    QListWidgetItem = QtWidgets.QListWidgetItem
+    QCheckBox = QtWidgets.QCheckBox
+    QSpinBox = QtWidgets.QSpinBox
+    QFormLayout = QtWidgets.QFormLayout
+    Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
+    QStandardPaths = QtCore.QStandardPaths
+    QSettings = QtCore.QSettings
+    QUrl = QtCore.QUrl
+    QAction = getattr(QtGui, "QAction", None) or getattr(QtWidgets, "QAction")
+    QKeySequence = QtGui.QKeySequence
+    QIcon = QtGui.QIcon
+    QDesktopServices = QtGui.QDesktopServices
+else:
     class _DummySignal:
         def __init__(self):
             self._cbs = []
@@ -64,6 +109,7 @@ except ImportError:
             self._props: Dict[str, Any] = {}
             self._tooltip = ""
             self._enabled = True
+            self._signals_blocked = False
 
         def setObjectName(self, name: str):
             self._object_name = str(name)
@@ -86,6 +132,9 @@ except ImportError:
         def setToolTip(self, tip: str):
             self._tooltip = str(tip)
 
+        def toolTip(self) -> str:
+            return self._tooltip
+
         def setVisible(self, vis: bool):
             self._visible = bool(vis)
 
@@ -107,6 +156,11 @@ except ImportError:
         def isEnabled(self) -> bool:
             return self._enabled
 
+        def blockSignals(self, val: bool) -> bool:
+            prev = self._signals_blocked
+            self._signals_blocked = bool(val)
+            return prev
+
         def setFixedWidth(self, *a):
             pass
 
@@ -120,6 +174,9 @@ except ImportError:
             pass
 
         def setMinimumHeight(self, *a):
+            pass
+
+        def setMaximumHeight(self, *a):
             pass
 
         def setFixedSize(self, *a):
@@ -610,6 +667,44 @@ except ImportError:
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
             self._text = ""
+            self._read_only = False
+            self.textChanged = _DummySignal()
+
+        def setPlainText(self, t: str):
+            self._text = str(t)
+            if not self._signals_blocked:
+                self.textChanged.emit()
+
+        def toPlainText(self) -> str:
+            return self._text
+
+        def setReadOnly(self, ro: bool):
+            self._read_only = bool(ro)
+
+        def isReadOnly(self) -> bool:
+            return self._read_only
+
+        def setPlaceholderText(self, *a):
+            pass
+
+        def setMaximumHeight(self, *a):
+            pass
+
+    class QTextBrowser(_BaseHeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._html = ""
+            self._text = ""
+
+        def setOpenExternalLinks(self, *a):
+            pass
+
+        def setHtml(self, h: str):
+            self._html = str(h)
+            self._text = str(h)
+
+        def toHtml(self) -> str:
+            return self._html
 
         def setPlainText(self, t: str):
             self._text = str(t)
@@ -617,11 +712,136 @@ except ImportError:
         def toPlainText(self) -> str:
             return self._text
 
-        def setPlaceholderText(self, *a):
-            pass
+    class QComboBox(_BaseHeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._entries: List[Tuple[str, Any]] = []
+            self._idx = -1
+            self.currentIndexChanged = _DummySignal()
+            self.currentTextChanged = _DummySignal()
 
-        def setMaximumHeight(self, *a):
-            pass
+        def clear(self):
+            self._entries.clear()
+            self._idx = -1
+
+        def addItem(self, label: str, userData: Any = None):
+            self._entries.append((str(label), userData))
+            if self._idx == -1:
+                self._idx = 0
+
+        def count(self) -> int:
+            return len(self._entries)
+
+        def currentIndex(self) -> int:
+            return self._idx
+
+        def setCurrentIndex(self, idx: int):
+            if 0 <= idx < len(self._entries):
+                changed = idx != self._idx
+                self._idx = idx
+                if changed and not self._signals_blocked:
+                    self.currentIndexChanged.emit(idx)
+                    self.currentTextChanged.emit(self._entries[idx][0])
+
+        def currentData(self) -> Any:
+            if 0 <= self._idx < len(self._entries):
+                return self._entries[self._idx][1]
+            return None
+
+        def currentText(self) -> str:
+            if 0 <= self._idx < len(self._entries):
+                return self._entries[self._idx][0]
+            return ""
+
+        def itemData(self, idx: int) -> Any:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][1]
+            return None
+
+        def itemText(self, idx: int) -> str:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][0]
+            return ""
+
+        def findData(self, val: Any) -> int:
+            for i, (_lbl, d) in enumerate(self._entries):
+                if d == val:
+                    return i
+            return -1
+
+        def findText(self, text: str) -> int:
+            for i, (lbl, _d) in enumerate(self._entries):
+                if lbl == text:
+                    return i
+            return -1
+
+    class QListWidgetItem:
+        def __init__(self, text: str = ""):
+            self._text = str(text)
+            self._data: Dict[Any, Any] = {}
+
+        def text(self) -> str:
+            return self._text
+
+        def setData(self, role: Any, val: Any):
+            self._data[role] = val
+
+        def data(self, role: Any) -> Any:
+            return self._data.get(role)
+
+    class QListWidget(_BaseHeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._items: List[QListWidgetItem] = []
+            self._row = -1
+            self.itemClicked = _DummySignal()
+            self.itemDoubleClicked = _DummySignal()
+
+        def clear(self):
+            self._items.clear()
+            self._row = -1
+
+        def addItem(self, item: Any):
+            if isinstance(item, str):
+                item = QListWidgetItem(item)
+            self._items.append(item)
+
+        def count(self) -> int:
+            return len(self._items)
+
+        def item(self, row: int) -> Optional[QListWidgetItem]:
+            if 0 <= row < len(self._items):
+                return self._items[row]
+            return None
+
+        def setCurrentRow(self, row: int):
+            if 0 <= row < len(self._items):
+                self._row = row
+
+        def currentItem(self) -> Optional[QListWidgetItem]:
+            if 0 <= self._row < len(self._items):
+                return self._items[self._row]
+            return None
+
+    class QCheckBox(_BaseHeadlessWidget):
+        def __init__(self, text: str = "", *a, **k):
+            super().__init__(*a, **k)
+            self._text = str(text)
+            self._checked = False
+            self.toggled = _DummySignal()
+
+        def text(self) -> str:
+            return self._text
+
+        def isChecked(self) -> bool:
+            return self._checked
+
+        def setChecked(self, val: bool):
+            new_val = bool(val)
+            changed = new_val != self._checked
+            self._checked = new_val
+            if changed and not self._signals_blocked:
+                self.toggled.emit(self._checked)
 
     class QSpinBox(_BaseHeadlessWidget):
         def __init__(self, *a, **k):
@@ -694,6 +914,9 @@ except ImportError:
         class AlignmentFlag:
             AlignCenter = 4
 
+        class ItemDataRole:
+            UserRole = 256
+
     class QSizePolicy:
         class Policy:
             Fixed = 0
@@ -762,10 +985,19 @@ except ImportError:
 
 from ..core.project import MultiWriterProject, get_default_user_projects_dir, _is_program_files_path
 from ..core.ywriter_io import YWriterIO
+from ..core.knowledge_graph import KnowledgeGraphEngine
+from ..core.chronology import (
+    ChronologyEngine,
+    TimelineEvent,
+    WordFrequencyAnalyzer,
+    WritingLogTracker,
+)
+from ..core.review_comments import ReviewManager
 from ..references.manager import ReferenceManager
 from ..plottr.timeline import PlotTimelineData
 from ..analysis.graphs import ManuscriptAnalytics
 from ..analysis.grammar import OfflineGrammarChecker
+from ..analysis.readability_linter import ReadabilityStyleLinter
 from ..export.exporter import ManuscriptExporter
 from ..core.security import VaultEncryption, SecurityError
 from ..core.recovery import CrashRecoveryJournal
@@ -1157,6 +1389,863 @@ class SnowflakeWizardDialog(QDialog):
         return True
 
 
+def _create_html_view_widget(parent: Any = None) -> Tuple[Any, bool]:
+    """
+    Creates a QWebEngineView ONLY when `can_use_webengine()` is True (never under
+    `QT_QPA_PLATFORM=offscreen` or headless mode); otherwise returns QTextBrowser.
+    """
+    if QT_AVAILABLE and can_use_webengine() and QtWebEngineWidgets is not None:
+        view = QtWebEngineWidgets.QWebEngineView(parent)
+        return view, True
+    browser = QTextBrowser(parent)
+    if hasattr(browser, "setOpenExternalLinks"):
+        browser.setOpenExternalLinks(False)
+    return browser, False
+
+
+def _set_html_view_content(view: Any, is_webengine: bool, html_text: str) -> None:
+    if hasattr(view, "setHtml"):
+        view.setHtml(html_text)
+    elif hasattr(view, "setPlainText"):
+        view.setPlainText(html_text)
+    view._last_html = html_text
+
+
+class DualSplitEditorPane(QFrame):
+    """
+    Synchronized read/edit secondary manuscript pane for side-by-side chapter,
+    research-note, or active-document split editing.
+    """
+
+    SYNC_ACTIVE_SENTINEL = "__SYNC_ACTIVE__"
+
+    def __init__(
+        self,
+        on_text_changed: Optional[Any] = None,
+        on_doc_selected: Optional[Any] = None,
+        on_save_clicked: Optional[Any] = None,
+        on_close_clicked: Optional[Any] = None,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.setObjectName("DualSplitEditorPane")
+        self._on_text_changed_cb = on_text_changed
+        self._on_doc_selected_cb = on_doc_selected
+        self._on_save_cb = on_save_clicked
+        self._on_close_cb = on_close_clicked
+        self._is_dark_theme: bool = True
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self.header = QFrame(self)
+        hdr_layout = QHBoxLayout(self.header)
+        hdr_layout.setContentsMargins(8, 5, 8, 5)
+        hdr_layout.setSpacing(6)
+
+        self.lbl_title = QLabel("Split Pane:")
+        hdr_layout.addWidget(self.lbl_title)
+
+        self.cb_doc = QComboBox()
+        self.cb_doc.setToolTip("Choose active-document live sync or another Binder chapter/note")
+        self.cb_doc.currentIndexChanged.connect(self._handle_doc_selected)
+        hdr_layout.addWidget(self.cb_doc, 1)
+
+        self.btn_save = QPushButton("Save Pane")
+        self.btn_save.setProperty("variant", "subtle")
+        self.btn_save.clicked.connect(lambda: self._on_save_cb() if callable(self._on_save_cb) else None)
+        hdr_layout.addWidget(self.btn_save)
+
+        self.btn_close = QPushButton("✕")
+        self.btn_close.setProperty("variant", "subtle")
+        self.btn_close.setToolTip("Close Split Editor")
+        self.btn_close.clicked.connect(lambda: self._on_close_cb() if callable(self._on_close_cb) else None)
+        hdr_layout.addWidget(self.btn_close)
+
+        layout.addWidget(self.header)
+
+        self.editor = QPlainTextEdit()
+        self.editor.setPlaceholderText("Side-by-side manuscript / research notes editor...")
+        self.editor.textChanged.connect(self._handle_text_changed)
+        layout.addWidget(self.editor, 1)
+
+        self.apply_theme(True)
+
+    def _handle_doc_selected(self, *_args) -> None:
+        if callable(self._on_doc_selected_cb):
+            self._on_doc_selected_cb(self.selected_doc_id())
+
+    def _handle_text_changed(self, *_args) -> None:
+        if callable(self._on_text_changed_cb):
+            self._on_text_changed_cb()
+
+    def populate_documents(
+        self,
+        project: Optional[MultiWriterProject],
+        selected_id: Optional[str] = None,
+    ) -> None:
+        target = selected_id or self.selected_doc_id() or self.SYNC_ACTIVE_SENTINEL
+        self.cb_doc.blockSignals(True)
+        try:
+            self.cb_doc.clear()
+            self.cb_doc.addItem("🔗 Sync Active Document", self.SYNC_ACTIVE_SENTINEL)
+            if project and getattr(project, "items", None):
+                trash_id = project.get_trash_folder_id() if hasattr(project, "get_trash_folder_id") else None
+                for iid, item in project.items.items():
+                    if item.type in ("folder", "trash"):
+                        continue
+                    if trash_id and hasattr(project, "is_descendant") and project.is_descendant(trash_id, iid):
+                        continue
+                    self.cb_doc.addItem(f"📄 {item.title}", iid)
+            idx = self.cb_doc.findData(target)
+            self.cb_doc.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            self.cb_doc.blockSignals(False)
+
+    def selected_doc_id(self) -> str:
+        val = self.cb_doc.currentData()
+        return str(val) if val else self.SYNC_ACTIVE_SENTINEL
+
+    def set_text(self, text: str) -> None:
+        self.editor.blockSignals(True)
+        try:
+            self.editor.setPlainText(str(text or ""))
+        finally:
+            self.editor.blockSignals(False)
+
+    def get_text(self) -> str:
+        return self.editor.toPlainText()
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        self.setStyleSheet(
+            f"QFrame#DualSplitEditorPane {{ background-color: {t['surface']}; border-left: 1px solid {t['border']}; }}"
+        )
+        self.lbl_title.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-weight: 600;")
+        self.cb_doc.setStyleSheet(
+            f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+        )
+        self.editor.setStyleSheet(
+            f"background-color: {t['input_bg']}; color: {t['text']}; border: none; padding: 8px;"
+        )
+
+
+class KnowledgeGraphDialog(QDialog):
+    """Offline Obsidian/Logseq-style Bidirectional Knowledge Graph & Visual Canvas Studio Dialog."""
+
+    def __init__(
+        self,
+        project: MultiWriterProject,
+        ref_manager: Any = None,
+        initial_mode: str = "graph",
+        dark: bool = True,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self.ref_manager = ref_manager
+        self.engine = KnowledgeGraphEngine(project, ref_manager=ref_manager)
+        self.mode: str = "canvas" if str(initial_mode).lower() == "canvas" else "graph"
+        self._is_dark_theme: bool = bool(dark)
+        self.last_html: str = ""
+
+        self.setWindowTitle("Knowledge Graph & Visual Canvas")
+        self.resize(960, 680)
+        self._init_ui()
+        self.refresh_view()
+        self.apply_theme(self._is_dark_theme)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        bar = QHBoxLayout()
+        self.lbl_summary = QLabel("")
+        bar.addWidget(self.lbl_summary, 1)
+
+        self.btn_mode_graph = QPushButton("Knowledge Graph")
+        self.btn_mode_graph.clicked.connect(lambda: self.set_mode("graph"))
+        bar.addWidget(self.btn_mode_graph)
+
+        self.btn_mode_canvas = QPushButton("Visual Canvas")
+        self.btn_mode_canvas.clicked.connect(lambda: self.set_mode("canvas"))
+        bar.addWidget(self.btn_mode_canvas)
+
+        self.btn_populate_canvas = QPushButton("Populate Canvas")
+        self.btn_populate_canvas.clicked.connect(self.populate_and_save_canvas)
+        bar.addWidget(self.btn_populate_canvas)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        bar.addWidget(self.btn_close)
+        layout.addLayout(bar)
+
+        self.viewer, self._uses_webengine = _create_html_view_widget(self)
+        layout.addWidget(self.viewer, 1)
+
+    def set_mode(self, mode: str) -> str:
+        self.mode = "canvas" if str(mode).lower() == "canvas" else "graph"
+        return self.refresh_view()
+
+    def populate_and_save_canvas(self) -> str:
+        self.engine.populate_canvas_from_graph()
+        saved = self.engine.save_canvas()
+        self.mode = "canvas"
+        self.refresh_view()
+        return saved
+
+    def get_node_insights(self, item_id: str) -> Dict[str, Any]:
+        return {
+            "outgoing": self.engine.get_outgoing_links(item_id),
+            "backlinks": self.engine.get_backlinks(item_id),
+            "unlinked_mentions": self.engine.get_unlinked_mentions(item_id),
+        }
+
+    def refresh_view(self) -> str:
+        self.engine.rebuild()
+        if self.mode == "canvas":
+            if not self.engine.canvas_nodes and self.engine.nodes:
+                self.engine.populate_canvas_from_graph()
+            html_doc = self.engine.render_canvas_html(dark=self._is_dark_theme)
+        else:
+            html_doc = self.engine.render_graph_html(dark=self._is_dark_theme)
+        self.last_html = html_doc
+        _set_html_view_content(self.viewer, self._uses_webengine, html_doc)
+        self.lbl_summary.setText(
+            f"Nodes: {len(self.engine.nodes)} • Links: {len(self.engine.edges)} • "
+            f"Canvas Cards: {len(self.engine.canvas_nodes)} • Unresolved: {len(self.engine.unresolved_links)}"
+        )
+        return html_doc
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        self.lbl_summary.setStyleSheet(f"color: {t['text']}; font-weight: 600;")
+        self.refresh_view()
+
+
+class ChronologyTimelineDialog(QDialog):
+    """Aeon-Style Chronology Timeline, Character Ages & Paradox Checker Studio Dialog."""
+
+    def __init__(
+        self,
+        project: MultiWriterProject,
+        dark: bool = True,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self.engine = ChronologyEngine(project)
+        self._is_dark_theme: bool = bool(dark)
+        self.last_html: str = ""
+        self.last_paradoxes: List[Dict[str, Any]] = []
+
+        self.setWindowTitle("Aeon Chronology Timeline & Paradox Checker")
+        self.resize(960, 680)
+        self._init_ui()
+        self.refresh_timeline()
+        self.apply_theme(self._is_dark_theme)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        # Quick add-event toolbar
+        add_row = QHBoxLayout()
+        self.txt_title = QLineEdit()
+        self.txt_title.setPlaceholderText("Event title...")
+        add_row.addWidget(self.txt_title, 2)
+
+        self.txt_date = QLineEdit()
+        self.txt_date.setPlaceholderText("Date (YYYY-MM-DD or Era Year)")
+        add_row.addWidget(self.txt_date, 1)
+
+        self.txt_thread = QLineEdit()
+        self.txt_thread.setPlaceholderText("Thread (Main)")
+        add_row.addWidget(self.txt_thread, 1)
+
+        self.txt_participants = QLineEdit()
+        self.txt_participants.setPlaceholderText("Participants (comma-separated)")
+        add_row.addWidget(self.txt_participants, 1)
+
+        self.txt_location = QLineEdit()
+        self.txt_location.setPlaceholderText("Location")
+        add_row.addWidget(self.txt_location, 1)
+
+        self.btn_add_event = QPushButton("+ Add Event")
+        self.btn_add_event.setProperty("variant", "primary")
+        self.btn_add_event.clicked.connect(self._on_add_event_clicked)
+        add_row.addWidget(self.btn_add_event)
+        layout.addLayout(add_row)
+
+        self.lbl_paradox_summary = QLabel("")
+        layout.addWidget(self.lbl_paradox_summary)
+
+        self.viewer, self._uses_webengine = _create_html_view_widget(self)
+        layout.addWidget(self.viewer, 1)
+
+        footer = QHBoxLayout()
+        self.btn_check_paradoxes = QPushButton("Re-Check Paradoxes")
+        self.btn_check_paradoxes.clicked.connect(self.refresh_timeline)
+        footer.addWidget(self.btn_check_paradoxes)
+        footer.addStretch(1)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        footer.addWidget(self.btn_close)
+        layout.addLayout(footer)
+
+    def _on_add_event_clicked(self) -> None:
+        title = self.txt_title.text().strip()
+        if not title:
+            return
+        participants = [p.strip() for p in self.txt_participants.text().split(",") if p.strip()]
+        loc = self.txt_location.text().strip()
+        self.add_timeline_event(
+            title=title,
+            start_date=self.txt_date.text().strip() or "2026-01-01",
+            thread=self.txt_thread.text().strip() or "Main",
+            participants=participants,
+            locations=[loc] if loc else [],
+        )
+        self.txt_title.setText("")
+
+    def add_timeline_event(
+        self,
+        title: str,
+        start_date: Any,
+        *,
+        thread: str = "Main",
+        participants: Optional[List[str]] = None,
+        locations: Optional[List[str]] = None,
+        time_of_day: str = "",
+        duration_minutes: int = 0,
+        depends_on: Optional[List[str]] = None,
+    ) -> TimelineEvent:
+        ev = TimelineEvent(
+            title=title,
+            start_date=start_date,
+            thread=thread,
+            participants=participants or [],
+            locations=locations or [],
+            time_of_day=time_of_day,
+            duration_minutes=duration_minutes,
+            depends_on=depends_on or [],
+        )
+        self.engine.add_event(ev, auto_save=True)
+        self.refresh_timeline()
+        return ev
+
+    def check_paradoxes(self) -> List[Dict[str, Any]]:
+        self.last_paradoxes = self.engine.detect_paradoxes()
+        return list(self.last_paradoxes)
+
+    def refresh_timeline(self) -> str:
+        self.last_paradoxes = self.engine.detect_paradoxes()
+        html_doc = self.engine.render_timeline_html(
+            dark=self._is_dark_theme,
+            title=f"{self.project.title} — Chronology Timeline",
+        )
+        self.last_html = html_doc
+        _set_html_view_content(self.viewer, self._uses_webengine, html_doc)
+        self.lbl_paradox_summary.setText(
+            f"Events: {len(self.engine.events)} • Threads: {len(self.engine.build_thread_lanes())} • "
+            f"Paradoxes Detected: {len(self.last_paradoxes)}"
+        )
+        return html_doc
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        self.lbl_paradox_summary.setStyleSheet(
+            f"color: {t['danger'] if self.last_paradoxes else t['success']}; font-weight: 600;"
+        )
+        self.refresh_timeline()
+
+
+class WordFrequencyDialog(QDialog):
+    """Manuskript-Style Word & N-Gram Frequency / Repetition Heatmap Studio Dialog."""
+
+    def __init__(
+        self,
+        project: MultiWriterProject,
+        dark: bool = True,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self._is_dark_theme: bool = bool(dark)
+        self.last_analysis: Dict[str, Any] = {}
+        self.last_html: str = ""
+
+        self.setWindowTitle("Manuskript Word-Frequency & Repetition Heatmap")
+        self.resize(860, 620)
+        self._init_ui()
+        self.refresh_analysis()
+        self.apply_theme(self._is_dark_theme)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        ctrl = QHBoxLayout()
+        self.lbl_stats = QLabel("")
+        ctrl.addWidget(self.lbl_stats, 1)
+
+        self.chk_stopwords = QCheckBox("Include Stopwords")
+        self.chk_stopwords.setChecked(False)
+        self.chk_stopwords.toggled.connect(lambda _c=False: self.refresh_analysis())
+        ctrl.addWidget(self.chk_stopwords)
+
+        self.btn_refresh = QPushButton("Refresh")
+        self.btn_refresh.clicked.connect(self.refresh_analysis)
+        ctrl.addWidget(self.btn_refresh)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        ctrl.addWidget(self.btn_close)
+        layout.addLayout(ctrl)
+
+        self.viewer, self._uses_webengine = _create_html_view_widget(self)
+        layout.addWidget(self.viewer, 1)
+
+    def refresh_analysis(self, top_n: int = 30) -> Dict[str, Any]:
+        self.last_analysis = WordFrequencyAnalyzer.analyze_project_frequencies(
+            self.project,
+            top_n=top_n,
+            include_stopwords=bool(self.chk_stopwords.isChecked()),
+        )
+        self.last_html = WordFrequencyAnalyzer.render_heatmap_html(
+            self.last_analysis,
+            dark=self._is_dark_theme,
+        )
+        _set_html_view_content(self.viewer, self._uses_webengine, self.last_html)
+        self.lbl_stats.setText(
+            f"Total Words: {self.last_analysis.get('total_words', 0):,} • "
+            f"Unique: {self.last_analysis.get('unique_words', 0):,} • "
+            f"Overused Words: {len(self.last_analysis.get('overused_words', []))} • "
+            f"Repeated Bigrams: {len(self.last_analysis.get('overused_bigrams', []))}"
+        )
+        return self.last_analysis
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        self.lbl_stats.setStyleSheet(f"color: {t['text']}; font-weight: 600;")
+        self.chk_stopwords.setStyleSheet(f"color: {t['text']};")
+        self.refresh_analysis()
+
+
+class ReviewCommentsDialog(QDialog):
+    """Margin Comments & Track Changes Review Studio Dialog backed by ReviewManager."""
+
+    def __init__(
+        self,
+        project: MultiWriterProject,
+        doc_id: Optional[str] = None,
+        dark: bool = True,
+        default_author: Optional[str] = None,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self.doc_id = doc_id
+        self.default_author = (default_author or "").strip() or None
+        self.manager = ReviewManager(project.root_dir)
+        self._is_dark_theme: bool = bool(dark)
+
+        self.setWindowTitle("Margin Comments & Track Changes")
+        self.resize(740, 580)
+        self._init_ui()
+        self.refresh_lists()
+        self.apply_theme(self._is_dark_theme)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        self.lbl_header = QLabel("<b>Margin Comments & Tracked Revisions</b>")
+        layout.addWidget(self.lbl_header)
+
+        add_cmt_row = QHBoxLayout()
+        self.txt_comment_quote = QLineEdit()
+        self.txt_comment_quote.setPlaceholderText("Anchored quote (optional)")
+        add_cmt_row.addWidget(self.txt_comment_quote, 1)
+
+        self.txt_comment_body = QLineEdit()
+        self.txt_comment_body.setPlaceholderText("Add margin comment...")
+        add_cmt_row.addWidget(self.txt_comment_body, 2)
+
+        self.btn_add_comment = QPushButton("+ Comment")
+        self.btn_add_comment.setProperty("variant", "primary")
+        self.btn_add_comment.clicked.connect(self._on_add_comment_clicked)
+        add_cmt_row.addWidget(self.btn_add_comment)
+        layout.addLayout(add_cmt_row)
+
+        self.list_comments = QListWidget()
+        layout.addWidget(self.list_comments, 1)
+
+        cmt_actions = QHBoxLayout()
+        self.btn_resolve_comment = QPushButton("Resolve Selected")
+        self.btn_resolve_comment.clicked.connect(self._on_resolve_selected_comment)
+        cmt_actions.addWidget(self.btn_resolve_comment)
+        cmt_actions.addStretch(1)
+        layout.addLayout(cmt_actions)
+
+        self.lbl_changes = QLabel("<b>Tracked Changes (Insertions / Deletions):</b>")
+        layout.addWidget(self.lbl_changes)
+
+        self.list_changes = QListWidget()
+        layout.addWidget(self.list_changes, 1)
+
+        chg_actions = QHBoxLayout()
+        self.btn_accept_change = QPushButton("Accept Change")
+        self.btn_accept_change.clicked.connect(self._on_accept_selected_change)
+        chg_actions.addWidget(self.btn_accept_change)
+
+        self.btn_reject_change = QPushButton("Reject Change")
+        self.btn_reject_change.clicked.connect(self._on_reject_selected_change)
+        chg_actions.addWidget(self.btn_reject_change)
+
+        chg_actions.addStretch(1)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        chg_actions.addWidget(self.btn_close)
+        layout.addLayout(chg_actions)
+
+    def _on_add_comment_clicked(self) -> None:
+        body = self.txt_comment_body.text().strip()
+        if not body:
+            return
+        self.add_comment(body, quote=self.txt_comment_quote.text().strip())
+        self.txt_comment_body.setText("")
+        self.txt_comment_quote.setText("")
+
+    def _on_resolve_selected_comment(self) -> None:
+        item = self.list_comments.currentItem()
+        if item is not None:
+            cid = item.data(Qt.ItemDataRole.UserRole)
+            if cid:
+                self.resolve_comment(str(cid), resolved=True)
+
+    def _on_accept_selected_change(self) -> None:
+        item = self.list_changes.currentItem()
+        if item is not None:
+            chid = item.data(Qt.ItemDataRole.UserRole)
+            if chid:
+                self.accept_change(str(chid))
+
+    def _on_reject_selected_change(self) -> None:
+        item = self.list_changes.currentItem()
+        if item is not None:
+            chid = item.data(Qt.ItemDataRole.UserRole)
+            if chid:
+                self.reject_change(str(chid))
+
+    def add_comment(
+        self,
+        text: str,
+        *,
+        quote: str = "",
+        line_no: int = 1,
+        author: Optional[str] = None,
+        doc_id: Optional[str] = None,
+    ):
+        target_doc = doc_id or self.doc_id or "active"
+        eff_author = (
+            (author or "").strip()
+            or self.default_author
+            or getattr(self.project, "author", None)
+            or "Author"
+        )
+        cmt = self.manager.add_comment(target_doc, author=eff_author, text=text, quote=quote, line_no=line_no)
+        self.refresh_lists()
+        return cmt
+
+    def resolve_comment(self, comment_id: str, resolved: bool = True):
+        res = self.manager.resolve_comment(comment_id, resolved=resolved)
+        self.refresh_lists()
+        return res
+
+    def record_track_change(
+        self,
+        change_type: str,
+        text: str,
+        *,
+        line_no: int = 1,
+        author: Optional[str] = None,
+        doc_id: Optional[str] = None,
+    ):
+        target_doc = doc_id or self.doc_id or "active"
+        eff_author = (
+            (author or "").strip()
+            or self.default_author
+            or getattr(self.project, "author", None)
+            or "Author"
+        )
+        chg = self.manager.record_change(target_doc, change_type, text, author=eff_author, line_no=line_no)
+        self.refresh_lists()
+        return chg
+
+    def accept_change(self, change_id: str):
+        res = self.manager.accept_change(change_id)
+        self.refresh_lists()
+        return res
+
+    def reject_change(self, change_id: str):
+        res = self.manager.reject_change(change_id)
+        self.refresh_lists()
+        return res
+
+    def refresh_lists(self) -> None:
+        self.list_comments.clear()
+        for c in self.manager.list_comments(doc_id=self.doc_id):
+            badge = "[RESOLVED] " if c.resolved else ""
+            li = QListWidgetItem(f"{badge}L{c.line_no} ({c.author}): {c.text}")
+            li.setData(Qt.ItemDataRole.UserRole, c.id)
+            self.list_comments.addItem(li)
+
+        self.list_changes.clear()
+        for ch in self.manager.list_changes(doc_id=self.doc_id):
+            tag = "INS" if ch.change_type == "ins" else "DEL"
+            li = QListWidgetItem(f"[{tag} · {ch.status.upper()}] L{ch.line_no} ({ch.author}): {ch.text}")
+            li.setData(Qt.ItemDataRole.UserRole, ch.id)
+            self.list_changes.addItem(li)
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        list_css = f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
+        self.list_comments.setStyleSheet(list_css)
+        self.list_changes.setStyleSheet(list_css)
+        self.lbl_header.setStyleSheet(f"color: {t['text']};")
+        self.lbl_changes.setStyleSheet(f"color: {t['text']};")
+
+
+class ReadabilityLinterDialog(QDialog):
+    """Hemingway / Vale Readability & Style-Rule Linter Studio Dialog."""
+
+    def __init__(
+        self,
+        project: Optional[MultiWriterProject],
+        text: str = "",
+        dark: bool = True,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self.source_text = text or ""
+        self.linter = ReadabilityStyleLinter(
+            project_root=getattr(project, "root_dir", None) if project else None
+        )
+        self.last_report: Dict[str, Any] = {}
+        self._is_dark_theme: bool = bool(dark)
+
+        self.setWindowTitle("Hemingway / Vale Readability & Style Linter")
+        self.resize(720, 560)
+        self._init_ui()
+        self.run_lint()
+        self.apply_theme(self._is_dark_theme)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Spelling Lock:"))
+        self.cb_spelling = QComboBox()
+        self.cb_spelling.addItem("British English (en-GB)", "en-GB")
+        self.cb_spelling.addItem("American English (en-US)", "en-US")
+        self.cb_spelling.addItem("Off", "off")
+        self.cb_spelling.currentIndexChanged.connect(lambda _i=0: self.run_lint())
+        top.addWidget(self.cb_spelling)
+
+        self.btn_run = QPushButton("Re-Scan")
+        self.btn_run.setProperty("variant", "primary")
+        self.btn_run.clicked.connect(lambda: self.run_lint())
+        top.addWidget(self.btn_run)
+        top.addStretch(1)
+        layout.addLayout(top)
+
+        self.lbl_metrics = QLabel("")
+        layout.addWidget(self.lbl_metrics)
+
+        self.txt_report = QPlainTextEdit()
+        self.txt_report.setReadOnly(True)
+        layout.addWidget(self.txt_report, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        btn_row.addWidget(self.btn_close)
+        layout.addLayout(btn_row)
+
+    def run_lint(
+        self,
+        text: Optional[str] = None,
+        spelling_standard: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        target_text = self.source_text if text is None else str(text)
+        std = spelling_standard if spelling_standard is not None else str(self.cb_spelling.currentData() or "en-GB")
+        report = self.linter.analyze_text(target_text, spelling_standard=std)
+        self.last_report = report
+
+        self.lbl_metrics.setText(
+            f"Flesch Ease: {report['flesch_reading_ease']:.1f} • "
+            f"FK Grade: {report['flesch_kincaid_grade']:.1f} • "
+            f"Gunning Fog: {report['gunning_fog']:.1f} • "
+            f"Words: {report['words']:,} • Highlights: {report['total_highlights']}"
+        )
+        lines = [f"Spelling Lock: {report.get('spelling_standard') or 'Off'}"]
+        counts = report.get("category_counts") or {}
+        if counts:
+            lines.append("Category Breakdown: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+        lines.append("")
+        highlights = report.get("highlights") or []
+        if not highlights:
+            lines.append("PASS — No readability or style warnings detected.")
+        else:
+            for idx, h in enumerate(highlights[:60], 1):
+                lines.append(
+                    f"{idx}. [L{h['line_no']} · {h['category']}] {h['suggestion']} (\"{h['excerpt']}\")"
+                )
+        self.txt_report.setPlainText("\n".join(lines))
+        return report
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        self.lbl_metrics.setStyleSheet(f"color: {t['text']}; font-weight: 600;")
+        self.txt_report.setStyleSheet(
+            f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
+        )
+
+
+class DeadlineSchedulerDialog(QDialog):
+    """Writing Log & Deadline Word-Goal Scheduler Studio Dialog backed by WritingLogTracker."""
+
+    def __init__(
+        self,
+        project: MultiWriterProject,
+        tracker: Optional[WritingLogTracker] = None,
+        deadline_iso: str = "",
+        writing_days_per_week: int = 5,
+        on_updated: Optional[Any] = None,
+        dark: bool = True,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project = project
+        self.tracker = tracker or WritingLogTracker(project.root_dir)
+        self._on_updated = on_updated
+        self._is_dark_theme: bool = bool(dark)
+        self.last_plan: Dict[str, Any] = {}
+
+        default_deadline = deadline_iso or (date.today() + timedelta(days=30)).isoformat()
+        self.setWindowTitle("Deadline Word-Goal Scheduler")
+        self.resize(560, 420)
+        self._init_ui(default_deadline, writing_days_per_week)
+        self.compute_plan()
+        self.apply_theme(self._is_dark_theme)
+
+    def _init_ui(self, default_deadline: str, writing_days_per_week: int) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        form = QFormLayout()
+        self.spin_target = QSpinBox()
+        self.spin_target.setRange(100, 1000000)
+        self.spin_target.setValue(max(1000, int(getattr(self.project, "target_word_count", 50000) or 50000)))
+        form.addRow("Target Word Count:", self.spin_target)
+
+        self.txt_deadline = QLineEdit()
+        self.txt_deadline.setText(default_deadline)
+        self.txt_deadline.setPlaceholderText("YYYY-MM-DD")
+        form.addRow("Deadline (YYYY-MM-DD):", self.txt_deadline)
+
+        self.spin_days_per_week = QSpinBox()
+        self.spin_days_per_week.setRange(1, 7)
+        self.spin_days_per_week.setValue(max(1, min(7, int(writing_days_per_week))))
+        form.addRow("Writing Days / Week:", self.spin_days_per_week)
+        layout.addLayout(form)
+
+        self.txt_plan = QPlainTextEdit()
+        self.txt_plan.setReadOnly(True)
+        layout.addWidget(self.txt_plan, 1)
+
+        btn_row = QHBoxLayout()
+        self.btn_log_today = QPushButton("Log Today's Words")
+        self.btn_log_today.clicked.connect(lambda: self.log_today_words())
+        btn_row.addWidget(self.btn_log_today)
+
+        self.btn_calc = QPushButton("Recalculate Plan")
+        self.btn_calc.setProperty("variant", "primary")
+        self.btn_calc.clicked.connect(lambda: self.compute_plan())
+        btn_row.addWidget(self.btn_calc)
+
+        btn_row.addStretch(1)
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        btn_row.addWidget(self.btn_close)
+        layout.addLayout(btn_row)
+
+    def log_today_words(
+        self,
+        total_words: Optional[int] = None,
+        date_str: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        words = int(total_words) if total_words is not None else self.project.get_manuscript_total_words()
+        entry = self.tracker.record_daily_words(words, date_str=date_str)
+        self.compute_plan()
+        return entry
+
+    def compute_plan(self, today_iso: Optional[str] = None) -> Dict[str, Any]:
+        current_words = self.project.get_manuscript_total_words()
+        target_words = int(self.spin_target.value())
+        deadline = self.txt_deadline.text().strip() or (date.today() + timedelta(days=30)).isoformat()
+        wdpw = int(self.spin_days_per_week.value())
+        try:
+            plan = self.tracker.calculate_deadline_plan(
+                current_words=current_words,
+                target_words=target_words,
+                deadline_iso=deadline,
+                writing_days_per_week=wdpw,
+                today_iso=today_iso,
+            )
+            self.last_plan = plan
+            self.project.target_word_count = target_words
+            lines = [
+                f"Current Manuscript: {current_words:,} / {target_words:,} words",
+                f"Remaining Words: {plan['remaining_words']:,}",
+                f"Writing Days Left: {plan['writing_days_left']} ({plan['calendar_days_left']} calendar days)",
+                f"Required Daily Quota: {plan['words_per_writing_day']:,} words / writing day",
+                f"Average Daily Pace: {plan['average_daily_pace']:,.1f} words/day • Streak: {plan['streak_days']} day(s)",
+                f"Status: {plan['status_text']}",
+            ]
+            self.txt_plan.setPlainText("\n".join(lines))
+            if callable(self._on_updated):
+                self._on_updated(deadline, wdpw, plan)
+            return plan
+        except Exception as exc:
+            self.txt_plan.setPlainText(f"Invalid deadline date ({deadline}): {exc}")
+            return {}
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        t = get_theme_tokens(self._is_dark_theme)
+        self.txt_plan.setStyleSheet(
+            f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
+        )
+
+
 class MultiWriterApp(QMainWindow):
     WORKSPACES: List[Tuple[str, str, str, str]] = [
         ("write", "Write", "✎", "Write & Edit — Markdown, LaTeX, Word, Scrivenings (Ctrl+1)"),
@@ -1175,12 +2264,22 @@ class MultiWriterApp(QMainWindow):
         self.is_dark_theme: bool = True
         self.is_focus_mode: bool = False
         self.is_typewriter_mode: bool = False
+        self.is_split_editor_enabled: bool = False
+        self.split_doc_id: Optional[str] = None
+        self._split_syncing: bool = False
         self.binder_visible: bool = True
         self.inspector_visible: bool = False
         self.current_workspace: str = "write"
         self.editor_zoom_delta: int = 0
         self.session_start_words: int = 0
         self.session_goal_words: int = 1000
+        self.auto_version_interval_ms: int = 300000
+        self.auto_version_enabled: bool = True
+        self._active_author: str = ""
+        self.writing_log_tracker: Optional[WritingLogTracker] = None
+        self.deadline_iso: str = ""
+        self.writing_days_per_week: int = 5
+        self._open_v130_dialogs: List[Any] = []
         self.recent_projects: List[str] = []
         self.last_save_message: str = ""
         self._switching_workspace: bool = False
@@ -1315,6 +2414,11 @@ class MultiWriterApp(QMainWindow):
             saved_binder = _coerce_bool(settings.value("ui/binder_visible", True), default=True)
             saved_inspector = _coerce_bool(settings.value("ui/inspector_visible", False), default=False)
             saved_typewriter = _coerce_bool(settings.value("ui/typewriter_mode", False), default=False)
+            saved_split = _coerce_bool(settings.value("ui/split_editor_enabled", False), default=False)
+            self.auto_version_enabled = _coerce_bool(settings.value("writing/auto_version_enabled", True), default=True)
+            self._active_author = str(settings.value("active_author", "") or "").strip()
+            self.deadline_iso = str(settings.value("writing/deadline_iso", "") or "")
+            self.writing_days_per_week = max(1, min(7, _coerce_int(settings.value("writing/days_per_week", 5), 5)))
             self.session_goal_words = max(
                 50, _coerce_int(settings.value("writing/session_goal_words", 1000), 1000)
             )
@@ -1341,6 +2445,10 @@ class MultiWriterApp(QMainWindow):
 
             self.set_inspector_visible(saved_inspector)
             self.set_typewriter_mode(saved_typewriter, persist=False)
+            if hasattr(self, "split_editor_pane"):
+                self.toggle_split_editor(saved_split, persist=False)
+            if hasattr(self, "auto_version_timer"):
+                self.set_auto_version_enabled(self.auto_version_enabled, persist=False)
 
             if self.editor_zoom_delta != 0:
                 self._apply_zoom_delta(self.editor_zoom_delta)
@@ -1359,8 +2467,13 @@ class MultiWriterApp(QMainWindow):
             settings.setValue("ui/binder_visible", bool(self.binder_visible))
             settings.setValue("ui/inspector_visible", bool(self.inspector_visible))
             settings.setValue("ui/typewriter_mode", bool(self.is_typewriter_mode))
+            settings.setValue("ui/split_editor_enabled", bool(self.is_split_editor_enabled))
             settings.setValue("ui/editor_zoom_delta", int(self.editor_zoom_delta))
             settings.setValue("writing/session_goal_words", int(self.session_goal_words))
+            settings.setValue("writing/auto_version_enabled", bool(self.auto_version_enabled))
+            settings.setValue("active_author", str(self._active_author or ""))
+            settings.setValue("writing/deadline_iso", str(self.deadline_iso or ""))
+            settings.setValue("writing/days_per_week", int(self.writing_days_per_week))
             sanitized_recent = self.sanitize_recent_projects(
                 self.recent_projects, max_items=self.MAX_RECENT_PROJECTS
             )
@@ -1503,7 +2616,23 @@ class MultiWriterApp(QMainWindow):
 
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
-        workspace_layout.addWidget(self.tabs, 1)
+        # Dual Split Editor: Side-by-side synchronized read/edit secondary pane (hidden by default)
+        self.editor_split_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.editor_split_splitter.addWidget(self.tabs)
+        self.split_editor_pane = DualSplitEditorPane(
+            on_text_changed=self._on_split_editor_text_changed,
+            on_doc_selected=self._on_split_doc_selected,
+            on_save_clicked=self._save_split_editor_pane,
+            on_close_clicked=lambda: self.toggle_split_editor(False),
+            parent=self,
+        )
+        self.split_editor_pane.setVisible(False)
+        self.editor_split_splitter.addWidget(self.split_editor_pane)
+        if hasattr(self.editor_split_splitter, "setStretchFactor"):
+            self.editor_split_splitter.setStretchFactor(0, 1)
+            self.editor_split_splitter.setStretchFactor(1, 1)
+
+        workspace_layout.addWidget(self.editor_split_splitter, 1)
         self.main_splitter.addWidget(self.workspace_container)
         self.main_splitter.setSizes([230, 1114])
         if hasattr(self.main_splitter, "setStretchFactor"):
@@ -1546,7 +2675,12 @@ class MultiWriterApp(QMainWindow):
         # Default workspace: Write (Markdown, LaTeX, Word)
         self.set_workspace("write", target_widget=self.editor_tab)
 
-        # Timers
+        # Background timers:
+        # - save_debounce_timer (800ms single-shot): coalesces rapid typing into atomic doc writes
+        # - _save_status_timer: resets transient "Saved" chip back to steady-state status
+        # - nlp_timer: defers context entity extraction until typing pauses
+        # - recovery_timer (25s): writes crash-recovery WAL snapshots
+        # - auto_version_timer (5m + on-save): captures SHA-256 deduplicated rolling snapshots
         self.save_debounce_timer = QTimer(self)
         self.save_debounce_timer.setSingleShot(True)
         self.save_debounce_timer.timeout.connect(self._flush_pending_doc_write)
@@ -1562,6 +2696,14 @@ class MultiWriterApp(QMainWindow):
         self.recovery_timer = QTimer(self)
         self.recovery_timer.timeout.connect(self._on_auto_save_timer)
         self.recovery_timer.start(25000)
+
+        # Rolling 5-minute automatic content-deduplicated file versioning timer
+        self.auto_version_timer = QTimer(self)
+        self.auto_version_timer.timeout.connect(
+            lambda: self._capture_auto_version(reason="Auto-version (interval)")
+        )
+        if self.auto_version_enabled:
+            self.auto_version_timer.start(self.auto_version_interval_ms)
 
         # Focused Top Toolbar & Status Bar
         self._create_toolbar()
@@ -1693,6 +2835,17 @@ class MultiWriterApp(QMainWindow):
         search_layout.addWidget(self.binder_search)
         layout.addWidget(search_wrap)
 
+        # Binder Smart & Static Collections Selector
+        col_wrap = QWidget(panel)
+        col_layout = QHBoxLayout(col_wrap)
+        col_layout.setContentsMargins(6, 2, 6, 4)
+        col_layout.setSpacing(4)
+        self.binder_collection_combo = QComboBox()
+        self.binder_collection_combo.setToolTip("Filter Binder by Smart or Static Collection")
+        self.binder_collection_combo.currentIndexChanged.connect(self._on_binder_collection_changed)
+        col_layout.addWidget(self.binder_collection_combo, 1)
+        layout.addWidget(col_wrap)
+
         # Binder Tree
         self.binder = BinderTreeWidget()
         if hasattr(self.binder, "setHeaderHidden"):
@@ -1818,13 +2971,42 @@ class MultiWriterApp(QMainWindow):
         self.goal_chip = QLabel(f"🎯 +0 / {self.session_goal_words:,} session")
         self.goal_chip.setStyleSheet(f"color: {t['text_muted']}; font-weight: 500; padding: 0 10px;")
 
+        self.pace_chip = QLabel("📅 Pace: 0 w/day • 0d streak")
+        self.pace_chip.setStyleSheet(f"color: {t['text_muted']}; font-weight: 500; padding: 0 10px;")
+
         self.vault_chip = QLabel("🛡️ 100% Offline Vault")
         self.vault_chip.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 500; padding: 0 10px;")
+
+        # Always-visible Microsoft-Word-style zoom controls (Zoom Out / Reset % / Zoom In)
+        zoom_btn_css = (
+            f"QPushButton {{ background: transparent; border: none; color: {t['text_muted']}; "
+            f"font-weight: 600; padding: 0 5px; }}"
+            f"QPushButton:hover {{ color: {t['text']}; }}"
+        )
+        self.btn_zoom_out = QPushButton("−")
+        self.btn_zoom_out.setToolTip("Zoom Out (Ctrl+-)")
+        self.btn_zoom_out.setStyleSheet(zoom_btn_css)
+        self.btn_zoom_out.clicked.connect(self.zoom_out)
+
+        self.btn_zoom_reset = QPushButton("100%")
+        self.btn_zoom_reset.setToolTip("Reset Editor Zoom to 100% (Ctrl+0)")
+        self.btn_zoom_reset.setStyleSheet(zoom_btn_css)
+        self.btn_zoom_reset.clicked.connect(self.zoom_reset)
+
+        self.btn_zoom_in = QPushButton("+")
+        self.btn_zoom_in.setToolTip("Zoom In (Ctrl+=)")
+        self.btn_zoom_in.setStyleSheet(zoom_btn_css)
+        self.btn_zoom_in.clicked.connect(self.zoom_in)
 
         sb.addWidget(self.status_lbl)
         sb.addWidget(self.stats_chip)
         sb.addWidget(self.goal_chip)
+        sb.addWidget(self.pace_chip)
+        sb.addPermanentWidget(self.btn_zoom_out)
+        sb.addPermanentWidget(self.btn_zoom_reset)
+        sb.addPermanentWidget(self.btn_zoom_in)
         sb.addPermanentWidget(self.vault_chip)
+        self._update_zoom_indicator()
 
     # ------------------------------------------------------------------
     # Workspace Switching, Panel Visibility & Breadcrumb Sync
@@ -2056,7 +3238,7 @@ class MultiWriterApp(QMainWindow):
         starter = f"# {clean_title}\n\n"
         if synopsis and synopsis.strip():
             starter += f"> {synopsis.strip()}\n\n"
-        self.project.save_text(doc.id, starter)
+        self.project.save_text(doc.id, starter, author=self.get_active_author())
         self.project.save()
 
         self.binder.load_project(self.project)
@@ -2156,9 +3338,462 @@ class MultiWriterApp(QMainWindow):
 
     def _on_binder_structure_changed(self) -> None:
         self._update_breadcrumb()
+        self.refresh_binder_collections()
+        self._refresh_split_editor_docs()
         if self.project:
             self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._refresh_assistant_project_index()
+
+    # ------------------------------------------------------------------
+    # v1.3.0 Parity Features: Dual Split Editor, Smart Collections,
+    # Knowledge Graph, Chronology, Word Frequency, Review Comments,
+    # Readability Linter, Deadline Scheduler & Rolling Auto-Versioning
+    # ------------------------------------------------------------------
+
+    def toggle_split_editor(
+        self,
+        enabled: Optional[bool] = None,
+        doc_id: Optional[str] = None,
+        *,
+        persist: bool = True,
+    ) -> bool:
+        """Toggle side-by-side Dual Split Editor pane cleanly (headless & Qt6 safe)."""
+        target_state = (not self.is_split_editor_enabled) if enabled is None else bool(enabled)
+        self.is_split_editor_enabled = target_state
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is not None:
+            pane.setVisible(self.is_split_editor_enabled)
+            if self.is_split_editor_enabled:
+                self._refresh_split_editor_docs(selected_id=doc_id)
+                self._load_split_editor_content()
+                splitter = getattr(self, "editor_split_splitter", None)
+                if splitter is not None and hasattr(splitter, "setSizes"):
+                    splitter.setSizes([600, 500])
+        if hasattr(self, "act_split_editor") and self.act_split_editor is not None:
+            self.act_split_editor.setChecked(self.is_split_editor_enabled)
+        if persist:
+            self._save_preferences()
+        return self.is_split_editor_enabled
+
+    def _refresh_split_editor_docs(self, selected_id: Optional[str] = None) -> None:
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is None:
+            return
+        pane.populate_documents(self.project, selected_id=selected_id or self.split_doc_id)
+
+    def _load_split_editor_content(self) -> None:
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is None or not self.project:
+            return
+        sel = pane.selected_doc_id()
+        self.split_doc_id = sel
+        self._split_syncing = True
+        try:
+            if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
+                pane.set_text(self._get_active_document_text(self.active_doc_id))
+            elif sel in self.project.items:
+                pane.set_text(self.project.get_text(sel) or "")
+            else:
+                pane.set_text("")
+        finally:
+            self._split_syncing = False
+
+    def set_split_editor_document(self, doc_id: Optional[str]) -> bool:
+        """Select a Binder document (or None for active-doc sync) in the Dual Split pane."""
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is None:
+            return False
+        target = doc_id or DualSplitEditorPane.SYNC_ACTIVE_SENTINEL
+        self._refresh_split_editor_docs(selected_id=target)
+        idx = pane.cb_doc.findData(target)
+        if idx < 0:
+            return False
+        pane.cb_doc.setCurrentIndex(idx)
+        self._load_split_editor_content()
+        return True
+
+    def _on_split_doc_selected(self, doc_id: str) -> None:
+        self.split_doc_id = doc_id
+        self._load_split_editor_content()
+
+    def _sync_primary_to_split(self, text: str) -> None:
+        if not self.is_split_editor_enabled or self._split_syncing:
+            return
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is None:
+            return
+        sel = pane.selected_doc_id()
+        if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
+            self._split_syncing = True
+            try:
+                pane.set_text(text)
+            finally:
+                self._split_syncing = False
+
+    def _on_split_editor_text_changed(self) -> None:
+        if self._split_syncing or not self.project:
+            return
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is None:
+            return
+        new_text = pane.get_text()
+        sel = pane.selected_doc_id()
+        self._split_syncing = True
+        try:
+            if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
+                if self.active_doc_id:
+                    if self._get_doc_editor_mode(self.active_doc_id) == "latex":
+                        self.latex_editor_tab.set_text(new_text)
+                    else:
+                        self.editor_tab.set_text(new_text)
+                    self._pending_save_doc_id = self.active_doc_id
+                    self._pending_save_text = new_text
+                    if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
+                        self.save_debounce_timer.start(800)
+                    self._mark_modified()
+            elif sel in self.project.items:
+                self.project.save_text(sel, new_text, author=self.get_active_author())
+                self._mark_modified()
+        finally:
+            self._split_syncing = False
+
+    def _save_split_editor_pane(self) -> bool:
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is None or not self.project:
+            return False
+        sel = pane.selected_doc_id()
+        text = pane.get_text()
+        if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
+            if self.active_doc_id:
+                self.project.save_text(self.active_doc_id, text, author=self.get_active_author())
+                self.save_project()
+                return True
+            return False
+        if sel in self.project.items:
+            self.project.save_text(sel, text, author=self.get_active_author())
+            self.project.save()
+            self.update_session_goal_chip()
+            return True
+        return False
+
+    def get_split_editor_text(self) -> str:
+        pane = getattr(self, "split_editor_pane", None)
+        return pane.get_text() if pane is not None else ""
+
+    def set_split_editor_text(self, text: str) -> None:
+        pane = getattr(self, "split_editor_pane", None)
+        if pane is not None:
+            pane.editor.setPlainText(str(text or ""))
+
+    def refresh_binder_collections(self) -> Dict[str, Dict[str, Any]]:
+        """Populate Binder Smart/Static Collections combo box from `BinderTreeWidget.list_collections()`."""
+        combo = getattr(self, "binder_collection_combo", None)
+        binder = getattr(self, "binder", None)
+        if binder is None or not hasattr(binder, "list_collections"):
+            return {}
+        collections = binder.list_collections()
+        if combo is None:
+            return collections
+        prev_rule = combo.currentData() if combo.count() > 0 else "all"
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            for name, meta in collections.items():
+                rule = meta.get("rule") if meta.get("type") == "smart" else f"collection:{name}"
+                prefix = "🗂 " if meta.get("builtin") else "★ "
+                combo.addItem(f"{prefix}{name}", rule)
+            idx = combo.findData(prev_rule)
+            combo.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            combo.blockSignals(False)
+        return collections
+
+    def _on_binder_collection_changed(self, *_args) -> None:
+        combo = getattr(self, "binder_collection_combo", None)
+        binder = getattr(self, "binder", None)
+        if combo is None or binder is None or not hasattr(binder, "filter_by_collection"):
+            return
+        rule = combo.currentData()
+        if rule:
+            binder.filter_by_collection(str(rule))
+
+    def select_binder_collection(self, rule_or_name: str) -> List[str]:
+        """Select a Binder Smart/Static Collection by rule or name and return matching item IDs."""
+        binder = getattr(self, "binder", None)
+        if binder is None or not hasattr(binder, "filter_by_collection"):
+            return []
+        combo = getattr(self, "binder_collection_combo", None)
+        if combo is not None:
+            idx = combo.findData(rule_or_name)
+            if idx < 0:
+                idx = combo.findData(f"collection:{rule_or_name}")
+            if idx >= 0:
+                combo.blockSignals(True)
+                try:
+                    combo.setCurrentIndex(idx)
+                finally:
+                    combo.blockSignals(False)
+        return binder.filter_by_collection(rule_or_name)
+
+    def get_knowledge_graph_engine(self) -> Optional[KnowledgeGraphEngine]:
+        if not self.project:
+            return None
+        return KnowledgeGraphEngine(self.project, ref_manager=self.ref_manager)
+
+    def show_knowledge_graph_dialog(
+        self,
+        mode: str = "graph",
+        *,
+        exec_dialog: bool = True,
+    ) -> Optional[KnowledgeGraphDialog]:
+        if not self.project:
+            return None
+        self._flush_pending_doc_write()
+        dlg = KnowledgeGraphDialog(
+            self.project,
+            ref_manager=self.ref_manager,
+            initial_mode=mode,
+            dark=self.is_dark_theme,
+            parent=self,
+        )
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def get_chronology_engine(self) -> Optional[ChronologyEngine]:
+        if not self.project:
+            return None
+        return ChronologyEngine(self.project)
+
+    def show_chronology_dialog(self, *, exec_dialog: bool = True) -> Optional[ChronologyTimelineDialog]:
+        if not self.project:
+            return None
+        dlg = ChronologyTimelineDialog(self.project, dark=self.is_dark_theme, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def analyze_word_frequencies(self, top_n: int = 30) -> Dict[str, Any]:
+        if not self.project:
+            return {}
+        self._flush_pending_doc_write()
+        return WordFrequencyAnalyzer.analyze_project_frequencies(self.project, top_n=top_n)
+
+    def show_word_frequency_dialog(self, *, exec_dialog: bool = True) -> Optional[WordFrequencyDialog]:
+        if not self.project:
+            return None
+        self._flush_pending_doc_write()
+        dlg = WordFrequencyDialog(self.project, dark=self.is_dark_theme, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def get_review_manager(self) -> Optional[ReviewManager]:
+        if not self.project:
+            return None
+        return ReviewManager(self.project.root_dir)
+
+    def show_review_comments_dialog(
+        self,
+        doc_id: Optional[str] = None,
+        *,
+        exec_dialog: bool = True,
+    ) -> Optional[ReviewCommentsDialog]:
+        if not self.project:
+            return None
+        target_doc = doc_id if doc_id is not None else self.active_doc_id
+        dlg = ReviewCommentsDialog(
+            self.project,
+            doc_id=target_doc,
+            dark=self.is_dark_theme,
+            default_author=self.get_active_author(),
+            parent=self,
+        )
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def run_readability_lint(
+        self,
+        text: Optional[str] = None,
+        spelling_standard: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        target_text = self._get_active_document_text() if text is None else str(text)
+        linter = ReadabilityStyleLinter(
+            project_root=self.project.root_dir if self.project else None
+        )
+        return linter.analyze_text(target_text, spelling_standard=spelling_standard)
+
+    def show_readability_linter_dialog(
+        self,
+        text: Optional[str] = None,
+        *,
+        exec_dialog: bool = True,
+    ) -> Optional[ReadabilityLinterDialog]:
+        target_text = self._get_active_document_text() if text is None else str(text)
+        dlg = ReadabilityLinterDialog(self.project, text=target_text, dark=self.is_dark_theme, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def update_deadline_pace_chip(self, plan: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Update status-bar daily writing pace & streak chip from WritingLogTracker."""
+        tracker = self.writing_log_tracker
+        if tracker is None and self.project is not None:
+            tracker = WritingLogTracker(self.project.root_dir)
+            self.writing_log_tracker = tracker
+
+        avg_pace = tracker.get_average_daily_pace(active_days_only=True) if tracker else 0.0
+        streak = tracker.get_streak() if tracker else 0
+        quota_str = ""
+        if isinstance(plan, dict) and plan.get("words_per_writing_day") is not None:
+            quota_str = f" • {int(plan['words_per_writing_day']):,}/d quota"
+        elif self.deadline_iso and self.project and tracker:
+            try:
+                plan = self.calculate_deadline_plan()
+                if plan:
+                    quota_str = f" • {int(plan['words_per_writing_day']):,}/d quota"
+            except Exception:
+                plan = None
+
+        chip = getattr(self, "pace_chip", None)
+        if chip is not None:
+            chip.setText(f"📅 Pace: {avg_pace:,.0f} w/day • {streak}d streak{quota_str}")
+            if hasattr(chip, "setStyleSheet"):
+                t = get_theme_tokens(self.is_dark_theme)
+                color = t["success"] if (isinstance(plan, dict) and plan.get("on_track")) else t["text_muted"]
+                chip.setStyleSheet(f"color: {color}; font-weight: 500; padding: 0 10px;")
+
+        return {
+            "average_daily_pace": avg_pace,
+            "streak_days": streak,
+            "plan": plan,
+        }
+
+    def calculate_deadline_plan(
+        self,
+        target_words: Optional[int] = None,
+        deadline_iso: Optional[str] = None,
+        writing_days_per_week: Optional[int] = None,
+        today_iso: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if not self.project:
+            return {}
+        if self.writing_log_tracker is None:
+            self.writing_log_tracker = WritingLogTracker(self.project.root_dir)
+        cur_w = self._compute_live_manuscript_words()
+        tgt_w = int(target_words) if target_words is not None else max(
+            1000, int(getattr(self.project, "target_word_count", 50000) or 50000)
+        )
+        eff_deadline = (deadline_iso or self.deadline_iso or (date.today() + timedelta(days=30)).isoformat()).strip()
+        eff_wdpw = int(writing_days_per_week) if writing_days_per_week is not None else int(self.writing_days_per_week)
+        return self.writing_log_tracker.calculate_deadline_plan(
+            current_words=cur_w,
+            target_words=tgt_w,
+            deadline_iso=eff_deadline,
+            writing_days_per_week=eff_wdpw,
+            today_iso=today_iso,
+        )
+
+    def _on_deadline_updated(self, deadline_iso: str, wdpw: int, plan: Dict[str, Any]) -> None:
+        self.deadline_iso = str(deadline_iso or "")
+        self.writing_days_per_week = max(1, min(7, int(wdpw)))
+        self.update_deadline_pace_chip(plan=plan)
+        self._save_preferences()
+
+    def show_deadline_scheduler_dialog(self, *, exec_dialog: bool = True) -> Optional[DeadlineSchedulerDialog]:
+        if not self.project:
+            return None
+        if self.writing_log_tracker is None:
+            self.writing_log_tracker = WritingLogTracker(self.project.root_dir)
+        dlg = DeadlineSchedulerDialog(
+            self.project,
+            tracker=self.writing_log_tracker,
+            deadline_iso=self.deadline_iso,
+            writing_days_per_week=self.writing_days_per_week,
+            on_updated=self._on_deadline_updated,
+            dark=self.is_dark_theme,
+            parent=self,
+        )
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def get_active_author(self) -> str:
+        """Returns the active author/reviewer name (QSettings override -> project.author -> 'Author')."""
+        # Attribution precedence: persisted user preference -> project metadata -> generic fallback
+        explicit = (getattr(self, "_active_author", "") or "").strip()
+        if explicit:
+            return explicit
+        proj_author = (getattr(self.project, "author", "") or "").strip() if self.project else ""
+        if proj_author:
+            return proj_author
+        return "Author"
+
+    def set_active_author(self, name: str, *, persist: bool = True) -> str:
+        """Sets the active author/reviewer name for edits, snapshots, comments & track changes."""
+        self._active_author = str(name or "").strip()
+        if persist:
+            self._save_preferences()
+        return self.get_active_author()
+
+    def prompt_active_author(self) -> Optional[str]:
+        """Prompt the user to set the active co-author / supervisor / reviewer attribution name."""
+        name, ok = QInputDialog.getText(
+            self,
+            "Set Active Author / Reviewer Name",
+            "Author / Reviewer name recorded on edits, snapshots, comments, and tracked changes:",
+            text=self.get_active_author(),
+        )
+        if ok:
+            return self.set_active_author(name)
+        return None
+
+    def set_auto_version_enabled(self, enabled: bool, *, persist: bool = True) -> bool:
+        """Enable or disable automatic 5-minute + on-save rolling content-deduplicated snapshots."""
+        self.auto_version_enabled = bool(enabled)
+        if hasattr(self, "act_auto_version") and self.act_auto_version is not None:
+            self.act_auto_version.setChecked(self.auto_version_enabled)
+        tmr = getattr(self, "auto_version_timer", None)
+        if tmr is not None:
+            if self.auto_version_enabled:
+                tmr.start(self.auto_version_interval_ms)
+            else:
+                tmr.stop()
+        if persist:
+            self._save_preferences()
+        return self.auto_version_enabled
+
+    def _capture_auto_version(self, reason: str = "Auto-version (interval)") -> Optional[str]:
+        """
+        Captures a SHA-256 content-deduplicated rolling snapshot (last 30 retained via
+        `project.take_snapshot`) for the active document when `auto_version_enabled` is True.
+        """
+        if not self.auto_version_enabled or not self.project or not self.active_doc_id:
+            return None
+        if self.active_doc_id not in self.project.items:
+            return None
+        item = self.project.items[self.active_doc_id]
+        if getattr(item, "type", "") in ("folder", "trash"):
+            return None
+
+        # Ensure latest pending edits are flushed to disk before hashing/snapshotting
+        if self._pending_save_doc_id == self.active_doc_id:
+            self._flush_pending_doc_write()
+
+        try:
+            snap_id = self.project.take_snapshot(
+                self.active_doc_id,
+                note=reason,
+                author=self.get_active_author(),
+            )
+        except Exception:
+            return None
+
+        if self.inspector_visible and hasattr(self, "inspector") and self.inspector is not None:
+            if hasattr(self.inspector, "load_item"):
+                self.inspector.load_item(self.project, self.active_doc_id)
+        return snap_id
 
     def _build_doc_breadcrumb_segments(self) -> List[str]:
         if not self.project:
@@ -2232,6 +3867,16 @@ class MultiWriterApp(QMainWindow):
         act_save.setShortcut(QKeySequence.StandardKey.Save)
         act_save.triggered.connect(lambda: self.save_project())
         menu_file.addAction(act_save)
+
+        self.act_auto_version = QAction("Auto-Version Snapshots (Every 5 min & Save)", self)
+        self.act_auto_version.setCheckable(True)
+        self.act_auto_version.setChecked(self.auto_version_enabled)
+        self.act_auto_version.triggered.connect(lambda checked=False: self.set_auto_version_enabled(checked))
+        menu_file.addAction(self.act_auto_version)
+
+        self.act_set_active_author = QAction("Set Active Author / Reviewer Name...", self)
+        self.act_set_active_author.triggered.connect(self.prompt_active_author)
+        menu_file.addAction(self.act_set_active_author)
 
         act_compile = QAction("Compile & Dual-Engine Export...", self)
         act_compile.setShortcut(QKeySequence("Ctrl+Shift+E"))
@@ -2397,6 +4042,13 @@ class MultiWriterApp(QMainWindow):
         self.act_toggle_inspector.triggered.connect(self.toggle_inspector)
         menu_view.addAction(self.act_toggle_inspector)
 
+        self.act_split_editor = QAction("Split Editor Side-by-Side", self)
+        self.act_split_editor.setCheckable(True)
+        self.act_split_editor.setChecked(self.is_split_editor_enabled)
+        self.act_split_editor.setShortcut(QKeySequence("Ctrl+\\"))
+        self.act_split_editor.triggered.connect(lambda checked=False: self.toggle_split_editor(checked))
+        menu_view.addAction(self.act_split_editor)
+
         menu_panels = menu_view.addMenu("Panels")
         for panel_label, dock_attr in (
             ("Inspector", "inspector"),
@@ -2446,12 +4098,80 @@ class MultiWriterApp(QMainWindow):
         act_toggle_theme.triggered.connect(self.toggle_theme)
         menu_view.addAction(act_toggle_theme)
 
+        # --- &Plan Menu (v1.3.0 Narrative & Visual Structuring Suite) ---
+        menu_plan = mb.addMenu("&Plan")
+
+        act_plan_kg = QAction("Knowledge Graph & Visual Canvas...", self)
+        act_plan_kg.triggered.connect(lambda: self.show_knowledge_graph_dialog(mode="graph"))
+        menu_plan.addAction(act_plan_kg)
+
+        act_plan_canvas = QAction("Visual Canvas Board...", self)
+        act_plan_canvas.triggered.connect(lambda: self.show_knowledge_graph_dialog(mode="canvas"))
+        menu_plan.addAction(act_plan_canvas)
+
+        act_plan_chrono = QAction("Aeon Chronology Timeline & Paradox Checker...", self)
+        act_plan_chrono.triggered.connect(lambda: self.show_chronology_dialog())
+        menu_plan.addAction(act_plan_chrono)
+
+        act_plan_snow = QAction("Snowflake Structuring Wizard...", self)
+        act_plan_snow.triggered.connect(self.show_snowflake_wizard)
+        menu_plan.addAction(act_plan_snow)
+
+        menu_plan.addSeparator()
+
+        menu_collections = menu_plan.addMenu("Binder Smart Collections")
+        for col_label, col_rule in BinderTreeWidget.BUILTIN_COLLECTIONS:
+            act_col = QAction(col_label, self)
+            act_col.triggered.connect(lambda _c=False, r=col_rule: self.select_binder_collection(r))
+            menu_collections.addAction(act_col)
+
+        # --- &Review Menu (v1.3.0 Editorial & Readability Suite) ---
+        menu_review = mb.addMenu("&Review")
+
+        act_rev_comments = QAction("Margin Comments & Track Changes...", self)
+        act_rev_comments.triggered.connect(lambda: self.show_review_comments_dialog())
+        menu_review.addAction(act_rev_comments)
+
+        act_rev_readability = QAction("Hemingway / Vale Readability & Style Linter...", self)
+        act_rev_readability.triggered.connect(lambda: self.show_readability_linter_dialog())
+        menu_review.addAction(act_rev_readability)
+
+        act_rev_freq = QAction("Manuskript Word-Frequency Heatmap...", self)
+        act_rev_freq.triggered.connect(lambda: self.show_word_frequency_dialog())
+        menu_review.addAction(act_rev_freq)
+
+        act_rev_grammar = QAction("Offline Grammar Check", self)
+        act_rev_grammar.triggered.connect(self._check_grammar)
+        menu_review.addAction(act_rev_grammar)
+
         # --- &Tools Menu ---
         menu_tools = mb.addMenu("&Tools")
 
         act_grammar = QAction("Offline Grammar Check", self)
         act_grammar.triggered.connect(self._check_grammar)
         menu_tools.addAction(act_grammar)
+
+        act_readability = QAction("Hemingway / Vale Readability & Style Linter...", self)
+        act_readability.triggered.connect(lambda: self.show_readability_linter_dialog())
+        menu_tools.addAction(act_readability)
+
+        act_word_freq = QAction("Manuskript Word-Frequency Heatmap...", self)
+        act_word_freq.triggered.connect(lambda: self.show_word_frequency_dialog())
+        menu_tools.addAction(act_word_freq)
+
+        act_comments = QAction("Margin Comments & Track Changes...", self)
+        act_comments.triggered.connect(lambda: self.show_review_comments_dialog())
+        menu_tools.addAction(act_comments)
+
+        act_kg = QAction("Knowledge Graph & Visual Canvas...", self)
+        act_kg.triggered.connect(lambda: self.show_knowledge_graph_dialog(mode="graph"))
+        menu_tools.addAction(act_kg)
+
+        act_chrono = QAction("Aeon Chronology Timeline & Paradox Checker...", self)
+        act_chrono.triggered.connect(lambda: self.show_chronology_dialog())
+        menu_tools.addAction(act_chrono)
+
+        menu_tools.addSeparator()
 
         act_ai_review = QAction("Offline AI Manuscript Review...", self)
         act_ai_review.triggered.connect(self._request_ai_review)
@@ -2470,6 +4190,10 @@ class MultiWriterApp(QMainWindow):
         act_session_goal = QAction("Set Session Word Goal...", self)
         act_session_goal.triggered.connect(self.prompt_session_word_goal)
         menu_tools.addAction(act_session_goal)
+
+        act_deadline = QAction("Deadline Word-Goal Scheduler...", self)
+        act_deadline.triggered.connect(lambda: self.show_deadline_scheduler_dialog())
+        menu_tools.addAction(act_deadline)
 
     def _rebuild_recent_projects_menu(self) -> None:
         menu = getattr(self, "recent_projects_menu", None)
@@ -2535,6 +4259,13 @@ class MultiWriterApp(QMainWindow):
             if getattr(self, name, None) is not None
         ]
 
+    def _update_zoom_indicator(self) -> None:
+        """Refresh the bottom-right status bar zoom percentage button."""
+        btn = getattr(self, "btn_zoom_reset", None)
+        if btn is not None and hasattr(btn, "setText"):
+            pct = max(60, 100 + int(self.editor_zoom_delta) * 10)
+            btn.setText(f"{pct}%")
+
     def _apply_zoom_delta(self, delta: int) -> None:
         steps = abs(delta)
         method = "zoom_in" if delta > 0 else "zoom_out"
@@ -2542,6 +4273,7 @@ class MultiWriterApp(QMainWindow):
             if hasattr(ed, method):
                 for _ in range(steps):
                     getattr(ed, method)()
+        self._update_zoom_indicator()
 
     def zoom_in(self) -> None:
         if self.editor_zoom_delta < 14:
@@ -2549,6 +4281,7 @@ class MultiWriterApp(QMainWindow):
             for ed in self._editor_tabs():
                 if hasattr(ed, "zoom_in"):
                     ed.zoom_in()
+            self._update_zoom_indicator()
             self._save_preferences()
 
     def zoom_out(self) -> None:
@@ -2557,6 +4290,7 @@ class MultiWriterApp(QMainWindow):
             for ed in self._editor_tabs():
                 if hasattr(ed, "zoom_out"):
                     ed.zoom_out()
+            self._update_zoom_indicator()
             self._save_preferences()
 
     def zoom_reset(self) -> None:
@@ -2564,6 +4298,7 @@ class MultiWriterApp(QMainWindow):
         for ed in self._editor_tabs():
             if hasattr(ed, "zoom_reset"):
                 ed.zoom_reset()
+        self._update_zoom_indicator()
         self._save_preferences()
 
     def show_word_count_dialog(self) -> None:
@@ -2646,7 +4381,11 @@ class MultiWriterApp(QMainWindow):
             return None
         self._flush_pending_doc_write()
         if self.active_doc_id:
-            self.project.save_text(self.active_doc_id, self._get_active_document_text(self.active_doc_id))
+            self.project.save_text(
+                self.active_doc_id,
+                self._get_active_document_text(self.active_doc_id),
+                author=self.get_active_author(),
+            )
         dlg = CompileDialog(self.project, ref_manager=self.ref_manager, parent=self)
         dlg.apply_theme(self.is_dark_theme)
         dlg.exec()
@@ -2760,7 +4499,7 @@ class MultiWriterApp(QMainWindow):
                     folder_id = i_id
                     break
             doc = self.project.add_item(title.strip(), item_type="text", parent_id=folder_id)
-            self.project.save_text(doc.id, f"# {title.strip()}\n\nBegin writing here...\n")
+            self.project.save_text(doc.id, f"# {title.strip()}\n\nBegin writing here...\n", author=self.get_active_author())
             self.project.save()
             self.binder.load_project(self.project)
             self._open_document_by_id(doc.id)
@@ -2853,11 +4592,18 @@ class MultiWriterApp(QMainWindow):
                 break
 
         self.session_start_words = self.project.get_manuscript_total_words()
+        self.writing_log_tracker = WritingLogTracker(self.project.root_dir)
+        self.refresh_binder_collections()
+        self._refresh_split_editor_docs()
+        if self.is_split_editor_enabled:
+            self._load_split_editor_content()
         self.update_session_goal_chip(self.session_start_words)
+        self.update_deadline_pace_chip()
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._update_breadcrumb()
         self.add_recent_project(self.project.root_dir)
         self._refresh_assistant_project_index()
+        self.project._dirty = False
         return True
 
     def open_project(self, directory: str) -> bool:
@@ -2914,12 +4660,19 @@ class MultiWriterApp(QMainWindow):
                 break
 
         self.session_start_words = self.project.get_manuscript_total_words()
+        self.writing_log_tracker = WritingLogTracker(self.project.root_dir)
+        self.refresh_binder_collections()
+        self._refresh_split_editor_docs()
+        if self.is_split_editor_enabled:
+            self._load_split_editor_content()
         self.update_session_goal_chip(self.session_start_words)
+        self.update_deadline_pace_chip()
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._update_breadcrumb()
         self.add_recent_project(self.project.root_dir)
         self._refresh_assistant_project_index()
         self._check_recovery()
+        self.project._dirty = False
         return True
 
     def _get_doc_editor_mode(self, doc_id: Optional[str]) -> str:
@@ -2942,7 +4695,11 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "save_debounce_timer") and self.save_debounce_timer:
             self.save_debounce_timer.stop()
         if self.project and self._pending_save_doc_id and self._pending_save_text is not None:
-            self.project.save_text(self._pending_save_doc_id, self._pending_save_text)
+            self.project.save_text(
+                self._pending_save_doc_id,
+                self._pending_save_text,
+                author=self.get_active_author(),
+            )
             self._pending_save_doc_id = None
             self._pending_save_text = None
             if hasattr(self, "inspector") and self.inspector and hasattr(self.inspector, "update_progress"):
@@ -2981,16 +4738,25 @@ class MultiWriterApp(QMainWindow):
             self._docx_latest_text.pop(self.active_doc_id, None)
         elif self.active_doc_id:
             active_text = self._get_active_document_text(self.active_doc_id)
-            self.project.save_text(self.active_doc_id, active_text)
+            self.project.save_text(self.active_doc_id, active_text, author=self.get_active_author())
+        # Capture content-deduplicated rolling auto-version snapshot after flushing active doc
+        self._capture_auto_version(reason="Auto-version (save)")
         if hasattr(self, "plottr_tab") and hasattr(self.plottr_tab, "save_to_project"):
             self.plottr_tab.save_to_project()
         if hasattr(self, "data_studio_tab") and hasattr(self.data_studio_tab, "save_to_project"):
             self.data_studio_tab.save_to_project()
         self.project.save()
         self.ref_manager.save()
+        if self.writing_log_tracker is None:
+            self.writing_log_tracker = WritingLogTracker(self.project.root_dir)
+        try:
+            self.writing_log_tracker.record_daily_words(self.project.get_manuscript_total_words())
+        except Exception:
+            pass
         CrashRecoveryJournal(self.project.root_dir).clear_all(committed=True)
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self.update_session_goal_chip()
+        self.update_deadline_pace_chip()
         self._refresh_assistant_project_index()
 
         # Non-blocking status confirmation (zero modal popup on Ctrl+S!)
@@ -3019,7 +4785,7 @@ class MultiWriterApp(QMainWindow):
         self._flush_pending_doc_write()
         if self.active_doc_id and self.active_doc_id != item_id:
             prev_text = self._get_active_document_text(self.active_doc_id)
-            self.project.save_text(self.active_doc_id, prev_text)
+            self.project.save_text(self.active_doc_id, prev_text, author=self.get_active_author())
 
         self.active_doc_id = item_id
         text = self.project.get_text(item_id)
@@ -3040,8 +4806,15 @@ class MultiWriterApp(QMainWindow):
 
         self.inspector.load_item(self.project, item_id)
         self.context_dock.analyze_text(text)
+        if hasattr(self.editor_tab, "set_project_root"):
+            try:
+                self.editor_tab.set_project_root(self.project.root_dir, doc_id=item_id)
+            except Exception:
+                pass
         if hasattr(self, "diff_tab") and hasattr(self.diff_tab, "set_active_document"):
             self.diff_tab.set_active_document(item_id)
+        if self.is_split_editor_enabled:
+            self._sync_primary_to_split(text)
 
         words = len(text.split()) if text else 0
         chars = len(text)
@@ -3090,6 +4863,7 @@ class MultiWriterApp(QMainWindow):
             self._pending_save_text = txt
             self.save_debounce_timer.start(800)
             self.nlp_timer.start(1500)
+            self._sync_primary_to_split(txt)
             self._mark_modified()
 
             words = len(txt.split()) if txt else 0
@@ -3176,6 +4950,7 @@ class MultiWriterApp(QMainWindow):
             self._pending_save_doc_id = self.active_doc_id
             self._pending_save_text = txt
             self.save_debounce_timer.start(800)
+            self._sync_primary_to_split(txt)
             self._mark_modified()
 
             words = len(txt.split()) if txt else 0
@@ -3294,7 +5069,7 @@ class MultiWriterApp(QMainWindow):
                 folder_id = i_id
                 break
         doc = self.project.add_item(title, item_type="text", parent_id=folder_id)
-        self.project.save_text(doc.id, text)
+        self.project.save_text(doc.id, text, author=self.get_active_author())
         self.project.save()
         self.binder.load_project(self.project)
         self._open_document_by_id(doc.id)
@@ -3305,7 +5080,11 @@ class MultiWriterApp(QMainWindow):
         self._flush_pending_doc_write()
         note, ok = QInputDialog.getText(self, "Document Snapshot", "Version Note:")
         if ok:
-            self.project.take_snapshot(self.active_doc_id, note=note)
+            self.project.take_snapshot(
+                self.active_doc_id,
+                note=note,
+                author=self.get_active_author(),
+            )
             self.inspector.load_item(self.project, self.active_doc_id)
 
     def _check_grammar(self):
@@ -3416,7 +5195,7 @@ class MultiWriterApp(QMainWindow):
                     if self.active_doc_id and self.active_doc_id in self.project.items:
                         doc_item = self.project.items[self.active_doc_id]
                         doc_item.title = res["title"]
-                        self.project.save_text(self.active_doc_id, res["content"])
+                        self.project.save_text(self.active_doc_id, res["content"], author=self.get_active_author())
                     self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
                 self.ref_tab._refresh_table()
@@ -3447,7 +5226,7 @@ class MultiWriterApp(QMainWindow):
                     if self.active_doc_id and self.active_doc_id in self.project.items:
                         doc_item = self.project.items[self.active_doc_id]
                         doc_item.title = res["title"]
-                        self.project.save_text(self.active_doc_id, res["content"])
+                        self.project.save_text(self.active_doc_id, res["content"], author=self.get_active_author())
                     self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
                 self._mark_modified()
@@ -3656,8 +5435,14 @@ class MultiWriterApp(QMainWindow):
             self.stats_chip.setStyleSheet(f"color: {t['text_muted']}; padding: 0 10px;")
         if hasattr(self, "goal_chip") and self.goal_chip is not None:
             self.update_session_goal_chip()
+        if hasattr(self, "pace_chip") and self.pace_chip is not None:
+            self.update_deadline_pace_chip()
         if hasattr(self, "vault_chip") and self.vault_chip is not None and hasattr(self.vault_chip, "setStyleSheet"):
             self.vault_chip.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 500; padding: 0 10px;")
+        if hasattr(self, "binder_collection_combo") and self.binder_collection_combo is not None:
+            self.binder_collection_combo.setStyleSheet(
+                f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+            )
 
         # Propagate theme to every tab, editor, binder, and dock panel
         theme_targets = (
@@ -3665,6 +5450,7 @@ class MultiWriterApp(QMainWindow):
             "latex_editor_tab",
             "docx_tab",
             "scrivenings_tab",
+            "split_editor_pane",
             "corkboard",
             "outliner",
             "plottr_tab",
@@ -3714,7 +5500,7 @@ class MultiWriterApp(QMainWindow):
             if resp == QMessageBox.StandardButton.Yes:
                 for doc_id, data in drafts.items():
                     if doc_id in self.project.items:
-                        self.project.save_text(doc_id, data["content"])
+                        self.project.save_text(doc_id, data["content"], author=self.get_active_author())
                 journal.clear_all(committed=True)
                 if self.active_doc_id in drafts:
                     recovered_text = drafts[self.active_doc_id]["content"]
@@ -3771,6 +5557,17 @@ class MultiWriterApp(QMainWindow):
             QMessageBox.critical(self, "Error", f"Failed to open vault:\n{e}")
 
     def closeEvent(self, event):
+        # Stop all timers first so no deferred callback fires while the project/runtime tears down
+        for timer_attr in (
+            "recovery_timer",
+            "save_debounce_timer",
+            "_save_status_timer",
+            "nlp_timer",
+            "auto_version_timer",
+        ):
+            tmr = getattr(self, timer_attr, None)
+            if tmr is not None and hasattr(tmr, "stop"):
+                tmr.stop()
         if self.project:
             self._flush_pending_doc_write()
             has_unsaved = getattr(self.project, "_dirty", False) or getattr(
@@ -3796,3 +5593,6 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "assistant_dock") and hasattr(self.assistant_dock, "shutdown_runtime"):
             self.assistant_dock.shutdown_runtime()
         super().closeEvent(event)
+
+
+MainWindow = MultiWriterApp

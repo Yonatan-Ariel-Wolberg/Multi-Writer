@@ -1,7 +1,23 @@
-"""
-Overleaf Modular Project Loader, Archive Extractor, Input Expander, and Label Resolver.
-Supports Overleaf .zip bundles (with Zip Slip & Zip Bomb protections), multi-file
-LaTeX project directories, and standalone .tex files.
+r"""
+Multi-Writer — Overleaf Project Loader, Zip-Bomb Guard & Label Resolver
+======================================================================
+Module:       multiwriter.parser.overleaf_project
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os, re, stat, zipfile, tempfile, dataclasses); multiwriter.parser.bib_resolver
+
+Purpose:
+    Loads Overleaf `.zip` archives, multi-file LaTeX project directories, and
+    standalone `.tex` entrypoints; expands nested `\input`/`\include` trees and
+    `\afterpage` wrappers; collects bibliography, nomenclature, and graphics
+    search paths; and resolves label/TOC/LOF/LOT metadata from `.aux` or AST.
+
+Key Invariants & Design Notes:
+    - Coerces all `os.PathLike` arguments via `os.fspath` so both `str` and
+      `pathlib.Path` inputs work seamlessly across dual-engine APIs.
+    - Hardens `.zip` extraction (`safe_extract_zip`) against Zip Slip, archive
+      symlinks, excessive file counts, and both header-declared and streamed
+      decompression-ratio Zip Bombs.
 """
 
 import os
@@ -10,7 +26,7 @@ import stat
 import zipfile
 import tempfile
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 from multiwriter.parser.bib_resolver import (
     assign_year_disambiguation,
@@ -102,14 +118,16 @@ class OverleafProject:
 
 
 def safe_extract_zip(
-    zip_path: str,
-    target_dir: str,
+    zip_path: Union[str, os.PathLike],
+    target_dir: Union[str, os.PathLike],
     max_files: int = 5000,
     max_total_bytes: int = 512 * 1024 * 1024,
     max_member_bytes: int = 256 * 1024 * 1024,
     max_compression_ratio: float = 100.0,
 ) -> str:
     """Safely extract an Overleaf .zip archive, blocking Zip Slip, symlinks, and Zip Bombs."""
+    zip_path = os.fspath(zip_path)
+    target_dir = os.fspath(target_dir)
     target_abs = os.path.realpath(os.path.abspath(target_dir))
     os.makedirs(target_abs, exist_ok=True)
 
@@ -712,12 +730,20 @@ def build_ast_metadata(
 
 
 def load_overleaf_project(
-    source_path: str,
-    work_dir: Optional[str] = None,
-    aux_path: Optional[str] = None,
-    extra_bib: Optional[str] = None,
+    source_path: Union[str, os.PathLike],
+    work_dir: Optional[Union[str, os.PathLike]] = None,
+    aux_path: Optional[Union[str, os.PathLike]] = None,
+    extra_bib: Optional[Union[str, os.PathLike]] = None,
 ) -> OverleafProject:
     """Load an Overleaf `.zip`, modular LaTeX project directory, or standalone `.tex` file."""
+    # Normalize pathlib.Path inputs once at the public boundary for downstream os.path calls
+    source_path = os.fspath(source_path)
+    if work_dir is not None:
+        work_dir = os.fspath(work_dir)
+    if aux_path is not None:
+        aux_path = os.fspath(aux_path)
+    if extra_bib is not None:
+        extra_bib = os.fspath(extra_bib)
     if not os.path.exists(source_path):
         raise FileNotFoundError(f"Source path not found: {source_path}")
 

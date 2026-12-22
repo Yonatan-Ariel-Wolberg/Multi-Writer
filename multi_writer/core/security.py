@@ -1,9 +1,30 @@
 """
-Security Suite for Multi-Writer.
-1. Theft Prevention: AES-256-GCM / PBKDF2-HMAC-SHA256 Project Vault Encryption with authenticated headers.
-2. Defense Against Viruses & Attacks: Strict HTMLParser allowlist sanitization, symlink-safe path containment,
-   and Zip Slip / Zip Bomb protection.
-3. Integrity Verification: SHA-256 tamper-evident checksums.
+Multi-Writer — Security, Sanitization, Path Containment & Vault Crypto
+======================================================================
+Module:       multi_writer.core.security
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (optional `cryptography` for AES-256-GCM vaults)
+
+Purpose:
+    Centralizes Multi-Writer's defensive security boundaries: strict allowlist
+    HTML sanitization (`HTMLSanitizer`), symlink-aware path traversal prevention
+    (`PathSecurity`), offline encrypted `.mwvault` archiving with Zip Slip and
+    Zip Bomb defenses (`VaultEncryption`), and SHA-256 integrity hashing
+    (`IntegrityAuditor`).
+
+Key Invariants & Design Notes:
+    - HTML sanitization parses DOM tokens via `HTMLParser` (never fragile regex
+      stripping), drops dangerous subtrees (`script`, `svg`, `iframe`, etc.),
+      recursively decodes HTML entities before URL scheme checks, and auto-adds
+      `rel="noopener noreferrer"` on `_blank` links.
+    - `PathSecurity.safe_join()` resolves symlinks with `os.path.realpath()`
+      and compares via `os.path.commonpath()` to block sibling-prefix tricks,
+      cross-drive escapes, NUL bytes, and Windows reserved device filenames.
+    - `VaultEncryption` uses 600,000-iteration PBKDF2-HMAC-SHA256 + AES-256-GCM
+      with header AAD binding (or Encrypt-then-MAC HMAC-CTR fallback using
+      domain-separated keys and constant-time MAC verification), atomic `0o600`
+      vault writes, and streaming byte-limit enforcement during ZIP extraction.
 """
 
 import os
@@ -79,6 +100,7 @@ class _StrictHTMLSanitizerParser(HTMLParser):
             return False
 
         decoded = str(raw_url)
+        # Iteratively unescape (bounded to 5 rounds) to defeat nested-entity smuggling like &amp;#x6a;avascript:
         for _ in range(5):
             unescaped = html.unescape(decoded)
             if unescaped == decoded:
@@ -142,6 +164,7 @@ class _StrictHTMLSanitizerParser(HTMLParser):
             seen_names.add(name)
             cleaned.append((name, val))
 
+        # Automatically harden target="_blank" links against reverse tabnabbing
         if tag == 'a' and has_target_blank and not has_rel:
             cleaned.append(('rel', 'noopener noreferrer'))
 
@@ -214,6 +237,7 @@ class _StrictHTMLSanitizerParser(HTMLParser):
         if self._drop_stack:
             return
         stripped = data.strip()
+        # Allow ONLY internal LivePreview placeholders; strip arbitrary/conditional HTML comments
         if self._INTERNAL_PLACEHOLDER_RE.fullmatch(stripped):
             self._out.append(f"<!--{stripped}-->")
 
@@ -276,6 +300,7 @@ class PathSecurity:
         joined = os.path.join(real_base, *paths)
         real_target = os.path.realpath(joined)
 
+        # commonpath() prevents sibling-prefix bypasses (e.g. /proj_evil matching /proj) and catches drive changes
         try:
             common = os.path.commonpath([real_base, real_target])
         except ValueError:
@@ -347,6 +372,7 @@ class VaultEncryption:
         master_key = hashlib.pbkdf2_hmac(
             'sha256', password.encode('utf-8'), salt, iterations, dklen=32
         )
+        # Domain-separate independent encryption and MAC subkeys so CTR keystream never shares key material with HMAC
         enc_key = hmac.new(master_key, b"MWFB-v2-ENC-KEY\x01", hashlib.sha256).digest()
         mac_key = hmac.new(master_key, b"MWFB-v2-MAC-KEY\x01", hashlib.sha256).digest()
         return enc_key, mac_key
@@ -466,6 +492,7 @@ class VaultEncryption:
         for iters in (cls.ITERATIONS, cls.LEGACY_ITERATIONS):
             enc_key, mac_key = cls._derive_fallback_keys(password, salt, iters)
             computed_tag = hmac.new(mac_key, header + ciphertext, hashlib.sha256).digest()
+            # Constant-time tag verification before decryption (Encrypt-then-MAC prevents chosen-ciphertext oracles)
             if hmac.compare_digest(tag, computed_tag):
                 return cls._hmac_ctr_crypt(enc_key, nonce, ciphertext)
 
@@ -489,6 +516,7 @@ class VaultEncryption:
 
         zip_bytes = buf.getvalue()
         encrypted = cls.encrypt_bytes(zip_bytes, password)
+        # Restrict vault permissions to owner-only (0o600) and write atomically to avoid partial archives
         atomic_write_bytes(vault_filepath, encrypted, mode=0o600)
 
     @classmethod
@@ -537,7 +565,7 @@ class VaultEncryption:
             declared_total = 0
             validated_targets: List[Tuple[zipfile.ZipInfo, str]] = []
             for info in infos:
-                # Reject Unix symlinks stored inside zip
+                # Reject Unix symlinks stored inside zip (POSIX S_IFLNK = 0o120000 in upper 16 bits)
                 unix_mode = (info.external_attr >> 16) & 0o170000
                 if unix_mode == 0o120000:
                     raise SecurityError(f"Security violation: symlink entry '{info.filename}' rejected in vault archive.")

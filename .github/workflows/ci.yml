@@ -1,0 +1,346 @@
+name: Multi-Writer Continuous Integration
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-parity-matrix:
+    name: Unit, Syntax, Mirror & License Gate (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        python-version: [ '3.10', '3.12' ]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: 'pip'
+
+      - name: Set up Node.js (JS syntax verification)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install core and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml
+
+      - name: Bytecode Compile All Python Sources (py_compile)
+        run: |
+          python - <<'PYEOF'
+          import pathlib, py_compile, sys
+          skip_dirs = {".git", ".venv", "venv", "build", "dist", "__pycache__", "node_modules"}
+          files = []
+          for p in sorted(pathlib.Path(".").rglob("*.py")):
+              if any(part in skip_dirs for part in p.parts):
+                  continue
+              py_compile.compile(str(p), doraise=True)
+              files.append(str(p))
+          print(f"py_compile PASSED across {len(files)} Python files.")
+          PYEOF
+
+      - name: Run Full Unit Test Suite
+        run: |
+          python -m unittest discover -s tests -v
+
+      - name: Verify JavaScript Syntax (node --check on Web PWA & Service Worker)
+        run: |
+          python - <<'PYEOF'
+          import os, re, subprocess, tempfile
+          subprocess.run(["node", "--check", "docs/sw.js"], check=True)
+          for html_path in ("docs/index.html", "index.html"):
+              text = open(html_path, "r", encoding="utf-8").read()
+              scripts = re.findall(r"<script(?:\s+[^>]*)?>([\s\S]*?)</script>", text, flags=re.IGNORECASE)
+              assert scripts, f"No inline scripts found in {html_path}"
+              for idx, body in enumerate(scripts):
+                  with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                      tf.write(body)
+                      tmp_js = tf.name
+                  try:
+                      subprocess.run(["node", "--check", tmp_js], check=True)
+                  finally:
+                      os.unlink(tmp_js)
+              print(f"node --check PASSED for {html_path} ({len(scripts)} script block(s))")
+          PYEOF
+
+      - name: Verify Bash Syntax (bash -n)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in \
+            install.sh \
+            docs/install.sh \
+            uninstall.sh \
+            docs/uninstall.sh \
+            install_linux_desktop.sh \
+            build_macos.sh \
+            build_unix.sh; do
+            bash -n "$script"
+            echo "bash -n PASSED: $script"
+          done
+
+      - name: Verify 5/5 Root <-> docs/ SHA-256 Mirror Parity
+        run: |
+          python - <<'PYEOF'
+          import hashlib, pathlib
+          pairs = [
+              ("install.sh", "docs/install.sh"),
+              ("install.ps1", "docs/install.ps1"),
+              ("uninstall.sh", "docs/uninstall.sh"),
+              ("uninstall.ps1", "docs/uninstall.ps1"),
+              ("index.html", "docs/index.html"),
+          ]
+          for root_rel, docs_rel in pairs:
+              h1 = hashlib.sha256(pathlib.Path(root_rel).read_bytes()).hexdigest()
+              h2 = hashlib.sha256(pathlib.Path(docs_rel).read_bytes()).hexdigest()
+              assert h1 == h2, f"Mirror SHA-256 mismatch: {root_rel} ({h1}) != {docs_rel} ({h2})"
+              print(f"MIRROR OK: {root_rel} == {docs_rel} ({h1[:16]}...)")
+          PYEOF
+
+      - name: Commercial License & Trusted Model Gate
+        run: |
+          python - <<'PYEOF'
+          import pathlib
+          req_lines = pathlib.Path("requirements.txt").read_text(encoding="utf-8").splitlines()
+          active_reqs = [ln.strip() for ln in req_lines if ln.strip() and not ln.strip().startswith("#")]
+          assert any(r.startswith("PySide6") for r in active_reqs), "PySide6 missing from requirements.txt"
+          assert not any(r.lower().startswith("pyqt6") for r in active_reqs), "PyQt6 must NOT be in requirements.txt"
+
+          notices = pathlib.Path("THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+          for tok in ("LGPLv3", "PySide6", "Apache-2.0", "smollm2:1.7b", "MIT"):
+              assert tok in notices, f"THIRD_PARTY_NOTICES.md missing {tok}"
+          assert pathlib.Path("SECURITY.md").is_file(), "SECURITY.md missing"
+
+          offline_ai = pathlib.Path("multi_writer/ai/offline_ai.py").read_text(encoding="utf-8")
+          assert 'DEFAULT_OFFLINE_MODEL = "smollm2:1.7b"' in offline_ai, "Default model must be smollm2:1.7b (Apache-2.0)"
+
+          disallowed = (
+              "".join(["q", "w", "e", "n"]),
+              "".join(["d", "e", "e", "p", "s", "e", "e", "k"]),
+              "".join(["b", "a", "i", "c", "h", "u", "a", "n"]),
+              "".join(["c", "h", "a", "t", "g", "l", "m"]),
+          )
+          checked = [
+              "requirements.txt",
+              "THIRD_PARTY_NOTICES.md",
+              "SECURITY.md",
+              "README.md",
+              "docs/index.html",
+              "index.html",
+              "multi_writer/ai/offline_ai.py",
+              "multi_writer/ai/skills.py",
+              "scripts/bundle_offline_ollama.py",
+              ".github/workflows/ci.yml",
+              ".github/workflows/build-release.yml",
+          ]
+          for rel in checked:
+              low = pathlib.Path(rel).read_text(encoding="utf-8").lower()
+              for bad in disallowed:
+                  assert bad not in low, f"Untrusted model token found in {rel}"
+          print("Commercial License & Trusted Model Gate PASSED.")
+          PYEOF
+
+  pyside6-gui-smoke:
+    name: PySide6 (LGPLv3) Headless GUI & MainWindow Smoke
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+      QTWEBENGINE_DISABLE_SANDBOX: "1"
+      QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install Linux Xvfb & Qt6 Runtime Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+            libdrm2 libgbm1 libasound2t64 || \
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
+            libdrm2 libgbm1 libasound2
+
+      - name: Install Official LGPLv3 PySide6 Requirements
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e . pyyaml
+
+      - name: Confirm PySide6 (LGPLv3) Active and PyQt6 Absent
+        run: |
+          python - <<'PYEOF'
+          import importlib.util
+          from multi_writer.ui.qt_compat import get_qt_binding_info
+          assert importlib.util.find_spec("PyQt6") is None, "PyQt6 MUST NOT be installed in official PySide6 CI env!"
+          info = get_qt_binding_info()
+          print("Qt binding info:", info)
+          assert info["binding"] == "PySide6", f"Expected PySide6, got {info}"
+          assert info["license"] == "LGPLv3", f"Expected LGPLv3, got {info}"
+          assert info["commercial_safe"] is True
+          PYEOF
+
+      - name: Run Offscreen PySide6 GUI & Integration Tests
+        run: |
+          xvfb-run -a python -m unittest \
+            tests/test_ui_ux_overhaul.py \
+            tests/test_cross_module_integration.py \
+            tests/test_commercial_and_ai_skills.py \
+            tests/test_phase0_gui_data_hardening.py \
+            tests/test_installer_and_startup.py -v
+          if [ -f tests/test_v130_full_integration.py ]; then
+            xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
+          fi
+
+      - name: Launch MultiWriterApp (MainWindow) Headless Offscreen Smoke Check
+        run: |
+          xvfb-run -a python - <<'PYEOF'
+          import os, tempfile
+          os.environ["QT_QPA_PLATFORM"] = "offscreen"
+          from multi_writer.ui.qt_compat import QtWidgets
+          from multi_writer.ui.main_window import MultiWriterApp
+
+          app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+          with tempfile.TemporaryDirectory(prefix="mw_gui_smoke_") as tmp_dir:
+              win = MultiWriterApp(project_path=tmp_dir)
+              assert win.project_loaded is True, "MainWindow failed to load smoke project"
+              assert win.project is not None
+              win.apply_theme(dark=True)
+              win.apply_theme(dark=False)
+              win._dirty = False
+              win.close()
+          app.processEvents()
+          print("MainWindow PySide6 offscreen smoke check PASSED.")
+          PYEOF
+
+  performance-and-memory-gate:
+    name: Computational Performance & Memory Regression Gate
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install Core Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[security]" pypdf lxml pybtex markdown pyyaml
+
+      - name: Run Computational Performance & Memory Regression Tests
+        run: |
+          python -m unittest tests/test_computational_performance.py -v
+
+      - name: Run Benchmark Telemetry & Write GitHub Step Summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## Multi-Writer Computational Performance Telemetry"
+            echo ""
+            python scripts/benchmark_denet.py --quick --markdown-summary
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  security-sast-and-audit:
+    name: Security SAST (Bandit), Dependency CVE Audit & Workflow Contract
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install Core Dependencies & Security Auditors
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[security]" pypdf lxml pybtex markdown pyyaml bandit pip-audit
+
+      - name: Run Bandit High-Severity SAST Check
+        run: |
+          # High-severity, medium/high-confidence SAST gate on multi_writer/ & multiwriter/
+          # (B324 skipped solely for non-cryptographic 8-char OOXML bookmark suffix in latex_ast.py)
+          bandit -r multi_writer multiwriter -lll -ii -s B324
+
+      - name: Run Dependency CVE Audit (pip-audit)
+        run: |
+          pip-audit --local --skip-editable --progress-spinner off
+
+      - name: Scan Repository for Leaked Secrets, API Keys & Private Keys
+        run: |
+          python - <<'PYEOF'
+          import pathlib, re, subprocess
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          patterns = [
+              ("Private Key Block", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
+              ("GitHub Classic PAT", re.compile(r"\bghp_[A-Za-z0-9]{36}\b")),
+              ("GitHub Fine-Grained PAT", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{22,}\b")),
+              ("AWS Access Key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+              ("Google API Key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+              ("OpenAI / Anthropic Secret Key", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b")),
+              ("Slack Token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b")),
+          ]
+          binary_exts = {".png", ".ico", ".icns", ".jpg", ".jpeg", ".gif", ".pdf", ".zip", ".gz", ".exe", ".woff", ".woff2"}
+          findings = []
+          for rel in tracked:
+              p = pathlib.Path(rel)
+              if not p.is_file() or p.suffix.lower() in binary_exts:
+                  continue
+              try:
+                  text = p.read_text(encoding="utf-8", errors="ignore")
+              except OSError:
+                  continue
+              for label, rx in patterns:
+                  for m in rx.finditer(text):
+                      line_no = text.count("\n", 0, m.start()) + 1
+                      findings.append(f"{rel}:{line_no}: {label}")
+          assert not findings, "Potential secret(s) detected:\n" + "\n".join(findings)
+          print(f"Secret scan PASSED across {len(tracked)} tracked files (0 findings).")
+          PYEOF
+
+      - name: Run CI & Supply-Chain Security Contract Tests
+        run: |
+          python -m unittest tests/test_ci_and_security_contract.py -v

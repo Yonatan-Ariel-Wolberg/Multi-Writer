@@ -1,9 +1,24 @@
 """
-Dual-Engine Academic Compiler for Multi-Writer.
-Compiles a single Overleaf .zip archive, modular LaTeX directory, or standalone .tex
-source into BOTH an Overleaf-identical LaTeX PDF (with hardened TeX flags and
-automatic nomenclature makeindex fallback) and an ISO/IEC 29500 native Microsoft
-Word (.docx) document, then certifies OpenXML compliance and PDF <-> DOCX parity.
+Multi-Writer — Dual-Engine Overleaf PDF <-> Native Word DOCX Compiler
+======================================================================
+Module:       multiwriter.compiler
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (subprocess, zipfile, xml.etree, tempfile); multiwriter.parser/docx_engine/auditor
+
+Purpose:
+    Orchestrates end-to-end compilation from a single Overleaf `.zip`, modular
+    LaTeX directory, or `.tex` entrypoint into BOTH an Overleaf-compatible PDF
+    (native TeX, bundled Tectonic, LibreOffice DOCX-exact, or pure-Python
+    PDF-1.4 fallback) and a native ISO/IEC 29500 `.docx`, certifying parity.
+
+Key Invariants & Design Notes:
+    - Hardens every TeX subprocess with `openin_any=p`, `openout_any=p`,
+      `-no-shell-escape`, and strict filename metacharacter rejection.
+    - Respects empty `PATH=""` during engine discovery so bare-PC machines and
+      CI tests deterministically fall back to `docx-exact` or pure-Python `builtin`.
+    - Shares `.aux` label maps between the LaTeX PDF and Word DOCX passes when
+      a native TeX engine runs first so equation/figure/table numbering matches 1:1.
 """
 
 import glob
@@ -65,6 +80,7 @@ def _validate_safe_tex_filename(tex_name: str) -> None:
 
 def _build_tex_env(project_dir: str) -> Dict[str, str]:
     """Prepare hardened TeX environment with openin_any=p, openout_any=p, and local .texmf."""
+    # Paranoid openin_any/openout_any prevents TeX primitives from reading/writing outside project_dir
     env = os.environ.copy()
     env["openin_any"] = "p"
     env["openout_any"] = "p"
@@ -1459,6 +1475,8 @@ def dual_compile_and_certify(
     report_json = os.path.join(output_dir, f"{out_stem}_parity_report.json")
 
     engines = discover_tex_engines()
+    # Build DOCX first when rendering PDF from DOCX (LibreOffice/builtin); otherwise run TeX first
+    # so the generated .aux file feeds exact equation/figure/table numbers into DocxBuilder
     docx_first = req_engine in ("docx-exact", "builtin") or (
         req_engine == "auto" and not engines["has_native_tex"]
     )

@@ -1,7 +1,22 @@
-"""
-Mathematical Equation Extractor and Formatter for Native Word OpenXML.
-Handles recursive fractions, roots (including optional degree \\sqrt[n]{x}),
-Greek letters, calculus/set operators, sub/superscripts, and operator typography.
+r"""
+Multi-Writer — Inline LaTeX Math Run Extractor & Unicode Formatter
+======================================================================
+Module:       multiwriter.parser.math_extractor
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (re, typing)
+
+Purpose:
+    Converts inline LaTeX math expressions (`$...$`) into structured Word run
+    dictionaries supporting nested `\frac`, `\sqrt[n]{x}`, Greek/calculus/set
+    Unicode symbols, blackboard/calligraphic fonts, and native sub/superscripts.
+
+Key Invariants & Design Notes:
+    - Compiles a single-pass, longest-first macro regex (`_INLINE_MACRO_RE`)
+      with negative-lookahead alphabetic boundaries so prefixes like `\in` never
+      corrupt longer macros like `\infty` or `\int`.
+    - Protects literal escaped underscores (`\_`) with a sentinel token before
+      subscript parsing so variable identifiers stay intact.
 """
 
 import re
@@ -70,7 +85,7 @@ _INLINE_MACRO_MAP: Dict[str, str] = {
     "limits": "", "nolimits": "",
 }
 
-# Single-pass longest-first macro pattern with strict alphabetic boundary
+# Single-pass longest-first macro pattern with strict alphabetic boundary so `\in` never matches `\infty`
 _INLINE_MACRO_RE = re.compile(
     r"\\(" + "|".join(sorted(_INLINE_MACRO_MAP.keys(), key=len, reverse=True)) + r")(?![a-zA-Z])"
 )

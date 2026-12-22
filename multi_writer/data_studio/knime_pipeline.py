@@ -1,7 +1,29 @@
 """
-KNIME-Style Visual Data Pipeline & DAG Workflow Engine for Multi-Writer.
-Supports modular pipeline nodes for data ingestion, filtering, math transforms,
-imputation, normalization, aggregation, joins, regression, and clustering.
+Multi-Writer — KNIME-Style Visual DAG Data Pipeline Engine
+======================================================================
+Module:       multi_writer.data_studio.knime_pipeline
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only
+
+Purpose:
+    Implements a modular, node-based Directed Acyclic Graph (DAG) workflow
+    engine (``KnimePipeline``, ``PipelineNode``) with 11 production data-prep
+    and modeling nodes: CSV ingestion, row/column filtering, math formulas,
+    normalization, group-by aggregation, relational joins, missing-value
+    imputation, deduplication, string transforms, and OLS linear regression.
+
+Key Invariants & Design Notes:
+    - ``KnimePipeline.execute`` validates acyclicity via Kahn's topological sort
+      and raises ``ValueError`` on cycles before executing downstream nodes.
+    - ``LinearRegressionNode`` filters ``(x, y)`` observations in lockstep so
+      missing, boolean, or non-finite values in either column never misalign
+      feature-target pairs during OLS fitting.
+    - ``JoinerNode`` explicitly populates the unified key column on unmatched
+      right/full-outer rows so outer-join keys are preserved rather than nulled.
+    - ``MissingValueHandlerNode`` restricts mean/median imputation strictly to
+      numeric columns (via ``ds.col_types``) and excludes ``bool``/non-finite
+      entries so text columns are never overwritten with numeric fill values.
 """
 
 import os
@@ -41,6 +63,8 @@ class CSVReaderNode(PipelineNode):
             if "." not in s and "e" not in s.lower():
                 return int(s)
             fv = float(s)
+            # Keep literal strings like 'nan'/'inf' as text rather than polluting
+            # numeric downstream nodes with non-finite IEEE-754 floats.
             return fv if math.isfinite(fv) else s
         except ValueError:
             return s
@@ -54,6 +78,7 @@ class CSVReaderNode(PipelineNode):
             if not os.path.isfile(filepath):
                 raise FileNotFoundError(f"CSVReaderNode file not found: {filepath}")
             delimiter = self.config.get("delimiter")
+            # Prefer strict UTF-8 and fall back to latin-1 for legacy Excel/Windows CSVs.
             try:
                 with open(filepath, "r", encoding="utf-8", errors="strict", newline="") as f:
                     content = f.read()
@@ -186,6 +211,8 @@ class NormalizerNode(PipelineNode):
             return ds
 
         c_idx = ds.columns.index(target_col)
+        # Track (row_index, value) pairs so scaling maps back to the exact original
+        # rows even when some rows contain missing, boolean, or non-numeric entries.
         numeric_entries: List[Tuple[int, float]] = []
         for r_idx, r in enumerate(ds.rows):
             if c_idx < len(r) and r[c_idx] is not None and not isinstance(r[c_idx], bool):
@@ -201,6 +228,7 @@ class NormalizerNode(PipelineNode):
             self.status = "EXECUTED"
             return ds
 
+        # Guard against zero span/std on constant columns with 1e-9 epsilon.
         vals = [v for _, v in numeric_entries]
         if norm_type == "min_max":
             min_v, max_v = min(vals), max(vals)
@@ -294,6 +322,7 @@ class KnimePipeline:
                     if in_degree[tgt] == 0:
                         queue.append(tgt)
 
+        # Any node inside or blocked by a cycle retains in_degree > 0 after Kahn's BFS.
         if len(order) != len(self.nodes):
             raise ValueError("Cycle detected in DAG pipeline")
 
@@ -381,6 +410,8 @@ class JoinerNode(PipelineNode):
                 if r_key not in matched_right_keys:
                     for r_unmatched in r_rows:
                         empty_l = [None] * len(left_ds.columns)
+                        # Copy the unmatched right key into the unified key slot so
+                        # right/full outer joins preserve key values instead of emitting None.
                         empty_l[lk_idx] = r_unmatched[rk_idx]
                         r_part = [r_unmatched[i] for i in range(len(right_ds.columns)) if i != rk_idx]
                         out_rows.append(empty_l + r_part)
@@ -411,7 +442,8 @@ class MissingValueHandlerNode(PipelineNode):
             cleaned = [r for r in ds.rows if not any(_is_missing(c) for c in r)]
             self.cached_output = TabularDataset(name=ds.name, columns=ds.columns, rows=cleaned)
         elif strategy in ("mean", "median"):
-            # Compute column statistics strictly for numeric columns (skip text/non-numeric columns)
+            # Compute column statistics strictly for numeric columns (skip text/non-numeric columns
+            # so categorical fields are never overwritten with numeric means/medians, and exclude bools).
             col_fill: Dict[int, float] = {}
             for c_i, col_name in enumerate(ds.columns):
                 if ds.col_types.get(col_name) != "numeric":
@@ -535,6 +567,8 @@ class LinearRegressionNode(PipelineNode):
         x_idx = ds.columns.index(x_col)
         y_idx = ds.columns.index(y_col)
 
+        # Validate and collect (x, y) pairs in lockstep: dropping a bad y MUST also
+        # drop its paired x (and vice versa) so OLS vectors stay strictly aligned.
         xs, ys = [], []
         for r in ds.rows:
             if x_idx >= len(r) or y_idx >= len(r):

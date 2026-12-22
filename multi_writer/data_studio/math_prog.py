@@ -1,8 +1,27 @@
 """
-Mathematical Programming & Linear Algebra Engine for Multi-Writer.
-Provides matrix operations, system solving, eigenvalues, Linear Programming (Simplex),
-nonlinear optimization, root finding, and numerical calculus.
-Completely offline with zero external dependencies (pure Python with NumPy speedup if available).
+Multi-Writer — Mathematical Programming & Linear Algebra Engine
+======================================================================
+Module:       multi_writer.data_studio.math_prog
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (math, dataclasses, typing); optional scipy.optimize.linprog (HiGHS)
+
+Purpose:
+    Provides offline linear algebra, linear programming, nonlinear optimization,
+    root finding, and numerical calculus primitives for the Multi-Writer Data
+    Studio. Supplies MatrixEngine, SimplexLPSolver, and OptimizeEngine used by
+    stat_engine for OLS/HC1/IRLS normal equations, PCA eigendecomposition, and
+    financial IRR solving.
+
+Key Invariants & Design Notes:
+    - Modified Gram-Schmidt QR, partial-pivoting LU/Gauss-Jordan, and O(n)
+      Jacobi similarity rotations prioritize numerical stability over raw speed
+      without requiring NumPy or BLAS.
+    - SimplexLPSolver delegates to SciPy HiGHS when available and falls back to
+      an exact pure-Python Two-Phase Primal Simplex with Bland's anti-cycling
+      rule and explicit infeasibility/unboundedness detection.
+    - Pure offline numerical computation with zero eval()/exec() and zero
+      direct PyQt6 UI imports.
 """
 
 import math
@@ -43,6 +62,7 @@ class MatrixEngine:
         if cols_a != rows_b:
             raise ValueError(f"Matrix dimension mismatch for multiplication: {cols_a} != {rows_b}")
         res = [[0.0 for _ in range(cols_b)] for _ in range(rows_a)]
+        # Iterate in i-k-j order so a[i][k] is hoisted and row b[k] is traversed contiguously
         for i in range(rows_a):
             for k in range(cols_a):
                 aik = a[i][k]
@@ -76,13 +96,16 @@ class MatrixEngine:
         a = [list(r) for r in matrix]
         det = 1.0
         for i in range(n):
+            # Partial pivoting maximizes |pivot| in column i to limit rounding error
             pivot = i
             for r in range(i + 1, n):
                 if abs(a[r][i]) > abs(a[pivot][i]):
                     pivot = r
             if pivot != i:
                 a[i], a[pivot] = a[pivot], a[i]
+                # Each row interchange flips the sign of the determinant
                 det = -det
+            # Treat near-zero pivot as rank-deficient/singular
             if abs(a[i][i]) < 1e-12:
                 return 0.0
             det *= a[i][i]
@@ -98,9 +121,10 @@ class MatrixEngine:
         n = len(matrix)
         if any(len(r) != n for r in matrix):
             raise ValueError("Inverse requires a square matrix")
-        # Augmented matrix [A | I]
+        # Augmented matrix [A | I]; Gauss-Jordan reduces left block to I so right block becomes A^-1
         aug = [list(matrix[i]) + [1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
         for i in range(n):
+            # Partial pivoting avoids dividing by tiny pivots and improves numerical conditioning
             pivot = i
             for r in range(i + 1, n):
                 if abs(aug[r][i]) > abs(aug[pivot][i]):
@@ -112,6 +136,7 @@ class MatrixEngine:
             diag_val = aug[i][i]
             for c in range(2 * n):
                 aug[i][c] /= diag_val
+            # Eliminate both above and below the pivot so no back-substitution pass is required
             for r in range(n):
                 if r != i:
                     factor = aug[r][i]
@@ -157,6 +182,7 @@ class MatrixEngine:
                 s = sum(l[i][k] * l[j][k] for k in range(j))
                 if i == j:
                     val = matrix[i][i] - s
+                    # Positive-definite matrices strictly require positive Schur complements before sqrt
                     if val <= 0:
                         raise ValueError("Matrix is not positive definite")
                     l[i][j] = math.sqrt(val)
@@ -171,7 +197,9 @@ class MatrixEngine:
         n = len(matrix[0])
         q = [[0.0] * n for _ in range(m)]
         r = [[0.0] * n for _ in range(n)]
-        # Working copies of columns updated in-place as each q_j is computed
+        # Working copies of columns updated in-place as each q_j is computed.
+        # Modified Gram-Schmidt projects each remaining column k against the newly formed q_j
+        # immediately, avoiding the catastrophic loss of orthogonality seen in Classical GS.
         v_cols = [[float(matrix[row][col]) for row in range(m)] for col in range(n)]
         for j in range(n):
             r_jj = MatrixEngine.norm(v_cols[j])
@@ -180,11 +208,13 @@ class MatrixEngine:
                 q_j = [v_cols[j][row] / r_jj for row in range(m)]
                 for row in range(m):
                     q[row][j] = q_j[row]
+                # Re-orthogonalize all trailing columns in-place against q_j
                 for k in range(j + 1, n):
                     r_jk = MatrixEngine.dot_product(q_j, v_cols[k])
                     r[j][k] = r_jk
                     v_cols[k] = [v_cols[k][row] - r_jk * q_j[row] for row in range(m)]
             else:
+                # Rank-deficient column: emit zero vector instead of dividing by near-zero norm
                 for row in range(m):
                     q[row][j] = 0.0
         return q, r
@@ -204,10 +234,11 @@ class MatrixEngine:
 
         a = [[float(val) for val in r] for r in matrix]
         v = MatrixEngine.identity(n)
+        # Scale iteration ceiling quadratically with n because each Jacobi sweep visits O(n^2) pairs
         eff_max_iter = max(max_iter, 50 * n * n)
 
         for _ in range(eff_max_iter):
-            # Find largest off-diagonal element
+            # Classical Jacobi selects the largest off-diagonal pivot to maximize Frobenius-norm decay
             max_val = 0.0
             p, q = 0, 1
             for i in range(n):
@@ -219,7 +250,9 @@ class MatrixEngine:
             if max_val < tol:
                 break
 
-            # Compute Jacobi rotation angle: A' = J^T A J eliminates A'_pq = 0
+            # Compute Jacobi rotation angle: A' = J^T A J eliminates A'_pq = 0.
+            # Using atan2(2*apq, app - aqq) handles app == aqq safely (exact +/-pi/4 rotation)
+            # and matches the sign convention of the similarity transform below.
             app = a[p][p]
             aqq = a[q][q]
             apq = a[p][q]
@@ -227,7 +260,8 @@ class MatrixEngine:
             c = math.cos(theta)
             s = math.sin(theta)
 
-            # O(n) in-place similarity update A <- J^T A J
+            # O(n) in-place similarity update A <- J^T A J (only rows/cols p and q change;
+            # mirroring a[i][p] = a[p][i] preserves exact floating-point symmetry)
             for i in range(n):
                 if i != p and i != q:
                     aip = a[i][p]
@@ -239,9 +273,10 @@ class MatrixEngine:
 
             a[p][p] = c * c * app + 2.0 * c * s * apq + s * s * aqq
             a[q][q] = s * s * app - 2.0 * c * s * apq + c * c * aqq
+            # Force exact zero on the annihilated pair to eliminate residual rounding noise
             a[p][q] = a[q][p] = 0.0
 
-            # O(n) eigenvector update V <- V J
+            # O(n) eigenvector accumulation V <- V J so column k stays paired with a[k][k]
             for i in range(n):
                 vip = v[i][p]
                 viq = v[i][q]
@@ -249,7 +284,7 @@ class MatrixEngine:
                 v[i][q] = -s * vip + c * viq
 
         eigenvalues = [a[i][i] for i in range(n)]
-        # Sort in descending order
+        # Sort eigenvalues (and corresponding eigenvector columns) descending for PCA compatibility
         order = sorted(range(n), key=lambda idx: eigenvalues[idx], reverse=True)
         sorted_vals = [eigenvalues[i] for i in order]
         sorted_vecs = [[v[row][col] for col in order] for row in range(n)]
@@ -303,6 +338,7 @@ class SimplexLPSolver:
         maximize: bool = False,
         **kwargs
     ) -> 'SimplexLPSolver.Solution':
+        # Accept SciPy-style uppercase keyword aliases (A_ub, A_eq) alongside snake_case parameters
         if "A_ub" in kwargs and a_ub is None:
             a_ub = kwargs["A_ub"]
         if "b_ub" in kwargs and b_ub is None:
@@ -338,6 +374,7 @@ class SimplexLPSolver:
 
         num_vars = len(c)
         num_ub = len(b_ub)
+        # HiGHS always minimizes; negate objective coefficients for maximization and re-evaluate original c^T x below
         c_work = [-v for v in c] if maximize else list(c)
 
         res = linprog(
@@ -414,6 +451,7 @@ class SimplexLPSolver:
         num_constraints = num_ub + num_eq
 
         if num_constraints == 0:
+            # With x >= 0 and no constraints, any negative cost allows driving x_j -> +inf (unbounded)
             if any(v < -1e-12 for v in c_work):
                 return cls.Solution(
                     status="UNBOUNDED",
@@ -425,17 +463,19 @@ class SimplexLPSolver:
                 )
             return cls.Solution(status="OPTIMAL", fun=0.0, x=[0.0] * num_vars, slack=[], shadow_prices=[], iterations=0)
 
-        # Build standardized constraints with RHS >= 0, tracking slack/surplus & artificials
+        # Build standardized constraints with RHS >= 0, tracking slack/surplus & artificials.
+        # Non-negative RHS is required so the initial artificial/slack basis starts primal-feasible.
         rows_spec: List[Tuple[List[float], float, Optional[int], float, bool]] = []
         # tuple: (a_row, rhs, slack_idx_or_None, slack_sign, needs_artificial)
         for i in range(num_ub):
             row = list(a_ub[i])
             rhs = b_ub[i]
             if rhs < -1e-12:
-                # Multiply by -1 -> >= constraint: subtract surplus s_i, add artificial
+                # Flip negative RHS into a >= constraint: surplus has coefficient -1, so an artificial
+                # variable (+1) is required to provide an initial positive basic identity column
                 rows_spec.append(([-v for v in row], -rhs, i, -1.0, True))
             else:
-                # Standard <= constraint: add slack s_i (immediately basic)
+                # Standard <= constraint: slack s_i (+1) immediately forms an identity basis column
                 rows_spec.append((row, max(0.0, rhs), i, 1.0, False))
 
         for i in range(num_eq):
@@ -444,6 +484,7 @@ class SimplexLPSolver:
             if rhs < -1e-12:
                 row = [-v for v in row]
                 rhs = -rhs
+            # Equality constraints carry no slack variable and therefore always need an artificial column
             rows_spec.append((row, max(0.0, rhs), None, 0.0, True))
 
         num_art = sum(1 for spec in rows_spec if spec[4])
@@ -492,6 +533,7 @@ class SimplexLPSolver:
             prev_obj = tab[-1][-1]
             while iters < max_iters:
                 iters += 1
+                # Fall back to Bland's lowest-index rule after 25 stagnant pivots to guarantee anti-cycling
                 use_bland = stagnant >= 25
                 pivot_col = -1
                 if use_bland:
@@ -500,6 +542,7 @@ class SimplexLPSolver:
                             pivot_col = j
                             break
                 else:
+                    # Dantzig's steepest reduced-cost rule converges faster on non-degenerate LPs
                     min_val = -eps
                     for j in range(active_cols):
                         if tab[-1][j] < min_val:
@@ -509,6 +552,8 @@ class SimplexLPSolver:
                 if pivot_col == -1:
                     return "OPTIMAL", iters
 
+                # Minimum-ratio test: only strictly positive column entries bound the entering variable;
+                # tie-break by smallest basic variable index per Bland's anti-cycling rule
                 pivot_row = -1
                 min_ratio = float("inf")
                 for r in range(nrows):
@@ -521,6 +566,7 @@ class SimplexLPSolver:
                             min_ratio = ratio
                             pivot_row = r
 
+                # No positive pivot entry means the entering variable can grow arbitrarily -> UNBOUNDED
                 if pivot_row == -1:
                     return "UNBOUNDED", iters
 
@@ -537,6 +583,7 @@ class SimplexLPSolver:
         if num_art > 0:
             for a_i in range(num_art):
                 tableau[-1][art_start + a_i] = 1.0
+            # Subtract each basic artificial row from the objective row to restore canonical zero reduced costs
             for r_idx in range(num_constraints):
                 if basis[r_idx] >= art_start:
                     for c_i in range(total_cols):
@@ -547,11 +594,12 @@ class SimplexLPSolver:
             if p1_status != "OPTIMAL":
                 return cls.Solution(status="INFEASIBLE", fun=float("nan"), x=[], slack=[], shadow_prices=[], iterations=total_iters)
 
-            # Optimal Phase-1 objective value is -tableau[-1][-1]
+            # Optimal Phase-1 objective value is -tableau[-1][-1]; any positive residual proves no feasible region exists
             if -tableau[-1][-1] > 1e-6:
                 return cls.Solution(status="INFEASIBLE", fun=float("nan"), x=[], slack=[], shadow_prices=[], iterations=total_iters)
 
-            # Drive any remaining degenerate artificial variables out of the basis
+            # Drive any remaining degenerate (zero-valued) artificial variables out of the basis;
+            # rows with all-zero non-artificial coefficients are redundant equations and are dropped safely
             keep_rows = []
             for r_idx in range(num_constraints):
                 if basis[r_idx] >= art_start:
@@ -585,6 +633,7 @@ class SimplexLPSolver:
         tableau[-1] = [0.0] * p2_cols
         for j in range(num_vars):
             tableau[-1][j] = c_work[j]
+        # Zero out reduced costs for current Phase-1 basic variables so Phase 2 starts in canonical form
         for r_idx in range(num_constraints):
             b_var = basis[r_idx]
             if 0 <= b_var < art_start:
@@ -621,6 +670,7 @@ class SimplexLPSolver:
             else (b_ub[i] - sum(a_ub[i][j] * x_sol[j] for j in range(num_vars)))
             for i in range(num_ub)
         ]
+        # Final reduced costs on slack columns give the dual shadow prices for A_ub x <= b_ub
         shadow_prices = [abs(tableau[-1][num_vars + i]) for i in range(num_ub)]
 
         return cls.Solution(
@@ -649,9 +699,10 @@ class OptimizeEngine:
             fx = func(x)
             if abs(fx) < tol:
                 return x
+            # Central difference fallback provides O(h^2) derivative accuracy without analytic fprime
             dfx = fprime(x) if fprime else (func(x + h) - func(x - h)) / (2 * h)
             if abs(dfx) < 1e-12:
-                # Perturb to escape local flat spot
+                # Perturb to escape local flat spot / stationary point instead of dividing by zero
                 x += 0.01
                 continue
             step = fx / dfx
@@ -687,7 +738,7 @@ class OptimizeEngine:
         Requires no gradient computation.
         """
         n = len(x0)
-        # Create initial simplex
+        # Create initial non-degenerate n+1 simplex using a 5% relative step (0.05 floor at zero)
         simplex = [list(x0)]
         for i in range(n):
             pt = list(x0)
@@ -747,6 +798,7 @@ class OptimizeEngine:
     @staticmethod
     def integrate_simpson(func: Callable[[float], float], a: float, b: float, n_intervals: int = 100) -> float:
         """Numerical definite integration using composite Simpson's 1/3 rule."""
+        # Composite Simpson's 1/3 rule requires an even number of subintervals so quadratic panels pair cleanly
         if n_intervals % 2 != 0:
             n_intervals += 1
         h = (b - a) / n_intervals

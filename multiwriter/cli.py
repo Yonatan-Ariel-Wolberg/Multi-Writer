@@ -1,7 +1,21 @@
 """
-Multi-Writer Command-Line Interface (CLI).
-Provides unified commands to build, dual-compile (Overleaf PDF + Word DOCX),
-audit ISO/IEC 29500 compliance, and certify PDF <-> DOCX parity.
+Multi-Writer — Dual-Engine Command-Line Interface
+======================================================================
+Module:       multiwriter.cli
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (argparse, os, re, sys); multiwriter.compiler & auditor
+
+Purpose:
+    Exposes the `multiwriter` console script with four subcommands (`build`,
+    `dual`, `audit`, `parity`) for compiling Overleaf `.zip`/directory/`.tex`
+    projects into native ISO/IEC 29500 `.docx` and certifying PDF <-> DOCX parity.
+
+Key Invariants & Design Notes:
+    - Returns POSIX exit status `0` only when compilation or strict certification
+      gates pass, enabling deterministic CI and Makefile integration.
+    - Supports selectable `--pdf-engine` (`auto`, `latex`, `tectonic`, `docx-exact`,
+      `builtin`) and configurable `--dpi` Ghostscript vector rasterization.
 """
 
 import argparse

@@ -1,27 +1,49 @@
 """
-Scrivenings Multi-Document Composite Editing Engine.
-Combines multiple scenes/chapters into a continuous editable document with resilient boundary markers,
-preventing data loss even if delimiters are modified, titles contain '-->', or prose is typed between scenes.
+Multi-Writer — Scrivenings Composite Multi-Scene Editing Engine & View
+======================================================================
+Module:       multi_writer.scrivener.scrivenings
+Layer:        Scrivener
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat
+
+Purpose:
+    Combines multiple child scenes from a Binder folder into a single
+    continuous editable document (ScriveningsEngine + ScriveningsEditor)
+    delimited by resilient HTML comment markers, then decomposes user edits
+    atomically back into individual scene files on disk.
+
+Key Invariants & Design Notes:
+    - PySide6-first via qt_compat with zero direct PyQt6 imports and headless
+      dummy-widget shims for automated testing.
+    - Zero-loss decomposition: scene titles escape `"`, `<!--`, and `-->` so
+      comment markers never break; deleted end markers rescue text up to the
+      next start marker; preamble, inter-scene, and trailing prose outside
+      markers is preserved in `unattributed`; duplicate IDs append instead of
+      overwriting; saving with 0 matched markers leaves disk files untouched.
 """
 
 import html
 import re
 from typing import List, Tuple, Dict, Any, Optional
 
-try:
-    from PyQt6.QtWidgets import (
-        QWidget,
-        QVBoxLayout,
-        QHBoxLayout,
-        QLabel,
-        QPushButton,
-        QPlainTextEdit,
-    )
-    from PyQt6.QtCore import pyqtSignal
-    from PyQt6.QtGui import QFont
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QLabel = QtWidgets.QLabel
+    QPushButton = QtWidgets.QPushButton
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QFont = QtGui.QFont
+else:
 
     class _DummySignal:
         def __init__(self):
@@ -86,6 +108,7 @@ class ScriveningsEngine:
     Features resilient marker extraction, title escaping, and zero-loss inter-scene fragment rescue.
     """
 
+    # HTML comment delimiters remain readable in Markdown while binding scenes by immutable UUID rather than title
     START_MARKER_PAT = r'<!--\s*MW_SCENE_START\s+id="([^"]+)"(?:\s+title="([^"]*)")?\s*-->'
     END_MARKER_PAT = r'<!--\s*MW_SCENE_END\s+id="([^"]+)"\s*-->'
 
@@ -98,6 +121,7 @@ class ScriveningsEngine:
         """
         sections = []
         for item_id, title, text in items:
+            # Escape quotes and comment tokens so arbitrary scene titles can never prematurely terminate start markers
             clean_title = (
                 (title or "Untitled")
                 .replace('"', '&quot;')
@@ -125,6 +149,7 @@ class ScriveningsEngine:
 
         starts = list(re.finditer(cls.START_MARKER_PAT, composite_text))
         if not starts:
+            # No recognizable scene markers: refuse to attribute prose to any scene, returning everything safely
             clean_full = composite_text.strip()
             return {
                 "scenes": {},
@@ -234,6 +259,7 @@ class ScriveningsEditor(QWidget):
     def _resolve_default_folder_id(project: Any) -> Optional[str]:
         if project is None or not hasattr(project, "items"):
             return None
+        # Prioritize canonical manuscript folder names (skipping Trash) before falling back to any non-trash folder
         preferred_names = {"manuscript", "paper draft", "draft", "chapters"}
         root_ids = getattr(project, "root_item_ids", None) or list(project.items.keys())
         for rid in root_ids:
@@ -288,6 +314,7 @@ class ScriveningsEditor(QWidget):
             folder_title = getattr(project, "title", "Manuscript") or "Manuscript"
 
         scene_ids: List[str] = []
+        # Include only active (non-unused, non-trashed) text documents in canonical Binder descendant order
         for iid in raw_ids:
             it = project.items.get(iid)
             if not it or it.type != "text":
@@ -320,6 +347,7 @@ class ScriveningsEditor(QWidget):
         return self.load_folder(self.project, folder_id=self.current_folder_id)
 
     def _set_editor_text_silently(self, text: str) -> None:
+        # Guard both _is_loading and blockSignals so programmatic folder loads never trip _is_dirty or autosave
         self._is_loading = True
         try:
             self.editor.blockSignals(True)
@@ -355,6 +383,7 @@ class ScriveningsEditor(QWidget):
         updated = int(res.get("updated_count", 0))
         unattributed = res.get("unattributed", [])
 
+        # Only mark dirty/save when at least one scene marker matched so wiping markers never zeroes disk files
         if updated > 0:
             self.project.mark_dirty()
             self.project.save()

@@ -1,6 +1,21 @@
 """
-Reusable Inline Find & Replace Bar for Multi-Writer Editors.
-Supports QPlainTextEdit, QTextEdit, and headless editor stubs with toPlainText()/setPlainText().
+Multi-Writer — Inline Editor Find & Replace Bar
+======================================================================
+Module:       multi_writer.ui.find_replace
+Layer:        Desktop UI
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (re); multi_writer.ui.theme; optional PySide6 via qt_compat
+
+Purpose:
+    Implements a compact VS Code-style inline Find & Replace widget attachable
+    to any `QPlainTextEdit`, `QTextEdit`, or headless editor stub, supporting
+    match counting, wrap-around search, case sensitivity, and atomic Replace All.
+
+Key Invariants & Design Notes:
+    - Hidden by default (`setVisible(False)`) until summoned via `Ctrl+F`/`Ctrl+H`
+      and dismissible via `Esc` through a lightweight Qt `eventFilter`.
+    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with headless
+      widget stubs so search/replace logic is 100% unit-testable offscreen.
 """
 
 import re
@@ -8,23 +23,29 @@ from typing import Any, List, Optional, Tuple
 
 from .theme import get_theme_tokens
 
-try:
-    from PyQt6.QtWidgets import (
-        QFrame,
-        QWidget,
-        QVBoxLayout,
-        QHBoxLayout,
-        QLineEdit,
-        QPushButton,
-        QLabel,
-        QPlainTextEdit,
-        QTextEdit,
-    )
-    from PyQt6.QtCore import Qt, QEvent
-    from PyQt6.QtGui import QTextCursor, QTextDocument
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from .qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QFrame = QtWidgets.QFrame
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QLineEdit = QtWidgets.QLineEdit
+    QPushButton = QtWidgets.QPushButton
+    QLabel = QtWidgets.QLabel
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QTextEdit = QtWidgets.QTextEdit
+    Qt = QtCore.Qt
+    QEvent = QtCore.QEvent
+    QTextCursor = QtGui.QTextCursor
+    QTextDocument = QtGui.QTextDocument
+else:
 
     class _DummySignal:
         def __init__(self):

@@ -1,9 +1,27 @@
 """
-Offline Grammar, Style, and Prose Linter (ProWritingAid & Grammarly Style).
-Runs 100% locally with zero surprise network downloads (offline_only=True by default).
-Combines an extensive pure-Python markup-aware manuscript linter for grammar, passive voice,
-wordiness, clichés, sticky sentences, and commonly confused words with optional opt-in
-LanguageTool integration.
+Multi-Writer — Offline Grammar, Style & Prose Linter
+======================================================================
+Module:       multi_writer.analysis.grammar
+Layer:        Analysis
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (re); optional opt-in language_tool_python when offline_only=False
+
+Purpose:
+    Provides a local-first ProWritingAid/Grammarly-style manuscript checker
+    (`OfflineGrammarChecker`) that flags grammar errors, passive voice, filler
+    and wordiness patterns, clichés, commonly confused words, and sticky or
+    overlong sentences as offset-accurate `GrammarIssue` spans. Integrates with
+    editor highlighters and summary score reports while optionally bridging to
+    LanguageTool when explicitly enabled.
+
+Key Invariants & Design Notes:
+    - Strict Offline Default: `offline_only=True` prevents surprise ~250 MB
+      LanguageTool JAR downloads or Java daemon launches without user opt-in.
+    - Exact Buffer Offsets: `_mask_markup_preserving_offsets` blanks Markdown
+      code, LaTeX math, and structural macros to same-length spaces (keeping
+      newlines) so reported character offsets align 1:1 with the editor text.
+    - Lifecycle Hygiene: `close()` and `__del__()` cleanly terminate any
+      opt-in LanguageTool Java subprocess on shutdown.
 """
 
 import re
@@ -44,7 +62,8 @@ class OfflineGrammarChecker:
         "as", "if", "that", "this", "these", "those", "it", "its", "there"
     }
 
-    # Common adjectives ending in -ed that are NOT passive participles
+    # Common adjectives ending in -ed that are NOT passive participles;
+    # excluding them suppresses frequent false positives like "was tired" or "is excited".
     NON_PASSIVE_ED_ADJECTIVES = {
         "tired", "excited", "bored", "worried", "scared", "interested",
         "confused", "surprised", "pleased", "delighted", "annoyed",
@@ -152,6 +171,7 @@ class OfflineGrammarChecker:
         with same-length spaces (preserving newlines) so character offsets stay exact.
         """
         def _blank(match: re.Match) -> str:
+            # Keep '\n' intact so line breaks and raw character offsets remain unchanged.
             return re.sub(r'[^\n]', ' ', match.group(0))
 
         masked = text
@@ -188,9 +208,11 @@ class OfflineGrammarChecker:
                         category="Grammar",
                         explanation=m.message
                     ))
+                # LanguageTool focuses on grammar; append local style/pacing passes for full coverage.
                 issues.extend(self._style_lint(text))
                 return issues
             except Exception:
+                # Fall back silently to pure-Python rules if the Java daemon errors or exits.
                 pass
 
         return self._rule_based_check(text)
@@ -202,6 +224,7 @@ class OfflineGrammarChecker:
         # 1. Repeated consecutive words (e.g. "the the")
         for match in re.finditer(r'\b([a-zA-Z]+)\s+\1\b', scan_text, re.IGNORECASE):
             word = match.group(1)
+            # Exempt "that that" and "had had", which are grammatically valid English constructions.
             if word.lower() not in {"that", "had"}:
                 issues.append(GrammarIssue(
                     message=f"Duplicated word '{word}'.",
@@ -315,6 +338,7 @@ class OfflineGrammarChecker:
             if not sent_clean:
                 continue
 
+            # Align the highlight span with the first visible character rather than leading whitespace.
             sent_start = sent_match.start() + (len(sent_raw) - len(sent_raw.lstrip()))
             sent_len = len(sent_clean)
             words = re.findall(r'\b[a-zA-Z]+\b', sent_clean.lower())
@@ -370,6 +394,8 @@ class OfflineGrammarChecker:
         wordiness_count = sum(1 for i in issues if i.rule_id == "WORDINESS")
         cliche_count = sum(1 for i in issues if i.rule_id == "CLICHE")
 
+        # Normalize issue density per 100 words (floored at 100w so short drafts are not over-penalized)
+        # and clamp clarity_score to [10, 100] so the UI gauge stays meaningful on rough drafts.
         penalty = min(90, (len(issues) / max(total_words / 100, 1)) * 12)
         clarity_score = max(10, int(100 - penalty))
 

@@ -577,9 +577,11 @@ class TestExportAndMainWindowHardening(unittest.TestCase):
     def test_export_latex_preserves_fenced_code_and_overleaf_no_double_wrap(self):
         from multi_writer.export.exporter import ManuscriptExporter
 
-        md = "# Code Demo\n\n```python\nx=1\n```\n"
+        md = "# Code Demo\n\n```python\nx=1\n```\n\n```\ny=2\n```\n"
         tex = ManuscriptExporter.export_latex(md)
-        self.assertIn("\\begin{verbatim}\nx=1\n\\end{verbatim}", tex)
+        self.assertIn("\\begin{lstlisting}[language=Python]\nx=1\n\\end{lstlisting}", tex)
+        self.assertIn("\\begin{verbatim}\ny=2\n\\end{verbatim}", tex)
+        self.assertIn("\\usepackage{listings}", tex)
         self.assertNotIn("\\texttt{python", tex)
 
         with tempfile.TemporaryDirectory() as td:

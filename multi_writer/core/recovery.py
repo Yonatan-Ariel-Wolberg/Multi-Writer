@@ -1,6 +1,24 @@
 """
-Crash Recovery and Atomic Disk I/O Engine for Multi-Writer.
-Ensures zero data loss during power outages, system reboots, or unexpected termination.
+Multi-Writer — Crash Recovery Journal & Atomic Disk I/O Engine
+======================================================================
+Module:       multi_writer.core.recovery
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only
+
+Purpose:
+    Provides POSIX/Windows crash-safe file persistence (`atomic_write` and
+    `atomic_write_bytes`) plus `CrashRecoveryJournal`, an emergency rolling
+    journal that preserves unsaved drafts across power loss, OS reboots, or
+    unexpected application termination.
+
+Key Invariants & Design Notes:
+    - All atomic writes follow the durable sequence: same-directory temp file
+      -> flush + `os.fsync()` -> permission preservation -> `os.replace()` ->
+      parent-directory `fsync()` so partial writes can never corrupt targets.
+    - Journal clearing requires an explicit `committed=True` flag, and corrupt
+      journal JSON is quarantined to a timestamped sidecar file rather than
+      overwritten so salvageable prose is never destroyed.
 """
 
 import os
@@ -19,10 +37,12 @@ def _fsync_directory(dir_path: str) -> None:
     if not dir_path or not hasattr(os, "O_RDONLY"):
         return
     flags = os.O_RDONLY
+    # O_DIRECTORY prevents opening a non-directory path if replaced concurrently
     if hasattr(os, "O_DIRECTORY"):
         flags |= os.O_DIRECTORY
     dir_fd = None
     try:
+        # Flush directory entry table so a prior os.replace() rename survives sudden power loss
         dir_fd = os.open(dir_path, flags)
         os.fsync(dir_fd)
     except OSError:
@@ -42,6 +62,7 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
     dir_name = os.path.dirname(abs_path)
     os.makedirs(dir_name, exist_ok=True)
 
+    # Capture existing POSIX permission bits because mkstemp() always creates files with 0o600
     existing_mode: Optional[int] = None
     try:
         if os.path.exists(abs_path):
@@ -56,6 +77,7 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
     try:
         with os.fdopen(fd, "w", encoding=encoding) as f:
             f.write(content)
+            # Flush Python userspace buffers before asking the OS kernel to fsync dirty pages
             f.flush()
             os.fsync(f.fileno())
 
@@ -65,10 +87,11 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
             except OSError:
                 pass
 
-        # Atomic replacement
+        # Atomic replacement followed by parent-directory fsync to persist the rename entry
         os.replace(temp_path, abs_path)
         _fsync_directory(dir_name)
     except Exception:
+        # Clean up orphaned temp file on failure so partial artifacts do not accumulate
         if os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
@@ -215,10 +238,12 @@ class CrashRecoveryJournal:
                 raise ValueError("Invalid recovery journal schema")
             return data
         except (json.JSONDecodeError, ValueError) as exc:
+            # Quarantine malformed JSON instead of truncating so raw draft text remains recoverable
             self.last_error = exc
             self._quarantine_corrupt_journal()
             return {"drafts": {}, "last_updated": 0}
         except OSError as exc:
+            # Propagate transient/permission I/O failures so callers never treat unreadable storage as empty
             self.last_error = exc
             logger.error("Disk error reading crash recovery journal %s: %s", self.journal_path, exc)
             raise

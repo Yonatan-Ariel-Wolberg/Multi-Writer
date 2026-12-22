@@ -1,0 +1,1589 @@
+"""
+Multi-Writer — Modular Offline AI Skill Engine & Registry
+======================================================================
+Module:       multi_writer.ai.skills
+Layer:        AI Engine
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (os, re, collections, dataclasses) + multi_writer.core.{recovery, security}
+
+Purpose:
+    Defines Multi-Writer's 7 built-in 1B-optimized hybrid editorial skills
+    (`BUILTIN_SKILLS`), their deterministic pure-Python pre-check analyzers,
+    the custom Markdown skill parser (`parse_custom_skill_markdown`), and the
+    filesystem-backed `SkillRegistry`. Pairs exact rule-based pre-checks with
+    compact prompts tailored for Apache-2.0 US/European local models
+    (`smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`) inside `num_ctx=2048`,
+    and manages per-project custom skills under `<project>/ai_skills/*.md`.
+
+Key Invariants & Design Notes:
+    - Prompt Token Economy: Every built-in `system_prompt` stays strictly under
+      220 tokens (checked via `estimate_token_count`) to reserve context budget
+      for deterministic pre-check diagnostics and targeted module slices.
+    - Zero-Hallucination Grounding: Each built-in skill executes a pure-Python
+      pre-check before optional Ollama inference and degrades cleanly to that
+      pre-check report when offline.
+    - Path Containment & Atomic Persistence: Custom skill IDs are sanitized via
+      `PathSecurity.sanitize_filename`, confined inside `<project>/ai_skills/`
+      via `PathSecurity.safe_join`, written atomically via `atomic_write`, and
+      symlinks are refused on load and deletion; built-in IDs are immutable.
+    - Commercial Provenance: Targets Apache-2.0 US/European models only and
+      never references untrusted third-party model families.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from ..core.recovery import atomic_write
+from ..core.security import PathSecurity, SecurityError
+
+
+VALID_SKILL_SCOPES = frozenset({"entire_project", "active_chapter"})
+VALID_SKILL_MODULES = frozenset({"overview", "prose", "bible", "plottr", "refs", "data", "assets"})
+DEFAULT_CUSTOM_MODULES: Tuple[str, ...] = ("overview", "prose")
+CUSTOM_SKILLS_SUBDIR = "ai_skills"
+
+# Precompiled regexes for deterministic Python pre-checks
+_WORD_RE = re.compile(r"\b[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*\b")
+_ABBREV_PROTECT_RE = re.compile(
+    r"\b(Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|Fig|Eq|No|Vol|vs|etc|e\.g|i\.e|et\s+al)\.",
+    re.IGNORECASE,
+)
+_PASSIVE_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been|being)\s+(?:[a-z]+ly\s+)?"
+    r"(?:[a-z]{3,}ed|written|done|made|taken|given|seen|shown|found|built|sent|"
+    r"kept|held|told|known|drawn|broken|driven|chosen|spoken|brought|bought|"
+    r"caught|felt|heard|left|lost|met|paid|put|read|run|said|set|sold|spent|"
+    r"taught|thought|understood|won)\b",
+    re.IGNORECASE,
+)
+_IMMEDIATE_REPEAT_RE = re.compile(r"\b([A-Za-z]{2,})\s+\1\b", re.IGNORECASE)
+_ACRONYM_DEF_RE = re.compile(r"[A-Za-z][A-Za-z0-9\-\s]{3,80}\(([A-Z]{2,7})\)")
+_ACRONYM_TOKEN_RE = re.compile(r"\b([A-Z]{3,6})\b")
+# Universal technical acronyms exempted from first-use expansion checks to curb pre-check noise.
+_COMMON_STANDARD_ACRONYMS = frozenset({
+    "DNA", "RNA", "PCR", "PDF", "CSV", "TSV", "SVG", "PNG", "URL", "URI",
+    "API", "CPU", "GPU", "RAM", "SSD", "HDD", "HTTP", "HTTPS", "HTML", "XML",
+    "JSON", "YAML", "SQL", "UTF", "ASCII", "ISO", "UTC", "GMT", "USA", "EUR",
+    "MIT", "BSD", "DOCX", "ODT", "RTF", "EPUB", "DOI", "ISBN", "ISSN", "PMID",
+    "ANOVA", "OLS", "PCA", "IQR", "ROC", "AUC", "FDR", "SD", "SE", "CI", "POV",
+    "INT", "EXT", "III", "VII", "VIII",
+})
+_HEDGING_PATTERNS: Tuple[str, ...] = (
+    "very", "quite", "somewhat", "arguably", "interestingly", "clearly",
+    "obviously", "basically", "actually", "literally", "really", "rather",
+    "it is important to note", "it should be noted", "in order to",
+    "a lot of", "sort of", "kind of",
+)
+_UK_US_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("analyse", "analyze"),
+    ("analysed", "analyzed"),
+    ("optimise", "optimize"),
+    ("optimised", "optimized"),
+    ("colour", "color"),
+    ("behaviour", "behavior"),
+    ("centre", "center"),
+    ("modelling", "modeling"),
+    ("labelling", "labeling"),
+    ("rigour", "rigor"),
+    ("favour", "favor"),
+    ("summarise", "summarize"),
+    ("characterise", "characterize"),
+)
+_FILLER_PHRASES: Tuple[Tuple[str, str], ...] = (
+    ("due to the fact that", "because"),
+    ("in order to", "to"),
+    ("at this point in time", "now"),
+    ("it should be noted that", "[delete]"),
+    ("it is important to note that", "[delete]"),
+    ("for the purpose of", "for / to"),
+    ("in the event that", "if"),
+    ("with regard to", "about / regarding"),
+    ("in terms of", "for / in"),
+    ("a large number of", "many"),
+    ("as a matter of fact", "in fact"),
+    ("on a daily basis", "daily"),
+    ("make use of", "use"),
+    ("take into consideration", "consider"),
+    ("has the ability to", "can"),
+)
+_NOMINALISATION_HINTS: Tuple[Tuple[str, str], ...] = (
+    ("utilization", "use"),
+    ("utilisation", "use"),
+    ("implementation", "implement"),
+    ("facilitation", "facilitate"),
+    ("demonstration", "demonstrate"),
+    ("investigation", "investigate"),
+    ("perform an analysis", "analyse"),
+    ("conduct an evaluation", "evaluate"),
+)
+_FILTER_WORDS_RE = re.compile(
+    r"\b(?:he|she|they|i)\s+(?:saw|felt|heard|noticed|realized|realised|watched|wondered|seemed\s+to|began\s+to|started\s+to)\b",
+    re.IGNORECASE,
+)
+_ADVERB_LY_RE = re.compile(r"\b[a-z]{4,}ly\b", re.IGNORECASE)
+_ADVERB_WHITELIST = frozenset({
+    "only", "early", "family", "likely", "unlikely", "daily", "weekly", "monthly",
+    "yearly", "friendly", "lonely", "reply", "supply", "apply", "july", "holy",
+    "rally", "belly", "ally", "silly", "chilly", "hilly", "assembly", "anomaly",
+})
+_DIALOGUE_QUOTE_RE = re.compile(r'["“][^"”\n]{2,}["”]')
+
+# LaTeX & BibLaTeX regexes; negative lookbehind on Markdown @key avoids matching email addresses.
+_MD_CITE_RE = re.compile(r"(?<![A-Za-z0-9._])@([A-Za-z0-9_\-:.]+)")
+_LATEX_SINGLE_CITE_RE = re.compile(
+    r"\\(?:cite|parencite|textcite|autocite|footcite|citet|citep|citealp|citealt|fullcite)\*?"
+    r"(?:\[[^\]]*\])*\{([^}]+)\}"
+)
+_LATEX_MULTI_CITE_RE = re.compile(
+    r"\\(?:parencites|textcites|autocites|footcites|cites)\*?"
+    r"((?:\([^)]*\))*(?:\s*(?:\[[^\]]*\])*\{[^}]+\})+)"
+)
+_BRACE_GROUP_RE = re.compile(r"\{([^}]+)\}")
+_LATEX_LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
+_LATEX_REF_RE = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref|pageref)\{([^}]+)\}")
+_LATEX_ENV_RE = re.compile(r"\\(begin|end)\{([A-Za-z0-9*]+)\}")
+_LATEX_TABULAR_BLOCK_RE = re.compile(
+    r"\\begin\{(tabular\*?|tabularx|longtable)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?\{([^}]*)\}([\s\S]*?)\\end\{\1\}"
+)
+_FIG_TAB_MENTION_RE = re.compile(r"\b(Figure|Fig\.|Table|Tab\.)\s+(\d+[A-Za-z]?)\b")
+_NUMBER_UNIT_RE = re.compile(
+    r"\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|samples?|patients?|participants?|cohorts?|chapters?|genes?|variants?|cases?|controls?|models?|callers?)\b",
+    re.IGNORECASE,
+)
+_PROPER_WORD_RE = re.compile(r"\b([A-Z][a-z]{4,})\b")
+_COMMON_SENTENCE_STARTERS = frozenset({
+    "Chapter", "Section", "Figure", "Table", "However", "Therefore", "Although",
+    "Because", "While", "Where", "There", "These", "Those", "Their", "After",
+    "Before", "During", "Within", "Without", "Under", "Between", "Through",
+    "Since", "First", "Second", "Third", "Finally", "Summary", "Results",
+    "Methods", "Discussion", "Introduction", "Conclusion", "Abstract", "Project",
+    "Offline", "Online", "Model", "Dataset", "Analysis", "Figure", "Appendix",
+})
+
+
+@dataclass
+class OfflineAISkill:
+    """Structured definition of a modular offline AI skill (built-in or custom per-project)."""
+
+    skill_id: str
+    name: str
+    description: str
+    system_prompt: str
+    scope: str = "entire_project"
+    modules: Tuple[str, ...] = ("overview", "prose")
+    temperature: float = 0.25
+    max_predict: int = 420
+    builtin: bool = True
+    source_path: Optional[str] = None
+    precheck_fn: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "skill_id": self.skill_id,
+            "name": self.name,
+            "description": self.description,
+            "system_prompt": self.system_prompt,
+            "scope": self.scope,
+            "modules": list(self.modules),
+            "temperature": float(self.temperature),
+            "max_predict": int(self.max_predict),
+            "builtin": bool(self.builtin),
+            "source_path": self.source_path,
+            "has_precheck": callable(self.precheck_fn),
+        }
+
+    def to_markdown(self) -> str:
+        """Serializes this skill to YAML-like frontmatter + Markdown instruction body."""
+        clean_name = str(self.name or self.skill_id).replace("\n", " ").strip()
+        clean_desc = str(self.description or "").replace("\n", " ").strip()
+        clean_scope = self.scope if self.scope in VALID_SKILL_SCOPES else "entire_project"
+        clean_mods = ", ".join(m for m in self.modules if m in VALID_SKILL_MODULES) or "overview, prose"
+        temp = max(0.0, min(2.0, float(self.temperature)))
+        max_pred = max(64, min(2048, int(self.max_predict)))
+        lines = [
+            "---",
+            f"name: {clean_name}",
+            f"description: {clean_desc}",
+            f"scope: {clean_scope}",
+            f"temperature: {temp}",
+            f"max_predict: {max_pred}",
+            f"modules: {clean_mods}",
+            "---",
+            "",
+            str(self.system_prompt or "").strip(),
+            "",
+        ]
+        return "\n".join(lines)
+
+
+# ==============================================================================
+# Shared Lightweight Text Helpers for Deterministic Python Pre-Checks
+# ==============================================================================
+
+def _split_sentences(text: str) -> List[str]:
+    if not text or not text.strip():
+        return []
+    protected = _ABBREV_PROTECT_RE.sub(r"\1<DOT>", text)
+    protected = re.sub(r"(\d)\.(\d)", r"\1<DOT>\2", protected)
+    raw = [
+        s.replace("<DOT>", ".").strip()
+        for s in re.split(r"(?<=[.!?])\s+|\n{2,}", protected)
+        if s.strip()
+    ]
+    return [s for s in raw if re.search(r"[A-Za-z0-9]", s)]
+
+
+def _word_count(text: str) -> int:
+    return len(_WORD_RE.findall(text or ""))
+
+
+def _select_target_prose(bundle: Dict[str, Any], prefer_active: bool = True) -> Tuple[str, str, List[Dict[str, Any]]]:
+    """Returns (target_label, combined_text, selected_chapter_records) from an extracted project bundle."""
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    active_doc_id = bundle.get("active_doc_id")
+
+    if prefer_active and active_doc_id:
+        for ch in chapters:
+            if ch.get("id") == active_doc_id:
+                return str(ch.get("title", "Active Chapter")), str(ch.get("text", "")), [ch]
+
+    all_text = "\n\n".join(str(ch.get("text", "")) for ch in chapters if ch.get("text"))
+    label = f"All Chapters ({len(chapters)})" if chapters else "Manuscript"
+    return label, all_text, chapters
+
+
+def _extract_all_citations(text: str) -> List[str]:
+    """Extracts unique citation keys from BibLaTeX multi-cite, single-cite, and Markdown [@key] syntax."""
+    keys: List[str] = []
+    seen = set()
+
+    def _add(raw_key: str) -> None:
+        cleaned = raw_key.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            keys.append(cleaned)
+
+    # Scan BibLaTeX multi-cite groups (\parencites{a}{b}) before single-cite and Markdown @key forms.
+    for m in _LATEX_MULTI_CITE_RE.finditer(text or ""):
+        for g in _BRACE_GROUP_RE.findall(m.group(1)):
+            for k in g.split(","):
+                _add(k)
+
+    for m in _LATEX_SINGLE_CITE_RE.finditer(text or ""):
+        for k in m.group(1).split(","):
+            _add(k)
+
+    for m in _MD_CITE_RE.finditer(text or ""):
+        _add(m.group(1))
+
+    return keys
+
+
+def _edit_distance_is_one(a: str, b: str) -> bool:
+    """Fast O(n) check for Levenshtein distance == 1 between two lowercase tokens."""
+    if a == b:
+        return False
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    # Equal length -> single substitution; length diff 1 -> single insertion/deletion via two-pointer scan.
+    if la == lb:
+        diffs = sum(1 for x, y in zip(a, b) if x != y)
+        return diffs == 1
+    short, long_ = (a, b) if la < lb else (b, a)
+    i = j = diffs = 0
+    while i < len(short) and j < len(long_):
+        if short[i] == long_[j]:
+            i += 1
+            j += 1
+        else:
+            diffs += 1
+            if diffs > 1:
+                return False
+            j += 1
+    return True
+
+
+def _strip_latex_comments(text: str) -> str:
+    """Removes unescaped `%` LaTeX comments line-by-line."""
+    out_lines: List[str] = []
+    # Negative lookbehind preserves literal escaped percentages (\%) while stripping LaTeX comments.
+    for line in (text or "").splitlines():
+        out_lines.append(re.sub(r"(?<!\\)%.*$", "", line))
+    return "\n".join(out_lines)
+
+
+def _format_precheck_markdown(title: str, findings: List[Dict[str, Any]], stats_lines: List[str]) -> str:
+    lines = [f"### Deterministic Pre-Check: {title}"]
+    if stats_lines:
+        lines.extend(f"- {s}" for s in stats_lines)
+    if findings:
+        lines.append("")
+        lines.append("#### Flagged Items")
+        for f in findings[:14]:
+            sev = str(f.get("severity", "info")).upper()
+            cat = str(f.get("category", "check"))
+            msg = str(f.get("message", ""))
+            lines.append(f"- **[{sev}] {cat}:** {msg}")
+        if len(findings) > 14:
+            lines.append(f"- *... (+{len(findings) - 14} more finding(s))*")
+    else:
+        lines.append("- **PASS:** No structural or rule violations detected in the deterministic pre-check.")
+    return "\n".join(lines)
+
+
+# ==============================================================================
+# 7 Deterministic Python Pre-Check Functions (Zero-Hallucination Grounding)
+# ==============================================================================
+
+def _precheck_academic_rigor_style(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    sentences = _split_sentences(text)
+    words = _WORD_RE.findall(text)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Passive voice + consecutive passive chains
+    passive_hits = [m.group(0) for m in _PASSIVE_RE.finditer(text)]
+    passive_chains = 0
+    streak = 0
+    for sent in sentences:
+        if _PASSIVE_RE.search(sent):
+            streak += 1
+            if streak == 2:
+                passive_chains += 1
+        else:
+            streak = 0
+    if passive_chains > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "passive_chain",
+            "message": f"Found {passive_chains} consecutive passive-voice sentence chain(s) ({len(passive_hits)} passive hits total).",
+        })
+    elif passive_hits:
+        findings.append({
+            "severity": "info",
+            "category": "passive_voice",
+            "message": f"Detected {len(passive_hits)} passive construction(s), e.g. {', '.join(f'`{p}`' for p in passive_hits[:4])}.",
+        })
+
+    # 2. Dense sentences (>30 words) & dense paragraphs (>150 words)
+    dense_sentences = [s for s in sentences if _word_count(s) > 30]
+    dense_paragraphs = [p for p in paragraphs if _word_count(p) > 150]
+    if dense_sentences:
+        sample = dense_sentences[0][:100].rstrip() + ("..." if len(dense_sentences[0]) > 100 else "")
+        findings.append({
+            "severity": "warn",
+            "category": "dense_sentence",
+            "message": f"{len(dense_sentences)} sentence(s) exceed 30 words (e.g. {_word_count(dense_sentences[0])}w: \"{sample}\").",
+        })
+    if dense_paragraphs:
+        findings.append({
+            "severity": "warn",
+            "category": "dense_paragraph",
+            "message": f"{len(dense_paragraphs)} paragraph(s) exceed 150 words; split for plain-English scannability.",
+        })
+
+    # 3. Acronym first-use check across full manuscript
+    binder = bundle.get("binder") or {}
+    full_text = "\n\n".join(str(ch.get("text", "")) for ch in (binder.get("chapters") or [])) or text
+    defined_positions: Dict[str, int] = {}
+    for m in _ACRONYM_DEF_RE.finditer(full_text):
+        acr = m.group(1)
+        if acr not in defined_positions:
+            defined_positions[acr] = m.start()
+
+    undefined_acronyms: List[str] = []
+    seen_acr = set()
+    for m in _ACRONYM_TOKEN_RE.finditer(text):
+        acr = m.group(1)
+        if acr in _COMMON_STANDARD_ACRONYMS or acr in seen_acr:
+            continue
+        seen_acr.add(acr)
+        if acr not in defined_positions:
+            undefined_acronyms.append(acr)
+    if undefined_acronyms:
+        findings.append({
+            "severity": "warn",
+            "category": "acronym_first_use",
+            "message": "Acronym(s) used without `Full Term (ACR)` definition: "
+            + ", ".join(f"`{a}`" for a in undefined_acronyms[:8]),
+        })
+
+    # 4. Hedging & vague qualifiers
+    low_text = text.lower()
+    hedge_hits: Dict[str, int] = {}
+    for pat in _HEDGING_PATTERNS:
+        cnt = len(re.findall(r"\b" + re.escape(pat) + r"\b", low_text))
+        if cnt > 0:
+            hedge_hits[pat] = cnt
+    if hedge_hits:
+        top_hedges = ", ".join(f"`{k}` ({v}x)" for k, v in list(hedge_hits.items())[:6])
+        findings.append({
+            "severity": "info",
+            "category": "hedging",
+            "message": f"Hedging/vague qualifiers detected: {top_hedges}.",
+        })
+
+    # 5. British vs American spelling consistency
+    us_hits: List[str] = []
+    uk_hits: List[str] = []
+    for uk, us in _UK_US_PAIRS:
+        if re.search(rf"\b{uk}\b", low_text):
+            uk_hits.append(uk)
+        if re.search(rf"\b{us}\b", low_text):
+            us_hits.append(us)
+    if us_hits:
+        mode_note = "mixed UK/US" if uk_hits else "US spellings (if targeting en-GB)"
+        findings.append({
+            "severity": "warn" if uk_hits else "info",
+            "category": "spelling_consistency",
+            "message": f"Detected {mode_note}: US={', '.join(f'`{w}`' for w in us_hits[:5])}"
+            + (f" vs UK={', '.join(f'`{w}`' for w in uk_hits[:5])}" if uk_hits else ""),
+        })
+
+    avg_sent = round(len(words) / max(1, len(sentences)), 1) if sentences else 0.0
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "sentence_count": len(sentences),
+        "avg_sentence_words": avg_sent,
+        "passive_count": len(passive_hits),
+        "passive_chain_count": passive_chains,
+        "dense_sentence_count": len(dense_sentences),
+        "dense_paragraph_count": len(dense_paragraphs),
+        "undefined_acronyms": undefined_acronyms,
+        "hedging_hits": hedge_hits,
+        "us_spellings": us_hits,
+        "uk_spellings": uk_hits,
+    }
+    stats = [
+        f"Scope: **{target_label}** ({len(words):,} words, {len(sentences)} sentences, avg {avg_sent} w/sent)",
+        f"Passive hits: **{len(passive_hits)}** (chains: {passive_chains}) | Dense >30w sentences: **{len(dense_sentences)}** | Undefined acronyms: **{len(undefined_acronyms)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Academic Rigor & British/Plain-English Style", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_latex_biblatex_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    clean_tex = _strip_latex_comments(text)
+    references = bundle.get("references") or []
+    shelf_assets = bundle.get("shelf_assets") or []
+
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Citations vs Reference Library (including \parencites / \textcites)
+    cited_keys = _extract_all_citations(clean_tex)
+    known_keys = {str(r.get("citekey", "")).strip() for r in references if r.get("citekey")}
+    undefined_cites = sorted(set(cited_keys) - known_keys)
+    uncited_refs = sorted(known_keys - set(cited_keys))
+    if undefined_cites:
+        findings.append({
+            "severity": "error",
+            "category": "undefined_citation",
+            "message": f"{len(undefined_cites)} citation key(s) missing from Reference Library: "
+            + ", ".join(f"`{k}`" for k in undefined_cites[:8]),
+        })
+    if uncited_refs:
+        findings.append({
+            "severity": "info",
+            "category": "uncited_reference",
+            "message": f"{len(uncited_refs)} Reference Library entry/entries not cited: "
+            + ", ".join(f"`{k}`" for k in uncited_refs[:8]),
+        })
+
+    # 2. \label vs \ref / \eqref / \autoref / \cref
+    labels = [m.group(1).strip() for m in _LATEX_LABEL_RE.finditer(clean_tex)]
+    label_counts = Counter(labels)
+    duplicate_labels = sorted(lbl for lbl, cnt in label_counts.items() if cnt > 1)
+    known_labels = set(labels) | {str(a.get("label", "")).strip() for a in shelf_assets if a.get("label")}
+    refs_used = sorted({m.group(1).strip() for m in _LATEX_REF_RE.finditer(clean_tex)})
+    unresolved_refs = sorted(r for r in refs_used if r not in known_labels)
+
+    if duplicate_labels:
+        findings.append({
+            "severity": "error",
+            "category": "duplicate_label",
+            "message": "Duplicate `\\label{}` definitions: " + ", ".join(f"`{d}`" for d in duplicate_labels[:6]),
+        })
+    if unresolved_refs:
+        findings.append({
+            "severity": "error",
+            "category": "unresolved_ref",
+            "message": "Unresolved `\\ref{}` target(s): " + ", ".join(f"`{r}`" for r in unresolved_refs[:8]),
+        })
+
+    # 3. Booktabs compliance inside tabular environments
+    tabular_count = 0
+    non_booktabs_tables = 0
+    vertical_rule_tables = 0
+    for m in _LATEX_TABULAR_BLOCK_RE.finditer(clean_tex):
+        tabular_count += 1
+        col_spec = m.group(2) or ""
+        body = m.group(3) or ""
+        if "|" in col_spec:
+            vertical_rule_tables += 1
+        if r"\hline" in body or not (r"\toprule" in body and r"\bottomrule" in body):
+            non_booktabs_tables += 1
+
+    if non_booktabs_tables > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "booktabs_style",
+            "message": f"{non_booktabs_tables}/{tabular_count} table(s) use `\\hline` or omit `\\toprule`/`\\bottomrule`.",
+        })
+    if vertical_rule_tables > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "vertical_rules",
+            "message": f"{vertical_rule_tables}/{tabular_count} table(s) contain vertical rules `|` in column specs.",
+        })
+
+    # 4. Environment & equation balance
+    env_stack: List[str] = []
+    env_errors: List[str] = []
+    for m in _LATEX_ENV_RE.finditer(clean_tex):
+        kind, env_name = m.group(1), m.group(2)
+        if kind == "begin":
+            env_stack.append(env_name)
+        else:
+            if not env_stack:
+                env_errors.append(f"Unexpected `\\end{{{env_name}}}` with no matching `\\begin`")
+            elif env_stack[-1] == env_name:
+                env_stack.pop()
+            else:
+                env_errors.append(f"Mismatched `\\end{{{env_name}}}` (expected `\\end{{{env_stack[-1]}}}`)")
+                # Unwind to the matching ancestor if present so one typo does not cascade false unclosed errors.
+                if env_name in env_stack:
+                    while env_stack and env_stack[-1] != env_name:
+                        env_stack.pop()
+                    if env_stack:
+                        env_stack.pop()
+    for unclosed in env_stack:
+        env_errors.append(f"Unclosed `\\begin{{{unclosed}}}`")
+
+    open_disp = len(re.findall(r"(?<!\\)\\\[", clean_tex))
+    close_disp = len(re.findall(r"(?<!\\)\\\]", clean_tex))
+    if open_disp != close_disp:
+        env_errors.append(f"Unbalanced display math delimiters: `\\[` ({open_disp}) vs `\\]` ({close_disp})")
+
+    double_dollar_count = len(re.findall(r"(?<!\\)\$\$", clean_tex))
+    if double_dollar_count % 2 != 0:
+        env_errors.append(f"Unbalanced `$$` display math delimiters ({double_dollar_count} found)")
+
+    for err in env_errors[:6]:
+        findings.append({
+            "severity": "error",
+            "category": "equation_env_balance",
+            "message": err,
+        })
+
+    metrics = {
+        "target": target_label,
+        "cited_keys": cited_keys,
+        "undefined_citations": undefined_cites,
+        "uncited_references": uncited_refs,
+        "label_count": len(labels),
+        "duplicate_labels": duplicate_labels,
+        "unresolved_refs": unresolved_refs,
+        "tabular_count": tabular_count,
+        "non_booktabs_tables": non_booktabs_tables,
+        "vertical_rule_tables": vertical_rule_tables,
+        "env_errors": env_errors,
+    }
+    stats = [
+        f"Citations: **{len(cited_keys)}** cited ({len(undefined_cites)} undefined, {len(uncited_refs)} uncited in library)",
+        f"Labels/Refs: **{len(labels)}** labels, **{len(refs_used)}** refs ({len(unresolved_refs)} unresolved) | Tables: **{tabular_count}** ({non_booktabs_tables} non-booktabs) | Env/math errors: **{len(env_errors)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("LaTeX & BibLaTeX Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_cross_chapter_continuity(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    plottr = bundle.get("plottr") or {"plotlines": [], "columns": [], "cards": []}
+
+    all_text = "\n\n".join(str(ch.get("text", "")) for ch in chapters if ch.get("text"))
+    low_corpus = all_text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Bible entities absent from prose
+    unmentioned_bible = [
+        str(e.get("title", ""))
+        for e in bible
+        if e.get("title") and str(e.get("title", "")).lower() not in low_corpus
+    ]
+    if unmentioned_bible:
+        findings.append({
+            "severity": "warn",
+            "category": "bible_unmentioned",
+            "message": f"{len(unmentioned_bible)} Bible dossier(s) never appear in chapters: "
+            + ", ".join(f"`{e}`" for e in unmentioned_bible[:8]),
+        })
+
+    # 2. Plottr characters/places missing from Bible
+    bible_names_low = {str(e.get("title", "")).lower() for e in bible if e.get("title")}
+    plottr_missing_bible: List[str] = []
+    incomplete_cards = 0
+    for card in plottr.get("cards") or []:
+        if not card.get("completed"):
+            incomplete_cards += 1
+        for ent in list(card.get("characters") or []) + list(card.get("places") or []):
+            clean_ent = str(ent or "").strip()
+            if clean_ent and clean_ent.lower() not in bible_names_low and clean_ent not in plottr_missing_bible:
+                plottr_missing_bible.append(clean_ent)
+    if plottr_missing_bible:
+        findings.append({
+            "severity": "warn",
+            "category": "plottr_bible_drift",
+            "message": "Plottr character/place(s) missing from Character & World Bible: "
+            + ", ".join(f"`{e}`" for e in plottr_missing_bible[:8]),
+        })
+
+    # 3. Near-duplicate proper names across chapters (typo/name drift detection)
+    proper_counts = Counter(
+        m.group(1)
+        for m in _PROPER_WORD_RE.finditer(all_text)
+        if m.group(1) not in _COMMON_SENTENCE_STARTERS
+    )
+    unique_proper = sorted(proper_counts.keys())
+    near_dups: List[Tuple[str, str]] = []
+    for idx, tok_a in enumerate(unique_proper):
+        for tok_b in unique_proper[idx + 1 :]:
+            # Same-initial guard prunes O(k^2) comparisons and avoids unrelated one-letter swaps.
+            if tok_a[0] != tok_b[0]:
+                continue
+            if _edit_distance_is_one(tok_a.lower(), tok_b.lower()):
+                near_dups.append((tok_a, tok_b))
+                if len(near_dups) >= 6:
+                    break
+        if len(near_dups) >= 6:
+            break
+    if near_dups:
+        findings.append({
+            "severity": "warn",
+            "category": "name_spelling_drift",
+            "message": "Possible proper-name spelling variants across chapters: "
+            + ", ".join(f"`{a}` vs `{b}`" for a, b in near_dups),
+        })
+
+    # 4. Hyphenation consistency (e.g. `multi-caller` vs `multicaller`)
+    hyphen_tokens = set(re.findall(r"\b([a-z]{3,}-[a-z]{3,})\b", low_corpus))
+    hyphen_inconsistencies: List[Tuple[str, str]] = []
+    for htok in sorted(hyphen_tokens):
+        closed = htok.replace("-", "")
+        if re.search(rf"\b{re.escape(closed)}\b", low_corpus):
+            hyphen_inconsistencies.append((htok, closed))
+    if hyphen_inconsistencies:
+        findings.append({
+            "severity": "info",
+            "category": "terminology_hyphenation",
+            "message": "Mixed hyphenation detected: "
+            + ", ".join(f"`{a}` vs `{b}`" for a, b in hyphen_inconsistencies[:6]),
+        })
+
+    # 5. Cross-chapter numeric consistency for shared unit nouns (e.g. "505 samples" vs "490 samples")
+    unit_to_values: Dict[str, Dict[str, List[str]]] = {}
+    for ch in chapters:
+        ch_title = str(ch.get("title", "Chapter"))
+        for m in _NUMBER_UNIT_RE.finditer(str(ch.get("text", ""))):
+            num_str = m.group(1).replace(",", "")
+            unit = m.group(2).lower().rstrip("s")
+            if unit == "%":
+                continue
+            unit_to_values.setdefault(unit, {}).setdefault(num_str, [])
+            if ch_title not in unit_to_values[unit][num_str]:
+                unit_to_values[unit][num_str].append(ch_title)
+
+    number_drifts: List[str] = []
+    for unit, val_map in unit_to_values.items():
+        if len(val_map) >= 2:
+            # Flag only when values appear across >=2 distinct chapters
+            distinct_chapters = {c for chs in val_map.values() for c in chs}
+            if len(distinct_chapters) >= 2:
+                summary_bits = ", ".join(f"`{v}` ({'/'.join(chs[:2])})" for v, chs in list(val_map.items())[:4])
+                number_drifts.append(f"{unit}: {summary_bits}")
+    if number_drifts:
+        findings.append({
+            "severity": "warn",
+            "category": "numeric_drift",
+            "message": "Different counts paired with the same unit across chapters — verify intentional: "
+            + "; ".join(number_drifts[:4]),
+        })
+
+    metrics = {
+        "chapters_checked": len(chapters),
+        "bible_entities": len(bible),
+        "unmentioned_bible": unmentioned_bible,
+        "plottr_missing_bible": plottr_missing_bible,
+        "plottr_incomplete_cards": incomplete_cards,
+        "name_variants": [list(p) for p in near_dups],
+        "hyphen_inconsistencies": [list(p) for p in hyphen_inconsistencies],
+        "number_drifts": number_drifts,
+    }
+    stats = [
+        f"Checked **{len(chapters)}** chapter(s), **{len(bible)}** Bible dossier(s), **{len(plottr.get('cards') or [])}** Plottr card(s)",
+        f"Unmentioned Bible: **{len(unmentioned_bible)}** | Name variants: **{len(near_dups)}** | Numeric unit diffs: **{len(number_drifts)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Cross-Chapter Continuity & Consistency", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_data_figures_citations(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, all_text, chapters = _select_target_prose(bundle, prefer_active=False)
+    low_corpus = all_text.lower()
+    references = bundle.get("references") or []
+    data_studio = bundle.get("data_studio")
+    shelf_assets = bundle.get("shelf_assets") or []
+
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Citations alignment
+    cited_keys = _extract_all_citations(all_text)
+    known_keys = {str(r.get("citekey", "")).strip() for r in references if r.get("citekey")}
+    undefined_cites = sorted(set(cited_keys) - known_keys)
+    uncited_refs = sorted(known_keys - set(cited_keys))
+    if undefined_cites:
+        findings.append({
+            "severity": "error",
+            "category": "missing_citation",
+            "message": "Undefined citation key(s) in prose: " + ", ".join(f"`{k}`" for k in undefined_cites[:8]),
+        })
+    if uncited_refs:
+        findings.append({
+            "severity": "info",
+            "category": "uncited_library_ref",
+            "message": f"{len(uncited_refs)} Reference Library entry/entries uncited: "
+            + ", ".join(f"`{k}`" for k in uncited_refs[:6]),
+        })
+
+    # 2. Asset Shelf alignment
+    refs_used = {m.group(1).strip() for m in _LATEX_REF_RE.finditer(all_text)}
+    known_asset_labels = {str(a.get("label", "")).strip() for a in shelf_assets if a.get("label")}
+    unreferenced_assets = [
+        str(a.get("title", "Asset"))
+        for a in shelf_assets
+        if a.get("label")
+        and str(a.get("label")) not in refs_used
+        and str(a.get("label")) not in all_text
+        and str(a.get("title", "")).lower() not in low_corpus
+    ]
+    dangling_fig_refs = sorted(
+        r for r in refs_used
+        if (r.startswith("fig:") or r.startswith("tab:")) and r not in known_asset_labels
+        and f"\\label{{{r}}}" not in all_text
+    )
+    prose_fig_mentions = [f"{m.group(1)} {m.group(2)}" for m in _FIG_TAB_MENTION_RE.finditer(all_text)]
+
+    if unreferenced_assets:
+        findings.append({
+            "severity": "warn",
+            "category": "unreferenced_asset",
+            "message": "Asset Shelf item(s) never referenced in prose: "
+            + ", ".join(f"`{a}`" for a in unreferenced_assets[:6]),
+        })
+    if dangling_fig_refs:
+        findings.append({
+            "severity": "error",
+            "category": "dangling_asset_ref",
+            "message": "Figure/Table `\\ref{}` without matching Asset Shelf or `\\label{}`: "
+            + ", ".join(f"`{r}`" for r in dangling_fig_refs[:6]),
+        })
+
+    # 3. Data Studio alignment
+    ds_name = ""
+    ds_rows = 0
+    ds_cols: List[str] = []
+    prose_ds_n_mismatches: List[str] = []
+    if data_studio and data_studio.get("has_dataset"):
+        ds_name = str(data_studio.get("name", "Dataset"))
+        ds_rows = int(data_studio.get("row_count", 0) or 0)
+        ds_cols = list(data_studio.get("columns") or [])
+        mentioned_cols = [c for c in ds_cols if c and c.lower() in low_corpus]
+        if ds_cols and not mentioned_cols and all_text.strip():
+            findings.append({
+                "severity": "info",
+                "category": "data_studio_coverage",
+                "message": f"Active dataset `{ds_name}` ({ds_rows} rows, cols: {', '.join(ds_cols[:5])}) columns are not explicitly named in prose.",
+            })
+        # Flag explicit "n = X" in prose that differs from active dataset row_count
+        for m in re.finditer(r"\bn\s*=\s*(\d+)\b", all_text, re.IGNORECASE):
+            prose_n = int(m.group(1))
+            if ds_rows > 0 and prose_n != ds_rows:
+                prose_ds_n_mismatches.append(f"prose `n={prose_n}` vs dataset `{ds_name}` ({ds_rows} rows)")
+        if prose_ds_n_mismatches:
+            findings.append({
+                "severity": "warn",
+                "category": "sample_size_check",
+                "message": "Verify sample size parity: " + "; ".join(prose_ds_n_mismatches[:4]),
+            })
+    elif all_text.strip() and prose_fig_mentions:
+        findings.append({
+            "severity": "info",
+            "category": "no_active_dataset",
+            "message": f"Prose mentions {len(prose_fig_mentions)} Figure/Table callout(s) with no active Data Studio dataset loaded.",
+        })
+
+    metrics = {
+        "chapters": len(chapters),
+        "cited_count": len(cited_keys),
+        "undefined_citations": undefined_cites,
+        "uncited_references": uncited_refs,
+        "shelf_assets": len(shelf_assets),
+        "unreferenced_assets": unreferenced_assets,
+        "dangling_asset_refs": dangling_fig_refs,
+        "dataset_name": ds_name,
+        "dataset_rows": ds_rows,
+        "sample_size_mismatches": prose_ds_n_mismatches,
+    }
+    stats = [
+        f"Citations: **{len(cited_keys)}** cited ({len(undefined_cites)} undefined) | Shelf assets: **{len(shelf_assets)}** ({len(unreferenced_assets)} unreferenced)",
+        f"Data Studio: **{ds_name or 'None'}**" + (f" ({ds_rows} rows x {len(ds_cols)} cols)" if ds_name else ""),
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Data, Figures & Citations Alignment", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_conciseness_bloat_trimmer(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    sentences = _split_sentences(text)
+    words = _WORD_RE.findall(text)
+    low_text = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Long sentences (>35 words)
+    long_sents: List[Dict[str, Any]] = []
+    for sent in sentences:
+        wc = _word_count(sent)
+        if wc > 35:
+            snippet = sent[:105].rstrip() + ("..." if len(sent) > 105 else "")
+            long_sents.append({"words": wc, "snippet": snippet})
+            if len(long_sents) <= 5:
+                findings.append({
+                    "severity": "warn",
+                    "category": "long_sentence",
+                    "message": f"({wc} words > 35w cap): \"{snippet}\"",
+                })
+
+    # 2. Filler phrases
+    filler_hits: List[Tuple[str, str, int]] = []
+    est_word_savings = 0
+    for phrase, replacement in _FILLER_PHRASES:
+        cnt = len(re.findall(r"\b" + re.escape(phrase) + r"\b", low_text))
+        if cnt > 0:
+            filler_hits.append((phrase, replacement, cnt))
+            est_word_savings += cnt * max(1, len(phrase.split()) - (0 if replacement == "[delete]" else 1))
+    if filler_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "filler_phrase",
+            "message": "Wordy filler phrase(s): "
+            + ", ".join(f"`{p}` -> {r} ({c}x)" for p, r, c in filler_hits[:6]),
+        })
+
+    # 3. Nominalisation bloat
+    nom_hits: List[Tuple[str, str, int]] = []
+    for nom, verb in _NOMINALISATION_HINTS:
+        cnt = len(re.findall(r"\b" + re.escape(nom) + r"\b", low_text))
+        if cnt > 0:
+            nom_hits.append((nom, verb, cnt))
+            est_word_savings += cnt
+    if nom_hits:
+        findings.append({
+            "severity": "info",
+            "category": "nominalisation",
+            "message": "Nominalisation bloat: " + ", ".join(f"`{n}` -> `{v}` ({c}x)" for n, v, c in nom_hits[:6]),
+        })
+
+    # 4. Immediate repeats & overused content words
+    repeats = [m.group(0) for m in _IMMEDIATE_REPEAT_RE.finditer(text)]
+    if repeats:
+        findings.append({
+            "severity": "error",
+            "category": "word_repeat",
+            "message": "Immediate duplicated word(s): " + ", ".join(f"`{r}`" for r in repeats[:5]),
+        })
+        est_word_savings += len(repeats)
+
+    content_words = [w.lower() for w in words if len(w) >= 6 and w.isalpha()]
+    overused = [(w, c) for w, c in Counter(content_words).most_common(5) if c >= 4]
+    if overused:
+        findings.append({
+            "severity": "info",
+            "category": "lexical_repetition",
+            "message": "Repeated content words: " + ", ".join(f"`{w}` ({c}x)" for w, c in overused),
+        })
+
+    est_word_savings += sum(max(0, item["words"] - 25) // 2 for item in long_sents)
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "long_sentence_gt35_count": len(long_sents),
+        "filler_count": sum(c for _, _, c in filler_hits),
+        "nominalisation_count": sum(c for _, _, c in nom_hits),
+        "immediate_repeat_count": len(repeats),
+        "estimated_trimmable_words": est_word_savings,
+    }
+    stats = [
+        f"Scope: **{target_label}** ({len(words):,} words, {len(sentences)} sentences)",
+        f"Sentences >35w: **{len(long_sents)}** | Filler hits: **{metrics['filler_count']}** | Est. trimmable words: **~{est_word_savings}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Conciseness & Bloat Trimmer", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_creative_scene_craft(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, selected_chapters = _select_target_prose(bundle, prefer_active=True)
+    sentences = _split_sentences(text)
+    words = _WORD_RE.findall(text)
+    findings: List[Dict[str, Any]] = []
+
+    # 1. yWriter Goal-Conflict-Outcome & POV metadata check
+    missing_gco: List[str] = []
+    missing_pov: List[str] = []
+    for ch in selected_chapters:
+        title = str(ch.get("title", "Scene"))
+        missing_fields = [f for f in ("goal", "conflict", "outcome") if not str(ch.get(f, "") or "").strip()]
+        if missing_fields:
+            missing_gco.append(f"{title} (missing: {', '.join(missing_fields)})")
+        if not str(ch.get("pov_character", "") or "").strip():
+            missing_pov.append(title)
+    if missing_gco:
+        findings.append({
+            "severity": "warn",
+            "category": "ywriter_gco",
+            "message": "Scene(s) missing yWriter Goal/Conflict/Outcome metadata: " + "; ".join(missing_gco[:4]),
+        })
+    if missing_pov:
+        findings.append({
+            "severity": "info",
+            "category": "pov_metadata",
+            "message": "Scene(s) without an assigned POV character: " + ", ".join(f"`{t}`" for t in missing_pov[:5]),
+        })
+
+    # 2. Dialogue ratio
+    quotes = _DIALOGUE_QUOTE_RE.findall(text)
+    dialogue_words = sum(_word_count(q) for q in quotes)
+    dialogue_ratio = round(100.0 * dialogue_words / max(1, len(words)), 1) if words else 0.0
+    if len(words) >= 80 and dialogue_ratio < 5.0:
+        findings.append({
+            "severity": "info",
+            "category": "dialogue_ratio",
+            "message": f"Low spoken dialogue ratio ({dialogue_ratio}% across {len(quotes)} quote(s)); verify pacing intent.",
+        })
+
+    # 3. POV discipline & filter-word check outside dialogue (dialogue legitimately switches person)
+    narrative_only = _DIALOGUE_QUOTE_RE.sub(" ", text)
+    first_person_hits = len(re.findall(r"\b(?:I|my|me|mine|myself)\b", narrative_only))
+    third_person_hits = len(re.findall(r"\b(?:he|she|him|her|his|hers)\b", narrative_only, re.IGNORECASE))
+    if first_person_hits >= 3 and third_person_hits >= 3:
+        findings.append({
+            "severity": "warn",
+            "category": "pov_shift_hint",
+            "message": f"Mixed 1st-person ({first_person_hits}) and 3rd-person ({third_person_hits}) pronouns outside dialogue; check POV consistency.",
+        })
+
+    filter_hits = [m.group(0) for m in _FILTER_WORDS_RE.finditer(narrative_only)]
+    if filter_hits:
+        findings.append({
+            "severity": "info",
+            "category": "filter_words",
+            "message": f"{len(filter_hits)} distancing filter phrase(s) (e.g. {', '.join(f'`{f}`' for f in filter_hits[:4])}); consider direct sensory immersion.",
+        })
+
+    # 4. Adverb density & sentence pacing variation
+    adverbs = [w for w in _ADVERB_LY_RE.findall(text) if w.lower() not in _ADVERB_WHITELIST]
+    if len(words) >= 40 and (len(adverbs) / max(1, len(words))) > 0.03:
+        findings.append({
+            "severity": "info",
+            "category": "adverb_density",
+            "message": f"Elevated `-ly` adverb density ({len(adverbs)} in {len(words)} words): "
+            + ", ".join(f"`{a}`" for a in adverbs[:5]),
+        })
+
+    sent_lens = [_word_count(s) for s in sentences]
+    mean_len = sum(sent_lens) / max(1, len(sent_lens)) if sent_lens else 0.0
+    std_len = round((sum((x - mean_len) ** 2 for x in sent_lens) / max(1, len(sent_lens))) ** 0.5, 1) if sent_lens else 0.0
+
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "dialogue_quote_count": len(quotes),
+        "dialogue_ratio_pct": dialogue_ratio,
+        "missing_gco_scenes": missing_gco,
+        "missing_pov_scenes": missing_pov,
+        "filter_word_count": len(filter_hits),
+        "adverb_count": len(adverbs),
+        "sentence_length_std": std_len,
+    }
+    stats = [
+        f"Scope: **{target_label}** ({len(words):,} words | Dialogue: **{dialogue_ratio}%** | Sentence length SD: **{std_len}**)",
+        f"Filter phrases: **{len(filter_hits)}** | `-ly` adverbs: **{len(adverbs)}** | Scenes missing GCO: **{len(missing_gco)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Creative Scene Craft", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_executive_summarizer(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    plottr = bundle.get("plottr") or {"plotlines": [], "columns": [], "cards": []}
+    summary = bundle.get("summary") or {}
+    project = bundle.get("project")
+
+    total_words = int(summary.get("total_words", 0) or 0)
+    target_wc = int(getattr(project, "target_word_count", 0) or 0) if project is not None else 0
+    pct_done = round(100.0 * total_words / target_wc, 1) if target_wc > 0 else 0.0
+
+    status_counts = Counter(str(ch.get("status", "") or "Unset") for ch in chapters)
+    missing_synopses = [str(ch.get("title", "Chapter")) for ch in chapters if not str(ch.get("synopsis", "") or "").strip()]
+
+    chapter_digests: List[Dict[str, Any]] = []
+    for ch in chapters[:15]:
+        sents = _split_sentences(str(ch.get("text", "")))
+        lead = sents[0][:120].rstrip() if sents else "(empty draft)"
+        chapter_digests.append({
+            "title": str(ch.get("title", "Chapter")),
+            "words": int(ch.get("word_count", 0) or 0),
+            "status": str(ch.get("status", "") or "Unset"),
+            "synopsis": str(ch.get("synopsis", "") or ""),
+            "lead_sentence": lead,
+        })
+
+    findings: List[Dict[str, Any]] = []
+    if missing_synopses:
+        findings.append({
+            "severity": "info",
+            "category": "missing_corkboard_synopsis",
+            "message": f"{len(missing_synopses)} chapter(s) lack Corkboard synopses: "
+            + ", ".join(f"`{t}`" for t in missing_synopses[:6]),
+        })
+    for digest in chapter_digests[:8]:
+        syn = digest["synopsis"] or digest["lead_sentence"]
+        findings.append({
+            "severity": "info",
+            "category": "chapter_brief",
+            "message": f"**{digest['title']}** ({digest['words']}w, {digest['status']}): {syn}",
+        })
+
+    completed_cards = sum(1 for c in (plottr.get("cards") or []) if c.get("completed"))
+    total_cards = len(plottr.get("cards") or [])
+
+    metrics = {
+        "total_words": total_words,
+        "target_words": target_wc,
+        "percent_complete": pct_done,
+        "status_breakdown": dict(status_counts),
+        "missing_synopsis_chapters": missing_synopses,
+        "plottr_completed_cards": completed_cards,
+        "plottr_total_cards": total_cards,
+        "chapter_digests": chapter_digests,
+    }
+    stats = [
+        f"Progress: **{total_words:,} words**"
+        + (f" / {target_wc:,} target (**{pct_done}%**)" if target_wc > 0 else "")
+        + f" across **{len(chapters)}** chapter(s)",
+        f"Statuses: {', '.join(f'{k}={v}' for k, v in status_counts.items()) or 'None'} | Plottr: **{completed_cards}/{total_cards}** complete | Refs: **{summary.get('references', 0)}** | Assets: **{summary.get('figures_tables', 0)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Executive & Chapter Summarizer", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_generic_custom(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """Lightweight deterministic grounding pre-check for user-defined custom skills."""
+    summary = bundle.get("summary") or {}
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    words = _WORD_RE.findall(text)
+    sentences = _split_sentences(text)
+    stats = [
+        f"Scope: **{target_label}** ({len(words):,} words, {len(sentences)} sentences)",
+        (
+            f"Project modules: {summary.get('chapters', 0)} chapters, "
+            f"{summary.get('characters_world', 0)} bible dossiers, "
+            f"{summary.get('references', 0)} references, "
+            f"{summary.get('datasets', 0)} datasets, "
+            f"{summary.get('figures_tables', 0)} figures/tables"
+        ),
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Project Grounding Snapshot", [], stats),
+        "findings": [],
+        "metrics": {"word_count": len(words), "sentence_count": len(sentences), "summary": summary},
+    }
+
+
+# ==============================================================================
+# Built-In 1B-Optimized Offline AI Skill Catalog (7 Skills, each < 220 tokens)
+# ==============================================================================
+
+BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
+    OfflineAISkill(
+        skill_id="academic_rigor_style",
+        name="Academic Rigor & British/Plain-English Style",
+        description=(
+            "Audits passive-voice chains, dense sentences, acronym first-use definitions, "
+            "hedging qualifiers, and British/Plain-English clarity."
+        ),
+        system_prompt=(
+            "You are a precise offline academic copy-editor specialising in British and "
+            "plain-English scholarly prose. Rely strictly on the verified Python pre-check "
+            "findings and excerpt below; never invent statistics, quotes, or citations. "
+            "Deliver concise Markdown bullet points covering: (1) passive-voice chains to "
+            "convert into active claims, (2) dense >30-word sentences with tightened sample "
+            "rewrites, (3) undefined acronyms needing first-use expansion, and (4) hedging "
+            "or UK/US spelling fixes."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "refs"),
+        temperature=0.2,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_academic_rigor_style,
+    ),
+    OfflineAISkill(
+        skill_id="latex_biblatex_auditor",
+        name="LaTeX & BibLaTeX Auditor",
+        description=(
+            "Checks BibLaTeX citations (\\parencite/\\parencites/\\textcites), \\label/\\ref "
+            "parity, booktabs table hygiene, and equation/environment balance."
+        ),
+        system_prompt=(
+            "You are a strict offline LaTeX and BibLaTeX technical auditor. Use only the "
+            "verified Python pre-check diagnostics and project context provided; never guess "
+            "missing keys or line numbers. Produce concise Markdown fix steps grouped into: "
+            "(1) undefined or uncited BibLaTeX keys (\\parencite, \\parencites, \\textcites), "
+            "(2) broken or duplicate \\label/\\ref targets, (3) booktabs table upgrades "
+            "(\\toprule/\\midrule/\\bottomrule, removing vertical rules), and (4) equation "
+            "or environment balance fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "assets"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_latex_biblatex_auditor,
+    ),
+    OfflineAISkill(
+        skill_id="cross_chapter_continuity",
+        name="Cross-Chapter Continuity & Consistency",
+        description=(
+            "Checks character/place names, terminology, hyphenation, and recurring numbers "
+            "across Binder chapters, Character & World Bible, and Plottr timeline."
+        ),
+        system_prompt=(
+            "You are an offline continuity editor auditing an entire manuscript across "
+            "chapters, Character & World Bible dossiers, and Plottr beats. Base every item "
+            "strictly on the verified Python pre-check and provided excerpts; do not invent "
+            "plot events. Output concise Markdown bullets highlighting: (1) character or "
+            "place name spelling drift, (2) Bible or Plottr timeline mismatches, "
+            "(3) terminology/hyphenation inconsistencies, and (4) conflicting numbers across "
+            "chapters with concrete resolution actions."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.2,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_cross_chapter_continuity,
+    ),
+    OfflineAISkill(
+        skill_id="data_figures_citations",
+        name="Data, Figures & Citations Alignment",
+        description=(
+            "Cross-checks manuscript prose against Data Studio tables/stats, Asset Shelf "
+            "figure/table labels, and Reference Library citations."
+        ),
+        system_prompt=(
+            "You are an offline scientific reproducibility reviewer verifying alignment "
+            "between manuscript prose, Data Studio datasets, Figures & Tables Asset Shelf "
+            "labels, and Reference Library entries. Rely strictly on the verified Python "
+            "pre-check facts below; never fabricate p-values, sample sizes, or citations. "
+            "Provide concise Markdown bullets listing exact discrepancies in (1) dataset "
+            "numbers and stats, (2) unreferenced or dangling figure/table labels, and "
+            "(3) missing or uncited references."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "data", "assets"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_data_figures_citations,
+    ),
+    OfflineAISkill(
+        skill_id="conciseness_bloat_trimmer",
+        name="Conciseness & Bloat Trimmer",
+        description=(
+            "Targets sentences over 35 words, wordy filler phrases, nominalisations, and "
+            "lexical repetition, proposing tighter high-clarity rewrites."
+        ),
+        system_prompt=(
+            "You are a ruthless offline conciseness editor. Preserve 100% of factual claims, "
+            "numbers, and citations while cutting wordiness. Ground your edits strictly in "
+            "the verified Python pre-check list and excerpt below. Output concise Markdown "
+            "with: (1) tight rewrites for the flagged >35-word sentences, (2) direct "
+            "replacements for filler phrases and nominalisations, and (3) lexical repetition "
+            "cleanups with estimated word savings."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.3,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_conciseness_bloat_trimmer,
+    ),
+    OfflineAISkill(
+        skill_id="creative_scene_craft",
+        name="Creative Scene Craft",
+        description=(
+            "Evaluates yWriter Goal-Conflict-Outcome structure, POV discipline, dialogue "
+            "balance, filter words, and narrative pacing."
+        ),
+        system_prompt=(
+            "You are a constructive offline fiction developmental editor trained in yWriter "
+            "scene craft. Rely strictly on the verified Python pre-check metrics and scene "
+            "excerpt below; never invent characters or backstory. Provide concise Markdown "
+            "feedback covering: (1) Goal, Conflict, and Outcome clarity, (2) POV discipline "
+            "and filter-word tightening, (3) dialogue-to-narrative rhythm, and (4) one "
+            "concrete revision to heighten dramatic tension."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.35,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_creative_scene_craft,
+    ),
+    OfflineAISkill(
+        skill_id="executive_summarizer",
+        name="Executive & Chapter Summarizer",
+        description=(
+            "Generates structured executive briefs, abstracts, progress snapshots, and "
+            "ready-to-paste Corkboard chapter synopses."
+        ),
+        system_prompt=(
+            "You are an offline editorial summarizer creating clear executive briefs and "
+            "Corkboard synopses. Rely strictly on the verified Python pre-check counts and "
+            "project outline below; never invent findings, chapters, or word counts. Output "
+            "concise Markdown containing: (1) a 3-sentence executive abstract, (2) crisp "
+            "one-line Corkboard synopses for chapters missing them, and (3) top three "
+            "concrete next milestones based on current draft status."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr", "refs", "data", "assets"),
+        temperature=0.25,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_executive_summarizer,
+    ),
+)
+
+_BUILTIN_SKILL_MAP: Dict[str, OfflineAISkill] = {s.skill_id: s for s in BUILTIN_SKILLS}
+
+
+# ==============================================================================
+# Custom Skill Frontmatter Parser & Safe Registry
+# ==============================================================================
+
+def _sanitize_skill_id(raw_id: str) -> str:
+    """Normalizes a custom skill ID safely via PathSecurity.sanitize_filename."""
+    base = PathSecurity.sanitize_filename(str(raw_id or ""))
+    if base.lower().endswith(".md"):
+        base = base[:-3]
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_-").lower()
+    if not slug or slug in ("untitled", ".", ".."):
+        return "custom_skill"
+    return slug[:64]
+
+
+def _parse_modules_value(raw_val: str) -> Tuple[str, ...]:
+    cleaned = str(raw_val or "").strip()
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    parts = [p.strip().strip("'\"").lower() for p in re.split(r"[,\s]+", cleaned) if p.strip()]
+    valid = tuple(dict.fromkeys(p for p in parts if p in VALID_SKILL_MODULES))
+    return valid or DEFAULT_CUSTOM_MODULES
+
+
+def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optional[str] = None) -> OfflineAISkill:
+    """
+    Parses a custom `<project>/ai_skills/<id>.md` file with YAML-like frontmatter
+    (`name`, `description`, `scope`, `temperature`, `max_predict`, `modules`) + Markdown body.
+    """
+    # Strip UTF-8 BOM if saved by external editors before checking for leading '---' frontmatter.
+    text = (raw_text or "").lstrip("\ufeff")
+    meta: Dict[str, str] = {}
+    body = text.strip()
+
+    # Lightweight hand-rolled frontmatter parser avoids requiring PyYAML as a hard dependency.
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        end_idx = None
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                end_idx = idx
+                break
+        if end_idx is not None:
+            fm_lines = lines[1:end_idx]
+            body = "\n".join(lines[end_idx + 1 :]).strip()
+            current_list_key: Optional[str] = None
+            list_items: List[str] = []
+            for raw_ln in fm_lines:
+                stripped = raw_ln.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if stripped.startswith("- ") and current_list_key:
+                    list_items.append(stripped[2:].strip().strip("'\""))
+                    meta[current_list_key] = ", ".join(list_items)
+                    continue
+                if ":" in raw_ln:
+                    k, v = raw_ln.split(":", 1)
+                    key = k.strip().lower()
+                    val = v.strip().strip("'\"")
+                    if not val:
+                        current_list_key = key
+                        list_items = []
+                    else:
+                        current_list_key = None
+                        meta[key] = val
+
+    safe_id = _sanitize_skill_id(skill_id)
+    name = meta.get("name") or safe_id.replace("_", " ").replace("-", " ").title()
+    description = meta.get("description") or "Custom per-project offline AI skill."
+    scope = meta.get("scope", "entire_project").strip().lower()
+    if scope not in VALID_SKILL_SCOPES:
+        scope = "entire_project"
+    try:
+        temperature = max(0.0, min(2.0, float(meta.get("temperature", "0.25"))))
+    except ValueError:
+        temperature = 0.25
+    try:
+        max_predict = max(64, min(2048, int(meta.get("max_predict", "420"))))
+    except ValueError:
+        max_predict = 420
+    modules = _parse_modules_value(meta.get("modules", ""))
+    system_prompt = body or f"You are an offline assistant running the '{name}' skill. Be concise and grounded."
+
+    return OfflineAISkill(
+        skill_id=safe_id,
+        name=name,
+        description=description,
+        system_prompt=system_prompt,
+        scope=scope,
+        modules=modules,
+        temperature=temperature,
+        max_predict=max_predict,
+        builtin=False,
+        source_path=source_path,
+        precheck_fn=_precheck_generic_custom,
+    )
+
+
+class SkillRegistry:
+    """Registry managing built-in 1B-optimized skills and custom per-project `<project>/ai_skills/*.md`."""
+
+    @staticmethod
+    def get_builtin_skills() -> List[OfflineAISkill]:
+        return list(BUILTIN_SKILLS)
+
+    @staticmethod
+    def _skills_dir(project_root: str) -> str:
+        if not project_root or not str(project_root).strip():
+            raise ValueError("project_root must be a non-empty directory path.")
+        return PathSecurity.safe_join(os.path.abspath(project_root), CUSTOM_SKILLS_SUBDIR)
+
+    @classmethod
+    def load_custom_skills(cls, project_root: Optional[str]) -> List[OfflineAISkill]:
+        """Loads all valid custom skills from `<project_root>/ai_skills/*.md` safely."""
+        if not project_root or not os.path.isdir(project_root):
+            return []
+        try:
+            skills_dir = cls._skills_dir(project_root)
+        except (SecurityError, ValueError):
+            return []
+        if not os.path.isdir(skills_dir):
+            return []
+
+        loaded: List[OfflineAISkill] = []
+        # Pre-seed with built-in IDs so project files can never shadow built-in audit skills.
+        seen_ids = set(_BUILTIN_SKILL_MAP.keys())
+        try:
+            entries = sorted(os.listdir(skills_dir))
+        except OSError:
+            return []
+
+        for fname in entries:
+            if not fname.lower().endswith(".md") or fname.startswith("."):
+                continue
+            try:
+                fpath = PathSecurity.safe_join(skills_dir, fname)
+            except SecurityError:
+                continue
+            # Reject symlinks to prevent reading files outside `<project>/ai_skills/`.
+            if os.path.islink(fpath) or not os.path.isfile(fpath):
+                continue
+            try:
+                with open(fpath, "r", encoding="utf-8") as fh:
+                    raw = fh.read()
+                stem = os.path.splitext(fname)[0]
+                skill = parse_custom_skill_markdown(raw, skill_id=stem, source_path=fpath)
+                if skill.skill_id in seen_ids:
+                    continue
+                seen_ids.add(skill.skill_id)
+                loaded.append(skill)
+            except Exception:
+                continue
+
+        return loaded
+
+    @classmethod
+    def list_skills(cls, project_root: Optional[str] = None) -> List[OfflineAISkill]:
+        """Lists all 7 built-in skills followed by custom per-project skills (if any)."""
+        return list(BUILTIN_SKILLS) + cls.load_custom_skills(project_root)
+
+    @classmethod
+    def get_skill(cls, skill_id: str, project_root: Optional[str] = None) -> Optional[OfflineAISkill]:
+        """Finds a built-in or custom skill by ID."""
+        raw = str(skill_id or "").strip()
+        if not raw:
+            return None
+        if raw in _BUILTIN_SKILL_MAP:
+            return _BUILTIN_SKILL_MAP[raw]
+        safe_id = _sanitize_skill_id(raw)
+        if safe_id in _BUILTIN_SKILL_MAP:
+            return _BUILTIN_SKILL_MAP[safe_id]
+        for custom in cls.load_custom_skills(project_root):
+            if custom.skill_id == safe_id or custom.skill_id == raw:
+                return custom
+        return None
+
+    @classmethod
+    def save_custom_skill(cls, project_root: str, skill: OfflineAISkill) -> str:
+        """
+        Atomically saves a custom skill to `<project_root>/ai_skills/<safe_id>.md`
+        using `PathSecurity.sanitize_filename`, `PathSecurity.safe_join`, and `atomic_write`.
+        """
+        if not isinstance(skill, OfflineAISkill):
+            raise TypeError("skill must be an OfflineAISkill instance.")
+        safe_id = _sanitize_skill_id(skill.skill_id or skill.name)
+        if safe_id in _BUILTIN_SKILL_MAP:
+            raise ValueError(f"Cannot overwrite built-in skill ID '{safe_id}'. Choose a distinct custom ID.")
+
+        skills_dir = cls._skills_dir(project_root)
+        os.makedirs(skills_dir, exist_ok=True)
+        safe_fname = PathSecurity.sanitize_filename(f"{safe_id}.md")
+        target_path = PathSecurity.safe_join(skills_dir, safe_fname)
+
+        normalized = OfflineAISkill(
+            skill_id=safe_id,
+            name=skill.name or safe_id,
+            description=skill.description or "Custom per-project offline AI skill.",
+            system_prompt=skill.system_prompt,
+            scope=skill.scope if skill.scope in VALID_SKILL_SCOPES else "entire_project",
+            modules=tuple(m for m in skill.modules if m in VALID_SKILL_MODULES) or DEFAULT_CUSTOM_MODULES,
+            temperature=max(0.0, min(2.0, float(skill.temperature))),
+            max_predict=max(64, min(2048, int(skill.max_predict))),
+            builtin=False,
+            source_path=target_path,
+            precheck_fn=_precheck_generic_custom,
+        )
+        atomic_write(target_path, normalized.to_markdown())
+        return target_path
+
+    @classmethod
+    def delete_custom_skill(cls, project_root: str, skill_id: str) -> bool:
+        """Deletes a custom per-project skill file safely; never deletes built-in skills."""
+        raw = str(skill_id or "").strip()
+        if not raw or raw in _BUILTIN_SKILL_MAP:
+            return False
+        safe_id = _sanitize_skill_id(raw)
+        if safe_id in _BUILTIN_SKILL_MAP:
+            return False
+        try:
+            skills_dir = cls._skills_dir(project_root)
+            safe_fname = PathSecurity.sanitize_filename(f"{safe_id}.md")
+            target_path = PathSecurity.safe_join(skills_dir, safe_fname)
+        except (SecurityError, ValueError):
+            return False
+        # Refuse symlinks so delete_custom_skill can never unlink a target outside the project directory.
+        if not os.path.isfile(target_path) or os.path.islink(target_path):
+            return False
+        try:
+            os.unlink(target_path)
+            return True
+        except OSError:
+            return False
+
+
+def estimate_token_count(text: str) -> int:
+    """Conservative upper-bound token estimator for verifying 1B compact prompt budgets."""
+    # Counting punctuation individually approximates worst-case BPE splitting without external tokenizers.
+    tokens = re.findall(r"[A-Za-z0-9_]+|[^\sA-Za-z0-9_]", text or "")
+    return len(tokens)
+
+
+def list_skills(project_root: Optional[str] = None) -> List[OfflineAISkill]:
+    return SkillRegistry.list_skills(project_root)
+
+
+def load_custom_skills(project_root: Optional[str]) -> List[OfflineAISkill]:
+    return SkillRegistry.load_custom_skills(project_root)
+
+
+def save_custom_skill(project_root: str, skill: OfflineAISkill) -> str:
+    return SkillRegistry.save_custom_skill(project_root, skill)
+
+
+def delete_custom_skill(project_root: str, skill_id: str) -> bool:
+    return SkillRegistry.delete_custom_skill(project_root, skill_id)
+
+
+def get_skill(skill_id: str, project_root: Optional[str] = None) -> Optional[OfflineAISkill]:
+    return SkillRegistry.get_skill(skill_id, project_root)
+
+
+__all__ = [
+    "OfflineAISkill",
+    "SkillRegistry",
+    "BUILTIN_SKILLS",
+    "VALID_SKILL_SCOPES",
+    "VALID_SKILL_MODULES",
+    "CUSTOM_SKILLS_SUBDIR",
+    "parse_custom_skill_markdown",
+    "estimate_token_count",
+    "list_skills",
+    "load_custom_skills",
+    "save_custom_skill",
+    "delete_custom_skill",
+    "get_skill",
+]

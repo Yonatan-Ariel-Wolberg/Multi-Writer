@@ -1,7 +1,29 @@
-"""
-Unified Exporter & Importer for Multi-Writer.
-Compiles manuscripts into PDF, DOCX, LaTeX, HTML, and Markdown.
-Provides 100% two-way Overleaf compatibility (package import/export with BibTeX and equations).
+r"""
+Multi-Writer — Unified Manuscript Exporter & Overleaf Round-Trip Bridge
+======================================================================
+Module:       multi_writer.export.exporter
+Layer:        Exporters
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib (os, re, shutil, tempfile, zipfile, subprocess), DocxEngine, multi_writer.utils.syntax_highlighter
+
+Purpose:
+    Provides the top-level manuscript export and import façade across Markdown,
+    Overleaf-compatible LaTeX (.tex and .zip archives with BibTeX), Microsoft
+    Word (.docx via DocxEngine), and Quarto CLI rendering. Preserves display
+    and inline math, citations, figures, tables, and syntax-highlighted code
+    listings cleanly across Markdown <-> Overleaf round-trips.
+
+Key Invariants & Design Notes:
+    - Protects fenced code blocks, inline code spans, and LaTeX math environments
+      with ordered sentinel placeholders before applying Markdown regex transforms
+      so $, *, _, and backslashes inside code or equations are never corrupted.
+    - Emits stock Overleaf/TeX Live \usepackage{listings} + \usepackage{xcolor}
+      preambles lazily only when code blocks exist (\begin{lstlisting} for
+      tagged fences, \begin{verbatim} for untagged fences), and restores
+      lstlisting/minted/verbatim blocks back to Markdown fences on import.
+    - Enforces zip-bomb decompression ceilings (50 MB/member, 250 MB total),
+      depth-capped \input/\include expansion, and Quarto --no-execute with a
+      strict output-format allowlist to prevent arbitrary code execution.
 """
 
 import os
@@ -10,8 +32,14 @@ import shutil
 import tempfile
 import zipfile
 import subprocess
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from .docx_export import DocxEngine
+from ..utils.syntax_highlighter import (
+    build_latex_lstset_preamble,
+    escape_latex_inline_code,
+    latex_listings_options,
+    normalize_language,
+)
 
 
 class ManuscriptExporter:
@@ -31,29 +59,56 @@ class ManuscriptExporter:
         """
         Generates clean Overleaf-compatible LaTeX document.
         Converts Markdown headings, bold/italics, lists, and citations [@key] -> \\cite{key}.
-        Preserves fenced code blocks as \\begin{verbatim}...\\end{verbatim} and
-        LaTeX math environments (equation, align, matrices, brackets).
+        Preserves language-tagged fenced code blocks as syntax-highlighted
+        \\begin{lstlisting}[language=...] with xcolor/listings preamble, untagged fences as
+        \\begin{verbatim}...\\end{verbatim}, properly escapes inline code in \\texttt{...},
+        and preserves LaTeX math environments (equation, align, matrices, brackets).
         Integrates BibTeX bibliography if references or citation keys are present.
         """
         # 1. Protect fenced code blocks FIRST (before math or inline Markdown regexes!)
-        code_placeholders = []
+        # Ordered placeholder shielding (fenced code -> inline code -> math) prevents
+        # Markdown bold/italic/citation/image regexes from corrupting literal syntax.
+        code_placeholders: List[Tuple[str, str, str]] = []
+
+        def _parse_fence_info(info: str) -> Tuple[str, str]:
+            info_s = (info or "").strip()
+            if not info_s:
+                return "", ""
+            caption = ""
+            m_cap = re.search(r'(?:caption|title)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', info_s)
+            if m_cap:
+                caption = (m_cap.group(1) if m_cap.group(1) is not None else m_cap.group(2)).strip()
+                info_s = (info_s[: m_cap.start()] + " " + info_s[m_cap.end() :]).strip()
+            return info_s, caption
+
         def save_fenced_code(match):
             idx = len(code_placeholders)
-            code_body = match.group(1)
+            raw_lang, caption = _parse_fence_info(match.group(1))
+            code_body = match.group(2)
             if code_body.endswith("\n"):
                 code_body = code_body[:-1]
-            code_placeholders.append(code_body)
+            code_placeholders.append((raw_lang, caption, code_body))
             return f"\n%%MW_CODE_EXP_{idx}%%\n"
 
         normalized_input = content.replace("\r\n", "\n")
         content_safe = re.sub(
-            r'^[ \t]*```[^\n]*\n(.*?)^[ \t]*```[ \t]*$',
+            r'^[ \t]*```([^\n]*)\n(.*?)^[ \t]*```[ \t]*$',
             save_fenced_code,
             normalized_input,
             flags=re.MULTILINE | re.DOTALL,
         )
 
-        # 2. Protect math blocks from markdown alterations
+        # 2. Protect inline `code` BEFORE math and Markdown bold/italic regexes so $ / * / _ stay intact
+        inline_code_placeholders: List[str] = []
+
+        def save_inline_code(match):
+            idx = len(inline_code_placeholders)
+            inline_code_placeholders.append(match.group(1))
+            return f"%%MW_INLCODE_EXP_{idx}%%"
+
+        content_safe = re.sub(r'`([^`\n]+)`', save_inline_code, content_safe)
+
+        # 3. Protect math blocks from markdown alterations
         math_placeholders = []
         def save_math(match):
             idx = len(math_placeholders)
@@ -97,28 +152,14 @@ class ManuscriptExporter:
         # Convert markdown inline styling
         content_safe = re.sub(r'\*\*(.+?)\*\*', r'\\textbf{\1}', content_safe)
         content_safe = re.sub(r'(?<!\*)\*([^*]+?)\*(?!\*)', r'\\textit{\1}', content_safe)
-        content_safe = re.sub(r'`([^`]+)`', r'\\texttt{\1}', content_safe)
         content_safe = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)]+)\)', r'\\href{\2}{\1}', content_safe)
 
-
-        tex_lines = [
-            "\\documentclass[11pt,a4paper]{article}",
-            "\\usepackage[utf8]{inputenc}",
-            "\\usepackage{amsmath,amsfonts,amssymb}",
-            "\\usepackage{graphicx}",
-            "\\usepackage{hyperref}",
-            "\\usepackage{booktabs}",
-            "\\usepackage{cite}",
-            f"\\title{{{title}}}",
-            f"\\author{{{author}}}",
-            "\\date{\\today}",
-            "\\begin{document}",
-            "\\maketitle",
-            ""
-        ]
-
-        # Convert structural elements line by line
+        # Build body lines BEFORE assembling the preamble so \usepackage{listings}/\usepackage{xcolor}
+        # and the \lstset theme block are emitted only when at least one code fence is present.
+        body_lines: List[str] = []
+        has_code_blocks = bool(code_placeholders)
         in_code = False
+        in_code_env = "verbatim"
         in_itemize = False
         in_enumerate = False
 
@@ -128,85 +169,126 @@ class ManuscriptExporter:
             m_code = re.fullmatch(r'%%MW_CODE_EXP_(\d+)%%', stripped)
             if m_code:
                 if in_itemize:
-                    tex_lines.append("\\end{itemize}")
+                    body_lines.append("\\end{itemize}")
                     in_itemize = False
                 if in_enumerate:
-                    tex_lines.append("\\end{enumerate}")
+                    body_lines.append("\\end{enumerate}")
                     in_enumerate = False
                 code_idx = int(m_code.group(1))
-                tex_lines.append("\\begin{verbatim}")
-                tex_lines.append(code_placeholders[code_idx])
-                tex_lines.append("\\end{verbatim}")
+                raw_lang, caption, code_body = code_placeholders[code_idx]
+                if raw_lang:
+                    opts = latex_listings_options(raw_lang, caption=caption)
+                    begin_lst = f"\\begin{{lstlisting}}[{opts}]" if opts else "\\begin{lstlisting}"
+                    body_lines.append(begin_lst)
+                    body_lines.append(code_body)
+                    body_lines.append("\\end{lstlisting}")
+                else:
+                    body_lines.append("\\begin{verbatim}")
+                    body_lines.append(code_body)
+                    body_lines.append("\\end{verbatim}")
                 continue
 
             if stripped.startswith("```"):
+                has_code_blocks = True
                 if in_code:
-                    tex_lines.append("\\end{verbatim}")
+                    body_lines.append(f"\\end{{{in_code_env}}}")
                     in_code = False
+                    in_code_env = "verbatim"
                 else:
                     if in_itemize:
-                        tex_lines.append("\\end{itemize}")
+                        body_lines.append("\\end{itemize}")
                         in_itemize = False
                     if in_enumerate:
-                        tex_lines.append("\\end{enumerate}")
+                        body_lines.append("\\end{enumerate}")
                         in_enumerate = False
-                    tex_lines.append("\\begin{verbatim}")
+                    raw_lang, caption = _parse_fence_info(stripped[3:])
+                    if raw_lang:
+                        opts = latex_listings_options(raw_lang, caption=caption)
+                        begin_lst = f"\\begin{{lstlisting}}[{opts}]" if opts else "\\begin{lstlisting}"
+                        body_lines.append(begin_lst)
+                        in_code_env = "lstlisting"
+                    else:
+                        body_lines.append("\\begin{verbatim}")
+                        in_code_env = "verbatim"
                     in_code = True
                 continue
 
             if in_code:
-                tex_lines.append(line)
+                body_lines.append(line)
                 continue
 
             if stripped.startswith("- ") or stripped.startswith("* "):
                 if not in_itemize:
                     if in_enumerate:
-                        tex_lines.append("\\end{enumerate}")
+                        body_lines.append("\\end{enumerate}")
                         in_enumerate = False
-                    tex_lines.append("\\begin{itemize}")
+                    body_lines.append("\\begin{itemize}")
                     in_itemize = True
-                tex_lines.append(f"  \\item {stripped[2:]}")
+                body_lines.append(f"  \\item {stripped[2:]}")
                 continue
             elif in_itemize and not stripped.startswith("- ") and not stripped.startswith("* ") and stripped:
-                tex_lines.append("\\end{itemize}")
+                body_lines.append("\\end{itemize}")
                 in_itemize = False
 
             if re.match(r'^\d+\.\s+', stripped):
                 if not in_enumerate:
                     if in_itemize:
-                        tex_lines.append("\\end{itemize}")
+                        body_lines.append("\\end{itemize}")
                         in_itemize = False
-                    tex_lines.append("\\begin{enumerate}")
+                    body_lines.append("\\begin{enumerate}")
                     in_enumerate = True
                 item_text = re.sub(r'^\d+\.\s+', '', stripped)
-                tex_lines.append(f"  \\item {item_text}")
+                body_lines.append(f"  \\item {item_text}")
                 continue
             elif in_enumerate and stripped:
-                tex_lines.append("\\end{enumerate}")
+                body_lines.append("\\end{enumerate}")
                 in_enumerate = False
 
             if stripped.startswith("#### "):
-                tex_lines.append(f"\\paragraph{{{stripped[5:]}}}")
+                body_lines.append(f"\\paragraph{{{stripped[5:]}}}")
             elif stripped.startswith("### "):
-                tex_lines.append(f"\\subsubsection{{{stripped[4:]}}}")
+                body_lines.append(f"\\subsubsection{{{stripped[4:]}}}")
             elif stripped.startswith("## "):
-                tex_lines.append(f"\\subsection{{{stripped[3:]}}}")
+                body_lines.append(f"\\subsection{{{stripped[3:]}}}")
             elif stripped.startswith("# "):
-                tex_lines.append(f"\\section{{{stripped[2:]}}}")
+                body_lines.append(f"\\section{{{stripped[2:]}}}")
             elif stripped.startswith("> "):
-                tex_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
+                body_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
             else:
-                tex_lines.append(stripped)
+                body_lines.append(stripped)
 
         if in_itemize:
-            tex_lines.append("\\end{itemize}")
+            body_lines.append("\\end{itemize}")
         if in_enumerate:
-            tex_lines.append("\\end{enumerate}")
+            body_lines.append("\\end{enumerate}")
         if in_code:
-            tex_lines.append("\\end{verbatim}")
+            body_lines.append(f"\\end{{{in_code_env}}}")
+
+        tex_lines = [
+            "\\documentclass[11pt,a4paper]{article}",
+            "\\usepackage[utf8]{inputenc}",
+            "\\usepackage{amsmath,amsfonts,amssymb}",
+            "\\usepackage{graphicx}",
+            "\\usepackage{hyperref}",
+            "\\usepackage{booktabs}",
+            "\\usepackage{cite}",
+        ]
+        if has_code_blocks:
+            tex_lines.append("\\usepackage{listings}")
+            tex_lines.append("\\usepackage{xcolor}")
+            tex_lines.append(build_latex_lstset_preamble())
+        tex_lines.extend([
+            f"\\title{{{title}}}",
+            f"\\author{{{author}}}",
+            "\\date{\\today}",
+            "\\begin{document}",
+            "\\maketitle",
+            "",
+        ])
+        tex_lines.extend(body_lines)
 
         # Bibliography support
-        has_citations = "\\cite{" in "\n".join(tex_lines)
+        has_citations = "\\cite{" in "\n".join(body_lines)
         if has_citations or ref_manager is not None:
             bib_basename = os.path.splitext(os.path.basename(bib_filename))[0]
             tex_lines.append("")
@@ -217,6 +299,11 @@ class ManuscriptExporter:
         tex_lines.append("\\end{document}")
 
         raw_tex = "\n".join(tex_lines)
+
+        # Restore preserved inline code with single-pass LaTeX escaping (avoids double-escaping braces/backslashes)
+        for i, code_span in enumerate(inline_code_placeholders):
+            escaped_code = escape_latex_inline_code(code_span)
+            raw_tex = raw_tex.replace(f"%%MW_INLCODE_EXP_{i}%%", f"\\texttt{{{escaped_code}}}")
 
         # Restore preserved math blocks
         for i, math_code in enumerate(math_placeholders):
@@ -252,6 +339,7 @@ class ManuscriptExporter:
         If `content` is already a complete LaTeX document (contains \\documentclass and
         \\begin{document}), writes it directly without double-wrapping.
         """
+        # Pass complete standalone LaTeX sources through verbatim to avoid double \documentclass wrapping
         if r"\documentclass" in content and r"\begin{document}" in content:
             tex_content = content
         else:
@@ -363,7 +451,27 @@ class ManuscriptExporter:
         body = re.sub(r'\\texttt\{([^}]+)\}', r'`\1`', body)
         body = re.sub(r'\\href\{([^}]+)\}\{([^}]+)\}', r'[\2](\1)', body)
 
-        # Verbatim / Code blocks
+        # Map lstlisting, minted, and verbatim blocks back to language-normalized Markdown code fences
+        def _lst_to_md(m):
+            opts = m.group(1) or ""
+            code_body = m.group(2).strip("\n")
+            lm = re.search(r"language\s*=\s*\{?([^},\]]+)\}?", opts, re.IGNORECASE)
+            lang = normalize_language(lm.group(1)) if lm else ""
+            fence_tag = "" if lang in ("", "plain") else lang
+            return f"```{fence_tag}\n{code_body}\n```"
+
+        body = re.sub(
+            r'\\begin\{lstlisting\}(?:\[([^\]]*)\])?(.*?)\\end\{lstlisting\}',
+            _lst_to_md,
+            body,
+            flags=re.DOTALL,
+        )
+        body = re.sub(
+            r'\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]+)\}(.*?)\\end\{minted\}',
+            lambda m: f"```{normalize_language(m.group(1))}\n{m.group(2).strip(chr(10))}\n```",
+            body,
+            flags=re.DOTALL,
+        )
         body = re.sub(r'\\begin\{verbatim\}(.*?)\\end\{verbatim\}', r'```\n\1\n```', body, flags=re.DOTALL)
 
         # Quotes
@@ -407,6 +515,7 @@ class ManuscriptExporter:
         tex_files = {}
         bib_files = {}
 
+        # Enforce per-member (50 MB) and aggregate (250 MB) uncompressed ceilings against zip bombs
         total_bytes = 0
         with zipfile.ZipFile(zip_path, "r") as zf:
             for info in zf.infolist():
@@ -440,7 +549,7 @@ class ManuscriptExporter:
             if not chosen_tex:
                 chosen_tex = next(iter(user_tex_files.keys()))
 
-        # Recursively expand \input{...} and \include{...} across bundled .tex files
+        # Recursively expand \input{...} and \include{...} across bundled .tex files (depth<=10 blocks cyclic includes)
         def _expand_zip_inputs(tex_str: str, depth: int = 0) -> str:
             if depth > 10:
                 return tex_str
@@ -482,6 +591,8 @@ class ManuscriptExporter:
         if ext not in cls.ALLOWED_QUARTO_FORMATS:
             raise ValueError(f"Unsupported Quarto output format: {ext!r}")
 
+        # Hardened subprocess invocation: --no-execute blocks untrusted chunk execution,
+        # ALLOWED_QUARTO_FORMATS constrains --to, and '--' stops leading-dash filename flag injection.
         safe_out_name = re.sub(r'[^a-zA-Z0-9._\-]', '_', os.path.basename(output_path)).lstrip("-") or f"output.{ext}"
 
         with tempfile.TemporaryDirectory(prefix="multiwriter_quarto_") as tmp_dir:

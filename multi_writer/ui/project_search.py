@@ -1,7 +1,21 @@
 """
-Project-Wide Search & Replace Engine and Dialog for Multi-Writer.
-Scans all non-trash Binder documents, synopses, and notes, and performs atomic
-cross-project replacement via MultiWriterProject.save_text() / save().
+Multi-Writer — Project-Wide Search & Atomic Replace Dialog
+======================================================================
+Module:       multi_writer.ui.project_search
+Layer:        Desktop UI
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (re); multi_writer.core.project; multi_writer.ui.theme; optional PySide6 via qt_compat
+
+Purpose:
+    Provides the pure-Python project search/replace engine and Qt dialog that
+    scans all non-trash Binder chapters, synopses, and notes in deterministic
+    DFS order and persists replacements atomically through `MultiWriterProject`.
+
+Key Invariants & Design Notes:
+    - Strictly excludes the Trash folder and all Trash descendants (`is_descendant`)
+      so deleted drafts never pollute search hits or get silently modified.
+    - Persists every replacement through `project.save_text()` + `project.save()`
+      to preserve atomic writes, word counts, and version attribution.
 """
 
 import re
@@ -10,23 +24,28 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from ..core.project import MultiWriterProject, BinderItem
 from .theme import get_theme_tokens
 
-try:
-    from PyQt6.QtWidgets import (
-        QDialog,
-        QVBoxLayout,
-        QHBoxLayout,
-        QLineEdit,
-        QCheckBox,
-        QPushButton,
-        QLabel,
-        QListWidget,
-        QListWidgetItem,
-        QMessageBox,
-    )
-    from PyQt6.QtCore import Qt, pyqtSignal
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from .qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None:
+    QDialog = QtWidgets.QDialog
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QLineEdit = QtWidgets.QLineEdit
+    QCheckBox = QtWidgets.QCheckBox
+    QPushButton = QtWidgets.QPushButton
+    QLabel = QtWidgets.QLabel
+    QListWidget = QtWidgets.QListWidget
+    QListWidgetItem = QtWidgets.QListWidgetItem
+    QMessageBox = QtWidgets.QMessageBox
+    Qt = QtCore.Qt
+else:
 
     class _DummySignal:
         def __init__(self):

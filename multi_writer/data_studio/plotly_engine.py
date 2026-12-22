@@ -1,7 +1,25 @@
 """
-Pure-Python Offline Interactive Plotly & Charting Engine for Multi-Writer.
-Supports 20+ chart types with interactive SVG/HTML rendering (zero external CDNs),
-LaTeX pgfplots/tikz code generation, and 1-click export to Word and Markdown.
+Multi-Writer — Offline Interactive Plotly & Charting Engine
+======================================================================
+Module:       multi_writer.data_studio.plotly_engine
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (math, html, typing)
+
+Purpose:
+    Renders standalone interactive SVG/HTML charts and LaTeX TikZ/pgfplots
+    code snippets directly in pure Python for the Multi-Writer Data Studio.
+    Enables offline visualization previews and one-click Overleaf/Markdown
+    exports without relying on browser CDNs or external plotting libraries.
+
+Key Invariants & Design Notes:
+    - 100% offline SVG/HTML output with zero external script or CDN fetches;
+      user-supplied titles, chart labels, and SVG <title> tooltips are escaped
+      via html.escape() to prevent HTML/SVG markup injection.
+    - Geometry guards (max(1, n), max(1e-6, y_span), SVG large-arc flags, and
+      [0, 1] alpha clamping) prevent division-by-zero and invalid SVG paths on
+      degenerate or single-point datasets.
+    - Zero eval()/exec() and zero direct PyQt6 UI imports.
 """
 
 import math
@@ -36,6 +54,7 @@ class PlotlyEngine:
         chart_type = chart_type.lower()
         svg_content = cls._generate_chart_svg(chart_type, data, width, height)
 
+        # Inline styles and escaped headers keep the widget self-contained offline and safe from HTML injection
         return f"""<div class="plotly-container" style="background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 18px; margin: 16px 0; max-width: {width}px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #1e293b; padding-bottom: 8px;">
         <span style="color: #f8fafc; font-weight: 700; font-size: 14px;">{html.escape(title)}</span>
@@ -67,6 +86,7 @@ class PlotlyEngine:
                 x = pad + i * (chart_w / max(1, n)) + 7
                 y = (h - pad) - bar_h
                 color = cls.PALETTE[i % len(cls.PALETTE)]
+                # Escape labels inside <title> and <text> so raw data cannot break SVG XML or inject markup
                 elements.append(f'<rect x="{x}" y="{y}" width="{bar_w}" height="{bar_h}" fill="{color}" rx="4"><title>{html.escape(str(lbl))}: {val}</title></rect>')
                 elements.append(f'<text x="{x + bar_w/2}" y="{h - pad + 16}" fill="#94a3b8" font-size="10" text-anchor="middle">{html.escape(str(lbl))}</text>')
                 elements.append(f'<text x="{x + bar_w/2}" y="{y - 6}" fill="#f8fafc" font-size="10" text-anchor="middle">{val}</text>')
@@ -78,6 +98,7 @@ class PlotlyEngine:
             y_vals = data.get("y", [1, 4, 9, 16])
             min_y = min(y_vals) if y_vals else 0
             max_y = max(y_vals) if y_vals else 1
+            # Floor y_span at 1e-6 so flat/constant series do not trigger ZeroDivisionError
             y_span = max(1e-6, max_y - min_y)
             n = len(x_vals)
             pts = []
@@ -86,12 +107,14 @@ class PlotlyEngine:
                 f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{h-pad}" stroke="#334155" stroke-width="1.5"/>'
             ]
             for i, (xv, yv) in enumerate(zip(x_vals, y_vals)):
+                # max(1, n - 1) avoids ZeroDivisionError when rendering a single point
                 px = pad + (i / max(1, n - 1)) * chart_w
                 py = (h - pad) - ((yv - min_y) / y_span) * chart_h
                 pts.append((px, py, xv, yv))
 
             pts_str = " ".join(f"{p[0]},{p[1]}" for p in pts)
             if chart_type == "area":
+                # Anchor start and end vertices back to the baseline (y = h - pad) to close the shaded polygon
                 area_poly = f"{pts[0][0]},{h-pad} {pts_str} {pts[-1][0]},{h-pad}"
                 elements.append(f'<polygon points="{area_poly}" fill="#6366f1" fill-opacity="0.25"/>')
             if chart_type in ("line", "area"):
@@ -115,9 +138,11 @@ class PlotlyEngine:
                 angle_acc += span
                 x1, y1 = cx + r * math.cos(a1), cy + r * math.sin(a1)
                 x2, y2 = cx + r * math.cos(a2), cy + r * math.sin(a2)
+                # SVG arc syntax requires large-arc-flag=1 for slices spanning more than 180 degrees
                 large = 1 if span > math.pi else 0
                 color = cls.PALETTE[i % len(cls.PALETTE)]
                 if inner_r > 0:
+                    # Donut wedge traces outer arc clockwise (sweep=1) and returns along inner arc CCW (sweep=0)
                     ix1, iy1 = cx + inner_r * math.cos(a1), cy + inner_r * math.sin(a1)
                     ix2, iy2 = cx + inner_r * math.cos(a2), cy + inner_r * math.sin(a2)
                     d = f"M {x1} {y1} A {r} {r} 0 {large} 1 {x2} {y2} L {ix2} {iy2} A {inner_r} {inner_r} 0 {large} 0 {ix1} {iy1} Z"
@@ -139,6 +164,7 @@ class PlotlyEngine:
                 for c_idx, val in enumerate(row):
                     x = pad + c_idx * cell_w
                     y = pad + r_idx * cell_h
+                    # Rescale correlation coefficients [-1, 1] -> [0, 1] alpha; clamp generic heatmap intensities to [0, 1]
                     norm = max(0.0, min(1.0, (float(val) + 1.0) / 2.0)) if chart_type == "correlation_matrix" else max(0.0, min(1.0, float(val)))
                     col_hex = f"rgba(99, 102, 241, {norm:.2f})"
                     elements.append(f'<rect x="{x}" y="{y}" width="{cell_w-2}" height="{cell_h-2}" fill="{col_hex}" rx="3"><title>R{r_idx+1} C{c_idx+1}: {val}</title></rect>')
@@ -179,6 +205,7 @@ class PlotlyEngine:
         elif chart_type in ("bar", "grouped_bar"):
             labels = data.get("labels", ["A", "B", "C"])
             values = data.get("values", [10, 20, 15])
+            # Declare symbolic x coords + xtick=data so pgfplots accepts string category names on the x-axis
             sym_coords = ",".join(f"{lbl}" for lbl in labels)
             coords = " ".join(f"({lbl},{val})" for lbl, val in zip(labels, values))
             return f"""\\begin{{figure}}[htbp]

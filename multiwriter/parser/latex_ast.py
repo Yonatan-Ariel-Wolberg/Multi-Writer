@@ -1,9 +1,31 @@
-"""
-LaTeX Abstract Syntax Tree (AST) & Document Tokenizer for Multi-Writer.
-Parses modular LaTeX source documents, nested formatting, BibLaTeX & natbib
-citations, clickable cross-references & hyperlinks, booktabs/xltabular/longtable
-blocks with spans & footnotes, subfigure-aware figures, equations, lists,
-callouts, code listings, refsegments, and nomenclature into structured tokens.
+r"""
+Multi-Writer — LaTeX AST Parser, Layout Extractor & Safe Macro Expander
+======================================================================
+Module:       multiwriter.parser.latex_ast
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib (hashlib, re, dataclasses), multiwriter.parser.bib_resolver, multiwriter.parser.math_extractor
+
+Purpose:
+    Implements the core LaTeX Abstract Syntax Tree (AST) tokenizer, preamble
+    page-geometry extractor, bounded user-macro expander, recursive inline run
+    parser, and rich table/subfloat parser powering Multi-Writer's dual-engine
+    LaTeX-to-Word compiler. Converts modular Overleaf sources into structured
+    AST nodes and OpenXML-ready runs while preserving math, citations,
+    cross-references, figures, tables, TikZ diagrams, and code listings.
+
+Key Invariants & Design Notes:
+    - Safe macro expansion (extract_user_macros / expand_user_macros) shields
+      built-in structural commands (_PROTECTED_BUILTIN_COMMANDS), caps recursion
+      depth (<=32) and expanded size against macro bombs, and never expands
+      inside macro definitions or verbatim/lstlisting/minted environments.
+    - Preserves balanced-brace argument extraction, BibLaTeX/natbib multi-group
+      citations, cleveref (\cref/\Cref) label grouping, \verb|...|/\texttt{...}
+      monospace runs, \multicolumn/\multirow booktabs/longtable grids, and
+      parent-vs-subfigure caption/label isolation.
+    - Maps arbitrary \label{...} keys via sanitize_bookmark_name to valid
+      <=40-character ISO/IEC 29500 Word bookmark names with deterministic SHA-1
+      suffixes to guarantee collision-free clickable cross-references.
 """
 
 import hashlib
@@ -72,7 +94,7 @@ _PROTECTED_BUILTIN_COMMANDS = frozenset({
     "cite", "cites", "parencite", "parencites", "textcite", "textcites", "autocite", "autocites",
     "citep", "citet", "citealp", "citealt", "citeauthor", "citeyear", "citeyearpar",
     # Formatting & hyperlinks
-    "textbf", "textit", "emph", "underline", "texttt", "textrm", "textsf", "textsc",
+    "textbf", "textit", "emph", "underline", "texttt", "verb", "textrm", "textsf", "textsc",
     "textsuperscript", "textsubscript", "MakeUppercase", "textcolor", "href", "url", "path",
     "enquote", "mbox", "fbox", "resizebox", "shortstack", "makecell", "multicolumn", "multirow",
     "item", "num", "SI", "qty", "texorpdfstring", "operatorname", "mathrm", "mathbf", "mathit",
@@ -154,7 +176,7 @@ def _split_top_level_options(opt_str: str) -> List[str]:
 def _apply_geometry_option_list(opt_str: str, state: Dict[str, Any]) -> None:
     """Parse a single `geometry` option string into `state` (margin, top/bottom/left/right/inner/outer, paper)."""
     tokens = _split_top_level_options(opt_str)
-    # Apply broad shorthands first, then axis shorthands, then individual sides
+    # Preserve TeX geometry precedence: broad margin= first, then hmargin/vmargin, then individual sides
     broad: List[Tuple[str, str]] = []
     axis_pairs: List[Tuple[str, str]] = []
     specific: List[Tuple[str, str]] = []
@@ -352,8 +374,8 @@ def extract_document_layout(tex_source: str) -> Dict[str, Any]:
                 state["line_spacing_source"] = "singlespacing"
                 state["has_explicit_spacing"] = True
 
-    # 4. Parse explicit spacing commands in preamble and top-level opening of body
-    #    (strip table/figure/minipage/quote/spacing environments from body scan to avoid local overrides)
+    # Scan only the preamble and pre-section body opening so local spacing overrides inside
+    # tables, figures, or minipages do not corrupt the document-wide line_spacing setting.
     body_prefix = early_body
     first_struct = re.search(r"\\(?:chapter|section|begin\{table|begin\{figure|begin\{minipage)", body_prefix)
     if first_struct:
@@ -540,10 +562,10 @@ def _expand_macros_single_pass(
     pos = 0
     n = len(text)
 
-    # Protected regions: macro definitions + verbatim/lstlisting environments
+    # Protected regions: never expand macros inside macro definitions or raw verbatim/lstlisting/minted blocks
     protect_pat = re.compile(
         r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?(?![a-zA-Z])|"
-        r"\\begin\{(verbatim|lstlisting\*?)\}"
+        r"\\begin\{(verbatim|lstlisting\*?|minted\*?)\}"
     )
 
     def _emit_str(chunk: str) -> None:
@@ -684,10 +706,11 @@ def expand_user_macros(
     if not active_macros:
         return tex_source
 
+    # Anti-macro-bomb circuit breakers: cap both iteration depth and total expanded character count
     depth_cap = max(1, min(int(max_depth), 32))
     max_output_chars = max(len(tex_source) * 16, 2_000_000)
 
-    # Longest-first alternation with strict alphabetic boundary
+    # Longest-first alternation with negative alphabetic lookahead prevents prefix hijacking (\foo vs \foobar)
     names_sorted = sorted(active_macros.keys(), key=len, reverse=True)
     macro_re = re.compile(r"\\(" + "|".join(re.escape(nm) for nm in names_sorted) + r")(?![a-zA-Z])")
 
@@ -706,6 +729,7 @@ def sanitize_bookmark_name(label: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_]", "_", raw)
     cleaned = re.sub(r"_+", "_", cleaned).strip("_")
     name = f"ref_{cleaned}" if cleaned else "ref_target"
+    # ISO/IEC 29500 restricts Word bookmark names to <=40 ASCII identifier characters; append SHA-1 on truncation
     if len(name) > 40:
         digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
         name = f"{name[:31]}_{digest}"
@@ -718,6 +742,7 @@ def _strip_line_comments(text: str) -> str:
         i = 0
         n = len(line)
         cut = n
+        # Step over escaped sequences (e.g. \%, \\) in pairs so literal percents never trigger comment truncation
         while i < n:
             if line[i] == "\\":
                 i += 2
@@ -993,6 +1018,7 @@ def parse_latex_to_runs(
             return
         if uppercase:
             chunk = chunk.upper()
+        # Coalesce adjacent runs sharing identical formatting and link targets to minimize Word XML run bloat
         if runs:
             prev = runs[-1]
             if (
@@ -1054,6 +1080,7 @@ def parse_latex_to_runs(
                         url=url,
                     )
 
+        # Scan character-by-character dispatching inline math ($...$), scoped groups ({...}), and \commands
         while i < n:
             ch = s[i]
 
@@ -1372,6 +1399,28 @@ def parse_latex_to_runs(
                         )
                         i = end_p
                         continue
+
+                # \verb<delim>...<delim> and \verb*<delim>...<delim> accept any non-whitespace delimiter character
+                if cmd == "verb":
+                    if after_cmd < n and not s[after_cmd].isspace():
+                        delim = s[after_cmd]
+                        end_d = s.find(delim, after_cmd + 1)
+                        if end_d != -1:
+                            _flush_plain()
+                            _emit(
+                                s[after_cmd + 1 : end_d],
+                                bold=bold,
+                                italic=italic,
+                                mono=True,
+                                sub=sub,
+                                sup=sup,
+                                uppercase=uppercase,
+                                url=url,
+                            )
+                            i = end_d + 1
+                            continue
+                    i = after_cmd
+                    continue
 
                 # \code{...}, \texttt{...}, \path{...}, \url{...}
                 if cmd in ("code", "texttt", "path", "url", "nolinkurl"):
@@ -1920,6 +1969,8 @@ def parse_latex_table_block_rich(
     raw_table_body = tab_inner[idx:].strip()
     footnotes: List[str] = []
 
+    # longtable/xltabular repeat headers/footers across page breaks; keep only the first header
+    # and harvest \endlastfoot rows as table footnotes so duplicated header rows are not emitted.
     if r"\endlastfoot" in raw_table_body:
         idx_lastfoot = raw_table_body.find(r"\endlastfoot")
         idx_endfoot = raw_table_body.rfind(r"\endfoot", 0, idx_lastfoot)
@@ -1959,6 +2010,7 @@ def parse_latex_table_block_rich(
     for marker in (r"\endhead", r"\endfoot", r"\endlastfoot"):
         table_body = table_body.replace(marker, "")
 
+    # Split table rows (\\) and cells (&) only at brace depth 0 so nested macros and escaped \& stay intact
     rows_raw: List[List[str]] = []
     cur_row: List[str] = []
     cur_cell: List[str] = []
@@ -2110,7 +2162,7 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
         r"\\begin\{(titlepage|landscape|refsegment|figure\*?|sidewaysfigure\*?|"
         r"tikzpicture|pgfpicture|forest|circuitikz|"
         r"table\*?|sidewaystable\*?|longtable\*?|xltabular\*?|tabularx\*?|tabular\*?|"
-        r"lstlisting\*?|verbatim|tcolorbox|subequations|equation\*?|align\*?|gather\*?|"
+        r"lstlisting\*?|minted\*?|verbatim|tcolorbox|subequations|equation\*?|align\*?|gather\*?|"
         r"displaymath|itemize|enumerate|description)\}|"
         r"\\end\{(landscape|refsegment)\}|"
         r"\\\[|"
@@ -2176,6 +2228,7 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                 tm = tikz_inner_pat.search(block)
                 has_inc = bool(re.search(r"\\includegraphics(?:\[[^\]]*\])?\{", block))
                 has_subfig = bool(re.search(r"\\begin\{subfigure\*?\}", block))
+                # Promote pure TikZ/PGFPlots/Forest figures (no external image or subfigures) to native tikz AST nodes
                 if tm and not has_inc and not has_subfig:
                     t_env = tm.group(1)
                     t_end = _find_matching_env_end(block, t_env, tm.end())
@@ -2204,7 +2257,7 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                     elements.append({"type": "figure", "content": block})
             elif base_env in ("table", "sidewaystable", "longtable", "xltabular", "tabularx", "tabular"):
                 elements.append({"type": "table", "content": block, "standalone_tabular": base_env in ("tabularx", "tabular")})
-            elif base_env in ("lstlisting", "verbatim"):
+            elif base_env in ("lstlisting", "minted", "verbatim"):
                 elements.append({"type": "code_block", "content": block})
             elif base_env == "tcolorbox":
                 elements.append({"type": "callout_box", "content": block})

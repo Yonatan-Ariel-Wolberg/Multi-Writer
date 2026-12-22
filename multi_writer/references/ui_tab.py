@@ -1,45 +1,313 @@
 """
-Full Reference Library View (Zotero & Mendeley interface).
-Table view with live search, bibliography generator, metadata inspector, and BibTeX sync.
+Multi-Writer — Reference Library & Citation Audit Tab UI
+======================================================================
+Module:       multi_writer.references.ui_tab
+Layer:        References
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
+              multi_writer.references.manager
+
+Purpose:
+    Implements the full Zotero/Mendeley/JabRef-style Reference Library tab
+    with live search, multi-style bibliography previews, an editable raw
+    BibTeX inspector, manuscript-wide citation auditing, PDF annotation
+    extraction into Research Notes, and opt-in DOI/PMID/arXiv/ISBN lookup.
+
+Key Invariants & Design Notes:
+    - Air-gap safety by default: `chk_allow_network` starts unchecked and both
+      UI handlers and `fetch_identifier_metadata` enforce explicit opt-in
+      before performing any external HTTPS query.
+    - PySide6-first via qt_compat with zero direct PyQt6 imports and dynamic
+      headless widget shims; all library updates persist atomically via
+      ReferenceManager.save().
 """
 
-from typing import Optional
-from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, 
-                             QTableWidgetItem, QHeaderView, QLineEdit, QPushButton, 
-                             QSplitter, QTextEdit, QLabel, QFileDialog, QMessageBox, 
-                             QComboBox, QDialog, QFormLayout)
-from PyQt6.QtCore import Qt, pyqtSignal
-from .manager import ReferenceManager, ReferenceItem
+import os
+from typing import Any, Dict, List, Optional
+
+from .manager import (
+    ReferenceItem,
+    ReferenceManager,
+    audit_project_citations,
+    extract_pdf_annotations,
+    fetch_identifier_metadata,
+    format_pdf_annotations_markdown,
+)
+
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QCheckBox = QtWidgets.QCheckBox
+    QComboBox = QtWidgets.QComboBox
+    QDialog = QtWidgets.QDialog
+    QFileDialog = QtWidgets.QFileDialog
+    QFormLayout = QtWidgets.QFormLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QHeaderView = QtWidgets.QHeaderView
+    QLabel = QtWidgets.QLabel
+    QLineEdit = QtWidgets.QLineEdit
+    QMessageBox = QtWidgets.QMessageBox
+    QPushButton = QtWidgets.QPushButton
+    QSplitter = QtWidgets.QSplitter
+    QTableWidget = QtWidgets.QTableWidget
+    QTableWidgetItem = QtWidgets.QTableWidgetItem
+    QTabWidget = QtWidgets.QTabWidget
+    QTextEdit = QtWidgets.QTextEdit
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QWidget = QtWidgets.QWidget
+    Qt = QtCore.Qt
+    QFont = QtGui.QFont
+else:
+
+    class _DummySignal:
+        def __init__(self):
+            self._cbs = []
+
+        def connect(self, cb):
+            self._cbs.append(cb)
+
+        def disconnect(self, cb=None):
+            if cb is None:
+                self._cbs.clear()
+            elif cb in self._cbs:
+                self._cbs.remove(cb)
+
+        def emit(self, *args, **kwargs):
+            for cb in list(self._cbs):
+                cb(*args, **kwargs)
+
+    def pyqtSignal(*_args, **_kwargs):
+        return _DummySignal()
+
+    class _DummyModelIndex:
+        def __init__(self, row_idx: int):
+            self._row = row_idx
+
+        def row(self) -> int:
+            return self._row
+
+    class _DummySelectionModel:
+        def __init__(self, owner):
+            self._owner = owner
+
+        def selectedRows(self):
+            r = getattr(self._owner, "_selected_row", -1)
+            return [_DummyModelIndex(r)] if r >= 0 else []
+
+    class _DummyWidget:
+        def __init__(self, *args, **kwargs):
+            self._signals: Dict[str, _DummySignal] = {}
+            self._text = args[0] if (args and isinstance(args[0], str)) else ""
+            self._stylesheet = ""
+            self._items: List[str] = []
+            self._cells: Dict[tuple, Any] = {}
+            self._rows = 0
+            self._cols = 0
+            self._selected_row = -1
+            self._checked = False
+
+        def __getattr__(self, name: str):
+            # Auto-stub signals and layout setters so headless unit tests exercise full tab workflows
+            if name.startswith("_"):
+                raise AttributeError(name)
+            if name.endswith("Changed") or name in ("clicked", "returnPressed"):
+                if name not in self._signals:
+                    self._signals[name] = _DummySignal()
+                return self._signals[name]
+            return lambda *a, **k: self
+
+        def setStyleSheet(self, css: str = ""):
+            self._stylesheet = str(css)
+
+        def styleSheet(self) -> str:
+            return self._stylesheet
+
+        def text(self) -> str:
+            return self._text
+
+        def setText(self, val: str):
+            self._text = str(val)
+
+        def toPlainText(self) -> str:
+            return self._text
+
+        def setPlainText(self, val: str):
+            self._text = str(val)
+
+        def setMarkdown(self, val: str):
+            self._text = str(val)
+
+        def isChecked(self) -> bool:
+            return bool(self._checked)
+
+        def setChecked(self, val: bool):
+            self._checked = bool(val)
+
+        def addItems(self, items):
+            for it in items:
+                self._items.append(str(it))
+            if self._items and not self._text:
+                self._text = self._items[0]
+
+        def currentText(self) -> str:
+            return self._text or (self._items[0] if self._items else "")
+
+        def setCurrentText(self, val: str):
+            self._text = str(val)
+
+        def setRowCount(self, n: int):
+            self._rows = int(n)
+            if n == 0:
+                self._cells.clear()
+
+        def rowCount(self) -> int:
+            return self._rows
+
+        def setColumnCount(self, n: int):
+            self._cols = int(n)
+
+        def insertRow(self, r: int):
+            self._rows = max(self._rows, int(r) + 1)
+
+        def setItem(self, r: int, c: int, item: Any):
+            self._cells[(r, c)] = item
+
+        def item(self, r: int, c: int):
+            return self._cells.get((r, c))
+
+        def selectRow(self, r: int):
+            self._selected_row = int(r)
+            if "itemSelectionChanged" in self._signals:
+                self._signals["itemSelectionChanged"].emit()
+
+        def selectionModel(self):
+            return _DummySelectionModel(self)
+
+        def horizontalHeader(self):
+            class _H:
+                def setSectionResizeMode(self, *a, **k):
+                    pass
+
+            return _H()
+
+    QWidget = _DummyWidget
+    QVBoxLayout = _DummyWidget
+    QHBoxLayout = _DummyWidget
+    QLineEdit = _DummyWidget
+    QPushButton = _DummyWidget
+    QSplitter = _DummyWidget
+    QTextEdit = _DummyWidget
+    QLabel = _DummyWidget
+    QComboBox = _DummyWidget
+    QCheckBox = _DummyWidget
+    QTabWidget = _DummyWidget
+    QFormLayout = _DummyWidget
+    QTableWidgetItem = _DummyWidget
+
+    class QTableWidget(_DummyWidget):
+        class SelectionBehavior:
+            SelectRows = 0
+
+    class QHeaderView(_DummyWidget):
+        class ResizeMode:
+            ResizeToContents = 0
+            Stretch = 1
+
+    class QDialog(_DummyWidget):
+        class DialogCode:
+            Accepted = 1
+            Rejected = 0
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    class QFileDialog(_DummyWidget):
+        @staticmethod
+        def getOpenFileName(*_a, **_k):
+            return ("", "")
+
+        @staticmethod
+        def getSaveFileName(*_a, **_k):
+            return ("", "")
+
+    class QMessageBox(_DummyWidget):
+        class StandardButton:
+            Yes = 1
+            No = 0
+
+        @staticmethod
+        def information(*_a, **_k):
+            pass
+
+        @staticmethod
+        def warning(*_a, **_k):
+            pass
+
+        @staticmethod
+        def critical(*_a, **_k):
+            pass
+
+        @staticmethod
+        def question(*_a, **_k):
+            return QMessageBox.StandardButton.No
+
+    class QFont:
+        def __init__(self, *_a, **_k):
+            pass
+
+    class Qt:
+        class Orientation:
+            Horizontal = 1
+            Vertical = 2
+
+        class AlignmentFlag:
+            AlignCenter = 0
 
 
 class ReferenceLibraryTab(QWidget):
     insert_citation_to_editor = pyqtSignal(str)
+    insert_note_to_research = pyqtSignal(str)
 
-    def __init__(self, manager: ReferenceManager, parent=None):
+    def __init__(self, manager: ReferenceManager, parent=None, project: Optional[Any] = None):
         super().__init__(parent)
         self.manager = manager
+        self.project = project
+        self._is_dark_theme: bool = True
+        self._last_audit_result: Optional[Dict[str, Any]] = None
+        self._last_pdf_notes: str = ""
+        self._selected_citekey: Optional[str] = None
 
         layout = QVBoxLayout(self)
 
-        # Toolbar
+        # Row 1: Primary Library Toolbar
         toolbar = QHBoxLayout()
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Search reference library...")
         self.search_input.textChanged.connect(self._refresh_table)
 
-        self.btn_import = QPushButton("📥 Import Library...")
+        self.btn_import = QPushButton("Import Library...")
         self.btn_import.setToolTip("Import from Zotero, Mendeley, BibTeX (.bib), RIS (.ris), or CSL-JSON (.json)")
         self.btn_import.clicked.connect(self._import_library)
 
-        self.btn_auto_zotero = QPushButton("⚡ Auto-Detect Zotero")
+        self.btn_auto_zotero = QPushButton("Auto-Detect Zotero")
         self.btn_auto_zotero.setToolTip("Scan local machine for Zotero SQLite library and import automatically")
         self.btn_auto_zotero.clicked.connect(self._auto_detect_zotero)
 
-        self.btn_export_bib = QPushButton("📤 Export .bib")
+        self.btn_export_bib = QPushButton("Export .bib")
         self.btn_export_bib.clicked.connect(self._export_bib)
-        self.btn_add_ref = QPushButton("➕ Add Entry")
+
+        self.btn_add_ref = QPushButton("Add Entry")
         self.btn_add_ref.clicked.connect(self._add_entry_dialog)
-        self.btn_insert = QPushButton("📋 Insert [@key]")
+
+        self.btn_insert = QPushButton("Insert [@key]")
         self.btn_insert.clicked.connect(self._insert_active_citation)
 
         toolbar.addWidget(self.search_input)
@@ -50,7 +318,37 @@ class ReferenceLibraryTab(QWidget):
         toolbar.addWidget(self.btn_insert)
         layout.addLayout(toolbar)
 
-        # Splitter: Table on left, Details on right
+        # Row 2: JabRef / Zotero Pro Toolbar (Citation Audit, PDF Notes, Opt-In DOI/PMID Lookup)
+        pro_bar = QHBoxLayout()
+
+        self.btn_citation_audit = QPushButton("Citation Audit")
+        self.btn_citation_audit.setToolTip("Scan all manuscript chapters for missing and uncited references")
+        self.btn_citation_audit.clicked.connect(self._on_citation_audit_clicked)
+
+        self.btn_extract_pdf = QPushButton("Extract PDF Notes")
+        self.btn_extract_pdf.setToolTip("Extract PDF /Highlight & /Text annotations into Markdown Research Notes")
+        self.btn_extract_pdf.clicked.connect(self._on_extract_pdf_clicked)
+
+        self.txt_lookup_id = QLineEdit()
+        self.txt_lookup_id.setPlaceholderText("DOI / PMID / arXiv / ISBN (opt-in lookup)...")
+
+        self.chk_allow_network = QCheckBox("Allow Network Lookup")
+        # Air-gapped default: require deliberate opt-in before querying external scholarly registries
+        self.chk_allow_network.setChecked(False)
+        self.chk_allow_network.setToolTip("Air-gapped by default. Check to allow live CrossRef/Europe PMC/arXiv queries.")
+
+        self.btn_lookup_id = QPushButton("Lookup DOI/PMID")
+        self.btn_lookup_id.setToolTip("Fetch metadata & retraction status (requires opt-in checkbox)")
+        self.btn_lookup_id.clicked.connect(self._on_lookup_identifier_clicked)
+
+        pro_bar.addWidget(self.btn_citation_audit)
+        pro_bar.addWidget(self.btn_extract_pdf)
+        pro_bar.addWidget(self.txt_lookup_id)
+        pro_bar.addWidget(self.chk_allow_network)
+        pro_bar.addWidget(self.btn_lookup_id)
+        layout.addLayout(pro_bar)
+
+        # Splitter: Table on left, Inspector Tabs on right
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
         # Table
@@ -66,7 +364,10 @@ class ReferenceLibraryTab(QWidget):
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         splitter.addWidget(self.table)
 
-        # Details Panel
+        # Right-hand Inspector Tabs: Details & Preview | Raw BibTeX Editor | Audit & PDF Notes
+        self.inspector_tabs = QTabWidget()
+
+        # Tab A: Reference Details + Style Preview
         details_widget = QWidget()
         details_layout = QVBoxLayout(details_widget)
         details_layout.addWidget(QLabel("<b>Reference Details:</b>"))
@@ -75,7 +376,6 @@ class ReferenceLibraryTab(QWidget):
         self.txt_details.setReadOnly(True)
         details_layout.addWidget(self.txt_details)
 
-        # Bibliography Style Preview
         bib_preview_header = QHBoxLayout()
         bib_preview_header.addWidget(QLabel("<b>Style Preview:</b>"))
         self.cb_style = QComboBox()
@@ -88,13 +388,64 @@ class ReferenceLibraryTab(QWidget):
         self.txt_style_preview.setMaximumHeight(90)
         self.txt_style_preview.setReadOnly(True)
         details_layout.addWidget(self.txt_style_preview)
+        self.inspector_tabs.addTab(details_widget, "Details")
 
-        splitter.addWidget(details_widget)
-        splitter.setSizes([600, 350])
+        # Tab B: Raw BibTeX Editor
+        bibtex_widget = QWidget()
+        bibtex_layout = QVBoxLayout(bibtex_widget)
+        bibtex_layout.addWidget(QLabel("<b>Raw BibTeX Source (Editable):</b>"))
+        self.txt_raw_bibtex = QTextEdit()
+        self.txt_raw_bibtex.setFont(QFont("Consolas", 10))
+        bibtex_layout.addWidget(self.txt_raw_bibtex)
+
+        self.btn_apply_bibtex = QPushButton("Save Raw BibTeX")
+        self.btn_apply_bibtex.clicked.connect(self.apply_raw_bibtex)
+        bibtex_layout.addWidget(self.btn_apply_bibtex)
+        self.inspector_tabs.addTab(bibtex_widget, "Raw BibTeX")
+
+        # Tab C: Citation Audit & PDF Reading Notes Output
+        audit_widget = QWidget()
+        audit_layout = QVBoxLayout(audit_widget)
+        audit_layout.addWidget(QLabel("<b>Citation Audit & PDF Notes:</b>"))
+        self.txt_audit_output = QTextEdit()
+        self.txt_audit_output.setReadOnly(True)
+        audit_layout.addWidget(self.txt_audit_output)
+
+        self.btn_send_notes = QPushButton("Send PDF Notes to Research")
+        self.btn_send_notes.clicked.connect(self._emit_pdf_notes)
+        audit_layout.addWidget(self.btn_send_notes)
+        self.inspector_tabs.addTab(audit_widget, "Audit & Notes")
+
+        splitter.addWidget(self.inspector_tabs)
+        splitter.setSizes([580, 380])
         layout.addWidget(splitter)
 
-        self.active_keys = []
+        # Parallel index mapping visual table rows to citekeys cleanly in both Qt and headless modes
+        self.active_keys: List[str] = []
         self._refresh_table()
+        self.apply_theme(self._is_dark_theme)
+
+    def set_project(self, project: Any) -> None:
+        """Binds active manuscript project for manuscript-wide citation auditing."""
+        self.project = project
+
+    def apply_theme(self, dark: bool) -> None:
+        """Synchronizes ReferenceLibraryTab surfaces with Dark/Light mode."""
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            editor_css = "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
+            input_css = "background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 4px; padding: 3px 6px;"
+            table_css = "background-color: #0f172a; color: #f8fafc; gridline-color: #334155; border: 1px solid #334155;"
+        else:
+            editor_css = "background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
+            input_css = "background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 6px;"
+            table_css = "background-color: #ffffff; color: #0f172a; gridline-color: #e2e8f0; border: 1px solid #cbd5e1;"
+
+        for w in (self.txt_details, self.txt_style_preview, self.txt_raw_bibtex, self.txt_audit_output):
+            w.setStyleSheet(editor_css)
+        for w in (self.search_input, self.txt_lookup_id):
+            w.setStyleSheet(input_css)
+        self.table.setStyleSheet(table_css)
 
     def _refresh_table(self):
         query = self.search_input.text()
@@ -126,6 +477,7 @@ class ReferenceLibraryTab(QWidget):
         row = rows[0].row()
         if 0 <= row < len(self.active_keys):
             key = self.active_keys[row]
+            self._selected_citekey = key
             ref = self.manager.get(key)
             if ref:
                 details = f"CiteKey: {ref.citekey}\n"
@@ -133,13 +485,24 @@ class ReferenceLibraryTab(QWidget):
                 details += f"Title: {ref.title}\n"
                 details += f"Authors: {', '.join(ref.authors)}\n"
                 details += f"Year: {ref.year}\n"
-                if ref.journal: details += f"Journal: {ref.journal}\n"
-                if ref.volume: details += f"Volume: {ref.volume} ({ref.number})\n"
-                if ref.pages: details += f"Pages: {ref.pages}\n"
-                if ref.doi: details += f"DOI: {ref.doi}\n"
-                if ref.url: details += f"URL: {ref.url}\n"
-                if ref.abstract: details += f"\nAbstract:\n{ref.abstract}\n"
+                if ref.journal:
+                    details += f"Journal: {ref.journal}\n"
+                if ref.volume:
+                    details += f"Volume: {ref.volume} ({ref.number})\n"
+                if ref.pages:
+                    details += f"Pages: {ref.pages}\n"
+                if ref.doi:
+                    details += f"DOI: {ref.doi}\n"
+                if ref.url:
+                    details += f"URL: {ref.url}\n"
+                if ref.tags:
+                    details += f"Tags: {', '.join(ref.tags)}\n"
+                if ref.notes:
+                    details += f"Notes: {ref.notes}\n"
+                if ref.abstract:
+                    details += f"\nAbstract:\n{ref.abstract}\n"
                 self.txt_details.setPlainText(details)
+                self.txt_raw_bibtex.setPlainText(ref.to_bibtex())
                 self._update_preview()
 
     def _update_preview(self):
@@ -150,16 +513,167 @@ class ReferenceLibraryTab(QWidget):
         if 0 <= row < len(self.active_keys):
             key = self.active_keys[row]
             txt = self.cb_style.currentText().lower()
-            if "apa" in txt: style = "apa"
-            elif "ieee" in txt: style = "ieee"
-            elif "chicago" in txt: style = "chicago"
-            elif "harvard" in txt: style = "harvard"
-            elif "nature" in txt: style = "nature"
-            elif "vancouver" in txt: style = "vancouver"
-            elif "mla" in txt: style = "mla"
-            else: style = "apa"
+            if "apa" in txt:
+                style = "apa"
+            elif "ieee" in txt:
+                style = "ieee"
+            elif "chicago" in txt:
+                style = "chicago"
+            elif "harvard" in txt:
+                style = "harvard"
+            elif "nature" in txt:
+                style = "nature"
+            elif "vancouver" in txt:
+                style = "vancouver"
+            elif "mla" in txt:
+                style = "mla"
+            else:
+                style = "apa"
             preview = self.manager.format_bibliography_entry(key, style=style)
             self.txt_style_preview.setMarkdown(preview)
+
+    def apply_raw_bibtex(self) -> Optional[ReferenceItem]:
+        """Parses the Raw BibTeX Editor text and saves updates to the ReferenceManager."""
+        raw_bib = self.txt_raw_bibtex.toPlainText().strip()
+        if not raw_bib:
+            return None
+        try:
+            # Pass previous citekey so editing the key in raw BibTeX replaces rather than duplicates the entry
+            updated = self.manager.update_from_bibtex(self._selected_citekey, raw_bib)
+            self._selected_citekey = updated.citekey if updated else self._selected_citekey
+            self.manager.save()
+            self._refresh_table()
+            return updated
+        except Exception as exc:
+            QMessageBox.warning(self, "Invalid BibTeX", f"Could not save BibTeX entry:\n{exc}")
+            return None
+
+    def run_citation_audit(self, project: Optional[Any] = None) -> Dict[str, Any]:
+        """Runs a manuscript-wide citation audit and displays the report in the Audit & Notes tab."""
+        target_proj = project if project is not None else self.project
+        if target_proj is None:
+            report_text = "No active manuscript project bound. Open a project to audit citations."
+            self.txt_audit_output.setPlainText(report_text)
+            return {
+                "cited_keys": [],
+                "missing_keys": [],
+                "uncited_library_keys": sorted(self.manager.references.keys()),
+                "per_chapter_counts": {},
+                "total_citations": 0,
+                "chapter_details": [],
+            }
+
+        audit = audit_project_citations(target_proj, self.manager)
+        self._last_audit_result = audit
+
+        lines = [
+            "=== Manuscript-Wide Citation Audit ===",
+            f"Total Citation Occurrences: {audit['total_citations']}",
+            f"Unique Cited Keys ({len(audit['cited_keys'])}): {', '.join(audit['cited_keys']) or '(none)'}",
+            f"Missing from Library ({len(audit['missing_keys'])}): {', '.join(audit['missing_keys']) or '(none)'}",
+            f"Uncited Library Keys ({len(audit['uncited_library_keys'])}): {', '.join(audit['uncited_library_keys']) or '(none)'}",
+            "",
+            "--- Per-Chapter Citation Counts ---",
+        ]
+        for ch_title, counts in audit["per_chapter_counts"].items():
+            if counts:
+                summary = ", ".join(f"{k} ({v})" for k, v in sorted(counts.items()))
+            else:
+                summary = "(no citations)"
+            lines.append(f"  {ch_title}: {summary}")
+
+        self.txt_audit_output.setPlainText("\n".join(lines))
+        return audit
+
+    def _on_citation_audit_clicked(self):
+        self.run_citation_audit()
+
+    def extract_pdf_notes(self, pdf_path: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Extracts PDF highlights & text annotations and formats them into Research Notes."""
+        path = pdf_path
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Select Annotated PDF", "", "PDF Files (*.pdf);;All Files (*)")
+        if not path:
+            return []
+        try:
+            annots = extract_pdf_annotations(path)
+            md_notes = format_pdf_annotations_markdown(annots, source_title=os.path.basename(path))
+            self._last_pdf_notes = md_notes
+            self.txt_audit_output.setPlainText(md_notes)
+            if annots:
+                self.insert_note_to_research.emit(md_notes)
+            return annots
+        except Exception as exc:
+            QMessageBox.warning(self, "PDF Annotation Error", f"Failed to extract annotations:\n{exc}")
+            return []
+
+    def _on_extract_pdf_clicked(self):
+        self.extract_pdf_notes()
+
+    def _emit_pdf_notes(self):
+        if self._last_pdf_notes:
+            self.insert_note_to_research.emit(self._last_pdf_notes)
+
+    def lookup_identifier(
+        self,
+        identifier: Optional[str] = None,
+        *,
+        allow_network: Optional[bool] = None,
+        add_to_library: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Opt-in DOI/PMID/arXiv/ISBN lookup. Strictly enforces air-gap guard unless
+        ``allow_network=True`` or the UI checkbox ``chk_allow_network`` is checked.
+        """
+        ident = (identifier if identifier is not None else self.txt_lookup_id.text()).strip()
+        net_allowed = self.chk_allow_network.isChecked() if allow_network is None else bool(allow_network)
+        res = fetch_identifier_metadata(ident, allow_network=net_allowed)
+
+        if add_to_library and isinstance(res.get("item"), ReferenceItem):
+            item = res["item"]
+            # Re-disambiguate against live library keys so fetched entries never overwrite existing refs
+            item.citekey = self.manager._make_unique_citekey(item.citekey)
+            res["citekey"] = item.citekey
+            self.manager.add(item)
+            self.manager.save()
+            self._refresh_table()
+
+        status_lines = [
+            f"=== Identifier Lookup ({res['source']}) ===",
+            f"Identifier: {res['identifier_type'].upper()} {res['identifier']}",
+            f"CiteKey:    {res['citekey']}",
+            f"Title:      {res['title']}",
+            f"Authors:    {', '.join(res['authors'])}",
+            f"Year:       {res['year']}",
+            f"Retracted:  {'YES — ' + res['retraction_notice'] if res['retracted'] else 'No retraction detected'}",
+        ]
+        self.txt_audit_output.setPlainText("\n".join(status_lines))
+        return res
+
+    def _on_lookup_identifier_clicked(self):
+        ident = self.txt_lookup_id.text().strip()
+        if not ident:
+            QMessageBox.information(self, "Identifier Lookup", "Enter a DOI, PMID, arXiv ID, or ISBN first.")
+            return
+        if not self.chk_allow_network.isChecked():
+            # Surface a clear UI gate before fetch_identifier_metadata's PermissionError boundary
+            QMessageBox.warning(
+                self,
+                "Air-Gap Mode Active",
+                "Network lookup is disabled by default.\n"
+                "Check 'Allow Network Lookup' to explicitly opt in to CrossRef / Europe PMC / arXiv queries.",
+            )
+            return
+        try:
+            res = self.lookup_identifier(ident, allow_network=True, add_to_library=True)
+            if res.get("retracted"):
+                QMessageBox.warning(
+                    self,
+                    "Retraction Warning",
+                    f"WARNING: This publication appears RETRACTED!\n{res.get('retraction_notice', '')}",
+                )
+        except Exception as exc:
+            QMessageBox.warning(self, "Lookup Failed", f"Identifier lookup failed:\n{exc}")
 
     def _insert_active_citation(self):
         rows = self.table.selectionModel().selectedRows()

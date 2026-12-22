@@ -1,11 +1,22 @@
-"""
-Inline TikZ / PGFPlots / Forest / CircuiTikZ Diagram Detector & Renderer.
-Detects inline vector diagram environments (preserving enclosing figure captions
-and `\\label{}` targets), extracts preamble `\\usetikzlibrary`, `\\usepgfplotslibrary`,
-and `\\definecolor` declarations, compiles diagrams in an isolated temp directory with
-`-no-shell-escape` when a local TeX engine + rasterizer is available, and produces a
-clean, structured high-DPI Pillow diagram fallback PNG when TeX is unavailable so ZERO
-raw `\\draw` / `\\node` LaTeX code ever leaks into Word (.docx).
+r"""
+Multi-Writer — Inline TikZ / PGFPlots / Forest / CircuiTikZ Renderer
+======================================================================
+Module:       multiwriter.parser.tikz_renderer
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (hashlib, os, re, shutil, subprocess, tempfile); Pillow; multiwriter.parser
+
+Purpose:
+    Detects inline TikZ, PGFPlots, Forest, and CircuiTikZ vector environments
+    (preserving enclosing figure captions and `\label{}` targets), compiles them
+    to 300-DPI PNGs when a local TeX engine + rasterizer is installed, and falls
+    back cleanly to structured Pillow diagram cards when offline without TeX.
+
+Key Invariants & Design Notes:
+    - Sandboxes external TeX compilation inside an isolated temp directory with
+      `-no-shell-escape`, paranoid `openin_any=p`/`openout_any=p`, and 60 s caps.
+    - Guarantees zero raw `\draw`/`\node` LaTeX leakage into `.docx` even when
+      no TeX toolchain is installed, using SHA-256 content-addressed PNG caching.
 """
 
 import hashlib
@@ -632,6 +643,7 @@ def render_tikz_block(
     tex_name, tex_path, rast_name, rast_path = _discover_tikz_tools()
 
     if tex_name and tex_path and rast_name and rast_path:
+        # Enforce paranoid TeX file I/O restrictions so untrusted diagrams cannot read/write outside tmpdir
         env = os.environ.copy()
         env["openin_any"] = "p"
         env["openout_any"] = "p"

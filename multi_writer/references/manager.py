@@ -1,7 +1,27 @@
 """
-Offline Reference & Citation Manager (Zotero / Mendeley functionality).
-Supports BibTeX, RIS, CSL-JSON, Zotero/Mendeley read-only SQLite import,
-atomic JSON persistence, and APA/IEEE/Chicago/Harvard/Nature/Vancouver/MLA formatting.
+Multi-Writer — Offline Reference Manager, Citation Audit & PDF Extractor
+======================================================================
+Module:       multi_writer.references.manager
+Layer:        References
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (os, re, json, sqlite3, urllib, xml.etree) +
+              optional pybtex & pypdf; multi_writer.core.recovery
+
+Purpose:
+    Owns the headless bibliographic engine: ReferenceItem & ReferenceManager
+    CRUD, inverted token search, BibTeX/RIS/CSL-JSON/Zotero/Mendeley import,
+    7-style citation & bibliography formatting, manuscript-wide Pandoc and
+    LaTeX/BibLaTeX citation auditing, pypdf annotation extraction, and opt-in
+    DOI/PMID/arXiv/ISBN metadata and retraction lookup.
+
+Key Invariants & Design Notes:
+    - Strict air-gap default: `fetch_identifier_metadata` raises
+      PermissionError unless `allow_network=True` is explicitly passed, and
+      `_http_get_text` refuses non-HTTPS URLs.
+    - All JSON and BibTeX exports use atomic_write; Zotero/Mendeley SQLite
+      imports open strictly via `?mode=ro` (never read-write); citekey
+      collisions use bijective base-26 suffixes (a..z, aa..zz) so existing
+      entries are never silently overwritten.
 """
 
 import os
@@ -139,6 +159,7 @@ class ReferenceManager:
             return ""
         chars = []
         while n > 0:
+            # Subtract 1 before divmod so 1..26 map cleanly to 'a'..'z' without a zero digit
             n, rem = divmod(n - 1, 26)
             chars.append(chr(ord('a') + rem))
         return "".join(reversed(chars))
@@ -161,6 +182,7 @@ class ReferenceManager:
         clean = (doi or "").strip()
         if not clean:
             return ""
+        # Normalize http(s)://(dx.)doi.org/ and doi: prefixes so formatters never emit double-prefixed URLs
         return re.sub(r'^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)', '', clean, flags=re.IGNORECASE).strip()
 
     @classmethod
@@ -261,6 +283,7 @@ class ReferenceManager:
             tok_keys = set()
             if q_tok in self._token_index:
                 tok_keys.update(self._token_index[q_tok])
+            # Prefix scan supports live type-ahead queries without full corpus scans
             for indexed_tok, keys in self._token_index.items():
                 if indexed_tok.startswith(q_tok):
                     tok_keys.update(keys)
@@ -271,6 +294,7 @@ class ReferenceManager:
                 matching_keys = matching_keys & tok_keys
 
         if not matching_keys:
+            # Substring fallback handles mid-word fragments or punctuation not captured by token indexing
             results = []
             for ref in self.references.values():
                 corpus = f"{ref.citekey} {ref.title} {' '.join(ref.authors)} {ref.year} {ref.journal}".lower()
@@ -302,7 +326,7 @@ class ReferenceManager:
             close_ch = "}" if open_ch == "{" else ")"
             body_start = at_idx + m_hdr.end()
 
-            # Walk balanced braces/parens to locate end of entry
+            # Walk balanced braces/parens (respecting escapes) because BibTeX titles often nest braces like {DNA}
             depth = 1
             j = body_start
             while j < n and depth > 0:
@@ -390,6 +414,7 @@ class ReferenceManager:
                 content = f.read()
 
         try:
+            # Prefer pybtex for full LaTeX accent/person parsing; fall back transparently if absent or non-strict
             from pybtex.database import parse_string
             bib_data = parse_string(content, "bibtex")
             for key, entry in bib_data.entries.items():
@@ -570,6 +595,7 @@ class ReferenceManager:
         import pathlib
         base_uri = pathlib.Path(os.path.abspath(sqlite_path)).as_uri()
         try:
+            # Never open Zotero/Mendeley DBs read-write; immutable=1 handles active WAL locks from a running app
             return sqlite3.connect(base_uri + "?mode=ro", uri=True)
         except sqlite3.Error:
             return sqlite3.connect(base_uri + "?mode=ro&immutable=1", uri=True)
@@ -934,6 +960,7 @@ class ReferenceManager:
         Numbered styles (IEEE, Vancouver, Nature) preserve citation appearance order.
         """
         s = style.lower()
+        # Preserve first-appearance order while deduplicating for numbered styles (IEEE/Vancouver/Nature)
         unique_keys = list(dict.fromkeys(citekeys))
 
         if s in ("ieee", "vancouver", "nature"):
@@ -962,6 +989,7 @@ class ReferenceManager:
         self._token_index = {}
         if not self.filepath or not os.path.exists(self.filepath):
             return
+        # Short-circuit empty placeholder files so json.load does not raise on newly initialized projects
         if os.path.getsize(self.filepath) == 0:
             return
         try:
@@ -973,3 +1001,718 @@ class ReferenceManager:
         except Exception as exc:
             logger.warning("Failed to load references from %s: %s", self.filepath, exc)
             self._build_index()
+
+    def update_from_bibtex(self, old_citekey: Optional[str], raw_bibtex: str) -> Optional[ReferenceItem]:
+        """Parses a raw BibTeX entry and updates/replaces the target reference in-place."""
+        parsed = self._parse_bibtex_fallback(raw_bibtex or "")
+        if not parsed:
+            raise ValueError("Could not parse a valid BibTeX entry.")
+        etype, new_key, fields = parsed[0]
+        if not new_key:
+            raise ValueError("BibTeX entry is missing a citekey.")
+        authors_str = fields.get("author", "")
+        authors = [a.strip() for a in re.split(r'\s+and\s+', authors_str) if a.strip()] if authors_str else []
+        # Preserve non-BibTeX library metadata (tags, pdf_path, notes) across raw BibTeX source edits
+        existing = self.get(old_citekey) if old_citekey else None
+        item = ReferenceItem(
+            citekey=new_key,
+            entry_type=etype,
+            title=fields.get("title", ""),
+            authors=authors,
+            year=fields.get("year", fields.get("date", "")),
+            journal=fields.get("journal", fields.get("journaltitle", "")),
+            booktitle=fields.get("booktitle", ""),
+            publisher=fields.get("publisher", ""),
+            volume=fields.get("volume", ""),
+            number=fields.get("number", ""),
+            pages=fields.get("pages", ""),
+            doi=fields.get("doi", ""),
+            url=fields.get("url", ""),
+            abstract=fields.get("abstract", existing.abstract if existing else ""),
+            tags=list(existing.tags) if existing else [],
+            pdf_path=existing.pdf_path if existing else "",
+            notes=existing.notes if existing else "",
+        )
+        if old_citekey and old_citekey != new_key:
+            self.remove(old_citekey)
+        self.add(item)
+        return item
+
+    def audit_project_citations(self, project: Any) -> Dict[str, Any]:
+        """Convenience wrapper around module-level ``audit_project_citations``."""
+        return audit_project_citations(project, self)
+
+    @staticmethod
+    def extract_pdf_annotations(pdf_path: str) -> List[Dict[str, Any]]:
+        """Convenience wrapper around module-level ``extract_pdf_annotations``."""
+        return extract_pdf_annotations(pdf_path)
+
+    def fetch_identifier_metadata(
+        self,
+        identifier: str,
+        *,
+        allow_network: bool = False,
+        timeout: int = 10,
+        add_to_library: bool = False,
+    ) -> Dict[str, Any]:
+        """Opt-in DOI/PMID/arXiv/ISBN lookup (strictly blocked unless allow_network=True)."""
+        result = fetch_identifier_metadata(identifier, allow_network=allow_network, timeout=timeout)
+        if add_to_library and isinstance(result.get("item"), ReferenceItem):
+            item = result["item"]
+            item.citekey = self._make_unique_citekey(item.citekey)
+            result["citekey"] = item.citekey
+            self.add(item)
+        return result
+
+
+# ==============================================================================
+# JabRef / Zotero Pro: Citation Audit, PDF Annotation Extractor, Opt-In Metadata
+# ==============================================================================
+
+_CODE_FENCE_MASK_RE = re.compile(r"(?m)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.DOTALL)
+_INLINE_CODE_MASK_RE = re.compile(r"(`+)([^`\n]+?)\1")
+_LATEX_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*%[^\n]*$")
+
+_PANDOC_CITE_BRACKET_RE = re.compile(r"\[([^\[\]\r\n]*@[A-Za-z0-9_][^\[\]\r\n]*)\]")
+_PANDOC_CITE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)")
+
+# Multi-cite BibLaTeX commands (\parencites, \textcites, \autocites, \cites, \footcites)
+_MULTI_CITE_START_RE = re.compile(
+    r"\\(?:parencites|textcites|autocites|footcites|cites)\*?"
+)
+# Single-group LaTeX/Natbib/BibLaTeX citation commands
+_SINGLE_CITE_RE = re.compile(
+    r"\\(?:parencite|textcite|autocite|footcite|fullcite|citeauthor|citeyear|citealp|citealt|citep|citet|nocite|cite)\*?"
+    r"(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]+)\}"
+)
+
+
+def _strip_non_citation_regions(text: str) -> str:
+    """Masks fenced code, inline code, and full-line LaTeX comments before citation scanning."""
+    if not text:
+        return ""
+    # Replace code blocks/comments with spaces first so code examples or commented-out drafts never trigger false audits
+    out = _CODE_FENCE_MASK_RE.sub(" ", text)
+    out = _INLINE_CODE_MASK_RE.sub(" ", out)
+    out = _LATEX_COMMENT_LINE_RE.sub("", out)
+    return out
+
+
+def _consume_balanced(text: str, pos: int, open_ch: str, close_ch: str) -> Optional[Tuple[str, int]]:
+    """Consumes balanced delimiters starting at ``pos``; returns (inner, end_pos) or None."""
+    n = len(text)
+    if pos >= n or text[pos] != open_ch:
+        return None
+    depth = 1
+    i = pos + 1
+    while i < n and depth > 0:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+        i += 1
+    if depth != 0:
+        return None
+    return text[pos + 1:i - 1], i
+
+
+def extract_citation_keys_from_text(text: str) -> List[str]:
+    """
+    Extracts all citation keys (preserving multiplicity) from Markdown/Pandoc and
+    LaTeX/BibLaTeX/Natbib text:
+    ``[@key]``, ``[@k1; @k2]``, ``\\cite``, ``\\parencite``, ``\\parencites``,
+    ``\\textcite``, ``\\textcites``, ``\\autocite``, ``\\autocites``, ``\\citep``, ``\\citet``.
+    """
+    cleaned = _strip_non_citation_regions(text)
+    if not cleaned:
+        return []
+
+    keys: List[str] = []
+
+    # 1. Pandoc bracketed citations [@key] / [see @key1, p. 4; @key2]
+    for bm in _PANDOC_CITE_BRACKET_RE.finditer(cleaned):
+        inner = bm.group(1)
+        for km in _PANDOC_CITE_KEY_RE.finditer(inner):
+            k = km.group(1).rstrip(".,;:")
+            if k:
+                keys.append(k)
+
+    # 2. Multi-cite BibLaTeX commands (\parencites, \textcites, \autocites, \cites, \footcites)
+    #    Mask matched multi-cite spans so the single-cite regex never double-counts them.
+    masked_chars = list(cleaned)
+    n = len(cleaned)
+    for mm in _MULTI_CITE_START_RE.finditer(cleaned):
+        pos = mm.end()
+        # Optional global (pre)(post) parentheses
+        for _ in range(2):
+            while pos < n and cleaned[pos].isspace():
+                pos += 1
+            if pos < n and cleaned[pos] == "(":
+                res = _consume_balanced(cleaned, pos, "(", ")")
+                if res is not None:
+                    pos = res[1]
+        # Repeated [pre][post]{key1, key2} groups
+        any_group = False
+        while pos < n:
+            saved = pos
+            while pos < n and cleaned[pos].isspace():
+                pos += 1
+            # Up to 2 optional bracket args before each brace group
+            for _ in range(2):
+                while pos < n and cleaned[pos].isspace():
+                    pos += 1
+                if pos < n and cleaned[pos] == "[":
+                    res = _consume_balanced(cleaned, pos, "[", "]")
+                    if res is not None:
+                        pos = res[1]
+            while pos < n and cleaned[pos].isspace():
+                pos += 1
+            if pos < n and cleaned[pos] == "{":
+                res = _consume_balanced(cleaned, pos, "{", "}")
+                if res is not None:
+                    brace_inner, pos = res
+                    any_group = True
+                    for raw_k in brace_inner.split(","):
+                        ck = raw_k.strip()
+                        # Ignore \nocite{*} wildcard markers when collecting explicit reference keys
+                        if ck and ck != "*":
+                            keys.append(ck)
+                    continue
+            pos = saved
+            break
+
+        if any_group:
+            # Blank out consumed multi-cite spans so _SINGLE_CITE_RE cannot double-count their citekeys
+            for idx in range(mm.start(), pos):
+                masked_chars[idx] = " "
+
+    cleaned_after_multi = "".join(masked_chars)
+
+    # 3. Single-group LaTeX citation commands
+    for sm in _SINGLE_CITE_RE.finditer(cleaned_after_multi):
+        for raw_k in sm.group(1).split(","):
+            ck = raw_k.strip()
+            if ck and ck != "*":
+                keys.append(ck)
+
+    return keys
+
+
+def audit_project_citations(project: Any, ref_manager: Optional[ReferenceManager]) -> Dict[str, Any]:
+    """
+    Scans ALL non-trash chapters/documents in ``project`` for Pandoc and LaTeX/BibLaTeX
+    citations (``[@key]``, ``\\cite``, ``\\parencite``, ``\\parencites``, ``\\textcite``,
+    ``\\textcites``, ``\\autocite``, ``\\autocites``, ``\\citep``, ``\\citet``) and compares
+    them against ``ref_manager``.
+
+    Returns:
+        ``{
+            "cited_keys": [...],
+            "missing_keys": [...],
+            "uncited_library_keys": [...],
+            "per_chapter_counts": {chapter_title: {key: count, ...}, ...},
+            "total_citations": int,
+            "chapter_details": [...],
+        }``
+    """
+    library_keys = set(ref_manager.references.keys()) if ref_manager is not None else set()
+
+    docs_to_scan: List[Tuple[str, str, str]] = []  # (item_id, title, text)
+    if isinstance(project, dict):
+        for title, txt in project.items():
+            docs_to_scan.append((str(title), str(title), str(txt or "")))
+    elif project is not None:
+        items_map = getattr(project, "items", {}) or {}
+        trash_id = project.get_trash_folder_id() if hasattr(project, "get_trash_folder_id") else None
+
+        def _in_trash(iid: str, it: Any) -> bool:
+            if getattr(it, "type", "") == "trash":
+                return True
+            if hasattr(project, "is_in_trash"):
+                try:
+                    return bool(project.is_in_trash(iid))
+                except Exception:
+                    pass
+            if trash_id and hasattr(project, "is_descendant"):
+                try:
+                    return bool(project.is_descendant(trash_id, iid))
+                except Exception:
+                    pass
+            return False
+
+        # Walk binder in deterministic hierarchy order if available
+        ordered_ids: List[str] = []
+        seen_ids: set = set()
+
+        def _walk(ids: List[str]) -> None:
+            for iid in ids:
+                if iid in seen_ids or iid not in items_map:
+                    continue
+                seen_ids.add(iid)
+                it = items_map[iid]
+                if _in_trash(iid, it):
+                    continue
+                ordered_ids.append(iid)
+                _walk(getattr(it, "children", []) or [])
+
+        roots = getattr(project, "root_item_ids", None)
+        if roots:
+            _walk(list(roots))
+        for iid in items_map:
+            if iid not in seen_ids and not _in_trash(iid, items_map[iid]):
+                ordered_ids.append(iid)
+
+        for iid in ordered_ids:
+            it = items_map[iid]
+            if getattr(it, "type", "") == "folder":
+                continue
+            txt = project.get_text(iid) if hasattr(project, "get_text") else ""
+            docs_to_scan.append((str(iid), str(getattr(it, "title", iid)), str(txt or "")))
+
+    cited_set: set = set()
+    per_chapter_counts: Dict[str, Dict[str, int]] = {}
+    chapter_details: List[Dict[str, Any]] = []
+    total_citations = 0
+
+    for item_id, title, text in docs_to_scan:
+        found = extract_citation_keys_from_text(text)
+        counts: Dict[str, int] = {}
+        for k in found:
+            counts[k] = counts.get(k, 0) + 1
+            cited_set.add(k)
+            total_citations += 1
+
+        # Disambiguate duplicate chapter titles safely
+        ch_label = title
+        if ch_label in per_chapter_counts:
+            ch_label = f"{title} ({item_id[:6]})"
+        per_chapter_counts[ch_label] = counts
+        chapter_details.append(
+            {
+                "item_id": item_id,
+                "title": title,
+                "counts": counts,
+                "missing_keys": sorted(k for k in counts if k not in library_keys),
+            }
+        )
+
+    cited_keys = sorted(cited_set)
+    missing_keys = sorted(cited_set - library_keys)
+    uncited_library_keys = sorted(library_keys - cited_set)
+
+    return {
+        "cited_keys": cited_keys,
+        "missing_keys": missing_keys,
+        "uncited_library_keys": uncited_library_keys,
+        "per_chapter_counts": per_chapter_counts,
+        "total_citations": total_citations,
+        "chapter_details": chapter_details,
+    }
+
+
+def _rect_from_annotation(annot_obj: Any) -> Optional[Tuple[float, float, float, float]]:
+    """Extracts bounding box (x0, y0, x1, y1) from /QuadPoints or /Rect."""
+    try:
+        # Prefer /QuadPoints over /Rect because highlight quads wrap actual glyph baselines more tightly
+        qp = annot_obj.get("/QuadPoints")
+        if qp is not None:
+            qp_obj = qp.get_object() if hasattr(qp, "get_object") else qp
+            nums = [float(v) for v in qp_obj]
+            if len(nums) >= 8:
+                xs = nums[0::2]
+                ys = nums[1::2]
+                return (min(xs), min(ys), max(xs), max(ys))
+    except Exception:
+        pass
+    try:
+        rect = annot_obj.get("/Rect")
+        if rect is not None:
+            rect_obj = rect.get_object() if hasattr(rect, "get_object") else rect
+            nums = [float(v) for v in rect_obj]
+            if len(nums) >= 4:
+                return (min(nums[0], nums[2]), min(nums[1], nums[3]), max(nums[0], nums[2]), max(nums[1], nums[3]))
+    except Exception:
+        pass
+    return None
+
+
+def extract_pdf_annotations(pdf_path: str) -> List[Dict[str, Any]]:
+    """
+    Uses ``pypdf`` to extract PDF ``/Highlight``, ``/Text`` (sticky notes), ``/Underline``,
+    ``/Squiggly``, ``/StrikeOut``, and ``/FreeText`` annotations along with 1-indexed page
+    numbers, surrounding page text, and clean Markdown quote notes ready for Research Notes.
+    """
+    if not pdf_path or not os.path.isfile(pdf_path):
+        raise FileNotFoundError(f"PDF file not found: {pdf_path}")
+
+    from pypdf import PdfReader
+
+    reader = PdfReader(pdf_path)
+    annotations: List[Dict[str, Any]] = []
+    target_subtypes = {"/Highlight", "/Text", "/Underline", "/Squiggly", "/StrikeOut", "/FreeText"}
+
+    for page_idx, page in enumerate(reader.pages, start=1):
+        raw_annots = page.get("/Annots")
+        if not raw_annots:
+            continue
+        annots_list = raw_annots.get_object() if hasattr(raw_annots, "get_object") else raw_annots
+        if not annots_list:
+            continue
+
+        # Extract full page text once per annotated page + coordinate-tagged fragments via PDF text matrix (tm[4], tm[5])
+        positioned_frags: List[Tuple[float, float, str]] = []
+        full_page_text = ""
+        try:
+            def _visitor(text_chunk: str, _cm: Any, tm: Any, _font_dict: Any, _font_size: Any) -> None:
+                if text_chunk and text_chunk.strip():
+                    try:
+                        tx = float(tm[4])
+                        ty = float(tm[5])
+                    except Exception:
+                        tx, ty = 0.0, 0.0
+                    positioned_frags.append((tx, ty, text_chunk))
+
+            full_page_text = page.extract_text(visitor_text=_visitor) or ""
+        except Exception:
+            try:
+                full_page_text = page.extract_text() or ""
+            except Exception:
+                full_page_text = ""
+
+        clean_page_excerpt = " ".join(full_page_text.split())[:280]
+
+        for ref in annots_list:
+            try:
+                annot = ref.get_object() if hasattr(ref, "get_object") else ref
+            except Exception:
+                continue
+            if not hasattr(annot, "get"):
+                continue
+
+            subtype = str(annot.get("/Subtype", ""))
+            if subtype not in target_subtypes:
+                continue
+
+            contents = str(annot.get("/Contents", "") or "").strip()
+            author = str(annot.get("/T", "") or "").strip()
+            rect = _rect_from_annotation(annot)
+
+            surrounding_text = ""
+            if rect is not None and positioned_frags:
+                x0, y0, x1, y1 = rect
+                # Match fragments whose baseline falls near the annotation rectangle (+/- 18 pt)
+                nearby = [
+                    frag_txt.strip()
+                    for fx, fy, frag_txt in positioned_frags
+                    if (y0 - 18.0 <= fy <= y1 + 18.0) and (x0 - 40.0 <= fx <= x1 + 120.0 or x1 - x0 < 30.0)
+                ]
+                surrounding_text = " ".join(nearby).strip()
+
+            if not surrounding_text:
+                surrounding_text = clean_page_excerpt
+
+            subtype_clean = subtype.lstrip("/")
+            quote_lines = []
+            if surrounding_text:
+                quote_lines.append(f'> "{surrounding_text}" (p. {page_idx}, {subtype_clean})')
+            else:
+                quote_lines.append(f"> [PDF {subtype_clean}, p. {page_idx}]")
+            if contents:
+                note_prefix = f"Note ({author}): " if author else "Note: "
+                quote_lines.append(f"> — *{note_prefix}{contents}*")
+
+            annotations.append(
+                {
+                    "page": page_idx,
+                    "subtype": subtype_clean,
+                    "contents": contents,
+                    "author": author,
+                    "rect": list(rect) if rect is not None else None,
+                    "surrounding_text": surrounding_text,
+                    "quote_markdown": "\n".join(quote_lines),
+                }
+            )
+
+    return annotations
+
+
+def format_pdf_annotations_markdown(annotations: List[Dict[str, Any]], source_title: str = "") -> str:
+    """Formats extracted PDF annotations as a clean Markdown Research Note."""
+    header = f"## PDF Reading Notes: {source_title}\n\n" if source_title else "## PDF Reading Notes\n\n"
+    if not annotations:
+        return header + "*No highlights or text annotations found in PDF.*\n"
+    blocks = [ann.get("quote_markdown", "") for ann in annotations if ann.get("quote_markdown")]
+    return header + "\n\n".join(blocks) + "\n"
+
+
+def classify_identifier(identifier: str) -> Tuple[str, str]:
+    """Classifies a scholarly identifier string into ('doi'|'pmid'|'arxiv'|'isbn', normalized_value)."""
+    raw = (identifier or "").strip()
+    if not raw:
+        raise ValueError("Identifier cannot be empty.")
+
+    # Match DOI -> arXiv -> prefixed PMID -> ISBN before bare 6-9 digit PMID so 13-digit 978/979 ISBNs never collide
+    # DOI
+    bare_doi = ReferenceManager._clean_doi(raw)
+    if re.match(r"^10\.\d{4,9}/\S+$", bare_doi):
+        return "doi", bare_doi
+
+    # arXiv
+    m_arxiv = re.match(r"^(?:https?://arxiv\.org/(?:abs|pdf)/|arxiv:\s*)?(\d{4}\.\d{4,5}(?:v\d+)?|[a-z\-]+(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?)$", raw, flags=re.IGNORECASE)
+    if m_arxiv:
+        return "arxiv", m_arxiv.group(1)
+
+    # PMID
+    m_pmid = re.match(r"^(?:pmid\s*[:#]?\s*)(\d{5,10})$", raw, flags=re.IGNORECASE)
+    if m_pmid:
+        return "pmid", m_pmid.group(1)
+
+    # ISBN (10 or 13 digits with optional hyphens/spaces)
+    m_isbn_prefix = re.match(r"^isbn(?:[- ]?1[03])?\s*[:#]?\s*([0-9Xx\- ]+)$", raw, flags=re.IGNORECASE)
+    if m_isbn_prefix:
+        clean_isbn = re.sub(r"[^0-9Xx]", "", m_isbn_prefix.group(1)).upper()
+        if len(clean_isbn) in (10, 13):
+            return "isbn", clean_isbn
+
+    digits_only = re.sub(r"[^0-9Xx]", "", raw).upper()
+    if len(digits_only) == 13 and digits_only.startswith(("978", "979")) and digits_only.isdigit():
+        return "isbn", digits_only
+    if len(digits_only) == 10 and ("-" in raw or digits_only.endswith("X")):
+        return "isbn", digits_only
+    if re.fullmatch(r"\d{6,9}", raw):
+        return "pmid", raw
+
+    raise ValueError(f"Unrecognized identifier format (expected DOI, PMID, arXiv ID, or ISBN): {identifier!r}")
+
+
+def _http_get_text(url: str, timeout: int = 10) -> str:
+    """Performs a strictly HTTPS GET request with polite User-Agent and timeout."""
+    import urllib.request
+
+    if not url.startswith("https://"):
+        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Multi-Writer/1.3 (mailto:offline-research@local)",
+            "Accept": "application/json, application/atom+xml, text/xml;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def _make_default_citekey(authors: List[str], year: str, fallback: str) -> str:
+    surname = ReferenceManager._author_surname(authors[0]) if authors else fallback
+    clean_sur = re.sub(r"[^a-zA-Z0-9]", "", surname).lower() or "ref"
+    clean_yr = re.sub(r"[^0-9]", "", str(year or ""))[:4]
+    return f"{clean_sur}{clean_yr}" if clean_yr else clean_sur
+
+
+def fetch_identifier_metadata(
+    identifier: str,
+    *,
+    allow_network: bool = False,
+    timeout: int = 10,
+) -> Dict[str, Any]:
+    """
+    Opt-in live metadata & retraction lookup for DOI (CrossRef), PMID (Europe PMC),
+    arXiv (arXiv Atom API), and ISBN (Open Library).
+
+    STRICT AIR-GAP DEFAULT: Raises ``PermissionError`` unless ``allow_network=True``
+    is explicitly passed! Zero network calls ever occur when ``allow_network=False``.
+    """
+    if not allow_network:
+        # Enforce strict air-gap boundary BEFORE importing network XML/URL libs or opening any socket
+        raise PermissionError(
+            "Live identifier lookup is disabled by default (air-gap safety). "
+            "Pass allow_network=True explicitly to query CrossRef/Europe PMC/arXiv."
+        )
+
+    import urllib.parse
+    import xml.etree.ElementTree as ET
+
+    id_type, norm_id = classify_identifier(identifier)
+    retracted = False
+    retraction_notice = ""
+    source = ""
+    title = ""
+    authors: List[str] = []
+    year = ""
+    journal = ""
+    publisher = ""
+    volume = ""
+    number = ""
+    pages = ""
+    doi = ""
+    url = ""
+    abstract = ""
+    entry_type = "article"
+
+    if id_type == "doi":
+        source = "CrossRef"
+        encoded = urllib.parse.quote(norm_id, safe="")
+        raw = _http_get_text(f"https://api.crossref.org/works/{encoded}", timeout=timeout)
+        msg = (json.loads(raw) or {}).get("message", {})
+        titles = msg.get("title") or []
+        title = str(titles[0]) if titles else ""
+        for a in msg.get("author", []) or []:
+            fam = str(a.get("family", "")).strip()
+            giv = str(a.get("given", "")).strip()
+            if fam and giv:
+                authors.append(f"{fam}, {giv}")
+            elif fam:
+                authors.append(fam)
+            elif a.get("name"):
+                authors.append(str(a["name"]))
+        for date_key in ("published-print", "published-online", "issued", "created"):
+            parts = ((msg.get(date_key) or {}).get("date-parts") or [[]])[0]
+            if parts:
+                year = str(parts[0])
+                break
+        containers = msg.get("container-title") or []
+        journal = str(containers[0]) if containers else ""
+        publisher = str(msg.get("publisher", "") or "")
+        volume = str(msg.get("volume", "") or "")
+        number = str(msg.get("issue", "") or "")
+        pages = str(msg.get("page", "") or "")
+        doi = str(msg.get("DOI", norm_id) or norm_id)
+        url = str(msg.get("URL", f"https://doi.org/{doi}") or "")
+        abstract = re.sub(r"<[^>]+>", "", str(msg.get("abstract", "") or "")).strip()
+
+        # Retraction checks inspect multiple CrossRef signals because publishers populate them inconsistently
+        for upd in msg.get("update-to", []) or []:
+            u_type = str(upd.get("type", "")).lower()
+            if "retract" in u_type:
+                retracted = True
+                retraction_notice = f"CrossRef update-to: {upd.get('label') or u_type}"
+        rel = msg.get("relation") or {}
+        if "is-retracted-by" in rel or "retracted-by" in rel:
+            retracted = True
+            retraction_notice = retraction_notice or "CrossRef relation: is-retracted-by"
+        if re.search(r"\bretracted\b", title, flags=re.IGNORECASE):
+            retracted = True
+            retraction_notice = retraction_notice or "Title indicates retraction"
+
+    elif id_type == "pmid":
+        source = "Europe PMC"
+        query = urllib.parse.quote(f"EXT_ID:{norm_id} AND SRC:MED", safe="")
+        raw = _http_get_text(
+            f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={query}&format=json&resultType=core",
+            timeout=timeout,
+        )
+        results = ((json.loads(raw) or {}).get("resultList") or {}).get("result") or []
+        if not results:
+            raise LookupError(f"PMID {norm_id} not found in Europe PMC.")
+        rec = results[0]
+        title = str(rec.get("title", "") or "").rstrip(".")
+        for a in ((rec.get("authorList") or {}).get("author") or []):
+            full = str(a.get("fullName") or "").strip()
+            last = str(a.get("lastName") or "").strip()
+            first = str(a.get("firstName") or "").strip()
+            if last and first:
+                authors.append(f"{last}, {first}")
+            elif full:
+                authors.append(full)
+        year = str(rec.get("pubYear", "") or "")
+        journal = str(((rec.get("journalInfo") or {}).get("journal") or {}).get("title") or rec.get("journalTitle") or "")
+        volume = str((rec.get("journalInfo") or {}).get("volume") or rec.get("journalVolume") or "")
+        number = str((rec.get("journalInfo") or {}).get("issue") or rec.get("issue") or "")
+        pages = str(rec.get("pageInfo", "") or "")
+        doi = str(rec.get("doi", "") or "")
+        url = f"https://europepmc.org/article/MED/{norm_id}"
+        abstract = str(rec.get("abstractText", "") or "")
+
+        pub_types = [str(pt).lower() for pt in ((rec.get("pubTypeList") or {}).get("pubType") or [])]
+        if str(rec.get("isRetracted", "")).upper() in ("Y", "YES", "TRUE") or any("retract" in pt for pt in pub_types):
+            retracted = True
+            retraction_notice = "Europe PMC flagged publication as retracted."
+
+    elif id_type == "arxiv":
+        source = "arXiv"
+        encoded = urllib.parse.quote(norm_id, safe="/")
+        raw = _http_get_text(f"https://export.arxiv.org/api/query?id_list={encoded}", timeout=timeout)
+        root = ET.fromstring(raw)
+        ns = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
+        entry = root.find("atom:entry", ns)
+        if entry is None:
+            raise LookupError(f"arXiv ID {norm_id} not found.")
+        title = " ".join((entry.findtext("atom:title", default="", namespaces=ns) or "").split())
+        authors = [
+            (a.findtext("atom:name", default="", namespaces=ns) or "").strip()
+            for a in entry.findall("atom:author", ns)
+            if (a.findtext("atom:name", default="", namespaces=ns) or "").strip()
+        ]
+        published = entry.findtext("atom:published", default="", namespaces=ns) or ""
+        year = published[:4] if len(published) >= 4 else ""
+        journal = "arXiv preprint"
+        url = (entry.findtext("atom:id", default="", namespaces=ns) or f"https://arxiv.org/abs/{norm_id}").strip()
+        abstract = " ".join((entry.findtext("atom:summary", default="", namespaces=ns) or "").split())
+        comment = (entry.findtext("arxiv:comment", default="", namespaces=ns) or "").lower()
+        if "withdrawn" in comment or "retracted" in comment or "withdrawn" in title.lower():
+            retracted = True
+            retraction_notice = "arXiv submission marked withdrawn/retracted."
+
+    elif id_type == "isbn":
+        source = "Open Library"
+        entry_type = "book"
+        raw = _http_get_text(
+            f"https://openlibrary.org/api/books?bibkeys=ISBN:{norm_id}&format=json&jscmd=data",
+            timeout=timeout,
+        )
+        book = (json.loads(raw) or {}).get(f"ISBN:{norm_id}")
+        if not book:
+            raise LookupError(f"ISBN {norm_id} not found in Open Library.")
+        title = str(book.get("title", "") or "")
+        authors = [str(a.get("name", "")).strip() for a in (book.get("authors") or []) if a.get("name")]
+        pub_date = str(book.get("publish_date", "") or "")
+        m_yr = re.search(r"\b(19\d\d|20\d\d)\b", pub_date)
+        year = m_yr.group(1) if m_yr else pub_date
+        pubs = book.get("publishers") or []
+        publisher = str(pubs[0].get("name", "")) if pubs and isinstance(pubs[0], dict) else ""
+        url = str(book.get("url", "") or "")
+
+    citekey = _make_default_citekey(authors, year, norm_id)
+    item = ReferenceItem(
+        citekey=citekey,
+        entry_type=entry_type,
+        title=title,
+        authors=authors,
+        year=year,
+        journal=journal,
+        publisher=publisher,
+        volume=volume,
+        number=number,
+        pages=pages,
+        doi=doi,
+        url=url,
+        abstract=abstract,
+        tags=["RETRACTED"] if retracted else [],
+        notes=retraction_notice,
+    )
+
+    return {
+        "identifier_type": id_type,
+        "identifier": norm_id,
+        "source": source,
+        "citekey": citekey,
+        "title": title,
+        "authors": authors,
+        "year": year,
+        "journal": journal,
+        "publisher": publisher,
+        "volume": volume,
+        "number": number,
+        "pages": pages,
+        "doi": doi,
+        "url": url,
+        "abstract": abstract,
+        "retracted": retracted,
+        "retraction_notice": retraction_notice,
+        "bibtex": item.to_bibtex(),
+        "item": item,
+    }

@@ -1,6 +1,29 @@
 """
-Text analytics, word metrics, reading estimates, and readability scores.
-Runs completely offline with Markdown/LaTeX markup stripping and abbreviation-aware sentence splitting.
+Multi-Writer — Offline Text Statistics & Readability Indices
+======================================================================
+Module:       multi_writer.analysis.stats
+Layer:        Analysis
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (re)
+
+Purpose:
+    Computes offline volumetric metrics (words, characters, sentences,
+    paragraphs), silent-reading and oral-speaking time estimates, and five
+    standard readability indices (Flesch Reading Ease, Flesch-Kincaid Grade,
+    Coleman-Liau, Gunning Fog, and Automated Readability Index) for Markdown
+    and LaTeX manuscripts. Feeds both the live status bar and the readability
+    linter (`readability_linter.py`).
+
+Key Invariants & Design Notes:
+    - Markup-Aware Preprocessing: Strips code, HTML/LaTeX comments, math, and
+      structural commands while unwrapping nested prose-bearing LaTeX commands
+      (`\\textbf`, `\\emph`, `\\section`) up to 3 levels so prose metrics stay true.
+    - Abbreviation-Safe Sentence Splitting: Protects academic abbreviations,
+      initials, and decimals before splitting so `Fig. 1` or `3.14` never inflate
+      sentence counts.
+    - Domain & Zero-Input Safety: Empty/punctuation-only inputs return clean
+      zeroed defaults (`flesch_reading_ease=100.0`), denominators guard with
+      `max(1, ...)`, and grade scores clamp at `>= 0.0`.
 """
 
 import re
@@ -48,6 +71,7 @@ def strip_markup_for_readability(text: str) -> str:
     )
 
     # 6. Unwrap prose-bearing LaTeX commands (\textbf{word}, \emph{word}, \section{Title}, \title{...}, etc.)
+    # Bounded 3-pass unwrapping handles nested formatting (e.g. \section{\emph{Title}}) without backtracking risk.
     for _ in range(3):
         prev = s
         s = re.sub(r'\\[A-Za-z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}', r' \1 ', s)
@@ -79,6 +103,7 @@ def strip_markup_for_readability(text: str) -> str:
 
 def _split_sentences(plain_text: str):
     """Splits prose into sentences without breaking on abbreviations (e.g., Dr., et al., Fig. 1) or decimals."""
+    # Temporarily substitute protected periods with '<DOT>' so regex splitting ignores them.
     protected = plain_text
     # Protect e.g. and i.e.
     protected = re.sub(r'\b(e\.g|i\.e)\.', lambda m: m.group(1).replace('.', '<DOT>') + '<DOT>', protected, flags=re.IGNORECASE)
@@ -137,6 +162,7 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
 
     char_count = len(clean_text)
     char_no_spaces = len(re.sub(r'\s+', '', clean_text))
+    # Count only alphanumeric glyphs (excluding punctuation) as required by Coleman-Liau and ARI.
     letter_chars = sum(len(re.sub(r'[^A-Za-z0-9]', '', w)) for w in words)
 
     paragraphs = [p for p in clean_text.split("\n\n") if p.strip()]
@@ -145,13 +171,15 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
     sentences = _split_sentences(clean_text)
     sentence_count = max(1, len(sentences))
 
-    # Syllables estimation
+    # Syllables estimation (pure-Python orthographic heuristic avoiding heavy dictionary dependencies)
     def count_syllables(word: str) -> int:
         w = re.sub(r'[^a-z]', '', word.lower())
         if not w:
             return 1
+        # Short English words (<=3 letters) are almost universally monosyllabic.
         if len(w) <= 3:
             return 1
+        # Strip silent trailing '-e'/'-es'/'-ed' and initial consonantal 'y' before counting vowel clusters.
         w = re.sub(r'(?:[^laeiouy]es|ed|[^laeiouy]e)$', '', w)
         w = re.sub(r'^y', '', w)
         matches = re.findall(r'[aeiouy]{1,2}', w)
@@ -188,7 +216,7 @@ def compute_text_statistics(text: str) -> Dict[str, Any]:
     ari = 4.71 * (letter_chars / max(1, word_count)) + 0.5 * words_per_sentence - 21.43
     ari = max(0.0, round(ari, 1))
 
-    # Timing estimates
+    # Timing estimates: 225 wpm average adult silent reading; 135 wpm measured oral presentation pace.
     reading_time = round(word_count / 225.0, 1)
     speaking_time = round(word_count / 135.0, 1)
 

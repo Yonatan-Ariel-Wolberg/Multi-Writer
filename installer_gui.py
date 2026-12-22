@@ -1,8 +1,27 @@
 #!/usr/bin/env python3
-"""
-Multi-Writer Cross-Platform Graphical Setup Wizard (GUI Installer).
-Guides the user through destination selection, disk-space verification,
-package installation (both `multi_writer` and `multiwriter`), and safe shortcut creation.
+r"""
+Multi-Writer — Cross-Platform Graphical & CLI Setup Wizard
+======================================================================
+Module:       installer_gui.py
+Layer:        Packaging & Scripts
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib; optional PySide6 (LGPLv3 preferred), PyQt6, or tkinter
+
+Purpose:
+    Provides an interactive rootless setup wizard and clean uninstaller for
+    Multi-Writer across Windows, macOS, and Linux, handling destination
+    validation, disk-space checks, dual-package copying (`multi_writer` +
+    `multiwriter`), optional isolated `.venv` provisioning, and OS shortcuts.
+
+Key Invariants & Design Notes:
+    - Strictly rootless: installs into per-user directories (`%LOCALAPPDATA%\Programs`,
+      `~/Applications`, `~/.local/share/multi-writer`) without admin elevation.
+    - PySide6-first fallback ladder: prefers LGPLv3 `PySide6`, falls back to
+      legacy `PyQt6`, then stdlib `tkinter`, then an interactive CLI wizard.
+    - Windows `.lnk` shortcuts invoke a static PowerShell script via UTF-16LE
+      `-EncodedCommand` reading strictly from env vars (zero string interpolation).
+    - Clean uninstallation deletes app binaries, shortcuts, and Ollama/Qt caches
+      while preserving user manuscripts unless `--purge-user-data` is explicit.
 """
 
 import base64
@@ -22,8 +41,13 @@ except ImportError:
         home = os.path.expanduser("~")
         return home if os.path.isdir(home) else os.getcwd()
 
+# Binding fallback ladder: LGPLv3 PySide6 -> legacy PyQt6 -> stdlib tkinter -> headless CLI
+QT_BINDING = "headless"
+HAS_PYQT = False
+HAS_TKINTER = False
+
 try:
-    from PyQt6.QtWidgets import (
+    from PySide6.QtWidgets import (  # type: ignore
         QApplication,
         QCheckBox,
         QFileDialog,
@@ -37,12 +61,43 @@ try:
         QWizard,
         QWizardPage,
     )
-    from PyQt6.QtCore import Qt, QThread, pyqtSignal
-    from PyQt6.QtGui import QFont, QIcon, QPixmap
+    from PySide6.QtCore import Qt, QThread, Signal as pyqtSignal  # type: ignore
+    from PySide6.QtGui import QFont, QIcon, QPixmap  # type: ignore
 
     HAS_PYQT = True
+    QT_BINDING = "PySide6"
 except ImportError:
-    HAS_PYQT = False
+    try:
+        from PyQt6.QtWidgets import (
+            QApplication,
+            QCheckBox,
+            QFileDialog,
+            QHBoxLayout,
+            QLabel,
+            QLineEdit,
+            QMessageBox,
+            QProgressBar,
+            QPushButton,
+            QVBoxLayout,
+            QWizard,
+            QWizardPage,
+        )
+        from PyQt6.QtCore import Qt, QThread, pyqtSignal
+        from PyQt6.QtGui import QFont, QIcon, QPixmap
+
+        HAS_PYQT = True
+        QT_BINDING = "PyQt6"
+    except ImportError:
+        HAS_PYQT = False
+        try:
+            import tkinter as _tk  # noqa: F401
+            HAS_TKINTER = True
+            QT_BINDING = "tkinter"
+        except ImportError:
+            HAS_TKINTER = False
+            QT_BINDING = "headless"
+
+if not HAS_PYQT:
 
     def pyqtSignal(*args):
         class Signal:
@@ -428,6 +483,7 @@ def _create_windows_lnk(lnk_path: str, target_dir: str) -> None:
     arguments = " ".join(f'"{arg}"' for arg in cmd[1:])
     icon_ico = os.path.join(target_dir, "icon.ico")
     workdir = get_default_user_projects_dir()
+    # Pass all paths via process env vars so apostrophes, spaces, or `$` never inject into PowerShell
     encoded_cmd = _encode_powershell_command(_PS_CREATE_SHORTCUT_SCRIPT)
 
     env = os.environ.copy()
@@ -1124,6 +1180,7 @@ class InstallProgressPage(QWizardPage):
         self.is_done = False
 
     def initializePage(self):
+        # Reset completion state so navigating Back -> Next cleanly retries after an error
         self.is_done = False
         self.progress_bar.setValue(0)
         self.status_lbl.setText("Initializing setup...")
@@ -1309,11 +1366,77 @@ def cli_uninstaller(
     return 0
 
 
+def tk_gui_installer(setup_venv: bool = True) -> int:
+    """Lightweight stdlib Tkinter graphical fallback wizard when neither PySide6 nor PyQt6 is installed."""
+    import tkinter as tk
+    from tkinter import filedialog, messagebox
+
+    root = tk.Tk()
+    root.title("Multi-Writer v1.3.0 Setup Wizard")
+    root.geometry("540x290")
+    root.resizable(False, False)
+
+    result_code = [0]
+    default_dir = get_default_install_dir()
+    path_var = tk.StringVar(value=default_dir)
+    desktop_var = tk.BooleanVar(value=True)
+    menu_var = tk.BooleanVar(value=True)
+    status_var = tk.StringVar(value="Choose destination folder and click Install.")
+
+    tk.Label(root, text="Multi-Writer Studio v1.3.0 Setup", font=("TkDefaultFont", 13, "bold")).pack(
+        anchor="w", padx=16, pady=(14, 4)
+    )
+    tk.Label(root, text="Destination Folder (rootless, no admin required):").pack(anchor="w", padx=16)
+
+    row = tk.Frame(root)
+    row.pack(fill="x", padx=16, pady=6)
+    tk.Entry(row, textvariable=path_var).pack(side="left", fill="x", expand=True)
+
+    def _browse():
+        chosen = filedialog.askdirectory(initialdir=path_var.get() or default_dir)
+        if chosen:
+            path_var.set(chosen)
+
+    tk.Button(row, text="Browse...", command=_browse).pack(side="left", padx=(6, 0))
+    tk.Checkbutton(root, text="Create Desktop Shortcut", variable=desktop_var).pack(anchor="w", padx=16)
+    tk.Checkbutton(root, text="Create Start Menu / Applications Shortcut", variable=menu_var).pack(anchor="w", padx=16)
+    tk.Label(root, textvariable=status_var, fg="#334155").pack(anchor="w", padx=16, pady=(10, 6))
+
+    def _run_install():
+        target = path_var.get().strip() or default_dir
+        status_var.set("Installing Multi-Writer...")
+        root.update_idletasks()
+        try:
+            perform_installation(
+                source_dir=os.path.dirname(os.path.abspath(__file__)),
+                target_dir=target,
+                create_desktop=desktop_var.get(),
+                create_menu=menu_var.get(),
+                setup_venv=setup_venv,
+                progress_callback=lambda pct, msg: (status_var.set(f"[{pct}%] {msg}"), root.update_idletasks()),
+            )
+            messagebox.showinfo("Multi-Writer Installed", f"Successfully installed Multi-Writer to:\n{target}")
+            result_code[0] = 0
+            root.destroy()
+        except Exception as exc:
+            messagebox.showerror("Installation Failed", str(exc))
+            status_var.set(f"Error: {exc}")
+            result_code[0] = 1
+
+    btns = tk.Frame(root)
+    btns.pack(fill="x", padx=16, pady=(8, 12))
+    tk.Button(btns, text="Cancel", command=root.destroy).pack(side="right", padx=(6, 0))
+    tk.Button(btns, text="Install", command=_run_install).pack(side="right")
+
+    root.mainloop()
+    return result_code[0]
+
+
 def main() -> None:
     if "-h" in sys.argv or "--help" in sys.argv:
         print("Multi-Writer Setup Wizard")
         print("Usage:")
-        print("  python installer_gui.py                 Launch Graphical Setup Wizard (requires PyQt6)")
+        print("  python installer_gui.py                 Launch Graphical Setup Wizard (PySide6, PyQt6, or tkinter)")
         print("  python installer_gui.py --cli           Run interactive Command-Line Setup Wizard")
         print("  python installer_gui.py --no-venv       Skip isolated .venv creation/pip install")
         print("  python installer_gui.py --uninstall     Cleanly uninstall Multi-Writer (preserves manuscripts)")
@@ -1339,10 +1462,21 @@ def main() -> None:
 
     setup_venv = "--no-venv" not in sys.argv
 
-    if "--cli" in sys.argv or not HAS_PYQT:
-        if not HAS_PYQT:
-            print("[INFO] PyQt6 GUI environment not detected.")
-            print("[INFO] Starting interactive Command-Line Setup Wizard...\n")
+    if "--cli" in sys.argv:
+        sys.exit(cli_installer(setup_venv=setup_venv))
+
+    if not HAS_PYQT:
+        has_display = (
+            sys.platform in ("win32", "darwin")
+            or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        )
+        if HAS_TKINTER and has_display:
+            try:
+                sys.exit(tk_gui_installer(setup_venv=setup_venv))
+            except Exception:
+                pass
+        print("[INFO] PySide6/PyQt6 GUI environment not detected.")
+        print("[INFO] Starting interactive Command-Line Setup Wizard...\n")
         sys.exit(cli_installer(setup_venv=setup_venv))
 
     app = QApplication(sys.argv)

@@ -1,0 +1,18 @@
+# Multi-Writer Code Owners
+# Protects repository integrity, CI/release pipelines, installers, AI supply chain,
+# security policy, and commercial license compliance notices.
+
+*                       @Yonatan-Ariel-Wolberg
+/.github/               @Yonatan-Ariel-Wolberg
+/.github/workflows/     @Yonatan-Ariel-Wolberg
+/installer/             @Yonatan-Ariel-Wolberg
+/install.sh             @Yonatan-Ariel-Wolberg
+/install.ps1            @Yonatan-Ariel-Wolberg
+/docs/install.sh        @Yonatan-Ariel-Wolberg
+/docs/install.ps1       @Yonatan-Ariel-Wolberg
+/uninstall.sh           @Yonatan-Ariel-Wolberg
+/uninstall.ps1          @Yonatan-Ariel-Wolberg
+/scripts/               @Yonatan-Ariel-Wolberg
+/multi_writer/ai/       @Yonatan-Ariel-Wolberg
+/SECURITY.md            @Yonatan-Ariel-Wolberg
+/THIRD_PARTY_NOTICES.md @Yonatan-Ariel-Wolberg

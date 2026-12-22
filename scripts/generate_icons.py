@@ -1,9 +1,23 @@
 #!/usr/bin/env python3
 """
-Generates high-resolution multi-platform icons for Multi-Writer:
-- Repository root: icon.png (512x512), icon.ico (16-256px), icon.icns (macOS)
-- Desktop UI assets: multi_writer/ui/assets/{icon.png, icon.ico, icon.icns}
-- Web PWA assets: docs/icon.png, docs/assets/icon-192.png, docs/assets/icon-512.png
+Multi-Writer — Cross-Platform Application Icon Generator
+======================================================================
+Module:       scripts/generate_icons.py
+Layer:        Packaging & Scripts
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os); Pillow (PIL.Image, PIL.ImageDraw)
+
+Purpose:
+    Programmatically synthesizes the Multi-Writer fountain-pen emblem from a
+    deterministic 512x512 RGBA master canvas and writes synchronized PNG,
+    multi-resolution Windows ICO, macOS ICNS, and PWA web icons across the repo.
+
+Key Invariants & Design Notes:
+    - Generates icons deterministically with zero external vector dependencies
+      so build scripts (`build_unix.sh`, `build_macos.sh`, `build_windows.bat`)
+      can regenerate missing binaries on demand.
+    - Keeps repository root, `multi_writer/ui/assets/`, and `docs/` PWA icons
+      visually identical using Pillow's LANCZOS downsampling compatibility shim.
 """
 
 import os

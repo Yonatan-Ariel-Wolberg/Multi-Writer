@@ -1,13 +1,26 @@
 """
-Chapter and Scene Management Engine for Multi-Writer.
-Provides clean-room, first-class structural decomposition and assembly:
-1. Automated & interactive splitting of documents into Chapters and Scenes
-   (supporting Markdown, Novel plain text, and Overleaf LaTeX).
-2. Granular Scene management: split at cursor, merge scenes (full & subset-safe), promote/demote.
-3. Multi-file LaTeX project splitter (\chapter, \include, \input) with nested-brace handling.
-4. Dramatic metadata tracking per scene (Goal, Conflict, Outcome, POV, Tension).
-5. Compiler engine: recombines the hierarchical Binder tree into a unified publication.
-100% original, offline, zero-telemetry implementation.
+Multi-Writer — Chapter & Scene Decomposition and Compilation Engine
+======================================================================
+Module:       multi_writer.core.chapter_scene_manager
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (integrates with multi_writer.core.project)
+
+Purpose:
+    Handles structural decomposition and reassembly of manuscripts across
+    Markdown, plain-text novel, and Overleaf LaTeX formats. Supports splitting
+    monolithic text into Binder chapters/scenes, subset-safe scene merging,
+    multi-file LaTeX chapter splitting with balanced-brace parsing, and full
+    manuscript compilation excluding Trash and unused items.
+
+Key Invariants & Design Notes:
+    - Scene boundary patterns evaluate headings before horizontal-rule dividers
+      so named scene headings are never shadowed by divider regexes.
+    - Dramatic metadata extraction (`POV`, `Goal`, `Conflict`, `Outcome`,
+      `Tension`) inspects only structured metadata lines (`>`, `<!--`, bullets,
+      or standalone `Key: Value`) to prevent false matches inside prose.
+    - `merge_scenes_into_chapter()` distinguishes full merges (folder -> text)
+      from subset merges (preserving unselected sibling scenes without orphans).
 """
 
 import re
@@ -405,10 +418,12 @@ class ChapterSceneManager:
         """Extracts balanced {...} content supporting arbitrary nested braces."""
         if open_brace_idx >= len(text) or text[open_brace_idx] != "{":
             return "", open_brace_idx
+        # Balanced brace scanner avoids naive regex truncation on nested commands like \chapter{A \emph{B}}
         depth = 0
         i = open_brace_idx
         while i < len(text):
             ch = text[i]
+            # Skip escaped characters (\{, \}, \\) so literal braces do not affect nesting depth
             if ch == "\\" and i + 1 < len(text):
                 i += 2
                 continue
@@ -480,6 +495,7 @@ class ChapterSceneManager:
                 plain_title = re.sub(r'\\[a-zA-Z]+\*?\{([^}]*)\}', r'\1', title)
                 safe_slug = re.sub(r'[^a-zA-Z0-9_-]+', '_', plain_title).strip('_').lower() or f"ch_{idx + 1}"
                 base_fname = f"chapter_{safe_slug}"
+                # Deduplicate colliding chapter slugs (e.g. repeated "Interlude") with numeric suffixes
                 count = used_filenames.get(base_fname, 0) + 1
                 used_filenames[base_fname] = count
                 filename = f"{base_fname}.tex" if count == 1 else f"{base_fname}_{count}.tex"
@@ -581,6 +597,7 @@ class ChapterSceneManager:
                 return
 
             if item.type == "folder":
+                # Suppress empty chapter/folder headings when all child scenes are blank or marked unused
                 if not has_compilable_text(i_id):
                     return
                 if target_format == "latex":

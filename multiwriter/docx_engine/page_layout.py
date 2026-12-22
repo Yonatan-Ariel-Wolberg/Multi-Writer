@@ -1,7 +1,21 @@
 """
-Page Setup, Margins, Sections, and Dynamic Page Numbering (OpenXML ISO/IEC 29500).
-Ensures landscape/portrait section transitions unlink headers & footers from previous
-sections (`is_linked_to_previous = False`) so earlier sections are never mutated.
+Multi-Writer — OpenXML Page Layout, Margins & Section Transitions
+======================================================================
+Module:       multiwriter.docx_engine.page_layout
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: python-docx (Document, shared, enum, oxml)
+
+Purpose:
+    Configures Word `.docx` page geometry, A4/Letter/LaTeX-extracted margins,
+    title-page header suppression (`w:titlePg`), dynamic `PAGE`/`NUMPAGES`
+    footers, and portrait <-> landscape section transitions.
+
+Key Invariants & Design Notes:
+    - Always unlinks headers and footers (`is_linked_to_previous = False`) on
+      new landscape/portrait sections so earlier sections are never mutated.
+    - Injects `<w:updateFields w:val="true"/>` in `word/settings.xml` so Word
+      auto-refreshes TOC and dynamic page fields upon opening.
 """
 
 from typing import Any, Dict, Optional
@@ -116,7 +130,7 @@ def setup_page_geometry(
     is_land = bool(layout and layout.get("orientation") == "landscape")
     apply_layout_margins_and_size(sec, layout=layout, landscape=is_land)
 
-    # Title page unlinking
+    # Suppress running header/footer on the cover/title page via ISO/IEC 29500 <w:titlePg/>
     if sec._sectPr.find(qn("w:titlePg")) is None:
         sec._sectPr.append(parse_xml(f'<w:titlePg {nsdecls("w")}/>'))
     setup_section_header_footer(sec, title)
@@ -167,6 +181,8 @@ def setup_section_header_footer(sec, title: str = "") -> None:
 
 def _unlink_section_headers_footers(sec) -> None:
     """Unlink headers & footers from the previous section before customizing them."""
+    # Must unlink all 4 header/footer stories BEFORE writing runs, otherwise Word
+    # propagates edits backward into the preceding portrait/landscape section
     sec.different_first_page_header_footer = False
     sec.header.is_linked_to_previous = False
     sec.footer.is_linked_to_previous = False

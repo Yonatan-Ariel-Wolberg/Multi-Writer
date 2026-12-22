@@ -1,30 +1,75 @@
 """
-Full-Featured Microsoft Word (.docx) Editor and Paginated Live Preview.
-Provides side-by-side editing, formatting ribbon, Word document layout preview,
-and direct bidirectional saving to .docx.
+Multi-Writer — Microsoft Word (.docx) Rich Editor & Paginated Preview
+======================================================================
+Module:       multi_writer.editors.docx_editor
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os, re, html); optional PySide6 via qt_compat; docx_export; entity_bible
+
+Purpose:
+    Provides a ribbon-equipped Microsoft Word (.docx) authoring tab with
+    paginated paper preview, bidirectional `.docx` import/export, track-changes
+    formatting, footnotes, tables, and local readability diagnostics.
+
+Key Invariants & Design Notes:
+    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with complete
+      headless widget stubs so document actions, readability dialogs, and
+      footnote numbering run identically without a display server.
+    - Computes next footnote indices via `max(existing) + 1` (strictly +1 per
+      insert) and safely handles empty documents in readability statistics.
 """
 
 import os
 import re
 import html
+from html.parser import HTMLParser
 from typing import Optional, Dict, Any, List
 
 from ..export.docx_export import DocxEngine
 from ..core.entity_bible import LocalSystemLanguageManager
 
-try:
-    from PyQt6.QtWidgets import (
-        QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
-        QTextEdit, QSplitter, QComboBox, QFileDialog, QMessageBox,
-        QToolBar, QFontComboBox, QSpinBox, QMenu, QTabWidget, QDialog,
-        QGridLayout, QGroupBox, QLineEdit, QCheckBox,
-        QScrollArea, QFrame, QSizePolicy,
-    )
-    from PyQt6.QtCore import Qt, pyqtSignal, QTimer
-    from PyQt6.QtGui import QFont, QTextCursor
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QPushButton = QtWidgets.QPushButton
+    QLabel = QtWidgets.QLabel
+    QTextEdit = QtWidgets.QTextEdit
+    QSplitter = QtWidgets.QSplitter
+    QComboBox = QtWidgets.QComboBox
+    QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QToolBar = QtWidgets.QToolBar
+    QFontComboBox = QtWidgets.QFontComboBox
+    QSpinBox = QtWidgets.QSpinBox
+    QMenu = QtWidgets.QMenu
+    QTabWidget = QtWidgets.QTabWidget
+    QDialog = QtWidgets.QDialog
+    QGridLayout = QtWidgets.QGridLayout
+    QGroupBox = QtWidgets.QGroupBox
+    QLineEdit = QtWidgets.QLineEdit
+    QCheckBox = QtWidgets.QCheckBox
+    QScrollArea = QtWidgets.QScrollArea
+    QFrame = QtWidgets.QFrame
+    QSizePolicy = QtWidgets.QSizePolicy
+    QColorDialog = QtWidgets.QColorDialog
+    Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
+    QFont = QtGui.QFont
+    QTextCursor = QtGui.QTextCursor
+    QColor = QtGui.QColor
+    QTextCharFormat = QtGui.QTextCharFormat
+else:
 
     class QTextCursor:
         class MoveOperation:
@@ -36,6 +81,10 @@ except ImportError:
             KeepAnchor = 1
 
     class QFont:
+        class Weight:
+            Normal = 400
+            Bold = 700
+
         def __init__(self, family="Calibri", size=11, *a, **k):
             self._family = family
             self._size = int(size)
@@ -45,6 +94,40 @@ except ImportError:
 
         def pointSize(self):
             return self._size
+
+    class QColor:
+        def __init__(self, color="#000000", *a):
+            self._color = str(color)
+
+        def name(self):
+            return self._color
+
+        def isValid(self):
+            return bool(self._color)
+
+    class QColorDialog:
+        @staticmethod
+        def getColor(initial=None, parent=None, title=""):
+            return initial if isinstance(initial, QColor) else QColor("")
+
+    class QTextCharFormat:
+        def __init__(self):
+            self._weight = QFont.Weight.Normal
+            self._italic = False
+            self._underline = False
+            self._strike = False
+            self._point_size = 11.0
+            self._bg = None
+            self._fg = None
+
+        def setFontWeight(self, w): self._weight = w
+        def setFontItalic(self, v): self._italic = bool(v)
+        def setFontUnderline(self, v): self._underline = bool(v)
+        def setFontStrikeOut(self, v): self._strike = bool(v)
+        def fontStrikeOut(self): return self._strike
+        def setFontPointSize(self, pt): self._point_size = float(pt)
+        def setForeground(self, c): self._fg = c
+        def setBackground(self, c): self._bg = c
 
     class _DummyDocument:
         def setDocumentMargin(self, *a, **k):
@@ -61,6 +144,13 @@ except ImportError:
             self._checked = False
             self._stylesheet = ""
             self._current_text = ""
+            self._font_weight = QFont.Weight.Normal
+            self._font_italic = False
+            self._font_underline = False
+            self._font_point_size = 11.0
+            self._alignment = 1
+            self._text_color = QColor("#1e293b")
+            self._char_format = QTextCharFormat()
 
         def __getattr__(self, name):
             if name.endswith("Changed") or name in ("clicked", "timeout"):
@@ -86,7 +176,10 @@ except ImportError:
         def addItem(self, text, *a, **k):
             if not self._current_text:
                 self._current_text = str(text)
-        def setCurrentText(self, t): self._current_text = str(t)
+        def setCurrentText(self, t):
+            self._current_text = str(t)
+            if not self._signals_blocked and "currentTextChanged" in self._signals:
+                self._signals["currentTextChanged"].emit(self._current_text)
         def currentText(self): return self._current_text
         def setSizes(self, *a, **k): pass
         def setPlainText(self, t):
@@ -95,7 +188,10 @@ except ImportError:
                 self._signals["textChanged"].emit()
         def toPlainText(self): return self._text
         def append(self, t): self._text = (self._text + "\n" + str(t)) if self._text else str(t)
-        def setHtml(self, h): self._html = str(h)
+        def setHtml(self, h):
+            self._html = str(h)
+            if not self._signals_blocked and "textChanged" in self._signals:
+                self._signals["textChanged"].emit()
         def toHtml(self): return self._html
         def setReadOnly(self, *a, **k): pass
         def setPlaceholderText(self, *a, **k): pass
@@ -103,10 +199,28 @@ except ImportError:
         def isVisible(self): return self._visible
         def isChecked(self): return self._checked
         def setChecked(self, v): self._checked = bool(v)
-        def setText(self, t): self._text = str(t)
+        def setText(self, t):
+            self._text = str(t)
+            if not self._signals_blocked and "textChanged" in self._signals:
+                self._signals["textChanged"].emit(self._text)
         def text(self): return self._text
         def setFont(self, f): self._font = f
         def font(self): return self._font
+        def setFontWeight(self, w): self._font_weight = w
+        def fontWeight(self): return self._font_weight
+        def setFontItalic(self, v): self._font_italic = bool(v)
+        def fontItalic(self): return self._font_italic
+        def setFontUnderline(self, v): self._font_underline = bool(v)
+        def fontUnderline(self): return self._font_underline
+        def setFontPointSize(self, pt): self._font_point_size = float(pt)
+        def fontPointSize(self): return self._font_point_size
+        def setAlignment(self, a): self._alignment = a
+        def alignment(self): return self._alignment
+        def setTextColor(self, c): self._text_color = c
+        def textColor(self): return self._text_color
+        def setFontFamily(self, fam): self._font = QFont(fam, int(self._font_point_size))
+        def mergeCurrentCharFormat(self, fmt): self._char_format = fmt
+        def currentCharFormat(self): return self._char_format
         def setFocus(self): pass
         def blockSignals(self, b): self._signals_blocked = bool(b)
         def setWidget(self, *a, **k): pass
@@ -183,6 +297,13 @@ except ImportError:
         class Orientation:
             Horizontal = 0
             Vertical = 1
+
+        class AlignmentFlag:
+            AlignLeft = 1
+            AlignRight = 2
+            AlignHCenter = 4
+            AlignCenter = 4
+            AlignJustify = 8
 
         class ScrollBarPolicy:
             ScrollBarAsNeeded = 0
@@ -264,12 +385,287 @@ def _resolve_find_replace_bar():
     return FindReplaceBar
 
 
+class _WysiwygHtmlToMarkdownParser(HTMLParser):
+    """Clean-room HTML -> Markdown converter tailored for Qt QTextEdit WYSIWYG HTML output."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._blocks: List[str] = []
+        self._cur: List[str] = []
+        self._in_pre = False
+        self._list_stack: List[str] = []
+        self._ol_counters: List[int] = []
+        self._in_blockquote = False
+        self._in_table = False
+        self._table_rows: List[List[str]] = []
+        self._cur_row: List[str] = []
+        self._cur_cell: List[str] = []
+        self._in_cell = False
+        self._inline_close_stack: List[str] = []
+        self._href_stack: List[str] = []
+        self._heading_prefix = ""
+
+    def _emit(self, txt: str):
+        if self._in_cell:
+            self._cur_cell.append(txt)
+        else:
+            self._cur.append(txt)
+
+    def _flush_block(self):
+        text = "".join(self._cur)
+        self._cur = []
+        if self._in_pre:
+            return
+        text = text.strip()
+        if not text:
+            self._heading_prefix = ""
+            return
+        if self._heading_prefix:
+            self._blocks.append(f"{self._heading_prefix}{text}")
+            self._heading_prefix = ""
+        elif self._in_blockquote:
+            self._blocks.append(f"> {text}")
+        else:
+            self._blocks.append(text)
+
+    def handle_starttag(self, tag: str, attrs):
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        style = attr_map.get("style", "").lower()
+
+        if t in ("head", "style", "script", "title"):
+            self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+
+        cls_name = attr_map.get("class", "").lower()
+        if t == "div" and "page-break" in cls_name:
+            self._flush_block()
+            self._blocks.append("---pagebreak---")
+            return
+
+        if t in ("h1", "h2", "h3", "h4"):
+            self._flush_block()
+            self._heading_prefix = "#" * int(t[1]) + " "
+        elif t in ("p", "div"):
+            self._flush_block()
+            # Detect Qt heading font-sizes emitted on <p>
+            m_pt = re.search(r"font-size\s*:\s*(\d+(?:\.\d+)?)\s*pt", style)
+            if m_pt and ("font-weight:600" in style.replace(" ", "") or "font-weight:700" in style.replace(" ", "") or "font-weight:bold" in style.replace(" ", "")):
+                pt = float(m_pt.group(1))
+                if pt >= 20:
+                    self._heading_prefix = "# "
+                elif pt >= 15:
+                    self._heading_prefix = "## "
+                elif pt >= 13:
+                    self._heading_prefix = "### "
+        elif t == "br":
+            self._emit("\n")
+        elif t == "blockquote":
+            self._flush_block()
+            self._in_blockquote = True
+        elif t == "pre":
+            self._flush_block()
+            self._in_pre = True
+            self._cur = []
+        elif t == "ul":
+            self._flush_block()
+            self._list_stack.append("ul")
+        elif t == "ol":
+            self._flush_block()
+            self._list_stack.append("ol")
+            self._ol_counters.append(0)
+        elif t == "li":
+            self._flush_block()
+            if self._list_stack and self._list_stack[-1] == "ol":
+                self._ol_counters[-1] += 1
+                self._emit(f"{self._ol_counters[-1]}. ")
+            else:
+                self._emit("- ")
+        elif t == "table":
+            self._flush_block()
+            self._in_table = True
+            self._table_rows = []
+        elif t == "tr":
+            self._cur_row = []
+        elif t in ("th", "td"):
+            self._in_cell = True
+            self._cur_cell = []
+        elif t in ("b", "strong"):
+            self._emit("**")
+            self._inline_close_stack.append("**")
+        elif t in ("i", "em"):
+            self._emit("*")
+            self._inline_close_stack.append("*")
+        elif t == "u":
+            self._emit("__")
+            self._inline_close_stack.append("__")
+        elif t in ("s", "strike"):
+            self._emit("~~")
+            self._inline_close_stack.append("~~")
+        elif t == "ins":
+            self._emit("{++")
+            self._inline_close_stack.append("++}")
+        elif t == "del":
+            self._emit("{--")
+            self._inline_close_stack.append("--}")
+        elif t == "mark":
+            self._emit("==")
+            self._inline_close_stack.append("==")
+        elif t == "code" and not self._in_pre:
+            self._emit("`")
+            self._inline_close_stack.append("`")
+        elif t == "sub":
+            self._emit("~")
+            self._inline_close_stack.append("~")
+        elif t == "sup":
+            self._emit("^")
+            self._inline_close_stack.append("^")
+        elif t == "a":
+            self._href_stack.append(attr_map.get("href", ""))
+            self._emit("[")
+        elif t == "span":
+            # Parse Qt QTextEdit inline CSS formatting on <span>
+            compact_style = style.replace(" ", "")
+            markers = []
+            if not self._heading_prefix:
+                if "font-weight:700" in compact_style or "font-weight:600" in compact_style or "font-weight:bold" in compact_style:
+                    markers.append("**")
+                if "font-style:italic" in compact_style:
+                    markers.append("*")
+                if "text-decoration:underline" in compact_style:
+                    markers.append("__")
+                if "text-decoration:line-through" in compact_style:
+                    markers.append("~~")
+            if markers:
+                self._emit("".join(markers))
+                self._inline_close_stack.append("".join(reversed(markers)))
+            else:
+                self._inline_close_stack.append("")
+
+    def handle_endtag(self, tag: str):
+        t = tag.lower()
+        if t in ("head", "style", "script", "title"):
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if self._skip_depth > 0:
+            return
+
+        if t in ("h1", "h2", "h3", "h4", "p", "div", "li"):
+            self._flush_block()
+        elif t == "blockquote":
+            self._flush_block()
+            self._in_blockquote = False
+        elif t == "pre":
+            code_txt = "".join(self._cur).strip("\n")
+            self._cur = []
+            self._in_pre = False
+            self._blocks.append(f"```\n{code_txt}\n```")
+        elif t == "ul":
+            if self._list_stack:
+                self._list_stack.pop()
+        elif t == "ol":
+            if self._list_stack:
+                self._list_stack.pop()
+            if self._ol_counters:
+                self._ol_counters.pop()
+        elif t in ("th", "td"):
+            self._in_cell = False
+            self._cur_row.append("".join(self._cur_cell).strip())
+            self._cur_cell = []
+        elif t == "tr":
+            if self._cur_row:
+                self._table_rows.append(self._cur_row)
+            self._cur_row = []
+        elif t == "table":
+            self._in_table = False
+            if self._table_rows:
+                ncols = max(len(r) for r in self._table_rows)
+                lines = []
+                for idx, row in enumerate(self._table_rows):
+                    padded = row + [""] * (ncols - len(row))
+                    lines.append("| " + " | ".join(padded) + " |")
+                    if idx == 0:
+                        lines.append("| " + " | ".join(["---"] * ncols) + " |")
+                self._blocks.append("\n".join(lines))
+            self._table_rows = []
+        elif t in ("b", "strong", "i", "em", "u", "s", "strike", "ins", "del", "mark", "sub", "sup", "span"):
+            if self._inline_close_stack:
+                closer = self._inline_close_stack.pop()
+                if closer:
+                    self._emit(closer)
+        elif t == "code" and not self._in_pre:
+            if self._inline_close_stack:
+                self._emit(self._inline_close_stack.pop())
+        elif t == "a":
+            href = self._href_stack.pop() if self._href_stack else ""
+            self._emit(f"]({href})" if href else "]")
+
+    def handle_data(self, data: str):
+        if self._skip_depth > 0:
+            return
+        if self._in_pre:
+            self._cur.append(data)
+            return
+        if not data:
+            return
+        # Collapse pure-indentation newlines between block tags
+        if not data.strip() and not self._cur and not self._in_cell:
+            return
+        cleaned = re.sub(r"\s+", " ", data) if "\n" in data else data
+        self._emit(cleaned)
+
+    def get_markdown(self) -> str:
+        self._flush_block()
+        md = "\n\n".join(b for b in self._blocks if b.strip())
+        # Normalize footnote superscripts ^[1]^ -> [^1]
+        md = re.sub(r"\^\[(\d+)\]\^", r"[^\1]", md)
+        return md.strip()
+
+
+def markdown_to_wysiwyg_html(markdown_text: str) -> str:
+    """Converts Markdown manuscript text into clean editable HTML for Qt QTextEdit WYSIWYG mode."""
+    body_html = WordPreviewRenderer._markdown_to_word_html(markdown_text or "")
+    return (
+        '<html><head><meta charset="utf-8"><style>'
+        'body { font-family: "Calibri", "Segoe UI", Arial, sans-serif; font-size: 11pt; color: #1e293b; line-height: 1.5; }'
+        'h1 { font-family: "Georgia", serif; font-size: 20pt; color: #1e3a8a; font-weight: 600; }'
+        'h2 { font-family: "Georgia", serif; font-size: 16pt; color: #1e40af; font-weight: 600; }'
+        'h3 { font-family: "Georgia", serif; font-size: 13pt; color: #3b82f6; font-weight: 600; }'
+        'blockquote { margin-left: 24px; color: #475569; font-style: italic; }'
+        'table { border-collapse: collapse; width: 100%; }'
+        'th, td { border: 1px solid #cbd5e1; padding: 6px 8px; }'
+        '</style></head><body>'
+        + body_html
+        + "</body></html>"
+    )
+
+
+def wysiwyg_html_to_markdown(html_text: str) -> str:
+    """Converts QTextEdit WYSIWYG HTML cleanly back into Markdown source."""
+    if not html_text or not html_text.strip():
+        return ""
+    parser = _WysiwygHtmlToMarkdownParser()
+    parser.feed(html_text)
+    parser.close()
+    return parser.get_markdown()
+
+
 class WordPreviewRenderer:
     """Renders document content into a realistic Microsoft Word page preview."""
 
     @classmethod
-    def render(cls, markdown_text: str, title: str = "Document",
-               dark_mode: Optional[bool] = None) -> str:
+    def render(
+        cls,
+        markdown_text: str,
+        title: str = "Document",
+        dark_mode: Optional[bool] = None,
+        header_text: Optional[str] = None,
+        footer_text: Optional[str] = None,
+        page_margins_in: Optional[Dict[str, float]] = None,
+    ) -> str:
         # Convert markdown text to clean HTML
         html_body = cls._markdown_to_word_html(markdown_text)
 
@@ -281,6 +677,30 @@ class WordPreviewRenderer:
             desk_bg = "#e2e8f0"
             page_border = "#cbd5e1"
             page_shadow = "0 4px 15px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05)"
+
+        m = page_margins_in or {}
+        pad_t = int(round(float(m.get("top", 1.0)) * 64))
+        pad_r = int(round(float(m.get("right", 1.0)) * 64))
+        pad_b = int(round(float(m.get("bottom", 1.0)) * 64))
+        pad_l = int(round(float(m.get("left", 1.0)) * 64))
+
+        hdr_html = ""
+        if header_text and header_text.strip():
+            rendered_hdr = DocxEngine.render_headers_footers(header_text, page_num=1, total_pages=1, title=title)
+            hdr_html = (
+                '<div class="word-running-header" style="text-align: right; color: #64748b; '
+                'font-size: 9pt; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 18px;">'
+                f'{html.escape(rendered_hdr)}</div>'
+            )
+
+        ftr_html = ""
+        if footer_text and footer_text.strip():
+            rendered_ftr = DocxEngine.render_headers_footers(footer_text, page_num=1, total_pages=1, title=title)
+            ftr_html = (
+                '<div class="word-running-footer" style="text-align: center; color: #64748b; '
+                'font-size: 9pt; border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 28px;">'
+                f'{html.escape(rendered_ftr)}</div>'
+            )
 
         return f"""<!DOCTYPE html>
 <html>
@@ -302,7 +722,7 @@ class WordPreviewRenderer:
             width: 100%;
             max-width: 750px;
             min-height: 1000px;
-            padding: 64px 64px 64px 64px; /* 1-inch Word margins */
+            padding: {pad_t}px {pad_r}px {pad_b}px {pad_l}px; /* Word margins */
             box-shadow: {page_shadow};
             border: 1px solid {page_border};
             box-sizing: border-box;
@@ -409,7 +829,9 @@ class WordPreviewRenderer:
 </head>
 <body>
     <div class="word-page">
+        {hdr_html}
         {html_body}
+        {ftr_html}
     </div>
 </body>
 </html>
@@ -592,6 +1014,13 @@ class DocxEditorTab(QWidget):
         self._font_family: str = "Calibri"
         self._font_size: int = self.DEFAULT_FONT_SIZE
         self._uses_shared_find_bar: bool = False
+        self._edit_mode: str = "Markdown Source"
+        self._page_margins_in: Dict[str, float] = {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0}
+        self._header_text: str = ""
+        self._footer_text: str = ""
+        self.loaded_review_metadata: Dict[str, Any] = {
+            "comments": [], "insertions": [], "deletions": [], "revisions": [], "footnotes": {}
+        }
 
         self._init_ui()
 
@@ -652,6 +1081,13 @@ class DocxEditorTab(QWidget):
         file_ribbon.addWidget(btn_binder)
 
         file_ribbon.addStretch()
+
+        self.cb_edit_mode = QComboBox()
+        self.cb_edit_mode.addItems(["Markdown Source", "WYSIWYG Rich Text"])
+        self.cb_edit_mode.setCurrentText("Markdown Source")
+        self.cb_edit_mode.setToolTip("Switch between Markdown Source and visual WYSIWYG Rich Text page canvas")
+        self.cb_edit_mode.currentTextChanged.connect(self._on_edit_mode_changed)
+        file_ribbon.addWidget(self.cb_edit_mode)
 
         self.cb_view = QComboBox()
         self.cb_view.addItems(["Split View (Editor + Word Preview)", "Editor Only", "Word Preview Only"])
@@ -913,6 +1349,75 @@ class DocxEditorTab(QWidget):
 
         self._main_layout.addWidget(self.ribbon_tabs)
 
+        # 2b. Compact Scrollable Styles, Margins, Header/Footer & Footnotes Bar
+        self.page_setup_widget = QWidget()
+        self.page_setup_widget.setObjectName("DocxPageSetupBar")
+        ps_layout = QHBoxLayout(self.page_setup_widget)
+        ps_layout.setContentsMargins(8, 2, 8, 2)
+        ps_layout.setSpacing(6)
+
+        ps_layout.addWidget(QLabel("Style:"))
+        self.cb_quick_style = QComboBox()
+        self.cb_quick_style.addItems(["Normal Text", "Heading 1", "Heading 2", "Heading 3", "Quote Block"])
+        self.cb_quick_style.currentTextChanged.connect(self._apply_style)
+        ps_layout.addWidget(self.cb_quick_style)
+
+        for lbl, al, tip in [
+            ("⬅", "left", "Align Left"),
+            ("⬌", "center", "Align Center"),
+            ("➡", "right", "Align Right"),
+            ("☰", "justify", "Justify"),
+        ]:
+            b_al = QPushButton(lbl)
+            b_al.setToolTip(tip)
+            b_al.setMaximumWidth(28)
+            b_al.clicked.connect(lambda _, a=al: self.set_paragraph_alignment(a))
+            ps_layout.addWidget(b_al)
+
+        self.btn_text_color = QPushButton("A🎨")
+        self.btn_text_color.setToolTip("Text Color (WYSIWYG Rich Text)")
+        self.btn_text_color.clicked.connect(self._pick_text_color)
+        ps_layout.addWidget(self.btn_text_color)
+
+        ps_layout.addWidget(QLabel("Margins:"))
+        self.cb_bar_margins = QComboBox()
+        self.cb_bar_margins.addItems([
+            "Normal (1.0 in)", "Narrow (0.5 in)", "Moderate (0.75 in)", "Academic (1.25 in)", "Wide (1.5 in)"
+        ])
+        self.cb_bar_margins.currentTextChanged.connect(self._on_margin_changed)
+        ps_layout.addWidget(self.cb_bar_margins)
+
+        ps_layout.addWidget(QLabel("Header:"))
+        self.ed_header_text = QLineEdit()
+        self.ed_header_text.setPlaceholderText("{TITLE} — Running Header")
+        self.ed_header_text.setMaximumWidth(160)
+        self.ed_header_text.textChanged.connect(self._on_header_footer_changed)
+        ps_layout.addWidget(self.ed_header_text)
+
+        ps_layout.addWidget(QLabel("Footer:"))
+        self.ed_footer_text = QLineEdit()
+        self.ed_footer_text.setPlaceholderText("Page {PAGE} of {NUMPAGES}")
+        self.ed_footer_text.setMaximumWidth(160)
+        self.ed_footer_text.textChanged.connect(self._on_header_footer_changed)
+        ps_layout.addWidget(self.ed_footer_text)
+
+        self.btn_bar_footnote = QPushButton("[^] Footnote")
+        self.btn_bar_footnote.setToolTip("Insert native OOXML footnote reference & definition")
+        self.btn_bar_footnote.clicked.connect(self._insert_footnote)
+        ps_layout.addWidget(self.btn_bar_footnote)
+
+        self.lbl_footnotes_badge = QLabel("Notes: 0")
+        ps_layout.addWidget(self.lbl_footnotes_badge)
+
+        self.lbl_review_badge = QLabel("Review: 0")
+        ps_layout.addWidget(self.lbl_review_badge)
+
+        ps_layout.addStretch()
+        self.page_setup_scroll = self._wrap_in_hscroll(
+            self.page_setup_widget, "DocxPageSetupScroll", fixed_height=34
+        )
+        self._main_layout.addWidget(self.page_setup_scroll)
+
         # Left: Document Editor (created before FindReplaceBar so bar attaches cleanly)
         self.editor = QTextEdit()
         self._apply_editor_font()
@@ -1164,10 +1669,27 @@ class DocxEditorTab(QWidget):
             if hasattr(self, "lbl_find_status"):
                 self.lbl_find_status.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
 
-        self.editor.setStyleSheet(
-            f"QTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 8px; "
-            f"selection-background-color: #4f46e5; selection-color: #ffffff; }}"
-        )
+        if hasattr(self, "page_setup_scroll"):
+            self.page_setup_scroll.setStyleSheet(
+                f"QScrollArea#DocxPageSetupScroll {{ background-color: {bar_bg}; border: none; border-bottom: 1px solid {bar_border}; }}"
+                f"QScrollArea#DocxPageSetupScroll QScrollBar:horizontal {{ height: 4px; background: transparent; }}"
+                f"QScrollArea#DocxPageSetupScroll QScrollBar::handle:horizontal {{ background: {scroll_handle}; border-radius: 2px; }}"
+            )
+            if hasattr(self.page_setup_scroll, "viewport"):
+                try:
+                    self.page_setup_scroll.viewport().setStyleSheet(f"background-color: {bar_bg};")
+                except Exception:
+                    pass
+        if hasattr(self, "page_setup_widget"):
+            self.page_setup_widget.setStyleSheet(
+                f"QWidget#DocxPageSetupBar {{ background-color: {bar_bg}; color: {text_fg}; }}"
+                f"QWidget#DocxPageSetupBar QLabel {{ color: {muted_fg}; background: transparent; font-size: 11px; }}"
+                f"QWidget#DocxPageSetupBar QPushButton, QWidget#DocxPageSetupBar QComboBox, QWidget#DocxPageSetupBar QLineEdit {{"
+                f" background-color: {btn_bg}; color: {text_fg}; border: 1px solid {btn_border};"
+                f" border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 24px; }}"
+            )
+
+        self._apply_editor_canvas_style(editor_bg, editor_fg, pane_border)
         # Desk surround around crisp white Word page
         self.preview.setStyleSheet(f"QTextEdit {{ background-color: {desk_bg}; border: none; }}")
         self.status_bar_widget.setStyleSheet(
@@ -1176,6 +1698,130 @@ class DocxEditorTab(QWidget):
         self.lbl_stats.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
 
         self._update_preview()
+
+    def _apply_editor_canvas_style(self, editor_bg: str, editor_fg: str, border_col: str) -> None:
+        if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            self.editor.setStyleSheet(
+                f"QTextEdit {{ background-color: #ffffff; color: #1e293b; border: 1px solid {border_col}; "
+                f"padding: 28px 36px; selection-background-color: #bfdbfe; selection-color: #0f172a; }}"
+            )
+        else:
+            self.editor.setStyleSheet(
+                f"QTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 8px; "
+                f"selection-background-color: #4f46e5; selection-color: #ffffff; }}"
+            )
+
+    def get_edit_mode(self) -> str:
+        return getattr(self, "_edit_mode", "Markdown Source")
+
+    def is_wysiwyg_mode(self) -> bool:
+        return self.get_edit_mode() == "WYSIWYG Rich Text"
+
+    def set_edit_mode(self, mode: str) -> str:
+        """Toggles cleanly between 'Markdown Source' and 'WYSIWYG Rich Text' with lossless HTML<->Markdown sync."""
+        target = "WYSIWYG Rich Text" if "wysiwyg" in str(mode).lower() else "Markdown Source"
+        current = self.get_edit_mode()
+        if target == current:
+            return current
+
+        # Read current content before changing mode flag
+        current_md = self.get_text()
+        self._loading_document = True
+        try:
+            self._edit_mode = target
+            if hasattr(self, "cb_edit_mode"):
+                self.cb_edit_mode.blockSignals(True)
+                self.cb_edit_mode.setCurrentText(target)
+                self.cb_edit_mode.blockSignals(False)
+
+            self.editor.blockSignals(True)
+            if target == "WYSIWYG Rich Text":
+                self.editor.setHtml(markdown_to_wysiwyg_html(current_md))
+            else:
+                self.editor.setPlainText(current_md)
+            self.editor.blockSignals(False)
+        finally:
+            self._loading_document = False
+
+        if self._is_dark_theme:
+            self._apply_editor_canvas_style("#0f172a", "#f1f5f9", "#334155")
+        else:
+            self._apply_editor_canvas_style("#ffffff", "#0f172a", "#cbd5e1")
+        self._update_preview()
+        self._update_stats()
+        return self._edit_mode
+
+    def _on_edit_mode_changed(self, mode: str):
+        self.set_edit_mode(mode)
+
+    def get_page_margins(self) -> Dict[str, float]:
+        return dict(getattr(self, "_page_margins_in", {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0}))
+
+    def set_page_margins(self, margins: Any) -> Dict[str, float]:
+        if isinstance(margins, (int, float)):
+            v = max(0.25, float(margins))
+            self._page_margins_in = {"top": v, "right": v, "bottom": v, "left": v}
+        elif isinstance(margins, dict):
+            cur = self.get_page_margins()
+            for side in ("top", "right", "bottom", "left"):
+                if side in margins and margins[side] is not None:
+                    cur[side] = max(0.25, float(margins[side]))
+            self._page_margins_in = cur
+        self._update_preview()
+        return self.get_page_margins()
+
+    def get_header_text(self) -> str:
+        if hasattr(self, "ed_header_text"):
+            return self.ed_header_text.text().strip()
+        return getattr(self, "_header_text", "")
+
+    def set_header_text(self, text: str) -> None:
+        self._header_text = str(text or "")
+        if hasattr(self, "ed_header_text"):
+            self.ed_header_text.blockSignals(True)
+            self.ed_header_text.setText(self._header_text)
+            self.ed_header_text.blockSignals(False)
+        self._update_preview()
+
+    def get_footer_text(self) -> str:
+        if hasattr(self, "ed_footer_text"):
+            return self.ed_footer_text.text().strip()
+        return getattr(self, "_footer_text", "")
+
+    def set_footer_text(self, text: str) -> None:
+        self._footer_text = str(text or "")
+        if hasattr(self, "ed_footer_text"):
+            self.ed_footer_text.blockSignals(True)
+            self.ed_footer_text.setText(self._footer_text)
+            self.ed_footer_text.blockSignals(False)
+        self._update_preview()
+
+    def _on_header_footer_changed(self, *_args):
+        self._header_text = self.get_header_text()
+        self._footer_text = self.get_footer_text()
+        self._update_preview()
+
+    def set_paragraph_alignment(self, align: str) -> None:
+        a = (align or "left").strip().lower()
+        mapping = {
+            "left": Qt.AlignmentFlag.AlignLeft,
+            "center": Qt.AlignmentFlag.AlignCenter,
+            "right": Qt.AlignmentFlag.AlignRight,
+            "justify": Qt.AlignmentFlag.AlignJustify,
+        }
+        flag = mapping.get(a, Qt.AlignmentFlag.AlignLeft)
+        if hasattr(self.editor, "setAlignment"):
+            self.editor.setAlignment(flag)
+
+    def set_text_color(self, color_hex: str) -> None:
+        c = QColor(color_hex)
+        if c.isValid() and hasattr(self.editor, "setTextColor"):
+            self.editor.setTextColor(c)
+
+    def _pick_text_color(self) -> None:
+        chosen = QColorDialog.getColor(QColor("#1e3a8a"), self, "Choose Text Color")
+        if chosen and hasattr(chosen, "isValid") and chosen.isValid():
+            self.set_text_color(chosen.name())
 
     def set_document_text(self, text: str, title: str = "Active Document",
                           binder_item_id: Optional[str] = None) -> None:
@@ -1264,12 +1910,19 @@ class DocxEditorTab(QWidget):
 
     def set_text(self, text: str):
         self.editor.blockSignals(True)
-        self.editor.setPlainText(text)
+        if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            self.editor.setHtml(markdown_to_wysiwyg_html(text or ""))
+        else:
+            self.editor.setPlainText(text or "")
         self.editor.blockSignals(False)
         self._update_preview()
         self._update_stats()
 
     def get_text(self) -> str:
+        if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            raw_html = self.editor.toHtml() if hasattr(self.editor, "toHtml") else ""
+            if raw_html and raw_html.strip():
+                return wysiwyg_html_to_markdown(raw_html)
         return self.editor.toPlainText()
 
     def _on_text_modified(self):
@@ -1280,21 +1933,30 @@ class DocxEditorTab(QWidget):
         self._update_stats()
         bound_id = getattr(self, "_bound_binder_item_id", None)
         if bound_id:
-            self.document_edited.emit(bound_id, self.editor.toPlainText())
+            self.document_edited.emit(bound_id, self.get_text())
 
     def _update_stats(self):
-        txt = self.editor.toPlainText()
+        if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            txt = DocxEditorTab.get_text(self)
+        else:
+            txt = self.editor.toPlainText()
         words = len(txt.split()) if txt else 0
         chars = len(txt)
         pages = max(1.0, words / 250.0) if words > 0 else 0.0
         self.lbl_stats.setText(f"Words: {words:,} | Chars: {chars:,} | Pages: ~{pages:.1f} pages (Word standard)")
+        if hasattr(self, "lbl_footnotes_badge"):
+            _, fts, ends = DocxEngine.extract_footnotes_and_endnotes(txt or "")
+            self.lbl_footnotes_badge.setText(f"Notes: {len(fts) + len(ends)}")
 
     def _update_preview(self):
-        txt = self.editor.toPlainText()
+        txt = self.get_text()
         html_preview = WordPreviewRenderer.render(
             txt,
             title=self.current_filename,
             dark_mode=getattr(self, "_is_dark_theme", True),
+            header_text=self.get_header_text() or None,
+            footer_text=self.get_footer_text() or None,
+            page_margins_in=self.get_page_margins(),
         )
         vbar = self.preview.verticalScrollBar()
         old_val = vbar.value()
@@ -1314,6 +1976,28 @@ class DocxEditorTab(QWidget):
             self.preview.setVisible(True)
 
     def _wrap_selection(self, before: str, after: str):
+        if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            if before == "**" and hasattr(self.editor, "setFontWeight"):
+                cur_w = self.editor.fontWeight() if hasattr(self.editor, "fontWeight") else QFont.Weight.Normal
+                self.editor.setFontWeight(
+                    QFont.Weight.Normal if cur_w >= QFont.Weight.Bold else QFont.Weight.Bold
+                )
+                return
+            if before == "*" and hasattr(self.editor, "setFontItalic"):
+                cur_i = self.editor.fontItalic() if hasattr(self.editor, "fontItalic") else False
+                self.editor.setFontItalic(not cur_i)
+                return
+            if before == "__" and hasattr(self.editor, "setFontUnderline"):
+                cur_u = self.editor.fontUnderline() if hasattr(self.editor, "fontUnderline") else False
+                self.editor.setFontUnderline(not cur_u)
+                return
+            if before == "~~" and hasattr(self.editor, "mergeCurrentCharFormat"):
+                fmt = QTextCharFormat()
+                cur_s = self.editor.currentCharFormat().fontStrikeOut() if hasattr(self.editor, "currentCharFormat") else False
+                fmt.setFontStrikeOut(not cur_s)
+                self.editor.mergeCurrentCharFormat(fmt)
+                return
+
         cursor = self.editor.textCursor()
         sel = cursor.selectedText()
         if sel:
@@ -1327,6 +2011,19 @@ class DocxEditorTab(QWidget):
                 pass
 
     def _apply_style(self, style_name: str):
+        if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            size_map = {"Heading 1": 22.0, "Heading 2": 16.0, "Heading 3": 13.0, "Normal Text": float(self._font_size)}
+            pt = size_map.get(style_name, float(self._font_size))
+            if hasattr(self.editor, "setFontPointSize"):
+                self.editor.setFontPointSize(pt)
+            if hasattr(self.editor, "setFontWeight"):
+                self.editor.setFontWeight(
+                    QFont.Weight.Bold if style_name.startswith("Heading") else QFont.Weight.Normal
+                )
+            if hasattr(self.editor, "setFontItalic"):
+                self.editor.setFontItalic(style_name == "Quote Block")
+            return
+
         if style_name == "Heading 1":
             self._insert_prefix("# ")
         elif style_name == "Heading 2":
@@ -1372,9 +2069,21 @@ class DocxEditorTab(QWidget):
 
         try:
             content = DocxEngine.import_docx(path)
+            meta = DocxEngine.extract_docx_comments_and_revisions(path)
             self._loading_document = True
             try:
                 self._bound_binder_item_id = None
+                self.loaded_review_metadata = meta
+                if meta.get("headers"):
+                    self.set_header_text(meta["headers"][0])
+                if meta.get("footers"):
+                    self.set_footer_text(meta["footers"][0])
+                if meta.get("page_margins_in"):
+                    self.set_page_margins(meta["page_margins_in"])
+                if hasattr(self, "lbl_review_badge"):
+                    n_c = len(meta.get("comments", []))
+                    n_r = len(meta.get("revisions", []))
+                    self.lbl_review_badge.setText(f"Review: {n_c}c / {n_r}r")
                 self.set_text(content)
                 self.current_filepath = path
                 self.current_filename = os.path.basename(path)
@@ -1406,7 +2115,14 @@ class DocxEditorTab(QWidget):
         text = self.get_text()
         try:
             title = os.path.splitext(os.path.basename(target_path))[0]
-            saved = DocxEngine.export_docx(text, target_path, title=title)
+            saved = DocxEngine.export_docx(
+                text,
+                target_path,
+                title=title,
+                page_margins_in=self.get_page_margins(),
+                header_text=self.get_header_text() or None,
+                footer_text=self.get_footer_text() or None,
+            )
             self.current_filepath = saved
             self.current_filename = os.path.basename(saved)
             self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
@@ -1427,7 +2143,10 @@ class DocxEditorTab(QWidget):
     def _set_font_family(self, font_name: str):
         try:
             self._font_family = font_name
-            self._apply_editor_font()
+            if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text" and hasattr(self.editor, "setFontFamily"):
+                self.editor.setFontFamily(font_name)
+            else:
+                self._apply_editor_font()
         except Exception:
             pass
 
@@ -1435,7 +2154,10 @@ class DocxEditorTab(QWidget):
         try:
             pt = int(size_str.replace("pt", "").strip())
             self._font_size = max(self.MIN_FONT_SIZE, min(self.MAX_FONT_SIZE, pt))
-            self._apply_editor_font()
+            if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text" and hasattr(self.editor, "setFontPointSize"):
+                self.editor.setFontPointSize(float(self._font_size))
+            else:
+                self._apply_editor_font()
         except Exception:
             pass
 
@@ -1455,6 +2177,7 @@ class DocxEditorTab(QWidget):
     def _insert_footnote(self):
         cursor = self.editor.textCursor()
         txt = self.get_text()
+        # Scan highest existing [^N] marker so every insertion increments strictly by +1
         existing_nums = [int(n) for n in re.findall(r'\[\^([0-9]+)\]', txt)]
         next_num = (max(existing_nums) + 1) if existing_nums else 1
         cursor.insertText(f"[^{next_num}]")
@@ -1472,6 +2195,10 @@ class DocxEditorTab(QWidget):
         self._insert_special_char("—")
 
     def _on_margin_changed(self, mode: str):
+        m = re.search(r"(\d+(?:\.\d+)?)", str(mode or ""))
+        if m:
+            val = float(m.group(1))
+            self._page_margins_in = {"top": val, "right": val, "bottom": val, "left": val}
         self._update_preview()
 
     def _on_language_changed(self, lang_tag: str):

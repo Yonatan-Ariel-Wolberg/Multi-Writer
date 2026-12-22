@@ -1,7 +1,21 @@
 """
-Visual Manuscript Diff Viewer (Legal and revision tracking).
-Displays side-by-side comparison of project chapters, document snapshots, and external drafts
-with theme-aware HTML highlighting.
+Multi-Writer — Visual Side-by-Side Manuscript Diff Viewer
+======================================================================
+Module:       multi_writer.editors.diff_viewer
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (difflib, html, os); optional PySide6 via multi_writer.ui.qt_compat
+
+Purpose:
+    Renders theme-aware, side-by-side HTML diffs comparing project Binder
+    chapters, versioned snapshots, or external manuscript drafts using Python's
+    `difflib` with inline word-level change highlighting.
+
+Key Invariants & Design Notes:
+    - Guards `QWebEngineView` instantiation behind `can_use_webengine()` so
+      offscreen/headless test runs fall back cleanly to `QTextBrowser` without
+      crashing Chromium's GPU process; disables remote URLs and popup windows.
+    - Traverses Binder chapters in deterministic DFS order while excluding Trash.
 """
 
 import difflib
@@ -9,16 +23,32 @@ import html
 import os
 from typing import Any, List, Optional, Tuple
 
-try:
-    from PyQt6.QtWidgets import (
-        QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-        QFileDialog, QLabel, QTextBrowser, QScrollArea, QFrame, QComboBox,
-    )
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtGui import QColor
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    WEBENGINE_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    QtWebEngineWidgets,
+    QtWebEngineCore,
+    can_use_webengine,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QPushButton = QtWidgets.QPushButton
+    QFileDialog = QtWidgets.QFileDialog
+    QLabel = QtWidgets.QLabel
+    QTextBrowser = QtWidgets.QTextBrowser
+    QScrollArea = QtWidgets.QScrollArea
+    QFrame = QtWidgets.QFrame
+    QComboBox = QtWidgets.QComboBox
+    Qt = QtCore.Qt
+    QColor = QtGui.QColor
+else:
 
     class _DummyPage:
         def setBackgroundColor(self, *a, **k): pass
@@ -139,11 +169,16 @@ except ImportError:
     class QColor:
         def __init__(self, *a, **k): pass
 
-try:
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
-    WEBENGINE_AVAILABLE = True
-except ImportError:
-    WEBENGINE_AVAILABLE = False
+QWebEngineView = (
+    QtWebEngineWidgets.QWebEngineView
+    if (WEBENGINE_AVAILABLE and QtWebEngineWidgets is not None)
+    else None
+)
+QWebEngineSettings = (
+    QtWebEngineCore.QWebEngineSettings
+    if (WEBENGINE_AVAILABLE and QtWebEngineCore is not None)
+    else None
+)
 
 
 class ManuscriptDiffViewer(QWidget):
@@ -248,10 +283,9 @@ class ManuscriptDiffViewer(QWidget):
         self.toolbar_scroll.setWidget(self.toolbar_widget)
         layout.addWidget(self.toolbar_scroll)
 
-        use_webengine = (
-            WEBENGINE_AVAILABLE
-            and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
-        )
+        # Offscreen WebEngine guard: instantiate QWebEngineView only on a real display;
+        # under QT_QPA_PLATFORM=offscreen or missing Addons, fall back safely to QTextBrowser
+        use_webengine = can_use_webengine() and QWebEngineView is not None
         if use_webengine:
             try:
                 self.viewer = QWebEngineView()
@@ -259,11 +293,12 @@ class ManuscriptDiffViewer(QWidget):
                 self.viewer = QTextBrowser()
             else:
                 try:
-                    from PyQt6.QtWebEngineCore import QWebEngineSettings
-                    settings = self.viewer.settings()
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+                    # Enforce offline sandbox: block remote URLs, popups, and native plugins
+                    if QWebEngineSettings is not None:
+                        settings = self.viewer.settings()
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
                 except Exception:
                     pass
         else:
@@ -496,7 +531,7 @@ class ManuscriptDiffViewer(QWidget):
             f"QWidget#DiffToolbar QPushButton#DiffCompareButton:hover {{ background-color: #4338ca; }}"
         )
 
-        if WEBENGINE_AVAILABLE and isinstance(self.viewer, QWebEngineView):
+        if QWebEngineView is not None and isinstance(self.viewer, QWebEngineView):
             try:
                 self.viewer.page().setBackgroundColor(QColor(viewer_bg))
             except Exception:

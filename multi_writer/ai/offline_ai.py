@@ -1,22 +1,38 @@
 """
-Lightweight Offline AI Model Client, Thermal-Safe Air-Gapped Ollama Runtime,
-Whole-Project Context Builder & Heuristic Assistant.
-Features:
-- Strictly air-gapped, rootless local Ollama runtime manager (zero Admin/sudo, loopback-only,
-  discard outbound proxy during serve, Eco CPU thread cap, GPU off by default, low OS priority,
-  automatic 2-minute idle unload + explicit RAM cooldown).
-- Trusted US/European provenance small-model catalog sized for cool, low-RAM laptop inference
-  (gemma3:1b, llama3.2:1b, smollm2:360m).
-- Connects ONLY to validated loopback/localhost local AI runtimes (Ollama, llama.cpp, LM Studio)
-  by default (strictly blocking file:// and SSRF to non-loopback hosts).
-- Whole-project context aggregation (`ProjectContextBuilder` / `build_full_project_context`)
-  indexing Binder chapters/synopses/notes, Research notes, Character & World Bible dossiers,
-  Plottr timelines, Reference Library, Data Studio datasets/stats, and Asset Shelf figures/tables
-  with BM25 relevance ranking so even 100k-word projects fit cleanly within num_ctx=2048.
-- Sliding-window chunking for long manuscripts (no silent 2,500-character truncation).
-- Seamless pure-Python offline heuristic fallback (whole-project cross-module audit, editorial
-  review, entity extraction, structural splitting, dialogue attribution) when no local AI daemon
-  is running.
+Multi-Writer — Air-Gapped Local AI Client, Ollama Runtime & Project Context
+======================================================================
+Module:       multi_writer.ai.offline_ai
+Layer:        AI Engine
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (urllib, subprocess, socket, ipaddress, threading) + multi_writer.core.{entity_bible, security}; lazy import of multi_writer.ai.skills
+
+Purpose:
+    Implements Multi-Writer's rootless, air-gapped Ollama runtime manager
+    (`ManagedOllamaRuntime`), whole-project BM25 context aggregator
+    (`ProjectContextBuilder`), and local AI / heuristic analysis engine
+    (`OfflineAIEngine`). Powers editorial manuscript review, cross-module
+    project Q&A, modular offline skills (`run_skill`), entity extraction,
+    structural splitting, and dialogue speaker attribution with automatic
+    pure-Python heuristic fallback when no local inference server is running.
+
+Key Invariants & Design Notes:
+    - Strict Loopback & Air-Gap Security: `validate_endpoint_url` permits only
+      `http`/`https` loopback endpoints unless `allow_remote=True` is explicitly
+      enabled; managed `ollama serve` binds loopback only, sets `DO_NOT_TRACK=1`,
+      and routes outbound HTTP/HTTPS/ALL proxies to discard port `127.0.0.1:9`.
+    - Commercial Model Provenance: Curated catalog (`SAFE_OFFLINE_MODELS`) ships
+      Apache-2.0 US/European compact models only (`smollm2:1.7b`, `smollm2:360m`,
+      `granite3.1-dense:2b`) and excludes all untrusted third-party models.
+    - Thermal & Eco-Mode Resource Caps: Clamps `num_thread` (1..4), `num_ctx`
+      (512..4096), `num_predict` (64..2048), defaults `num_gpu=0`, runs child
+      daemons at low OS priority with `OLLAMA_NUM_PARALLEL=1`, and auto-unloads
+      weights after `keep_alive` (`2m`) or immediately via `keep_alive=0`.
+    - Bounded Context & Trash Isolation: `ProjectContextBuilder` skips Trash
+      subtrees, ranks chapters/research via Okapi BM25, and proportionally
+      redistributes character budgets so 100k-word projects fit `num_ctx=2048`.
+    - Child-Only Lifecycle & Thread Safety: `ManagedOllamaRuntime` serializes
+      daemon lifecycle calls with an `RLock`, registers `atexit` cleanup, and
+      terminates strictly its own child process (never an external daemon).
 """
 
 import atexit
@@ -37,7 +53,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..core.entity_bible import (
     DialogueLine,
@@ -52,38 +68,44 @@ from ..core.security import PathSecurity, SecurityError
 
 DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_HOST = "127.0.0.1:11434"
-DEFAULT_OFFLINE_MODEL = "gemma3:1b"
+DEFAULT_OFFLINE_MODEL = "smollm2:1.7b"
+# RFC 863 Discard port (127.0.0.1:9) blackholes any accidental outbound HTTP(S) call from `ollama serve`,
+# while AIRGAP_NO_PROXY keeps local loopback API traffic flowing uninterrupted.
 AIRGAP_DISCARD_PROXY = "http://127.0.0.1:9"
 AIRGAP_NO_PROXY = "127.0.0.1,localhost,::1"
 
-# Strictly US/European trusted-provenance lightweight models sized for cool, low-RAM inference
+# Strictly pure Apache-2.0, US/European provenance commercial-safe models sized for cool, low-RAM inference
 SAFE_OFFLINE_MODELS: List[Dict[str, Any]] = [
     {
-        "name": "gemma3:1b",
-        "label": "Gemma 3 1B (Recommended — Google USA/UK, ~1.2 GB RAM)",
-        "origin": "Google (USA/UK)",
-        "disk_mb": 815,
-        "ram_mb": 1200,
-        "license": "Gemma Terms",
-    },
-    {
-        "name": "llama3.2:1b",
-        "label": "Llama 3.2 1B (Meta USA — ~1.6 GB RAM)",
-        "origin": "Meta (USA)",
-        "disk_mb": 1300,
-        "ram_mb": 1600,
-        "license": "Llama 3.2 Community",
+        "name": "smollm2:1.7b",
+        "label": "SmolLM2 1.7B (Default Bundled — Hugging Face USA/France, Apache-2.0, ~1.5 GB RAM)",
+        "origin": "Hugging Face (USA/France)",
+        "disk_mb": 1050,
+        "ram_mb": 1500,
+        "license": "Apache-2.0",
+        "commercial_safe": True,
     },
     {
         "name": "smollm2:360m",
-        "label": "SmolLM2 360M (Minimal Hardware — Hugging Face USA/France, ~500 MB RAM)",
+        "label": "SmolLM2 360M (Minimal Hardware — Hugging Face USA/France, Apache-2.0, ~500 MB RAM)",
         "origin": "Hugging Face (USA/France)",
         "disk_mb": 270,
         "ram_mb": 500,
         "license": "Apache-2.0",
+        "commercial_safe": True,
+    },
+    {
+        "name": "granite3.1-dense:2b",
+        "label": "Granite 3.1 Dense 2B (IBM USA — Apache-2.0, ~1.9 GB RAM)",
+        "origin": "IBM (USA)",
+        "disk_mb": 1500,
+        "ram_mb": 1900,
+        "license": "Apache-2.0",
+        "commercial_safe": True,
     },
 ]
 
+# Strict allowlist blocks CLI flag injection (leading '-') and path traversal in model identifiers.
 _SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9]{2,}")
 _STOPWORDS = frozenset({
@@ -120,6 +142,7 @@ _LATEX_REF_RE = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref)\{([^}]+)\}")
 
 def _lower_posix_priority() -> None:
     """Safely lowers child process scheduling priority on POSIX systems (nice +10)."""
+    # Keeps background LLM token generation from starving interactive UI typing on low-power laptops.
     try:
         os.nice(10)
     except Exception:
@@ -134,6 +157,7 @@ class _ClassOrInstanceMethod:
         functools.update_wrapper(self, func)
 
     def __get__(self, instance: Any, owner: Any = None) -> Callable[..., Any]:
+        # Binding `instance` (None on class access) lets helpers serve both static callers and bound runtimes.
         return functools.partial(self._func, instance)
 
 
@@ -143,7 +167,7 @@ class LocalAIConfig:
     endpoint: str = DEFAULT_OLLAMA_ENDPOINT
     model: str = DEFAULT_OFFLINE_MODEL
     temperature: float = 0.3
-    timeout_seconds: float = 90.0
+    timeout_seconds: float = 180.0
     allow_remote: bool = False
     max_chunk_chars: int = 2500
     chunk_overlap_chars: int = 200
@@ -186,6 +210,7 @@ class LocalAIConfig:
         """Returns safe sampling temperature clamped to 0.0..2.0."""
         try:
             val = float(self.temperature)
+            # Reject NaN/Inf so downstream JSON payload serialization never emits invalid tokens.
             if math.isnan(val) or math.isinf(val):
                 return 0.3
         except (TypeError, ValueError):
@@ -199,6 +224,7 @@ class LocalAIConfig:
             "num_thread": self.effective_num_threads(),
             "num_ctx": self.effective_num_ctx(),
             "num_predict": self.effective_num_predict(),
+            # num_gpu=0 keeps inference CPU-only in Eco-Mode; -1 delegates auto GPU layer offload to Ollama.
             "num_gpu": 0 if self.cpu_eco_mode else -1,
         }
 
@@ -224,11 +250,16 @@ class ManagedOllamaRuntime:
         app_root: Optional[str] = None,
         keep_alive: str = "2m",
         active_model: str = DEFAULT_OFFLINE_MODEL,
+        max_threads: int = 2,
     ):
         self.endpoint = OfflineAIEngine.validate_endpoint_url(endpoint, allow_remote=False)
         self.app_root = app_root
         self.keep_alive = str(keep_alive or "2m")
         self.active_model = str(active_model or DEFAULT_OFFLINE_MODEL)
+        try:
+            self.max_threads = max(1, int(max_threads))
+        except (TypeError, ValueError):
+            self.max_threads = 2
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.RLock()
         self._atexit_registered = False
@@ -312,6 +343,7 @@ class ManagedOllamaRuntime:
         """Returns candidate bundle root dirs relative to app_root (including macOS .app layouts)."""
         roots = [os.path.join(app_root, "ollama_bundle")]
         norm = os.path.normpath(app_root)
+        # macOS PyInstaller .app bundles place executables in Contents/MacOS while sidecars live in Resources or beside the .app.
         if norm.endswith(os.path.join("Contents", "MacOS")):
             contents_dir = os.path.dirname(norm)
             app_bundle_dir = os.path.dirname(contents_dir)
@@ -377,6 +409,7 @@ class ManagedOllamaRuntime:
         if not os.path.isdir(manifests_root):
             return False
 
+        # Only treat ':' as a tag separator when it appears after the final '/' (avoids splitting host:port registries).
         last_slash = raw.rfind("/")
         last_colon = raw.rfind(":")
         if last_colon > last_slash:
@@ -390,6 +423,7 @@ class ManagedOllamaRuntime:
         if not parts:
             return False
 
+        # Mirror Ollama's on-disk OCI manifest hierarchy (defaulting bare names to registry.ollama.ai/library).
         if len(parts) == 1:
             registry, namespace, repo_parts = "registry.ollama.ai", "library", [parts[0]]
         elif len(parts) == 2:
@@ -405,6 +439,7 @@ class ManagedOllamaRuntime:
 
         for rel_parts in candidate_rel_paths:
             try:
+                # Confine manifest lookups strictly under manifests_root against path traversal.
                 candidate = PathSecurity.safe_join(manifests_root, *rel_parts)
             except SecurityError:
                 continue
@@ -452,14 +487,22 @@ class ManagedOllamaRuntime:
         models_dir: str,
         host: str = DEFAULT_OLLAMA_HOST,
         keep_alive: str = "2m",
+        max_threads: int = 2,
     ) -> Dict[str, str]:
         """
         Builds a strictly air-gapped, thermal-safe environment dictionary for `ollama serve`.
-        Enforces loopback host binding, single-request/single-model RAM caps, telemetry opt-out,
+        Enforces loopback host binding, single-request/single-model RAM caps, CPU thread caps
+        (preventing llama-server thread explosions on low-power CPUs), telemetry opt-out,
         and a loopback discard proxy (127.0.0.1:9) blocking any accidental outbound internet calls.
         """
         host_port = ManagedOllamaRuntime._extract_host_port(host)
+        try:
+            thread_cap = str(max(1, int(max_threads)))
+        except (TypeError, ValueError):
+            thread_cap = "2"
         env = os.environ.copy()
+        # Pin all BLAS/OpenMP/GGML/Ollama thread caps together to prevent thread oversubscription,
+        # and set both upper/lowercase proxy vars because Go/C/Python HTTP libraries inspect different casings.
         env.update({
             "OLLAMA_HOST": host_port,
             "OLLAMA_MODELS": str(models_dir),
@@ -468,6 +511,11 @@ class ManagedOllamaRuntime:
             "OLLAMA_KEEP_ALIVE": str(keep_alive or "2m"),
             "OLLAMA_FLASH_ATTENTION": "1",
             "OLLAMA_NOHISTORY": "1",
+            "OLLAMA_NUM_THREAD": thread_cap,
+            "OMP_NUM_THREADS": thread_cap,
+            "GGML_NUM_THREADS": thread_cap,
+            "OPENBLAS_NUM_THREADS": thread_cap,
+            "MKL_NUM_THREADS": thread_cap,
             "DO_NOT_TRACK": "1",
             "OLLAMA_ORIGINS": "http://127.0.0.1,http://localhost",
             "HTTP_PROXY": AIRGAP_DISCARD_PROXY,
@@ -485,6 +533,7 @@ class ManagedOllamaRuntime:
     def _build_low_priority_popen_kwargs() -> Dict[str, Any]:
         """Returns platform-appropriate subprocess kwargs for quiet low-priority execution."""
         if sys.platform == "win32" or os.name == "nt":
+            # Combine BELOW_NORMAL priority with CREATE_NO_WINDOW so Windows never flashes a console window.
             below_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
             no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             return {"creationflags": below_normal | no_window}
@@ -516,6 +565,7 @@ class ManagedOllamaRuntime:
         """
         with self._lock:
             base_url = OfflineAIEngine.validate_endpoint_url(self.endpoint, allow_remote=False)
+            # Reuse an already-running loopback daemon instead of colliding on the same port.
             if self.is_daemon_running(endpoint=base_url):
                 return True, "Connected to local Ollama"
 
@@ -534,9 +584,15 @@ class ManagedOllamaRuntime:
                     return False, f"Cannot access or create Ollama models directory: {models_dir}"
 
             host_port = self._extract_host_port(base_url)
-            env = self.build_airgapped_serve_env(models_dir, host=host_port, keep_alive=self.keep_alive)
+            env = self.build_airgapped_serve_env(
+                models_dir,
+                host=host_port,
+                keep_alive=self.keep_alive,
+                max_threads=self.max_threads,
+            )
             popen_kwargs = self._build_low_priority_popen_kwargs()
 
+            # Restore +x bits if zip extraction stripped POSIX execute permissions from a bundled binary.
             if os.name == "posix" and os.path.isfile(ollama_bin) and not os.access(ollama_bin, os.X_OK):
                 try:
                     os.chmod(ollama_bin, os.stat(ollama_bin).st_mode | 0o755)
@@ -544,6 +600,7 @@ class ManagedOllamaRuntime:
                     pass
 
             try:
+                # Redirect stdio to DEVNULL so unconsumed daemon logs can never block on full OS pipe buffers.
                 proc = subprocess.Popen(
                     [ollama_bin, "serve"],
                     env=env,
@@ -589,6 +646,7 @@ class ManagedOllamaRuntime:
             return False
 
         url = f"{base_url}/api/generate"
+        # Posting an empty prompt with keep_alive=0 instructs Ollama to evict the model weights from RAM immediately.
         payload = {
             "model": str(model_name).strip(),
             "prompt": "",
@@ -620,6 +678,7 @@ class ManagedOllamaRuntime:
                     pass
 
             proc = self._process
+            # Return early when no managed child exists so external user-started Ollama daemons are never touched.
             if proc is None:
                 return False
 
@@ -648,6 +707,7 @@ class ManagedOllamaRuntime:
 
     @staticmethod
     def _find_free_loopback_port() -> int:
+        # Binding port 0 lets the OS assign an ephemeral loopback port for isolated one-time model pulls.
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.bind(("127.0.0.1", 0))
             return int(sock.getsockname()[1])
@@ -694,12 +754,14 @@ class ManagedOllamaRuntime:
             temp_endpoint = f"http://{temp_host}"
 
             pull_env = os.environ.copy()
+            # Remove only our air-gap discard proxy so legitimate user/corporate proxies remain intact for one-time pulls.
             for proxy_var in (
                 "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                 "http_proxy", "https_proxy", "all_proxy",
             ):
                 if pull_env.get(proxy_var) == AIRGAP_DISCARD_PROXY:
                     pull_env.pop(proxy_var, None)
+            thread_cap = str(max(1, int(self.max_threads)))
             pull_env.update({
                 "OLLAMA_HOST": temp_host,
                 "OLLAMA_MODELS": user_models_dir,
@@ -707,6 +769,11 @@ class ManagedOllamaRuntime:
                 "OLLAMA_MAX_LOADED_MODELS": "1",
                 "OLLAMA_KEEP_ALIVE": "0",
                 "OLLAMA_NOHISTORY": "1",
+                "OLLAMA_NUM_THREAD": thread_cap,
+                "OMP_NUM_THREADS": thread_cap,
+                "GGML_NUM_THREADS": thread_cap,
+                "OPENBLAS_NUM_THREADS": thread_cap,
+                "MKL_NUM_THREADS": thread_cap,
                 "DO_NOT_TRACK": "1",
                 "NO_PROXY": AIRGAP_NO_PROXY,
                 "no_proxy": AIRGAP_NO_PROXY,
@@ -774,6 +841,7 @@ class ManagedOllamaRuntime:
             except Exception as exc:
                 pull_msg = f"Model download error: {exc}"
             finally:
+                # Always terminate the temporary online serve process before restoring air-gapped serve mode.
                 if temp_serve is not None:
                     try:
                         if temp_serve.poll() is None:
@@ -820,6 +888,7 @@ class ProjectContextBuilder:
         if max_chars <= 4:
             return clean[:max_chars]
         cut = clean[: max_chars - 3]
+        # Prefer breaking cleanly on a newline or word boundary past halfway so bullets/citations stay intact.
         nl = cut.rfind("\n")
         if nl > max_chars // 2:
             cut = cut[:nl]
@@ -875,6 +944,7 @@ class ProjectContextBuilder:
                 if f <= 0:
                     continue
                 n_qi = df.get(term, 0)
+                # BM25+ smoothed log(1 + ...) IDF stays non-negative even on small projects where terms span >50% of chapters.
                 idf = math.log(1.0 + (n_docs - n_qi + 0.5) / (n_qi + 0.5))
                 denom = f + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
                 score += idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
@@ -952,6 +1022,7 @@ class ProjectContextBuilder:
             if item_id in visited or item_id not in items_map:
                 return
             item = items_map[item_id]
+            # Strict Trash isolation: never index trashed folders or their descendants into AI context.
             if item_id == trash_id or getattr(item, "type", "") == "trash":
                 return
             if hasattr(project, "is_in_trash") and project.is_in_trash(item_id):
@@ -961,6 +1032,7 @@ class ProjectContextBuilder:
             for child_id in list(getattr(item, "children", []) or []):
                 _walk(child_id, depth + 1)
 
+        # Traverse Binder root order first, then sweep any unlinked items_map entries so nothing active is missed.
         for rid in root_ids:
             _walk(rid, 0)
         for iid in items_map:
@@ -1198,7 +1270,8 @@ class ProjectContextBuilder:
             info["row_count"] = len(rows) if isinstance(rows, list) else 0
             info["sample_rows"] = rows[:3] if isinstance(rows, list) else []
 
-            # Compute compact numeric summary stats (min, max, mean) per numeric column
+            # Compute compact numeric summary stats (min, max, mean) per numeric column;
+            # cap scan at 12 cols x 2,000 rows and require >=50% finite values to stay snappy on large CSVs.
             if isinstance(rows, list) and cols:
                 for ci, col_name in enumerate(cols[:12]):
                     vals: List[float] = []
@@ -1307,14 +1380,16 @@ class ProjectContextBuilder:
         plottr_data: Any = None,
         asset_shelf_assets: Any = None,
         query: str = "",
-        max_chars: int = 4500,
+        max_chars: int = 2200,
+        include_modules: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         """
         Builds a compact, BM25-ranked cross-module context string + structured summary across
         the entire Multi-Writer project (Binder, Research Notes, Character/World Bible, Plottr,
-        References, Data Studio, and Figures & Tables Asset Shelf).
+        References, Data Studio, and Figures & Tables Asset Shelf). Defaults to `max_chars=2200`
+        for snappy low-power CPU-Eco prefill on small local models (e.g., smollm2:1.7b).
         """
-        budget = max(400, int(max_chars or 4500))
+        budget = max(400, int(max_chars or 2200))
         bundle = cls._extract_raw_project_bundle(
             project,
             active_doc_id=active_doc_id,
@@ -1329,6 +1404,7 @@ class ProjectContextBuilder:
         data_studio = bundle["data_studio"]
         shelf_assets = bundle["shelf_assets"]
         summary = bundle["summary"]
+        q_toks = set(cls._tokenize(query))
 
         # 1. Project Metadata & Binder Outline
         proj_title = str(getattr(project, "title", "Untitled Project") or "Untitled Project") if project else "No Active Project"
@@ -1346,11 +1422,12 @@ class ProjectContextBuilder:
                 f"{summary['figures_tables']} figures/tables"
             ),
         ]
+        outline_cap = 20 if budget <= 2600 else 35
         if binder["outline_entries"]:
             meta_lines.append("### Binder Outline")
-            meta_lines.extend(binder["outline_entries"][:35])
-            if len(binder["outline_entries"]) > 35:
-                meta_lines.append(f"  ... (+{len(binder['outline_entries']) - 35} more binder items)")
+            meta_lines.extend(binder["outline_entries"][:outline_cap])
+            if len(binder["outline_entries"]) > outline_cap:
+                meta_lines.append(f"  ... (+{len(binder['outline_entries']) - outline_cap} more binder items)")
         sec_overview = "\n".join(meta_lines)
 
         # 2. Active Chapter + BM25-Ranked Excerpts from Other Chapters & Research Notes
@@ -1370,13 +1447,15 @@ class ProjectContextBuilder:
                 prose_lines.append(f"Synopsis: {active_doc['synopsis']}")
             if active_doc["notes"]:
                 prose_lines.append(f"Notes: {active_doc['notes']}")
-            prose_lines.append(cls._extract_best_excerpt(active_doc["text"], query, max_chars=max(500, int(budget * 0.22))))
+            active_cap = max(280, min(900, int(budget * 0.22)))
+            prose_lines.append(cls._extract_best_excerpt(active_doc["text"], query, max_chars=active_cap))
 
         ranked_others = cls._bm25_rank_documents(other_docs, query)
         if ranked_others:
             prose_lines.append("## Relevant Manuscript Chapters & Research Excerpts")
-            per_doc_cap = max(180, min(420, int(budget * 0.25) // max(1, min(len(ranked_others), 5))))
-            for score, _idx, doc in ranked_others[:6]:
+            max_other_docs = 4 if budget <= 2600 else 6
+            per_doc_cap = max(140, min(420, int(budget * 0.25) // max(1, min(len(ranked_others), max_other_docs))))
+            for score, _idx, doc in ranked_others[:max_other_docs]:
                 tag = "Research" if doc["type"] == "research" else "Chapter"
                 excerpt = cls._extract_best_excerpt(doc["text"], query, max_chars=per_doc_cap)
                 header = f"- **{doc['title']}** [{tag}, {doc['word_count']}w"
@@ -1390,64 +1469,108 @@ class ProjectContextBuilder:
                     prose_lines.append(f"  > {excerpt.replace(chr(10), ' ')}")
         sec_prose = "\n".join(prose_lines)
 
-        # 3. Character & World Bible Dossiers
+        # Compact mode trims per-item metadata under small budgets (<=2,600 chars) for fast CPU-Eco prefill.
+        compact_mode = budget <= 2600
+
+        # 3. Character & World Bible Dossiers (query-prioritized when query matches)
         sec_bible = ""
         if binder["characters_world"]:
+            entities = binder["characters_world"]
+            if q_toks:
+                scored_ents = [
+                    (
+                        len(q_toks & set(cls._tokenize(f"{ent['title']} {ent['type']} {ent['synopsis']} {ent['text'][:300]}"))),
+                        idx,
+                        ent,
+                    )
+                    for idx, ent in enumerate(entities)
+                ]
+                if any(s > 0 for s, _, _ in scored_ents):
+                    scored_ents.sort(key=lambda t: (-t[0], t[1]))
+                    entities = [ent for _, _, ent in scored_ents]
             bible_lines = ["## Character & World Bible"]
-            for ent in binder["characters_world"][:15]:
-                snippet = cls._truncate_text(ent["text"].replace("\n", " "), 160)
+            syn_cap = 55 if compact_mode else 100
+            snip_cap = 65 if compact_mode else 160
+            for ent in entities[:15]:
+                snippet = cls._truncate_text(ent["text"].replace("\n", " "), snip_cap)
                 line = f"- **{ent['title']}** ({ent['type']})"
                 if ent["synopsis"]:
-                    line += f": {cls._truncate_text(ent['synopsis'], 100)}"
-                if snippet:
+                    line += f": {cls._truncate_text(ent['synopsis'], syn_cap)}"
+                if snippet and not compact_mode:
                     line += f" | {snippet}"
+                elif snippet and not ent["synopsis"]:
+                    line += f": {snippet}"
                 bible_lines.append(line)
             sec_bible = "\n".join(bible_lines)
 
-        # 4. Plottr Timeline
+        # 4. Plottr Timeline (query-prioritized cards when query matches)
         sec_plottr = ""
         if plottr["plotlines"] or plottr["cards"]:
             pl_lines = ["## Plottr Timeline & Story Beats"]
-            if plottr["plotlines"]:
-                pl_names = ", ".join(p.get("title", "Plotline") for p in plottr["plotlines"][:8])
-                pl_lines.append(f"- Plotlines: {pl_names}")
-            if plottr["columns"]:
-                col_names = ", ".join(c.get("title", "Beat") for c in plottr["columns"][:12])
-                pl_lines.append(f"- Beats/Columns: {col_names}")
-            for card in plottr["cards"][:12]:
+            if compact_mode:
+                meta_bits = []
+                if plottr["plotlines"]:
+                    meta_bits.append("Plotlines: " + ", ".join(p.get("title", "Plotline") for p in plottr["plotlines"][:5]))
+                if meta_bits:
+                    pl_lines.append("- " + " | ".join(meta_bits))
+            else:
+                if plottr["plotlines"]:
+                    pl_names = ", ".join(p.get("title", "Plotline") for p in plottr["plotlines"][:8])
+                    pl_lines.append(f"- Plotlines: {pl_names}")
+                if plottr["columns"]:
+                    col_names = ", ".join(c.get("title", "Beat") for c in plottr["columns"][:12])
+                    pl_lines.append(f"- Beats/Columns: {col_names}")
+            cards = plottr["cards"]
+            if q_toks and cards:
+                scored_cards = [
+                    (
+                        len(q_toks & set(cls._tokenize(f"{c['title']} {c['description']} {' '.join(c['characters'])} {' '.join(c['places'])}"))),
+                        idx,
+                        c,
+                    )
+                    for idx, c in enumerate(cards)
+                ]
+                if any(s > 0 for s, _, _ in scored_cards):
+                    scored_cards.sort(key=lambda t: (-t[0], t[1]))
+                    cards = [c for _, _, c in scored_cards]
+            desc_cap = 55 if compact_mode else 120
+            for card in cards[:12]:
                 mark = "done" if card["completed"] else "draft"
-                loc = f" [{card['plotline']} / {card['beat']}]" if (card["plotline"] or card["beat"]) else ""
+                loc = f" [{card['plotline']} / {card['beat']}]" if (not compact_mode and (card["plotline"] or card["beat"])) else ""
                 bits = [f"- **{card['title']}** ({card['act'] or 'Act'}, {mark}){loc}"]
                 if card["description"]:
-                    bits.append(cls._truncate_text(card["description"], 120))
-                if card["characters"]:
+                    bits.append(cls._truncate_text(card["description"], desc_cap))
+                if not compact_mode and card["characters"]:
                     bits.append(f"Chars: {', '.join(card['characters'][:4])}")
-                if card["places"]:
+                if not compact_mode and card["places"]:
                     bits.append(f"Places: {', '.join(card['places'][:3])}")
                 pl_lines.append(" — ".join(bits))
             sec_plottr = "\n".join(pl_lines)
 
-        # 5. Reference Library (query-prioritized)
+        # 5. Reference Library (query-prioritized when query matches)
         sec_refs = ""
         if references:
-            q_toks = set(cls._tokenize(query))
+            ranked_refs = references
             if q_toks:
-                ranked_refs = sorted(
-                    references,
-                    key=lambda r: (
-                        -len(q_toks & set(cls._tokenize(f"{r['citekey']} {r['title']} {' '.join(r['authors'])} {r['journal']} {r['abstract']}"))),
-                        r["citekey"].lower(),
-                    ),
-                )
-            else:
-                ranked_refs = references
+                scored_refs = [
+                    (
+                        len(q_toks & set(cls._tokenize(f"{r['citekey']} {r['title']} {' '.join(r['authors'])} {r['journal']} {r['abstract']}"))),
+                        idx,
+                        r,
+                    )
+                    for idx, r in enumerate(references)
+                ]
+                if any(s > 0 for s, _, _ in scored_refs):
+                    scored_refs.sort(key=lambda t: (-t[0], t[2]["citekey"].lower(), t[1]))
+                    ranked_refs = [r for _, _, r in scored_refs]
             ref_lines = [f"## Reference Library ({len(references)} entries)"]
+            title_cap = 55 if compact_mode else 110
             for r in ranked_refs[:15]:
                 auth_str = ", ".join(r["authors"][:2]) + (" et al." if len(r["authors"]) > 2 else "")
                 ref_lines.append(
                     f"- `@{r['citekey']}`: {auth_str or 'Unknown'} ({r['year'] or 'n.d.'}). "
-                    f"{cls._truncate_text(r['title'], 110)}"
-                    + (f" *{r['journal']}*" if r["journal"] else "")
+                    f"{cls._truncate_text(r['title'], title_cap)}"
+                    + (f" *{r['journal']}*" if (r["journal"] and not compact_mode) else "")
                 )
             sec_refs = "\n".join(ref_lines)
 
@@ -1471,7 +1594,7 @@ class ProjectContextBuilder:
                         for col, st in list(data_studio["numeric_stats"].items())[:5]
                     ]
                     ds_lines.append(f"- Numeric Stats: {'; '.join(stat_bits)}")
-                if data_studio["sample_rows"]:
+                if data_studio["sample_rows"] and not compact_mode:
                     sample_strs = [str(r[:6]) for r in data_studio["sample_rows"][:2]]
                     ds_lines.append(f"- Sample Rows: {' | '.join(sample_strs)}")
                 plot_cfg = data_studio.get("plot_config") or {}
@@ -1482,21 +1605,40 @@ class ProjectContextBuilder:
                     )
             if data_studio.get("last_math_report"):
                 ds_lines.append(
-                    f"- Latest Math/Stats Report: {cls._truncate_text(data_studio['last_math_report'].replace(chr(10), ' '), 240)}"
+                    f"- Latest Math/Stats Report: {cls._truncate_text(data_studio['last_math_report'].replace(chr(10), ' '), 120 if compact_mode else 240)}"
                 )
             sec_data = "\n".join(ds_lines)
 
-        # 7. Figures & Tables Asset Shelf
+        # 7. Figures & Tables Asset Shelf (query-prioritized when query matches)
         sec_assets = ""
         if shelf_assets:
+            assets_list = shelf_assets
+            if q_toks:
+                scored_assets = [
+                    (
+                        len(q_toks & set(cls._tokenize(f"{a['title']} {a['label']} {a['caption']}"))),
+                        idx,
+                        a,
+                    )
+                    for idx, a in enumerate(shelf_assets)
+                ]
+                if any(s > 0 for s, _, _ in scored_assets):
+                    scored_assets.sort(key=lambda t: (-t[0], t[1]))
+                    assets_list = [a for _, _, a in scored_assets]
             as_lines = [f"## Figures & Tables Asset Shelf ({len(shelf_assets)} items)"]
-            for asset in shelf_assets[:12]:
+            cap_limit = 50 if compact_mode else 100
+            for asset in assets_list[:12]:
                 lbl = f" [label: `{asset['label']}`]" if asset["label"] else ""
-                cap = f" — {cls._truncate_text(asset['caption'], 100)}" if asset["caption"] else ""
+                cap = f" — {cls._truncate_text(asset['caption'], cap_limit)}" if asset["caption"] else ""
                 as_lines.append(f"- **{asset['title']}** ({asset['asset_type']}){lbl}{cap}")
             sec_assets = "\n".join(as_lines)
 
         # Assemble sections with dynamic proportional budget redistribution so no populated module is starved
+        allowed_modules = (
+            {str(m).strip().lower() for m in include_modules if str(m).strip()}
+            if include_modules is not None
+            else None
+        )
         weighted_sections: List[Tuple[str, float, str]] = [
             ("overview", 0.20, sec_overview),
             ("prose", 0.32, sec_prose),
@@ -1506,7 +1648,11 @@ class ProjectContextBuilder:
             ("data", 0.10, sec_data),
             ("assets", 0.06, sec_assets),
         ]
-        present = [(name, weight, text) for name, weight, text in weighted_sections if text.strip()]
+        present = [
+            (name, weight, text)
+            for name, weight, text in weighted_sections
+            if text.strip() and (allowed_modules is None or name in allowed_modules)
+        ]
         total_weight = sum(w for _, w, _ in present) or 1.0
 
         # Reserve separator overhead ("\n\n" between sections)
@@ -1557,7 +1703,7 @@ class ProjectContextBuilder:
         plottr_data: Any = None,
         asset_shelf_assets: Any = None,
         query: str = "",
-        max_chars: int = 4500,
+        max_chars: int = 2200,
     ) -> Dict[str, Any]:
         """Instance convenience wrapper around `build_full_project_context`."""
         return self.build_full_project_context(
@@ -1581,7 +1727,7 @@ def build_full_project_context(
     plottr_data: Any = None,
     asset_shelf_assets: Any = None,
     query: str = "",
-    max_chars: int = 4500,
+    max_chars: int = 2200,
 ) -> Dict[str, Any]:
     """Module-level convenience function delegating to `ProjectContextBuilder.build_full_project_context`."""
     return ProjectContextBuilder.build_full_project_context(
@@ -1630,6 +1776,7 @@ class OfflineAIEngine:
             is_loopback = hostname == "localhost"
             if not is_loopback:
                 try:
+                    # Use ipaddress.is_loopback rather than prefix matching to block wildcard 0.0.0.0 and spoofed domains.
                     ip_obj = ipaddress.ip_address(hostname)
                     is_loopback = ip_obj.is_loopback
                 except ValueError:
@@ -1653,6 +1800,7 @@ class OfflineAIEngine:
         if not text:
             return [], False
         chunk_size = max(256, int(chunk_size))
+        # Cap overlap at one-third of chunk_size so sliding windows always make strong forward progress.
         overlap = max(0, min(int(overlap), chunk_size // 3))
         if len(text) <= chunk_size:
             return [text], False
@@ -1670,6 +1818,7 @@ class OfflineAIEngine:
             end = min(start + chunk_size, n)
             if end < n:
                 window = text[start:end]
+                # Prefer paragraph -> sentence -> whitespace cut-points past halfway to avoid mid-sentence splits.
                 para_break = window.rfind("\n\n")
                 if para_break > chunk_size // 2:
                     end = start + para_break + 2
@@ -1984,6 +2133,7 @@ class OfflineAIEngine:
                 error_message="Input text is empty.",
             )
 
+        # Cap editorial review chunks at 6 to bound worst-case latency in CPU Eco-Mode.
         review_max_chunks = max(1, min(int(self.config.max_chunks), 6))
         chunks, was_capped = self._chunk_text(
             text,
@@ -2007,6 +2157,7 @@ class OfflineAIEngine:
                 )
                 reply = self._query_local_llm(prompt, system_prompt=system_prompt, json_mode=False)
                 if not reply:
+                    # Bail out immediately if chunk 1 fails (daemon offline) to trigger instant heuristic fallback.
                     if not chunk_feedbacks:
                         break
                     continue
@@ -2282,7 +2433,7 @@ class OfflineAIEngine:
             res.data["summary"] = summary
             return res
 
-        # Entire Project Scope: assemble cross-module context bounded to fit num_ctx=2048 cleanly
+        # Entire Project Scope: assemble compact cross-module context for snappy CPU-Eco prefill
         ctx_pack = ProjectContextBuilder.build_full_project_context(
             project,
             active_doc_id=active_doc_id,
@@ -2291,7 +2442,7 @@ class OfflineAIEngine:
             plottr_data=plottr_data,
             asset_shelf_assets=asset_shelf_assets,
             query=clean_question,
-            max_chars=4500,
+            max_chars=2200,
         )
         context_text = ctx_pack["context_text"]
         summary = ctx_pack["summary"]
@@ -2340,6 +2491,185 @@ class OfflineAIEngine:
         )
 
     # ==========================================================================
+    # Task 0B: Modular Offline AI Skill Runner (Hybrid Python Pre-Check + Ollama)
+    # ==========================================================================
+    def run_skill(
+        self,
+        skill_id: str,
+        project: Any,
+        *,
+        active_doc_id: Optional[str] = None,
+        user_question: str = "",
+        ref_manager: Any = None,
+        data_studio_state: Any = None,
+        plottr_data: Any = None,
+        asset_shelf_assets: Any = None,
+    ) -> AIAnalysisResult:
+        """
+        Executes a built-in or custom per-project Offline AI Skill (`<project>/ai_skills/*.md`).
+        Runs the skill's fast deterministic Python pre-check FIRST, slices a targeted module
+        context window sized for 1B/360M Apache-2.0 models, and queries air-gapped local Ollama
+        with structured heuristic fallback when Ollama is unloaded or heuristic_only is set.
+        """
+        # Lazy import avoids circular module dependency between offline_ai and skills.
+        from .skills import SkillRegistry
+
+        project_root = getattr(project, "root_dir", None) if project is not None else None
+        skill = SkillRegistry.get_skill(skill_id, project_root=project_root)
+        if skill is None:
+            msg = f"Unknown offline AI skill: '{skill_id}'"
+            return AIAnalysisResult(
+                success=False,
+                source="heuristic_engine",
+                data={
+                    "skill_id": str(skill_id or ""),
+                    "feedback": msg,
+                    "findings": [],
+                    "metrics": {},
+                },
+                error_message=msg,
+            )
+
+        bundle = ProjectContextBuilder._extract_raw_project_bundle(
+            project,
+            active_doc_id=active_doc_id,
+            ref_manager=ref_manager,
+            data_studio_state=data_studio_state,
+            plottr_data=plottr_data,
+            asset_shelf_assets=asset_shelf_assets,
+        )
+        bundle["project"] = project
+        summary = bundle["summary"]
+
+        # 1. Deterministic Python pre-check (zero hallucination grounding)
+        precheck_res: Dict[str, Any] = {"summary_markdown": "", "findings": [], "metrics": {}}
+        if callable(skill.precheck_fn):
+            try:
+                raw_pre = skill.precheck_fn(bundle)
+                if isinstance(raw_pre, dict):
+                    precheck_res = {
+                        "summary_markdown": str(raw_pre.get("summary_markdown", "") or ""),
+                        "findings": list(raw_pre.get("findings") or []),
+                        "metrics": dict(raw_pre.get("metrics") or {}),
+                    }
+            except Exception as exc:
+                precheck_res = {
+                    "summary_markdown": f"### Deterministic Pre-Check\n- Warning: pre-check fallback ({exc})",
+                    "findings": [],
+                    "metrics": {},
+                }
+
+        # 2. Targeted project-module context slice bounded cleanly for num_ctx=2048
+        effective_query = (user_question or "").strip() or f"{skill.name}: {skill.description}"
+        ctx_pack = ProjectContextBuilder.build_full_project_context(
+            project,
+            active_doc_id=active_doc_id,
+            ref_manager=ref_manager,
+            data_studio_state=data_studio_state,
+            plottr_data=plottr_data,
+            asset_shelf_assets=asset_shelf_assets,
+            query=effective_query,
+            max_chars=3600,
+            include_modules=skill.modules,
+        )
+        context_text = ctx_pack["context_text"]
+
+        # 3. Air-gapped Ollama inference using skill-tuned temperature & max_predict
+        if self.config.backend != "heuristic_only":
+            self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
+            # Clone config with per-skill temperature/max_predict so shared engine defaults remain immutable.
+            skill_cfg = LocalAIConfig(
+                backend=self.config.backend,
+                endpoint=self.config.endpoint,
+                model=self.config.model,
+                temperature=skill.temperature,
+                timeout_seconds=self.config.timeout_seconds,
+                allow_remote=self.config.allow_remote,
+                max_chunk_chars=self.config.max_chunk_chars,
+                chunk_overlap_chars=self.config.chunk_overlap_chars,
+                max_chunks=self.config.max_chunks,
+                max_threads=self.config.max_threads,
+                num_ctx=self.config.num_ctx,
+                num_predict=skill.max_predict,
+                cpu_eco_mode=self.config.cpu_eco_mode,
+                keep_alive=self.config.keep_alive,
+            )
+            skill_engine = OfflineAIEngine(skill_cfg)
+            user_focus_line = f"USER QUESTION: {user_question.strip()}\n" if (user_question or "").strip() else ""
+            prompt = (
+                f"SKILL: {skill.name} ({skill.skill_id})\n"
+                f"{user_focus_line}"
+                f"VERIFIED PYTHON PRE-CHECK (ground all advice strictly in these facts):\n"
+                f"{precheck_res['summary_markdown']}\n\n"
+                f"TARGETED PROJECT CONTEXT ({', '.join(skill.modules)}):\n"
+                f"{context_text}\n\n"
+                "Provide concise, actionable Markdown recommendations without fabricating numbers or citations."
+            )
+            reply = skill_engine._query_local_llm(prompt, system_prompt=skill.system_prompt, json_mode=False)
+            if reply:
+                combined_md = (
+                    f"## Skill: {skill.name}\n\n"
+                    f"{reply}\n\n"
+                    f"---\n\n"
+                    f"{precheck_res['summary_markdown']}"
+                )
+                return AIAnalysisResult(
+                    success=True,
+                    source=self.config.backend,
+                    data={
+                        "skill_id": skill.skill_id,
+                        "skill_name": skill.name,
+                        "builtin": skill.builtin,
+                        "scope": skill.scope,
+                        "modules": list(skill.modules),
+                        "feedback": combined_md,
+                        "llm_response": reply,
+                        "precheck": precheck_res,
+                        "findings": precheck_res["findings"],
+                        "metrics": precheck_res["metrics"],
+                        "summary": summary,
+                        "model": skill_cfg.model,
+                        "temperature": skill_cfg.effective_temperature(),
+                        "max_predict": skill_cfg.effective_num_predict(),
+                        "eco_mode": bool(skill_cfg.cpu_eco_mode),
+                        "threads": skill_cfg.effective_num_threads(),
+                        "context_chars": len(context_text),
+                    },
+                )
+
+        # 4. Structured pure-Python offline fallback (zero RAM / zero internet)
+        fallback_lines = [
+            f"## Skill: {skill.name} *(Offline Pre-Check Mode)*",
+            f"*{skill.description}*",
+        ]
+        if (user_question or "").strip():
+            fallback_lines.append(f"*Focus:* {user_question.strip()}")
+        fallback_lines.append("")
+        fallback_lines.append(precheck_res["summary_markdown"] or "No issues flagged.")
+        fallback_lines.append("")
+        fallback_lines.append(
+            f"> *Ran 100% offline via Deterministic Python Skill Pre-Check (0% extra RAM, zero internet). "
+            f"Start local Ollama (`{DEFAULT_OFFLINE_MODEL}`, Apache-2.0) for narrative rewrites and synthesis.*"
+        )
+        return AIAnalysisResult(
+            success=True,
+            source="heuristic_engine",
+            data={
+                "skill_id": skill.skill_id,
+                "skill_name": skill.name,
+                "builtin": skill.builtin,
+                "scope": skill.scope,
+                "modules": list(skill.modules),
+                "feedback": "\n".join(fallback_lines),
+                "precheck": precheck_res,
+                "findings": precheck_res["findings"],
+                "metrics": precheck_res["metrics"],
+                "summary": summary,
+                "context_chars": len(context_text),
+            },
+        )
+
+    # ==========================================================================
     # Task 1: Auto-Extract Entities and Populate Entity Bible
     # ==========================================================================
     def extract_entities_from_scene(self, text: str, entity_bible: EntityBible) -> AIAnalysisResult:
@@ -2384,6 +2714,7 @@ class OfflineAIEngine:
                         break
                     continue
                 try:
+                    # Small local models sometimes wrap JSON in code fences or an {"entities": [...]} envelope despite json_mode.
                     clean_json = re.sub(r"```json\s*", "", llm_response)
                     clean_json = re.sub(r"```", "", clean_json).strip()
                     extracted = json.loads(clean_json)
@@ -2529,6 +2860,7 @@ class OfflineAIEngine:
             if dl.speaker != "Unknown" and dl.speaker not in known_speakers:
                 known_speakers.append(dl.speaker)
 
+        # Restrict alternating-turn inference strictly to 2-speaker exchanges; 3+ party scenes are ambiguous.
         if len(known_speakers) == 2:
             last_speaker = None
             for dl in dialogue_lines:

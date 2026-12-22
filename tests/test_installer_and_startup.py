@@ -692,6 +692,7 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("CloseApplications=yes", iss)
         self.assertIn("RestartApplications=no", iss)
         self.assertIn('WorkingDir: "{userdocs}"', iss)
+        self.assertIn(r'Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"', iss)
         self.assertIn(r'Source: "..\uninstall.ps1"; DestDir: "{app}"', iss)
         self.assertIn('#define MyAppVersion "1.3.0"', iss)
         self.assertIn("[UninstallDelete]", iss)
@@ -727,12 +728,15 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
             self.assertIn("build", parsed["jobs"])
 
         self.assertIn("--clean", wf_text)
-        self.assertIn("--hidden-import PyQt6.QtWebEngineCore", wf_text)
-        self.assertIn("--hidden-import PyQt6.QtWebEngineWidgets", wf_text)
-        self.assertIn("--hidden-import PyQt6.QtWebChannel", wf_text)
+        self.assertIn("--hidden-import PySide6.QtWebEngineCore", wf_text)
+        self.assertIn("--hidden-import PySide6.QtWebEngineWidgets", wf_text)
+        self.assertIn("--hidden-import PySide6.QtWebChannel", wf_text)
+        self.assertIn("--exclude-module PyQt6", wf_text)
+        self.assertNotIn("--collect-all PySide6", wf_text)
         self.assertNotIn("--collect-all PyQt6", wf_text)
-        self.assertNotIn("--exclude-module PyQt6.QtQuick", wf_text)
-        self.assertNotIn("--exclude-module PyQt6.QtQml", wf_text)
+        self.assertNotIn("--exclude-module PySide6.QtQuick", wf_text)
+        self.assertNotIn("--exclude-module PySide6.QtQml", wf_text)
+        self.assertIn("THIRD_PARTY_NOTICES.md", wf_text)
         self.assertIn("fail-fast: false", wf_text)
         self.assertIn("Verify Standalone Binary", wf_text)
         self.assertIn("uninstall.ps1", wf_text)
@@ -748,7 +752,7 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertNotIn("v1.1.3", wf_text)
         self.assertNotIn("v1.1.0", wf_text)
         self.assertIn("scripts/bundle_offline_ollama.py", wf_text)
-        self.assertIn("--model gemma3:1b", wf_text)
+        self.assertIn("--model smollm2:1.7b", wf_text)
         self.assertIn("--cpu-only-eco", wf_text)
         self.assertIn("-OfflineAI.", wf_text)
         self.assertIn("2_000_000_000", wf_text)
@@ -759,17 +763,20 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
             with open(os.path.join(REPO_ROOT, script_rel), "r", encoding="utf-8") as fh:
                 text = fh.read()
             self.assertIn("--clean", text, script_rel)
-            self.assertIn("--hidden-import PyQt6.QtWebEngineCore", text, script_rel)
-            self.assertIn("--hidden-import PyQt6.QtWebEngineWidgets", text, script_rel)
-            self.assertIn("--hidden-import PyQt6.QtWebChannel", text, script_rel)
+            self.assertIn("--hidden-import PySide6.QtWebEngineCore", text, script_rel)
+            self.assertIn("--hidden-import PySide6.QtWebEngineWidgets", text, script_rel)
+            self.assertIn("--hidden-import PySide6.QtWebChannel", text, script_rel)
+            self.assertIn("--exclude-module PyQt6", text, script_rel)
+            self.assertIn("THIRD_PARTY_NOTICES.md", text, script_rel)
+            self.assertNotIn("--collect-all PySide6", text, script_rel)
             self.assertNotIn("--collect-all PyQt6", text, script_rel)
-            self.assertNotIn("--exclude-module PyQt6.QtQuick", text, script_rel)
-            self.assertNotIn("--exclude-module PyQt6.QtQml", text, script_rel)
+            self.assertNotIn("--exclude-module PySide6.QtQuick", text, script_rel)
+            self.assertNotIn("--exclude-module PySide6.QtQml", text, script_rel)
             for kept_exclude in (
-                "--exclude-module PyQt6.QtBluetooth",
-                "--exclude-module PyQt6.QtSensors",
-                "--exclude-module PyQt6.QtNfc",
-                "--exclude-module PyQt6.QtTest",
+                "--exclude-module PySide6.QtBluetooth",
+                "--exclude-module PySide6.QtSensors",
+                "--exclude-module PySide6.QtNfc",
+                "--exclude-module PySide6.QtTest",
             ):
                 self.assertIn(kept_exclude, text, f"{script_rel} missing {kept_exclude}")
 
@@ -803,9 +810,9 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("Multi-Writer-Windows-OfflineAI.zip", html)
         self.assertIn("Multi-Writer-macOS-OfflineAI.zip", html)
         self.assertIn("Multi-Writer-Linux-OfflineAI.tar.gz", html)
-        self.assertIn("gemma3:1b", html)
-        self.assertIn("llama3.2:1b", html)
+        self.assertIn("smollm2:1.7b", html)
         self.assertIn("smollm2:360m", html)
+        self.assertIn("granite3.1-dense:2b", html)
 
         with open(os.path.join(REPO_ROOT, "uninstall.ps1"), "r", encoding="utf-8") as fh:
             unins_ps1 = fh.read()
@@ -881,13 +888,14 @@ class TestOfflineOllamaBundleBuilder(unittest.TestCase):
                 plan = json.loads(proc.stdout)
                 self.assertTrue(plan["dry_run"])
                 self.assertEqual(plan["platform"], plat)
-                self.assertEqual(plan["model"], "gemma3:1b")
-                self.assertEqual(plan["model_origin"], "Google (USA/UK)")
+                self.assertEqual(plan["model"], "smollm2:1.7b")
+                self.assertEqual(plan["model_origin"], "Hugging Face (USA/France)")
+                self.assertTrue(plan["commercial_safe"])
                 self.assertTrue(plan["cpu_only_eco"])
                 self.assertTrue(plan["airgapped_ready"])
                 self.assertIn(first_asset, plan["asset_candidates"])
                 self.assertEqual(plan["licenses"]["Ollama"], "MIT")
-                self.assertEqual(plan["licenses"]["Gemma 3"], "Gemma Terms")
+                self.assertEqual(plan["licenses"]["SmolLM2"], "Apache-2.0")
                 # Dry-run must not create files or download anything
                 self.assertFalse(os.path.exists(out_dir))
 
@@ -947,7 +955,7 @@ class TestOfflineOllamaBundleBuilder(unittest.TestCase):
             manifest = mod.write_bundle_manifest(
                 win_out,
                 ollama_release_tag="v0.6.5",
-                model="gemma3:1b",
+                model="smollm2:1.7b",
                 cpu_only_eco=True,
                 target_platform="windows",
                 asset_name="ollama-windows-amd64.zip",
@@ -955,11 +963,12 @@ class TestOfflineOllamaBundleBuilder(unittest.TestCase):
             )
             self.assertTrue(os.path.isfile(os.path.join(win_out, "BUNDLE_MANIFEST.json")))
             self.assertEqual(manifest["ollama_release_tag"], "v0.6.5")
-            self.assertEqual(manifest["model"], "gemma3:1b")
-            self.assertEqual(manifest["model_origin"], "Google (USA/UK)")
+            self.assertEqual(manifest["model"], "smollm2:1.7b")
+            self.assertEqual(manifest["model_origin"], "Hugging Face (USA/France)")
+            self.assertTrue(manifest["commercial_safe"])
             self.assertTrue(manifest["cpu_only_eco"])
             self.assertTrue(manifest["airgapped_ready"])
-            self.assertEqual(manifest["licenses"], {"Ollama": "MIT", "Gemma 3": "Gemma Terms"})
+            self.assertEqual(manifest["licenses"], {"Ollama": "MIT", "SmolLM2": "Apache-2.0"})
 
             # 2. Zip-slip traversal MUST raise ValueError
             evil_zip = os.path.join(tmp_dir, "evil.zip")

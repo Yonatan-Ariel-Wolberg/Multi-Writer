@@ -1,6 +1,22 @@
 """
-Offline Markdown, LaTeX Math, and Mermaid Live Preview Renderer.
-Generates self-contained HTML with offline KaTeX math and Mermaid diagrams.
+Multi-Writer — Offline Markdown, LaTeX Math & Mermaid Live Preview
+======================================================================
+Module:       multi_writer.editors.live_preview
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os, re, html); optional markdown; multi_writer.core.security; latex_math
+
+Purpose:
+    Renders Markdown manuscripts with embedded LaTeX equations, `[@citekey]`
+    citation badges, and Mermaid diagrams into self-contained, zero-network
+    HTML suitable for Qt `QWebEngineView` or `QTextBrowser` preview panes.
+
+Key Invariants & Design Notes:
+    - Protects Mermaid, fenced code, and math blocks with plain alphanumeric
+      sentinel tokens BEFORE running `HTMLSanitizer.sanitize`, closing XSS
+      vectors inside math/diagram payloads without corrupting equations.
+    - Inlines the local `multi_writer/ui/assets/mermaid.min.js` script directly
+      into the HTML document so previews remain 100% air-gap offline.
 """
 
 import os
@@ -84,6 +100,7 @@ class PreviewRenderer:
             title_attr = f' title="{html.escape(ref_info, quote=True)}"' if ref_info else ""
             return f'<span class="citation-badge"{title_attr}>[@{html.escape(key)}]</span>'
 
+        # Split on <pre>/<code> spans so citation syntax inside literal code snippets is never altered
         segments = re.split(r'(<pre>.*?</pre>|<code>.*?</code>)', html_body, flags=re.DOTALL | re.IGNORECASE)
         for idx in range(0, len(segments), 2):
             segments[idx] = re.sub(r'\[@([a-zA-Z0-9_\-:]+)\]', cite_replace, segments[idx])

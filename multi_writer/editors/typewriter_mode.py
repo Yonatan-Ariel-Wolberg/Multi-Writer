@@ -1,27 +1,52 @@
 """
-Distraction-Free Typewriter Fullscreen Mode & Typewriter Scrolling Utilities for Multi-Writer.
-Features:
-- Reusable center-locked vertical auto-scrolling (`center_cursor_in_viewport`) for any QPlainTextEdit / QTextEdit
-- Sprint timer & Pomodoro word sprint countdown (15, 25, 45 mins)
-- Real-time typing velocity tracking (Words Per Minute)
-- Daily session goal progress bar
-- Aesthetic themes: Dark Obsidian, Sepia Paper, Minimal Light, Cyberpunk Dark
-- 100% headless (`PYQT_AVAILABLE = False`) and real-PyQt6 (`PYQT_AVAILABLE = True`) safe
+Multi-Writer — Distraction-Free Typewriter Mode & Sprint Tracker
+======================================================================
+Module:       multi_writer.editors.typewriter_mode
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (time); optional PySide6 via multi_writer.ui.qt_compat
+
+Purpose:
+    Implements the fullscreen distraction-free typewriter editor, reusable
+    center-locked vertical scrolling (`center_cursor_in_viewport`), Pomodoro
+    word-sprint velocity tracking (WPM + session goals), and four reading themes.
+
+Key Invariants & Design Notes:
+    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with complete
+      headless widget/signal stubs so sprint logic and scroll centering run
+      identically in offscreen CI and live desktop sessions.
+    - Blocks `textChanged` signals around programmatic `set_text()` updates so
+      document loading never inflates sprint word counts or marks dirty state.
 """
 
 import time
 from typing import Optional, Dict, Any, Callable
 
-try:
-    from PyQt6.QtWidgets import (
-        QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLabel,
-        QPushButton, QProgressBar, QComboBox, QDialog,
-    )
-    from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-    from PyQt6.QtGui import QFont, QTextCursor
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QTextEdit = QtWidgets.QTextEdit
+    QLabel = QtWidgets.QLabel
+    QPushButton = QtWidgets.QPushButton
+    QProgressBar = QtWidgets.QProgressBar
+    QComboBox = QtWidgets.QComboBox
+    QDialog = QtWidgets.QDialog
+    Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
+    QFont = QtGui.QFont
+    QTextCursor = QtGui.QTextCursor
+else:
 
     class _BoundSignal:
         def __init__(self):
@@ -213,6 +238,7 @@ def center_cursor_in_viewport(editor: Any) -> bool:
         viewport_h = int(viewport.height())
         if viewport_h <= 0:
             return False
+        # Shift scroll offset so the cursor's top edge sits at vertical viewport midpoint
         target_scroll = int(scrollbar.value()) + int(rect.top()) - (viewport_h // 2)
         scrollbar.setValue(max(0, target_scroll))
         return True

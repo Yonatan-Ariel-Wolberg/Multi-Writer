@@ -1,84 +1,67 @@
 """
-Right Dock Panels: Local Context Entity Tracker & Air-Gapped Offline AI Assistant.
-Runs strictly locally by default using thermal-safe Eco-Mode Ollama (trusted US/EU models)
-or pure-Python heuristic review with zero outbound internet access. Optional Cloud Gemini API
-is strictly disabled by default and requires explicit user opt-in and per-request consent.
+Multi-Writer — Context Entity Tracker & Air-Gapped Offline AI Dock
+======================================================================
+Module:       multi_writer.ui.assistant_pane
+Layer:        Desktop UI
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (threading); multi_writer.ai/analysis; optional PySide6 via qt_compat
+
+Purpose:
+    Implements the right-hand `LocalContextDock` (live character/location/
+    organization extraction) and `AntigravityDock` (air-gapped offline AI
+    assistant featuring thermal-safe Eco-Mode Ollama, Modular Offline AI Skills,
+    zero-RAM heuristic review, and strictly opt-in Cloud Gemini support).
+
+Key Invariants & Design Notes:
+    - Defaults strictly to pure Apache-2.0 US/European offline models
+      (`DEFAULT_LOCAL_MODEL = smollm2:1.7b`) bound to `127.0.0.1:11434` with
+      zero outbound network traffic unless Cloud mode is explicitly opted in.
+    - Stores optional Cloud API keys via OS keyring (`_KEYRING_SERVICE`) or
+      in-memory session state only (never mutating global process env vars).
+    - Cancels background `QThread` workers cooperatively via `requestInterruption()`
+      + `threading.Event` and tracks retired workers until completion.
 """
 
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-try:
-    from PyQt6.QtWidgets import (
-        QDockWidget,
-        QWidget,
-        QVBoxLayout,
-        QHBoxLayout,
-        QLabel,
-        QListWidget,
-        QPushButton,
-        QTextBrowser,
-        QInputDialog,
-        QMessageBox,
-        QLineEdit,
-        QComboBox,
-        QSpinBox,
-        QCheckBox,
-        QFrame,
-    )
-    from PyQt6.QtCore import Qt, QThread, pyqtSignal
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from multi_writer.ui.qt_compat import (
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+    Slot,
+    pyqtSlot,
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    WEBENGINE_AVAILABLE,
+    can_use_webengine,
+)
 
-    class _DummyBoundSignal:
-        def __init__(self):
-            self._cbs: List[Callable[..., Any]] = []
-
-        def connect(self, cb):
-            self._cbs.append(cb)
-
-        def disconnect(self, cb=None):
-            if cb is None:
-                self._cbs.clear()
-            elif cb in self._cbs:
-                self._cbs.remove(cb)
-
-        def emit(self, *a, **k):
-            for cb in list(self._cbs):
-                cb(*a, **k)
-
-    class _DummySignal:
-        """Descriptor providing isolated per-instance signals matching PyQt6 pyqtSignal."""
-
-        def __init__(self):
-            self._attr_name = f"_sig_{id(self)}"
-            self._fallback = _DummyBoundSignal()
-
-        def __set_name__(self, owner, name):
-            self._attr_name = f"_sig_{name}_{id(self)}"
-
-        def __get__(self, instance, owner=None):
-            if instance is None:
-                return self
-            sig = instance.__dict__.get(self._attr_name)
-            if sig is None:
-                sig = _DummyBoundSignal()
-                instance.__dict__[self._attr_name] = sig
-            return sig
-
-        def connect(self, cb):
-            self._fallback.connect(cb)
-
-        def disconnect(self, cb=None):
-            self._fallback.disconnect(cb)
-
-        def emit(self, *a, **k):
-            self._fallback.emit(*a, **k)
-
-    def pyqtSignal(*args, **kwargs):
-        return _DummySignal()
-
+if QT_AVAILABLE:
+    QDockWidget = QtWidgets.QDockWidget
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QFormLayout = QtWidgets.QFormLayout
+    QLabel = QtWidgets.QLabel
+    QListWidget = QtWidgets.QListWidget
+    QPushButton = QtWidgets.QPushButton
+    QTextBrowser = QtWidgets.QTextBrowser
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QInputDialog = QtWidgets.QInputDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QDialog = QtWidgets.QDialog
+    QLineEdit = QtWidgets.QLineEdit
+    QComboBox = QtWidgets.QComboBox
+    QSpinBox = QtWidgets.QSpinBox
+    QDoubleSpinBox = QtWidgets.QDoubleSpinBox
+    QCheckBox = QtWidgets.QCheckBox
+    QFrame = QtWidgets.QFrame
+    Qt = QtCore.Qt
+    QThread = QtCore.QThread
+else:
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._text = str(args[0]) if args and isinstance(args[0], str) else ""
@@ -93,17 +76,32 @@ except ImportError:
             self._enabled = True
             self._visible = True
             self._signals_blocked = False
-            self.clicked = _DummySignal()
-            self.itemClicked = _DummySignal()
-            self.itemDoubleClicked = _DummySignal()
-            self.returnPressed = _DummySignal()
-            self.textChanged = _DummySignal()
+            self.clicked = Signal()
+            self.itemClicked = Signal()
+            self.itemDoubleClicked = Signal()
+            self.returnPressed = Signal()
+            self.textChanged = Signal()
 
         def windowTitle(self) -> str:
             return self._window_title
 
         def setWindowTitle(self, title: str):
             self._window_title = str(title)
+
+        def resize(self, *a):
+            pass
+
+        def close(self):
+            self._visible = False
+
+        def accept(self):
+            self._visible = False
+
+        def reject(self):
+            self._visible = False
+
+        def exec(self) -> int:
+            return 0
 
         def setObjectName(self, name: str):
             self._object_name = str(name)
@@ -135,6 +133,9 @@ except ImportError:
         def addLayout(self, *a, **k):
             pass
 
+        def addRow(self, *a, **k):
+            pass
+
         def addStretch(self, *a):
             pass
 
@@ -164,11 +165,23 @@ except ImportError:
             if not self._signals_blocked:
                 self.textChanged.emit(self._text)
 
+        def setPlainText(self, txt):
+            self._text = str(txt)
+
+        def toPlainText(self) -> str:
+            return self._text
+
         def setMarkdown(self, txt):
             self._text = str(txt)
 
         def text(self) -> str:
             return self._text
+
+        def setMaximumHeight(self, *a):
+            pass
+
+        def setMinimumHeight(self, *a):
+            pass
 
         def setEnabled(self, val):
             self._enabled = bool(val)
@@ -247,6 +260,9 @@ except ImportError:
     class QWidget(_DummyWidget):
         pass
 
+    class QDialog(_DummyWidget):
+        pass
+
     class QFrame(_DummyWidget):
         class Shape:
             NoFrame = 0
@@ -260,6 +276,9 @@ except ImportError:
         pass
 
     class QHBoxLayout(_DummyWidget):
+        pass
+
+    class QFormLayout(_DummyWidget):
         pass
 
     class QLabel(_DummyWidget):
@@ -278,6 +297,9 @@ except ImportError:
         def toMarkdown(self) -> str:
             return self._text
 
+    class QPlainTextEdit(_DummyWidget):
+        pass
+
     class QLineEdit(_DummyWidget):
         class EchoMode:
             Password = 2
@@ -288,8 +310,8 @@ except ImportError:
             super().__init__(*args, **kwargs)
             self._combo_items: List[Tuple[str, Any]] = []
             self._current_index: int = -1
-            self.currentIndexChanged = _DummySignal()
-            self.currentTextChanged = _DummySignal()
+            self.currentIndexChanged = Signal()
+            self.currentTextChanged = Signal()
 
         def clear(self):
             self._combo_items.clear()
@@ -358,7 +380,7 @@ except ImportError:
             self._max = 99
             self._value = 0
             self._suffix = ""
-            self.valueChanged = _DummySignal()
+            self.valueChanged = Signal()
 
         def setRange(self, lo: int, hi: int):
             self._min = int(lo)
@@ -395,12 +417,43 @@ except ImportError:
         def suffix(self) -> str:
             return self._suffix
 
+    class QDoubleSpinBox(_DummyWidget):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._min = 0.0
+            self._max = 2.0
+            self._step = 0.05
+            self._decimals = 2
+            self._value = 0.25
+            self.valueChanged = Signal()
+
+        def setRange(self, lo: float, hi: float):
+            self._min = float(lo)
+            self._max = float(hi)
+            self._value = max(self._min, min(self._max, self._value))
+
+        def setSingleStep(self, step: float):
+            self._step = float(step)
+
+        def setDecimals(self, dec: int):
+            self._decimals = int(dec)
+
+        def setValue(self, val: float):
+            clamped = max(self._min, min(self._max, float(val)))
+            changed = clamped != self._value
+            self._value = clamped
+            if changed and not self._signals_blocked:
+                self.valueChanged.emit(self._value)
+
+        def value(self) -> float:
+            return self._value
+
     class QCheckBox(_DummyWidget):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._checked = False
-            self.toggled = _DummySignal()
-            self.stateChanged = _DummySignal()
+            self.toggled = Signal()
+            self.stateChanged = Signal()
 
         def isChecked(self) -> bool:
             return self._checked
@@ -466,17 +519,27 @@ except ImportError:
             LeftDockWidgetArea = 1
 
 from ..ai.offline_ai import (
+    DEFAULT_OFFLINE_MODEL,
     SAFE_OFFLINE_MODELS,
     LocalAIConfig,
     OfflineAIEngine,
     ManagedOllamaRuntime,
     build_full_project_context,
 )
+from ..ai.skills import (
+    OfflineAISkill,
+    VALID_SKILL_MODULES,
+    VALID_SKILL_SCOPES,
+    list_skills,
+    get_skill,
+    save_custom_skill,
+    delete_custom_skill,
+)
 
 from ..analysis.nlp_context import LocalEntityTracker
 
 
-DEFAULT_LOCAL_MODEL = "gemma3:1b"
+DEFAULT_LOCAL_MODEL = DEFAULT_OFFLINE_MODEL
 
 # Whole-project & chapter-level editorial presets
 PROMPT_PRESETS: List[Tuple[str, str]] = [
@@ -541,6 +604,7 @@ class EntityAnalysisWorker(QThread):
 
     def cancel(self):
         """Cooperatively request cancellation without unsafe thread termination."""
+        # Cooperative stop only: set both Python event and Qt interruption flag so worker exits cleanly
         self._cancel_event.set()
         self.requestInterruption()
 
@@ -852,6 +916,292 @@ class OllamaActionWorker(QThread):
                 self.finished.emit(False, str(exc))
 
 
+class OfflineSkillWorker(QThread):
+    """
+    Runs a built-in or custom per-project Offline AI Skill off the GUI thread with
+    strict cooperative cancellation (zero unsafe thread termination).
+    """
+
+    finished = pyqtSignal(object)
+    error = pyqtSignal(str)
+    status_update = pyqtSignal(str)
+
+    def __init__(
+        self,
+        config: LocalAIConfig,
+        skill_id: str,
+        project_snapshot: Dict[str, Any],
+        user_question: str = "",
+        runtime: Optional[ManagedOllamaRuntime] = None,
+        auto_start_bundled: bool = True,
+    ):
+        super().__init__()
+        self.config = config
+        self.skill_id = str(skill_id or "").strip()
+        self.project_snapshot = dict(project_snapshot or {})
+        self.user_question = str(user_question or "")
+        self.runtime = runtime
+        self.auto_start_bundled = bool(auto_start_bundled)
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        """Cooperatively request cancellation without unsafe thread shutdown."""
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def _is_cancelled(self) -> bool:
+        return bool(self.isInterruptionRequested() or self._cancel_event.is_set())
+
+    def start(self):
+        if PYQT_AVAILABLE:
+            super().start()
+        else:
+            self.run()
+
+    def run(self):
+        if self._is_cancelled():
+            return
+        try:
+            if self.auto_start_bundled and self.runtime is not None:
+                try:
+                    if not self.runtime.is_daemon_running():
+                        if self.runtime.find_ollama_binary() and self.runtime.has_bundled_model(self.config.model):
+                            self.status_update.emit(f"Starting air-gapped Ollama ({self.config.model})...")
+                            self.runtime.start_managed_daemon()
+                except Exception:
+                    pass
+
+            if self._is_cancelled():
+                return
+
+            engine = OfflineAIEngine(self.config)
+            res = engine.run_skill(
+                self.skill_id,
+                self.project_snapshot.get("project"),
+                active_doc_id=self.project_snapshot.get("active_doc_id"),
+                user_question=self.user_question,
+                ref_manager=self.project_snapshot.get("ref_manager"),
+                data_studio_state=self.project_snapshot.get("data_studio_state"),
+                plottr_data=self.project_snapshot.get("plottr_data"),
+                asset_shelf_assets=self.project_snapshot.get("asset_shelf_assets"),
+            )
+            if not self._is_cancelled():
+                self.finished.emit(res)
+        except Exception as exc:
+            if not self._is_cancelled():
+                self.error.emit(str(exc))
+
+
+class CustomSkillDialog(QDialog):
+    """Modal dialog for creating, saving, and deleting custom per-project `<project>/ai_skills/*.md`."""
+
+    def __init__(
+        self,
+        project_root: Optional[str],
+        existing_skill: Optional[OfflineAISkill] = None,
+        parent: Any = None,
+    ):
+        super().__init__(parent)
+        self.project_root = project_root
+        self.existing_skill = existing_skill
+        self.saved_path: Optional[str] = None
+        self.saved_skill_id: Optional[str] = None
+        self.deleted_skill_id: Optional[str] = None
+        self._is_dark_theme: bool = True
+
+        self.setWindowTitle("Custom Offline AI Skill (<project>/ai_skills/*.md)")
+        self.resize(560, 480)
+        self._init_ui()
+        if existing_skill is not None:
+            self._load_skill(existing_skill)
+        self.apply_theme(True)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        form = QFormLayout()
+        self.txt_name = QLineEdit()
+        self.txt_name.setPlaceholderText("e.g. Clinical POPIA & De-Identification Gate")
+        form.addRow("Skill Name:", self.txt_name)
+
+        self.txt_skill_id = QLineEdit()
+        self.txt_skill_id.setPlaceholderText("e.g. clinical_popia_gate (auto-generated if blank)")
+        form.addRow("Skill ID:", self.txt_skill_id)
+
+        self.txt_description = QLineEdit()
+        self.txt_description.setPlaceholderText("Short summary of what this offline skill audits or rewrites...")
+        form.addRow("Description:", self.txt_description)
+
+        self.cb_scope = QComboBox()
+        for scope_val in sorted(VALID_SKILL_SCOPES):
+            label = "Entire Project" if scope_val == "entire_project" else "Active Chapter"
+            self.cb_scope.addItem(label, scope_val)
+        idx_entire = self.cb_scope.findData("entire_project")
+        if idx_entire >= 0:
+            self.cb_scope.setCurrentIndex(idx_entire)
+        form.addRow("Context Scope:", self.cb_scope)
+
+        self.spin_temperature = QDoubleSpinBox()
+        self.spin_temperature.setRange(0.0, 2.0)
+        self.spin_temperature.setSingleStep(0.05)
+        self.spin_temperature.setDecimals(2)
+        self.spin_temperature.setValue(0.25)
+        form.addRow("Temperature:", self.spin_temperature)
+
+        self.spin_max_predict = QSpinBox()
+        self.spin_max_predict.setRange(64, 2048)
+        self.spin_max_predict.setValue(420)
+        form.addRow("Max Tokens:", self.spin_max_predict)
+        layout.addLayout(form)
+
+        self.lbl_modules = QLabel("<b>Context Modules to Include:</b>")
+        layout.addWidget(self.lbl_modules)
+
+        mod_row = QHBoxLayout()
+        mod_row.setSpacing(6)
+        self.module_checkboxes: Dict[str, QCheckBox] = {}
+        for mod in ("overview", "prose", "bible", "plottr", "refs", "data", "assets"):
+            chk = QCheckBox(mod)
+            chk.setChecked(mod in ("overview", "prose"))
+            self.module_checkboxes[mod] = chk
+            mod_row.addWidget(chk)
+        layout.addLayout(mod_row)
+
+        self.lbl_prompt = QLabel("<b>System Instructions (Compact for 360M–2B Local Models):</b>")
+        layout.addWidget(self.lbl_prompt)
+
+        self.txt_system_prompt = QPlainTextEdit()
+        self.txt_system_prompt.setPlaceholderText(
+            "Write concise, grounded instructions for your offline Apache-2.0 model..."
+        )
+        self.txt_system_prompt.setMinimumHeight(120)
+        layout.addWidget(self.txt_system_prompt, 1)
+
+        self.lbl_feedback = QLabel("")
+        self.lbl_feedback.setWordWrap(True)
+        layout.addWidget(self.lbl_feedback)
+
+        btn_row = QHBoxLayout()
+        self.btn_delete = QPushButton("Delete Custom Skill")
+        self.btn_delete.clicked.connect(lambda: self.delete_skill())
+        self.btn_delete.setVisible(bool(self.existing_skill and not self.existing_skill.builtin))
+        btn_row.addWidget(self.btn_delete)
+        btn_row.addStretch(1)
+
+        self.btn_save = QPushButton("Save Custom Skill")
+        self.btn_save.setProperty("variant", "primary")
+        self.btn_save.clicked.connect(lambda: self.save_skill())
+        btn_row.addWidget(self.btn_save)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(self.close)
+        btn_row.addWidget(self.btn_close)
+        layout.addLayout(btn_row)
+
+    def _load_skill(self, skill: OfflineAISkill) -> None:
+        self.txt_name.setText(skill.name)
+        self.txt_skill_id.setText(skill.skill_id)
+        self.txt_description.setText(skill.description)
+        idx = self.cb_scope.findData(skill.scope)
+        if idx >= 0:
+            self.cb_scope.setCurrentIndex(idx)
+        self.spin_temperature.setValue(float(skill.temperature))
+        self.spin_max_predict.setValue(int(skill.max_predict))
+        for mod, chk in self.module_checkboxes.items():
+            chk.setChecked(mod in skill.modules)
+        self.txt_system_prompt.setPlainText(skill.system_prompt)
+
+    def build_skill(self) -> OfflineAISkill:
+        name = self.txt_name.text().strip() or "Custom Skill"
+        skill_id = self.txt_skill_id.text().strip() or name
+        desc = self.txt_description.text().strip() or "Custom per-project offline AI skill."
+        scope = str(self.cb_scope.currentData() or "entire_project")
+        selected_mods = tuple(
+            mod for mod, chk in self.module_checkboxes.items()
+            if chk.isChecked() and mod in VALID_SKILL_MODULES
+        ) or ("overview", "prose")
+        prompt_body = self.txt_system_prompt.toPlainText().strip() or (
+            f"Run the '{name}' editorial audit concisely without fabricating facts."
+        )
+        return OfflineAISkill(
+            skill_id=skill_id,
+            name=name,
+            description=desc,
+            system_prompt=prompt_body,
+            scope=scope,
+            modules=selected_mods,
+            temperature=float(self.spin_temperature.value()),
+            max_predict=int(self.spin_max_predict.value()),
+            builtin=False,
+        )
+
+    def save_skill(self) -> Optional[str]:
+        if not self.project_root:
+            self.lbl_feedback.setText("Open or create a project first to store custom skills in ai_skills/.")
+            return None
+        try:
+            skill = self.build_skill()
+            saved_path = save_custom_skill(self.project_root, skill)
+            self.saved_path = saved_path
+            # Derive persisted sanitized ID from filename stem
+            import os as _os
+            self.saved_skill_id = _os.path.splitext(_os.path.basename(saved_path))[0]
+            self.lbl_feedback.setText(f"Saved custom skill '{self.saved_skill_id}' to {saved_path}")
+            self.accept()
+            return saved_path
+        except Exception as exc:
+            self.lbl_feedback.setText(f"Could not save custom skill: {exc}")
+            return None
+
+    def delete_skill(self, skill_id: Optional[str] = None) -> bool:
+        if not self.project_root:
+            return False
+        target_id = (
+            skill_id
+            or (self.existing_skill.skill_id if self.existing_skill is not None else "")
+            or self.txt_skill_id.text().strip()
+        )
+        if not target_id:
+            return False
+        ok = delete_custom_skill(self.project_root, target_id)
+        if ok:
+            self.deleted_skill_id = target_id
+            self.lbl_feedback.setText(f"Deleted custom skill '{target_id}'.")
+            self.accept()
+        else:
+            self.lbl_feedback.setText(f"Skill '{target_id}' could not be deleted (built-in or missing).")
+        return ok
+
+    def apply_theme(self, dark: bool) -> None:
+        self._is_dark_theme = bool(dark)
+        if self._is_dark_theme:
+            input_css = (
+                "background-color: #0f172a; color: #f8fafc; "
+                "border: 1px solid #334155; border-radius: 5px; padding: 4px 6px;"
+            )
+            lbl_css = "color: #cbd5e1; font-size: 11px;"
+        else:
+            input_css = (
+                "background-color: #ffffff; color: #0f172a; "
+                "border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px;"
+            )
+            lbl_css = "color: #334155; font-size: 11px;"
+        for w in (
+            self.txt_name,
+            self.txt_skill_id,
+            self.txt_description,
+            self.cb_scope,
+            self.spin_temperature,
+            self.spin_max_predict,
+            self.txt_system_prompt,
+        ):
+            w.setStyleSheet(input_css)
+        for lbl in (self.lbl_modules, self.lbl_prompt, self.lbl_feedback):
+            lbl.setStyleSheet(lbl_css)
+
+
 class AntigravityReviewWorker(QThread):
     """Optional Cloud Gemini worker (only invoked when user explicitly opts in and confirms HTTPS)."""
 
@@ -904,14 +1254,18 @@ class AntigravityDock(QDockWidget):
         super().__init__("Offline AI Assistant (Air-Gapped)", parent)
         self.setAllowedAreas(Qt.DockWidgetArea.RightDockWidgetArea | Qt.DockWidgetArea.LeftDockWidgetArea)
 
+        # Keep API key strictly in-memory / OS keyring and bind local Ollama strictly to loopback
         self._session_api_key: str = ""
         self._is_dark_theme: bool = True
         self._project_provider: Optional[Callable[[], Dict[str, Any]]] = None
         self._last_project_summary: Dict[str, Any] = {}
         self._status_kind: str = "heuristic"  # "ready", "standby", "heuristic"
+        self._skills_cache: List[OfflineAISkill] = []
+        self.last_skill_result: Optional[Any] = None
         self.ollama_runtime = ManagedOllamaRuntime(endpoint="http://127.0.0.1:11434")
         self.worker: Optional[QThread] = None
         self._action_worker: Optional[OllamaActionWorker] = None
+        # Hold references to cancelled workers until finished so Qt never destroys an active QThread
         self._retired_workers: List[Any] = []
 
         widget = QWidget()
@@ -976,6 +1330,41 @@ class AntigravityDock(QDockWidget):
         self.chk_eco_cpu.setToolTip("Disable GPU offloading (num_gpu=0) to prevent laptop heat & VRAM pressure")
         thermal_row.addWidget(self.chk_eco_cpu, 1)
         layout.addLayout(thermal_row)
+
+        # 4b. Modular Offline AI Skill Picker (7 Built-In + Custom <project>/ai_skills/*.md)
+        skill_row = QHBoxLayout()
+        skill_row.setSpacing(6)
+        self.lbl_skill = QLabel("Skill:")
+        skill_row.addWidget(self.lbl_skill)
+        self.cb_skill = QComboBox()
+        self.cb_skill.setToolTip(
+            "Select a 1B-optimized Offline AI Skill (7 built-in + custom <project>/ai_skills/*.md)"
+        )
+        self.cb_skill.currentIndexChanged.connect(self._on_skill_selection_changed)
+        skill_row.addWidget(self.cb_skill, 1)
+        layout.addLayout(skill_row)
+
+        skill_btn_row = QHBoxLayout()
+        skill_btn_row.setSpacing(4)
+        self.btn_run_skill = QPushButton("⚡ Run Skill")
+        self.btn_run_skill.setProperty("variant", "primary")
+        self.btn_run_skill.setToolTip(
+            "Run deterministic Python pre-check + targeted air-gapped Ollama synthesis for the selected skill"
+        )
+        self.btn_run_skill.clicked.connect(self._on_run_skill_clicked)
+        skill_btn_row.addWidget(self.btn_run_skill, 1)
+
+        self.btn_add_custom_skill = QPushButton("+ Custom Skill")
+        self.btn_add_custom_skill.setToolTip("Create a custom per-project Markdown skill in <project>/ai_skills/")
+        self.btn_add_custom_skill.clicked.connect(self._on_add_custom_skill_clicked)
+        skill_btn_row.addWidget(self.btn_add_custom_skill)
+
+        self.btn_delete_custom_skill = QPushButton("🗑")
+        self.btn_delete_custom_skill.setToolTip("Delete selected custom skill (built-in skills are protected)")
+        self.btn_delete_custom_skill.setEnabled(False)
+        self.btn_delete_custom_skill.clicked.connect(self._on_delete_custom_skill_clicked)
+        skill_btn_row.addWidget(self.btn_delete_custom_skill)
+        layout.addLayout(skill_btn_row)
 
         # 5. Preset Prompt Selector + Free-Form Question Input
         preset_row = QHBoxLayout()
@@ -1065,6 +1454,7 @@ class AntigravityDock(QDockWidget):
         layout.addWidget(self.chat_display, 1)
 
         self.setWidget(widget)
+        self.refresh_skills()
         self.refresh_status()
         self.apply_theme(self._is_dark_theme)
 
@@ -1202,6 +1592,280 @@ class AntigravityDock(QDockWidget):
         self.btn_set_key.setVisible(show_cloud)
 
     # ------------------------------------------------------------------
+    # Modular Offline AI Skill Picker & Custom Skill CRUD
+    # ------------------------------------------------------------------
+
+    def _resolve_project_root(self, project_root: Optional[str] = None) -> Optional[str]:
+        if project_root:
+            return str(project_root)
+        snap = self._collect_project_snapshot()
+        proj = snap.get("project")
+        return getattr(proj, "root_dir", None) if proj is not None else None
+
+    def get_available_skills(self, project_root: Optional[str] = None) -> List[OfflineAISkill]:
+        """Returns all 7 built-in skills plus custom per-project `<project>/ai_skills/*.md` skills."""
+        root = self._resolve_project_root(project_root)
+        skills = list_skills(root)
+        self._skills_cache = list(skills)
+        return skills
+
+    def refresh_skills(
+        self,
+        project_root: Optional[str] = None,
+        select_skill_id: Optional[str] = None,
+    ) -> List[OfflineAISkill]:
+        """Repopulates the Skill Picker dropdown from built-in and custom project skills."""
+        prev_id = select_skill_id or (self.selected_skill_id() if hasattr(self, "cb_skill") and self.cb_skill.count() > 0 else "")
+        skills = self.get_available_skills(project_root=project_root)
+        if not hasattr(self, "cb_skill"):
+            return skills
+        self.cb_skill.blockSignals(True)
+        try:
+            self.cb_skill.clear()
+            for sk in skills:
+                label = sk.name if sk.builtin else f"★ {sk.name} (Custom)"
+                self.cb_skill.addItem(label, sk.skill_id)
+            target_idx = self.cb_skill.findData(prev_id) if prev_id else 0
+            self.cb_skill.setCurrentIndex(target_idx if target_idx >= 0 else 0)
+        finally:
+            self.cb_skill.blockSignals(False)
+        self._on_skill_selection_changed()
+        return skills
+
+    def selected_skill_id(self) -> str:
+        val = self.cb_skill.currentData() if hasattr(self, "cb_skill") else None
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        if self._skills_cache:
+            return self._skills_cache[0].skill_id
+        return "academic_rigor_style"
+
+    def select_skill(self, skill_id: str) -> bool:
+        if not hasattr(self, "cb_skill"):
+            return False
+        idx = self.cb_skill.findData(skill_id)
+        if idx < 0:
+            self.refresh_skills()
+            idx = self.cb_skill.findData(skill_id)
+        if idx >= 0:
+            self.cb_skill.setCurrentIndex(idx)
+            self._on_skill_selection_changed()
+            return True
+        return False
+
+    def _on_skill_selection_changed(self, *_args) -> None:
+        sid = self.selected_skill_id()
+        sk = next((s for s in self._skills_cache if s.skill_id == sid), None)
+        if sk is not None and hasattr(self, "cb_skill"):
+            self.cb_skill.setToolTip(f"{sk.name}: {sk.description}")
+        if hasattr(self, "btn_delete_custom_skill"):
+            self.btn_delete_custom_skill.setEnabled(bool(sk is not None and not sk.builtin))
+
+    def create_custom_skill(
+        self,
+        skill_id: str,
+        name: str,
+        description: str,
+        system_prompt: str,
+        *,
+        scope: str = "entire_project",
+        modules: Tuple[str, ...] = ("overview", "prose"),
+        temperature: float = 0.25,
+        max_predict: int = 420,
+        project_root: Optional[str] = None,
+    ) -> str:
+        """Creates/saves a custom skill to `<project>/ai_skills/<id>.md` and refreshes the picker."""
+        root = self._resolve_project_root(project_root)
+        if not root:
+            raise ValueError("No project loaded; cannot save custom skill without project_root.")
+        skill = OfflineAISkill(
+            skill_id=skill_id,
+            name=name,
+            description=description,
+            system_prompt=system_prompt,
+            scope=scope,
+            modules=tuple(modules),
+            temperature=float(temperature),
+            max_predict=int(max_predict),
+            builtin=False,
+        )
+        saved_path = save_custom_skill(root, skill)
+        import os as _os
+        persisted_id = _os.path.splitext(_os.path.basename(saved_path))[0]
+        self.refresh_skills(project_root=root, select_skill_id=persisted_id)
+        return saved_path
+
+    def remove_custom_skill(
+        self,
+        skill_id: Optional[str] = None,
+        project_root: Optional[str] = None,
+    ) -> bool:
+        """Deletes a custom per-project skill file and refreshes the Skill Picker."""
+        root = self._resolve_project_root(project_root)
+        target_id = skill_id or self.selected_skill_id()
+        if not root or not target_id:
+            return False
+        deleted = delete_custom_skill(root, target_id)
+        if deleted:
+            self.refresh_skills(project_root=root)
+        return deleted
+
+    def open_custom_skill_dialog(self, *, exec_dialog: bool = True) -> Optional[CustomSkillDialog]:
+        """Opens the Custom Skill CRUD dialog and refreshes the Skill Picker on save/delete."""
+        root = self._resolve_project_root()
+        if not root:
+            QMessageBox.warning(
+                self,
+                "No Project Open",
+                "Open or create a project first to add custom skills in <project>/ai_skills/.",
+            )
+            return None
+        dlg = CustomSkillDialog(project_root=root, parent=self)
+        dlg.apply_theme(self._is_dark_theme)
+        if exec_dialog:
+            dlg.exec()
+        if dlg.saved_skill_id:
+            self.refresh_skills(project_root=root, select_skill_id=dlg.saved_skill_id)
+        elif dlg.deleted_skill_id:
+            self.refresh_skills(project_root=root)
+        return dlg
+
+    def _on_add_custom_skill_clicked(self, *_args) -> None:
+        self.open_custom_skill_dialog(exec_dialog=True)
+
+    def _on_delete_custom_skill_clicked(self, *_args) -> None:
+        sid = self.selected_skill_id()
+        sk = next((s for s in self._skills_cache if s.skill_id == sid), None)
+        if sk is None or sk.builtin:
+            return
+        confirm = QMessageBox.question(
+            self,
+            "Delete Custom Skill",
+            f"Delete custom skill '{sk.name}' ({sid}.md) from this project?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            if self.remove_custom_skill(sid):
+                self.chat_display.setMarkdown(f"**🗑 Deleted Custom Skill:** `{sid}`")
+
+    def _format_skill_result_markdown(self, res: Any) -> str:
+        if res is None:
+            return "No skill result returned."
+        data = getattr(res, "data", None) if isinstance(getattr(res, "data", None), dict) else {}
+        feedback = str(data.get("feedback", "")).strip() or getattr(res, "error_message", None) or "No skill output."
+        source = getattr(res, "source", "heuristic_engine")
+        skill_name = data.get("skill_name") or data.get("skill_id") or self.selected_skill_id()
+        if source == "ollama":
+            model_used = data.get("model", self.selected_model())
+            threads = data.get("threads", int(self.spin_threads.value()))
+            header = f"**🟢 Offline Skill: {skill_name} ({model_used} • Air-Gapped • {threads} CPU cores)**\n\n"
+        else:
+            header = f"**🔵 Offline Skill Pre-Check: {skill_name} (0% extra RAM • No internet)**\n\n"
+        return header + feedback
+
+    def _on_skill_finished(self, res: Any) -> None:
+        self.last_skill_result = res
+        self.chat_display.setMarkdown(self._format_skill_result_markdown(res))
+        if hasattr(self, "btn_run_skill"):
+            self.btn_run_skill.setText("⚡ Run Skill")
+            self.btn_run_skill.setEnabled(True)
+        self.refresh_status()
+
+    def _on_skill_error(self, err: str) -> None:
+        self.chat_display.setText(f"Offline Skill Error: {err}")
+        if hasattr(self, "btn_run_skill"):
+            self.btn_run_skill.setText("⚡ Run Skill")
+            self.btn_run_skill.setEnabled(True)
+
+    def _on_run_skill_clicked(self, *_args) -> None:
+        self.run_selected_skill(async_exec=bool(PYQT_AVAILABLE))
+
+    def run_selected_skill(
+        self,
+        skill_id: Optional[str] = None,
+        user_question: Optional[str] = None,
+        *,
+        project: Any = None,
+        active_doc_id: Optional[str] = None,
+        ref_manager: Any = None,
+        data_studio_state: Any = None,
+        plottr_data: Any = None,
+        asset_shelf_assets: Any = None,
+        async_exec: bool = False,
+    ) -> Optional[Any]:
+        """
+        Runs the selected (or explicit `skill_id`) Offline AI Skill against the active project
+        via `OfflineAIEngine.run_skill(...)`. Executes synchronously by default for deterministic
+        headless/unit-test use, or on an `OfflineSkillWorker` QThread when `async_exec=True`.
+        """
+        target_skill = str(skill_id or self.selected_skill_id()).strip()
+        snap = self._collect_project_snapshot()
+        eff_project = project if project is not None else snap.get("project")
+        eff_active_doc = active_doc_id if active_doc_id is not None else snap.get("active_doc_id")
+        eff_ref_mgr = ref_manager if ref_manager is not None else snap.get("ref_manager")
+        eff_ds_state = data_studio_state if data_studio_state is not None else snap.get("data_studio_state")
+        eff_plottr = plottr_data if plottr_data is not None else snap.get("plottr_data")
+        eff_assets = asset_shelf_assets if asset_shelf_assets is not None else snap.get("asset_shelf_assets")
+
+        if eff_project is None:
+            msg = "No active project loaded. Open a project to run Offline AI Skills."
+            self.chat_display.setMarkdown(msg)
+            return None
+
+        question = (
+            str(user_question).strip()
+            if user_question is not None
+            else (self.txt_prompt.text().strip() if hasattr(self, "txt_prompt") else "")
+        )
+        config = self.build_config()
+        self.ollama_runtime.active_model = config.model
+
+        if async_exec and PYQT_AVAILABLE:
+            if self.worker and self.worker.isRunning():
+                prev = self.worker
+                prev.cancel()
+                self._retired_workers.append(prev)
+            if hasattr(self, "btn_run_skill"):
+                self.btn_run_skill.setText("⏳ Running Skill...")
+                self.btn_run_skill.setEnabled(False)
+            worker = OfflineSkillWorker(
+                config=config,
+                skill_id=target_skill,
+                project_snapshot={
+                    "project": eff_project,
+                    "active_doc_id": eff_active_doc,
+                    "ref_manager": eff_ref_mgr,
+                    "data_studio_state": eff_ds_state,
+                    "plottr_data": eff_plottr,
+                    "asset_shelf_assets": eff_assets,
+                },
+                user_question=question,
+                runtime=self.ollama_runtime,
+                auto_start_bundled=True,
+            )
+            worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
+            worker.finished.connect(self._on_skill_finished)
+            worker.error.connect(self._on_skill_error)
+            self.worker = worker
+            worker.start()
+            return worker
+
+        engine = OfflineAIEngine(config)
+        res = engine.run_skill(
+            target_skill,
+            eff_project,
+            active_doc_id=eff_active_doc,
+            user_question=question,
+            ref_manager=eff_ref_mgr,
+            data_studio_state=eff_ds_state,
+            plottr_data=eff_plottr,
+            asset_shelf_assets=eff_assets,
+        )
+        self._on_skill_finished(res)
+        return res
+
+    # ------------------------------------------------------------------
     # Full Project-Wide Context Wiring
     # ------------------------------------------------------------------
 
@@ -1209,6 +1873,7 @@ class AntigravityDock(QDockWidget):
         """Registers a callback returning live project modules for whole-project Offline AI access."""
         self._project_provider = provider_fn
         self.refresh_project_index()
+        self.refresh_skills()
 
     def _collect_project_snapshot(self) -> Dict[str, Any]:
         if not callable(self._project_provider):
@@ -1359,11 +2024,18 @@ class AntigravityDock(QDockWidget):
             )
 
         self.lbl_project_index.setStyleSheet(index_style)
-        for lbl in (self.lbl_scope, self.lbl_model, self.lbl_threads, self.lbl_preset):
+        for lbl in (self.lbl_scope, self.lbl_model, self.lbl_threads, self.lbl_skill, self.lbl_preset):
             lbl.setStyleSheet(label_style)
         self.lbl_hint.setStyleSheet(hint_style)
         self.lbl_cloud_warn.setStyleSheet(warn_style)
-        for ctrl in (self.cb_scope, self.cb_model, self.cb_prompt_preset, self.spin_threads, self.txt_prompt):
+        for ctrl in (
+            self.cb_scope,
+            self.cb_model,
+            self.cb_skill,
+            self.cb_prompt_preset,
+            self.spin_threads,
+            self.txt_prompt,
+        ):
             ctrl.setStyleSheet(input_style)
         self.chk_eco_cpu.setStyleSheet(check_style)
         self.chk_allow_cloud.setStyleSheet(check_style)

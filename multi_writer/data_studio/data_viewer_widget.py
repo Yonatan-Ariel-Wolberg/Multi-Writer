@@ -1,7 +1,35 @@
 """
-Data Studio GUI Widget.
-Provides an interactive Excel/TSV/CSV spreadsheet viewer and Tableau-style visual analytics builder.
-Integrates directly with Markdown and LaTeX manuscript editors.
+Multi-Writer — Data Studio Interactive GUI Workspace Widget
+======================================================================
+Module:       multi_writer.data_studio.data_viewer_widget
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib; optional PySide6 / PyQt6 via ui.qt_compat;
+              optional external Rscript binary for opt-in R script execution
+
+Purpose:
+    Implements ``DataStudioWidget``, the central 7-tab interactive workspace
+    combining a spreadsheet grid editor, Tableau-style SVG visual analytics
+    builder, statistical/mathematical programming console (R/Stata/Statistica/
+    Biostats/Excel/LP), multi-sheet Calc workbook, reactive KPI dashboard,
+    KNIME DAG pipeline runner, and opt-in isolated Python/R script runner.
+    Integrates directly with Markdown, LaTeX, Word (.docx), and the Asset Shelf.
+
+Key Invariants & Design Notes:
+    - Qt compatibility flows exclusively through ``ui.qt_compat`` (zero direct
+      ``PyQt6`` imports) with full ``_DummyWidget`` headless shims so tests and
+      non-GUI workflows can instantiate and exercise all tabs without a display.
+    - Filtered-row edits map visible grid rows back to canonical dataset indices
+      via ``_filtered_row_indices`` and ``_map_grid_row_to_dataset`` so editing,
+      inserting, or deleting rows under an active search query mutates the exact
+      backing row without index corruption.
+    - Zero ``eval()``/``exec()``: Math/Stats parameters use ``ast.literal_eval``
+      and ``safe_eval_arithmetic``; local Python/R execution is opt-in only,
+      runs in an isolated ``tempfile`` directory via ``subprocess.run``, and
+      never executes untrusted code in-process.
+    - Re-entrancy flags (``_is_populating``, ``_is_restoring``) and Qt
+      ``blockSignals`` prevent spurious dirty-state flips and recursive redraws
+      during programmatic grid updates and project workspace restoration.
 """
 
 import os
@@ -9,6 +37,10 @@ import ast
 import json
 import logging
 import math
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 import uuid
 from typing import Optional, List, Dict, Any
@@ -17,23 +49,68 @@ from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata, safe_eva
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
 from .story_analytics import StoryAnalyticsExtractor
-from .stat_engine import RLibrary, StataEngine, StatisticaEngine, ExcelEngine, StatDistributions
+from .stat_engine import (
+    RLibrary,
+    StataEngine,
+    StatisticaEngine,
+    ExcelEngine,
+    StatDistributions,
+    BiostatsEngine,
+)
 from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
+from .calc_workbook import CalcWorkbook, CalcSheet
+from .dashboard_engine import ReactiveDashboard
+from .knime_pipeline import (
+    KnimePipeline,
+    CSVReaderNode,
+    RowFilterNode,
+    ColumnFilterNode,
+    NormalizerNode,
+    GroupByAggregatorNode,
+    MissingValueHandlerNode,
+    DuplicateRemoverNode,
+)
 
 logger = logging.getLogger(__name__)
 
-try:
-    from PyQt6.QtWidgets import (
-        QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
-        QTableWidget, QTableWidgetItem, QComboBox, QLineEdit, 
-        QSplitter, QTabWidget, QFileDialog, QMessageBox, QCheckBox,
-        QGroupBox, QFormLayout, QTextBrowser, QTextEdit, QHeaderView, QInputDialog
-    )
-    from PyQt6.QtCore import Qt, pyqtSignal
-    from PyQt6.QtGui import QFont, QColor
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QLabel = QtWidgets.QLabel
+    QPushButton = QtWidgets.QPushButton
+    QTableWidget = QtWidgets.QTableWidget
+    QTableWidgetItem = QtWidgets.QTableWidgetItem
+    QComboBox = QtWidgets.QComboBox
+    QLineEdit = QtWidgets.QLineEdit
+    QSplitter = QtWidgets.QSplitter
+    QTabWidget = QtWidgets.QTabWidget
+    QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QCheckBox = QtWidgets.QCheckBox
+    QGroupBox = QtWidgets.QGroupBox
+    QFormLayout = QtWidgets.QFormLayout
+    QTextBrowser = QtWidgets.QTextBrowser
+    QTextEdit = QtWidgets.QTextEdit
+    QHeaderView = QtWidgets.QHeaderView
+    QInputDialog = QtWidgets.QInputDialog
+    Qt = QtCore.Qt
+    QFont = QtGui.QFont
+    QColor = QtGui.QColor
+else:
+    # Headless Qt compatibility shims: mirror signal-blocking, cell storage, and
+    # combo/tab state so CI tests and non-GUI scripts can instantiate and exercise
+    # DataStudioWidget without PySide6/PyQt6 or an active X11/Wayland display.
     class QInputDialog:
         @staticmethod
         def getText(*a, **k): return ("", False)
@@ -137,8 +214,19 @@ except ImportError:
         def setAlternatingRowColors(self, *a): pass
         def setOpenExternalLinks(self, *a): pass
         def setSizes(self, *a): pass
-        def addTab(self, *a, **k): pass
-        def setCurrentIndex(self, *a): pass
+        def addTab(self, widget, label="", *a, **k):
+            if not hasattr(self, "_tabs"):
+                self._tabs = []
+            self._tabs.append((widget, str(label)))
+        def tabText(self, idx):
+            tabs = getattr(self, "_tabs", [])
+            return tabs[idx][1] if 0 <= idx < len(tabs) else ""
+        def tabCount(self):
+            return len(getattr(self, "_tabs", []))
+        def setCurrentIndex(self, idx, *a):
+            self._current_index = int(idx)
+        def currentIndex(self):
+            return getattr(self, "_current_index", 0)
         def addRow(self, *a, **k): pass
         def setToolTip(self, *a): pass
         def setTextAlignment(self, *a): pass
@@ -229,13 +317,23 @@ class DataStudioWidget(QWidget):
         self.current_file_path: Optional[str] = None
         self.project_path: Optional[str] = None
         self.project: Optional[Any] = None
+        # Maps each visible grid row back to its canonical index in self.dataset.rows
+        # so edits/deletions while a search filter is active mutate the true backing row.
         self._filtered_row_indices: List[int] = []
         self._last_rendered_svg: str = ""
         self._last_math_report: str = ""
         self._is_dirty: bool = False
+        # Re-entrancy guards suppress spurious dirty flags and recursive itemChanged
+        # callbacks during programmatic grid population and workspace restoration.
         self._is_populating: bool = False
         self._is_restoring: bool = False
         self._is_dark_theme: bool = True
+        self.workbook: CalcWorkbook = CalcWorkbook("Workbook")
+        self.dashboard: Optional[ReactiveDashboard] = None
+        self.knime_pipeline: KnimePipeline = KnimePipeline("Data Studio DAG")
+        self._knime_steps: List[Dict[str, Any]] = []
+        self._last_knime_output: Optional[TabularDataset] = None
+        self._last_script_result: Optional[Dict[str, Any]] = None
         self._init_ui()
         self.apply_theme(self._is_dark_theme)
         self._is_dirty = False
@@ -352,6 +450,51 @@ class DataStudioWidget(QWidget):
 
         tbl_layout.addLayout(edit_bar)
 
+        # Data Wrangling Toolbar (Join, Pivot, Melt, Calc Col, Impute, Undo/Redo, SQLite RO)
+        wrangle_bar = QHBoxLayout()
+        wrangle_bar.setSpacing(6)
+
+        self.btn_wrangle_join = QPushButton("🔗 Join...")
+        self.btn_wrangle_join.setToolTip("Relational join (inner/left/full) with another CSV/TSV/XLSX table")
+        self.btn_wrangle_join.clicked.connect(self._on_wrangle_join_dialog)
+        wrangle_bar.addWidget(self.btn_wrangle_join)
+
+        self.btn_wrangle_pivot = QPushButton("🔀 Pivot...")
+        self.btn_wrangle_pivot.setToolTip("Pivot long table to wide format")
+        self.btn_wrangle_pivot.clicked.connect(self._on_wrangle_pivot_dialog)
+        wrangle_bar.addWidget(self.btn_wrangle_pivot)
+
+        self.btn_wrangle_melt = QPushButton("📉 Melt...")
+        self.btn_wrangle_melt.setToolTip("Unpivot wide columns into tidy long format")
+        self.btn_wrangle_melt.clicked.connect(self._on_wrangle_melt_dialog)
+        wrangle_bar.addWidget(self.btn_wrangle_melt)
+
+        self.btn_wrangle_calc = QPushButton("fx Calc Col...")
+        self.btn_wrangle_calc.setToolTip("Add safe arithmetic calculated column (zero eval)")
+        self.btn_wrangle_calc.clicked.connect(self._on_wrangle_calc_dialog)
+        wrangle_bar.addWidget(self.btn_wrangle_calc)
+
+        self.btn_wrangle_impute = QPushButton("🩹 Impute...")
+        self.btn_wrangle_impute.setToolTip("Impute missing values (mean/median/mode/constant)")
+        self.btn_wrangle_impute.clicked.connect(self._on_wrangle_impute_dialog)
+        wrangle_bar.addWidget(self.btn_wrangle_impute)
+
+        self.btn_wrangle_undo = QPushButton("↩ Undo")
+        self.btn_wrangle_undo.clicked.connect(self.wrangle_undo)
+        wrangle_bar.addWidget(self.btn_wrangle_undo)
+
+        self.btn_wrangle_redo = QPushButton("↪ Redo")
+        self.btn_wrangle_redo.clicked.connect(self.wrangle_redo)
+        wrangle_bar.addWidget(self.btn_wrangle_redo)
+
+        self.btn_load_sqlite = QPushButton("🗄 Load SQLite (RO)...")
+        self.btn_load_sqlite.setToolTip("Open a SQLite table strictly in read-only mode (mode=ro)")
+        self.btn_load_sqlite.clicked.connect(self._on_load_sqlite_dialog)
+        wrangle_bar.addWidget(self.btn_load_sqlite)
+
+        wrangle_bar.addStretch()
+        tbl_layout.addLayout(wrangle_bar)
+
         self.grid = QTableWidget()
         self.grid.setAlternatingRowColors(True)
         self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -384,7 +527,10 @@ class DataStudioWidget(QWidget):
         self.cb_chart_type = QComboBox()
         self.cb_chart_type.addItems([
             "Bar Chart", "Horizontal Bar", "Line Chart", "Area Chart",
-            "Scatter Plot", "Histogram", "Box Plot", "Pie Chart", "Donut Chart", "Heatmap"
+            "Scatter Plot", "Histogram", "Box Plot", "Pie Chart", "Donut Chart", "Heatmap",
+            "Violin Plot", "Box + Jitter Plot", "Forest Plot", "Kaplan-Meier Survival",
+            "Volcano Plot", "ROC / PR Curve", "Bland-Altman Plot", "Annotated Heatmap",
+            "Faceted Small Multiples", "Multi-Panel Figure"
         ])
         self.cb_chart_type.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("📊 Chart Type:", self.cb_chart_type)
@@ -407,7 +553,7 @@ class DataStudioWidget(QWidget):
         form.addRow("Aggregation:", self.cb_agg)
 
         self.cb_palette = QComboBox()
-        self.cb_palette.addItems(["Tableau10", "Viridis", "Sunset", "Emerald", "Slate"])
+        self.cb_palette.addItems(["Tableau10", "Okabe-Ito", "Viridis", "Sunset", "Emerald", "Slate"])
         self.cb_palette.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Color Palette:", self.cb_palette)
 
@@ -424,6 +570,11 @@ class DataStudioWidget(QWidget):
         self.chk_labels.setChecked(False)
         self.chk_labels.stateChanged.connect(self._on_plot_config_changed)
         form.addRow("", self.chk_labels)
+
+        self.chk_error_bars = QCheckBox("Show Error Bars (SD)")
+        self.chk_error_bars.setChecked(False)
+        self.chk_error_bars.stateChanged.connect(self._on_plot_config_changed)
+        form.addRow("", self.chk_error_bars)
 
         shelf_layout.addWidget(form_box)
 
@@ -442,6 +593,11 @@ class DataStudioWidget(QWidget):
         btn_save_svg = QPushButton("💾 Save Plot as SVG...")
         btn_save_svg.clicked.connect(self._on_save_svg_dialog)
         shelf_layout.addWidget(btn_save_svg)
+
+        self.btn_save_png600 = QPushButton("🖼 Export 600-DPI PNG...")
+        self.btn_save_png600.setToolTip("Export publication-grade 600-DPI lossless PNG")
+        self.btn_save_png600.clicked.connect(self._on_save_png_600dpi_dialog)
+        shelf_layout.addWidget(self.btn_save_png600)
 
         shelf_layout.addStretch()
         splitter.addWidget(shelf_widget)
@@ -475,6 +631,12 @@ class DataStudioWidget(QWidget):
             "Stata Summary Statistics (summarize, detail)",
             "R Welch Two-Sample t-test (t.test)",
             "R One-Way ANOVA (anova: group, measure)",
+            "Biostats Mann-Whitney U Test",
+            "Biostats Kruskal-Wallis H Test",
+            "Biostats Fisher Exact 2x2 & Clopper-Pearson CI",
+            "Biostats Logistic Regression (IRLS)",
+            "Biostats Kaplan-Meier & Log-Rank Survival",
+            "Biostats ROC / PR / Brier / ECE Calibration",
             "Statistica Six Sigma Process Capability (Cp, Cpk)",
             "Statistica Shewhart X-bar & R Control Chart",
             "Statistica Principal Component Analysis (PCA)",
@@ -552,6 +714,170 @@ class DataStudioWidget(QWidget):
         math_layout.addWidget(math_splitter)
         self.tabs.addTab(self.tab_math, "🧮 Math & Stats Studio")
 
+        # Tab 4: Multi-Sheet Workbook (calc_workbook.py)
+        self.tab_workbook = QWidget()
+        wb_layout = QVBoxLayout(self.tab_workbook)
+        wb_layout.setContentsMargins(4, 4, 4, 4)
+        wb_layout.setSpacing(6)
+
+        wb_bar = QHBoxLayout()
+        wb_bar.addWidget(QLabel("<b>Sheet:</b>"))
+        self.cb_wb_sheets = QComboBox()
+        self.cb_wb_sheets.addItems(list(self.workbook.sheets.keys()))
+        self.cb_wb_sheets.currentTextChanged.connect(self._on_wb_sheet_changed)
+        wb_bar.addWidget(self.cb_wb_sheets)
+
+        self.btn_wb_add_sheet = QPushButton("➕ Add Sheet")
+        self.btn_wb_add_sheet.clicked.connect(self._on_wb_add_sheet)
+        wb_bar.addWidget(self.btn_wb_add_sheet)
+
+        self.btn_wb_sync_ds = QPushButton("📥 Import Active Dataset")
+        self.btn_wb_sync_ds.clicked.connect(self.sync_dataset_to_workbook)
+        wb_bar.addWidget(self.btn_wb_sync_ds)
+
+        self.btn_wb_recalc = QPushButton("⚡ Recalculate DAG")
+        self.btn_wb_recalc.clicked.connect(self.recalculate_workbook)
+        wb_bar.addWidget(self.btn_wb_recalc)
+
+        self.btn_wb_export_ods = QPushButton("💾 Export .ods")
+        self.btn_wb_export_ods.clicked.connect(self._on_wb_export_ods)
+        wb_bar.addWidget(self.btn_wb_export_ods)
+
+        wb_bar.addStretch()
+        wb_layout.addLayout(wb_bar)
+
+        wb_formula_bar = QHBoxLayout()
+        wb_formula_bar.addWidget(QLabel("<b>Cell/Formula (e.g. C1 =SUM(A1:B1)):</b>"))
+        self.txt_wb_formula = QLineEdit()
+        self.txt_wb_formula.setPlaceholderText("A1 = 10   or   B1 =SUM(A1:A5)")
+        wb_formula_bar.addWidget(self.txt_wb_formula)
+        self.btn_wb_set_cell = QPushButton("Apply Formula")
+        self.btn_wb_set_cell.clicked.connect(self._on_wb_apply_formula_bar)
+        wb_formula_bar.addWidget(self.btn_wb_set_cell)
+        wb_layout.addLayout(wb_formula_bar)
+
+        self.wb_grid = QTableWidget()
+        self.wb_grid.setAlternatingRowColors(True)
+        wb_layout.addWidget(self.wb_grid)
+        self.tabs.addTab(self.tab_workbook, "📗 Multi-Sheet Workbook")
+
+        # Tab 5: Interactive Dashboard (dashboard_engine.py)
+        self.tab_dashboard = QWidget()
+        dash_layout = QVBoxLayout(self.tab_dashboard)
+        dash_layout.setContentsMargins(4, 4, 4, 4)
+        dash_layout.setSpacing(6)
+
+        dash_bar = QHBoxLayout()
+        dash_bar.addWidget(QLabel("<b>Filter Slice Column:</b>"))
+        self.cb_dash_slice_col = QComboBox()
+        self.cb_dash_slice_col.currentTextChanged.connect(self._on_dashboard_slice_col_changed)
+        dash_bar.addWidget(self.cb_dash_slice_col)
+
+        dash_bar.addWidget(QLabel("<b>Value:</b>"))
+        self.cb_dash_slice_val = QComboBox()
+        self.cb_dash_slice_val.currentTextChanged.connect(self._on_dashboard_slice_val_changed)
+        dash_bar.addWidget(self.cb_dash_slice_val)
+
+        self.btn_dash_refresh = QPushButton("🔄 Build Dashboard")
+        self.btn_dash_refresh.clicked.connect(self.build_dashboard)
+        dash_bar.addWidget(self.btn_dash_refresh)
+
+        self.btn_dash_export = QPushButton("💾 Export Offline HTML...")
+        self.btn_dash_export.clicked.connect(self._on_export_dashboard_html)
+        dash_bar.addWidget(self.btn_dash_export)
+
+        dash_bar.addStretch()
+        dash_layout.addLayout(dash_bar)
+
+        self.dashboard_preview = QTextBrowser()
+        self.dashboard_preview.setOpenExternalLinks(False)
+        dash_layout.addWidget(self.dashboard_preview)
+        self.tabs.addTab(self.tab_dashboard, "📊 Interactive Dashboard")
+
+        # Tab 6: KNIME DAG Pipeline (knime_pipeline.py)
+        self.tab_knime = QWidget()
+        knime_layout = QVBoxLayout(self.tab_knime)
+        knime_layout.setContentsMargins(4, 4, 4, 4)
+        knime_layout.setSpacing(6)
+
+        knime_bar = QHBoxLayout()
+        knime_bar.addWidget(QLabel("<b>Add Pipeline Node:</b>"))
+        self.cb_knime_node_type = QComboBox()
+        self.cb_knime_node_type.addItems([
+            "RowFilter", "Normalizer", "GroupBy", "MissingValueHandler", "DuplicateRemover", "ColumnFilter"
+        ])
+        knime_bar.addWidget(self.cb_knime_node_type)
+
+        self.txt_knime_config = QLineEdit()
+        self.txt_knime_config.setPlaceholderText('Node config JSON e.g. {"column": "Yield", "operator": ">", "value": 50}')
+        knime_bar.addWidget(self.txt_knime_config)
+
+        self.btn_knime_add = QPushButton("➕ Add Node")
+        self.btn_knime_add.clicked.connect(self._on_knime_add_node)
+        knime_bar.addWidget(self.btn_knime_add)
+
+        self.btn_knime_run = QPushButton("▶ Run DAG")
+        self.btn_knime_run.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
+        self.btn_knime_run.clicked.connect(self.run_knime_pipeline)
+        knime_bar.addWidget(self.btn_knime_run)
+
+        self.btn_knime_apply = QPushButton("📥 Load Output to Grid")
+        self.btn_knime_apply.clicked.connect(self._on_knime_load_output)
+        knime_bar.addWidget(self.btn_knime_apply)
+
+        self.btn_knime_clear = QPushButton("🗑 Clear DAG")
+        self.btn_knime_clear.clicked.connect(self.clear_knime_pipeline)
+        knime_bar.addWidget(self.btn_knime_clear)
+        knime_layout.addLayout(knime_bar)
+
+        self.txt_knime_output = QTextEdit()
+        self.txt_knime_output.setReadOnly(True)
+        self.txt_knime_output.setFont(QFont("Consolas", 10))
+        knime_layout.addWidget(self.txt_knime_output)
+        self.tabs.addTab(self.tab_knime, "⛓ KNIME DAG Pipeline")
+
+        # Tab 7: Opt-In Local Python / Rscript Runner (auto-pins outputs to Asset Shelf!)
+        self.tab_script_runner = QWidget()
+        scr_layout = QVBoxLayout(self.tab_script_runner)
+        scr_layout.setContentsMargins(4, 4, 4, 4)
+        scr_layout.setSpacing(6)
+
+        scr_bar = QHBoxLayout()
+        scr_bar.addWidget(QLabel("<b>Runtime:</b>"))
+        self.cb_script_lang = QComboBox()
+        self.cb_script_lang.addItems(["Python", "R (Rscript)"])
+        scr_bar.addWidget(self.cb_script_lang)
+
+        self.chk_allow_script_exec = QCheckBox("Allow Local Script Execution (Opt-In)")
+        self.chk_allow_script_exec.setChecked(False)
+        self.chk_allow_script_exec.setToolTip("Disabled by default for security. Check to run local Python/Rscript subprocesses.")
+        scr_bar.addWidget(self.chk_allow_script_exec)
+
+        self.btn_run_script = QPushButton("▶ Run & Pin Outputs")
+        self.btn_run_script.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
+        self.btn_run_script.clicked.connect(self._on_run_local_script_clicked)
+        scr_bar.addWidget(self.btn_run_script)
+        scr_bar.addStretch()
+        scr_layout.addLayout(scr_bar)
+
+        scr_split = QSplitter(Qt.Orientation.Horizontal)
+        self.txt_script_editor = QTextEdit()
+        self.txt_script_editor.setFont(QFont("Consolas", 10))
+        self.txt_script_editor.setPlaceholderText(
+            "# Active dataset is exported to dataset.csv in the isolated run directory.\n"
+            "# Any .png/.svg figures written to the working directory are auto-pinned to the Asset Shelf!\n"
+            "import csv\nprint('Ready to analyze dataset.csv')"
+        )
+        scr_split.addWidget(self.txt_script_editor)
+
+        self.txt_script_output = QTextEdit()
+        self.txt_script_output.setReadOnly(True)
+        self.txt_script_output.setFont(QFont("Consolas", 10))
+        scr_split.addWidget(self.txt_script_output)
+        scr_split.setSizes([450, 450])
+        scr_layout.addWidget(scr_split)
+        self.tabs.addTab(self.tab_script_runner, "🐍 Python / R Runner")
+
         main_layout.addWidget(self.tabs)
 
     def _wrap_plot_html(self, svg: str) -> str:
@@ -565,6 +891,8 @@ class DataStudioWidget(QWidget):
             body_bg = "#f8fafc"
             frame_border = "#e2e8f0"
             shadow = "0 4px 6px -1px rgba(0,0,0,0.1)"
+        # Keep an inner white paper frame around the SVG even in dark mode because
+        # publication plots use dark-ink axes and text calibrated for white pages.
         return f"""
         <html>
         <body style="margin:0; padding:12px; background:{body_bg}; display:flex; align-items:center; justify-content:center;">
@@ -594,6 +922,10 @@ class DataStudioWidget(QWidget):
                 self.txt_math_output.setStyleSheet(
                     "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
                 )
+            dark_box = "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
+            for attr in ("dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
+                if hasattr(self, attr):
+                    getattr(self, attr).setStyleSheet(dark_box)
         else:
             if hasattr(self, "lbl_status"):
                 self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
@@ -610,6 +942,10 @@ class DataStudioWidget(QWidget):
                 self.txt_math_output.setStyleSheet(
                     "background-color: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
                 )
+            light_box = "background-color: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
+            for attr in ("dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
+                if hasattr(self, attr):
+                    getattr(self, attr).setStyleSheet(light_box)
 
         if getattr(self, "_last_rendered_svg", "") and hasattr(self, "plot_preview"):
             self.plot_preview.setHtml(self._wrap_plot_html(self._last_rendered_svg))
@@ -983,6 +1319,8 @@ class DataStudioWidget(QWidget):
         self.load_dataset(dataset, file_path=file_path)
 
     def _populate_grid(self, dataset: TabularDataset, row_indices: Optional[List[int]] = None):
+        # Guard with both _is_populating and blockSignals so bulk cell insertion does
+        # not emit per-cell itemChanged events or mark the workspace dirty.
         self._is_populating = True
         self._filtered_row_indices = (
             list(row_indices) if row_indices is not None else list(range(dataset.row_count))
@@ -1028,6 +1366,7 @@ class DataStudioWidget(QWidget):
         if raw_text.startswith("="):
             res = self.dataset.evaluate_cell_formula(raw_text)
             self.dataset.set_cell(row, col, res)
+            # Suppress itemChanged recursion while writing the evaluated value back.
             self._is_populating = True
             item.setText(str(res))
             self._is_populating = False
@@ -1044,6 +1383,7 @@ class DataStudioWidget(QWidget):
         if not self.dataset:
             return
         curr = self.grid.currentRow()
+        # Translate filtered grid selection to the backing dataset row before mutating.
         insert_idx = (self._map_grid_row_to_dataset(curr) + 1) if curr >= 0 else self.dataset.row_count
         self.dataset.add_row(at_index=insert_idx)
         search_q = self.txt_search.text().strip() if hasattr(self, "txt_search") else ""
@@ -1173,7 +1513,17 @@ class DataStudioWidget(QWidget):
             "Box Plot": "box",
             "Pie Chart": "pie",
             "Donut Chart": "donut",
-            "Heatmap": "heatmap"
+            "Heatmap": "heatmap",
+            "Violin Plot": "violin",
+            "Box + Jitter Plot": "box_jitter",
+            "Forest Plot": "forest",
+            "Kaplan-Meier Survival": "kaplan_meier",
+            "Volcano Plot": "volcano",
+            "ROC / PR Curve": "roc_pr",
+            "Bland-Altman Plot": "bland_altman",
+            "Annotated Heatmap": "annotated_heatmap",
+            "Faceted Small Multiples": "faceted",
+            "Multi-Panel Figure": "multi_panel",
         }
         chart_key = c_type_map.get(self.cb_chart_type.currentText(), "bar")
         x_c = self.cb_x_col.currentText()
@@ -1187,9 +1537,10 @@ class DataStudioWidget(QWidget):
             color_col=None if color_c in ("(None)", "") else color_c,
             agg_func=self.cb_agg.currentText().lower(),
             title=self.txt_title.text().strip() or "Visual Analytics",
-            palette=self.cb_palette.currentText().lower(),
+            palette=self.cb_palette.currentText().lower().replace("-", "_"),
             show_grid=self.chk_grid.isChecked(),
             show_labels=self.chk_labels.isChecked(),
+            show_error_bars=self._safe_check_state("chk_error_bars", False),
             width=680,
             height=400
         )
@@ -1206,6 +1557,8 @@ class DataStudioWidget(QWidget):
             self._populate_grid(self.dataset)
             return
 
+        # Record original dataset indices alongside matching rows so cell edits and
+        # row deletions in the filtered view map cleanly back to self.dataset.rows.
         matching_indices: List[int] = []
         filtered_rows: List[List[Any]] = []
         for idx, r in enumerate(self.dataset.rows):
@@ -1273,6 +1626,20 @@ class DataStudioWidget(QWidget):
         if file_path:
             TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, file_path)
 
+    def _on_save_png_600dpi_dialog(self):
+        if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
+            return
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export 600-DPI PNG", "plot_600dpi.png", "PNG Files (*.png)")
+        if file_path:
+            try:
+                info = TableauPlotterEngine.export_png_600dpi(self._last_rendered_svg, file_path, dpi=600)
+                QMessageBox.information(
+                    self, "Exported 600-DPI PNG",
+                    f"Saved 600-DPI PNG ({info['width_px']}x{info['height_px']} px, {info['backend']}):\n{file_path}"
+                )
+            except Exception as exc:
+                QMessageBox.critical(self, "PNG Export Error", f"Failed to export 600-DPI PNG:\n{exc}")
+
     def _on_pin_plot_to_shelf(self):
         if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
             return
@@ -1302,6 +1669,7 @@ class DataStudioWidget(QWidget):
             created_at=time.time()
         )
         self.pin_to_shelf_requested.emit(asset)
+        # Gate modal dialogs on isVisible() so headless tests and programmatic calls never block.
         if hasattr(self, "isVisible") and self.isVisible():
             try:
                 QMessageBox.information(self, "Asset Shelf", f"Pinned '{title}' to Figures & Tables Shelf!")
@@ -1387,6 +1755,8 @@ class DataStudioWidget(QWidget):
         s = val_str.strip()
         if not s:
             return ""
+        # Try structured Python literals first (lists/matrices/numbers), then bounded
+        # arithmetic (e.g. '0.05 / 12'), falling back to raw string — never eval/exec.
         try:
             return ast.literal_eval(s)
         except (ValueError, SyntaxError):
@@ -1524,6 +1894,67 @@ class DataStudioWidget(QWidget):
                     f"F-statistic = {anova['f_statistic']:.4f}, p-value = {anova['p_value']:.4e}\n"
                     f"Conclusion: {'Statistically significant group difference (p < 0.05)' if anova['p_value'] < 0.05 else 'No statistically significant group difference (p >= 0.05)'}\n"
                     f"================================================================================"
+                )
+
+            elif "Biostats Mann-Whitney" in preset:
+                params = self._parse_safe_params(raw_input)
+                if "x" in params and isinstance(params["x"], list) and "y" in params and isinstance(params["y"], list):
+                    vx, vy = params["x"], params["y"]
+                else:
+                    if not self.dataset:
+                        raise ValueError("No dataset loaded.")
+                    cx = str(params.get("x", self.dataset.columns[0]))
+                    cy = str(params.get("y", self.dataset.columns[1] if len(self.dataset.columns) > 1 else self.dataset.columns[0]))
+                    vx, vy = self.dataset.get_numeric_values(cx), self.dataset.get_numeric_values(cy)
+                mw = BiostatsEngine.mann_whitney_u(vx, vy)
+                report = (
+                    f"=== Mann-Whitney U Test ===\n"
+                    f"U = {mw['u_statistic']:.4f}, z = {mw['z_statistic']:.4f}, p = {mw['p_value']:.4e}\n"
+                    f"Rank-biserial r = {mw['rank_biserial_r']:.4f} (n_x={mw['n_x']}, n_y={mw['n_y']})"
+                )
+
+            elif "Biostats Kruskal-Wallis" in preset:
+                params = self._parse_safe_params(raw_input)
+                groups = params.get("groups")
+                if not groups:
+                    raise ValueError("Supply groups = [[...], [...], [...]]")
+                kw = BiostatsEngine.kruskal_wallis(*groups)
+                report = (
+                    f"=== Kruskal-Wallis H Test ===\n"
+                    f"H = {kw['h_statistic']:.4f}, df = {kw['df']}, p = {kw['p_value']:.4e}, eps^2 = {kw['epsilon_squared']:.4f}"
+                )
+
+            elif "Biostats Fisher Exact" in preset:
+                params = self._parse_safe_params(raw_input)
+                a, b, c, d = int(params.get("a", 12)), int(params.get("b", 3)), int(params.get("c", 2)), int(params.get("d", 15))
+                fe = BiostatsEngine.fisher_exact_2x2(a, b, c, d)
+                cp = BiostatsEngine.clopper_pearson_ci(a, a + b)
+                report = (
+                    f"=== Fisher's Exact 2x2 Test ===\n"
+                    f"Table: [[{a}, {b}], [{c}, {d}]] | OR = {fe['odds_ratio']:.4f}, p = {fe['p_value']:.4e}\n"
+                    f"Row 1 Exact Clopper-Pearson 95% CI: {cp['proportion']:.4f} [{cp['lower']:.4f}, {cp['upper']:.4f}]"
+                )
+
+            elif "Biostats Logistic Regression" in preset:
+                params = self._parse_safe_params(raw_input)
+                lr = BiostatsEngine.logistic_regression_irls(params.get("X", [[1], [2], [3], [4], [5], [6]]), params.get("y", [0, 0, 0, 1, 1, 1]))
+                report = f"=== Logistic Regression (IRLS) ===\nCoefficients: {lr['coefficients']}\nOdds Ratios: {lr['odds_ratios']}\np-values: {lr['p_values']}\nAIC: {lr['aic']:.4f}"
+
+            elif "Biostats Kaplan-Meier" in preset:
+                params = self._parse_safe_params(raw_input)
+                t1, e1 = params.get("t1", [2, 4, 6, 8, 10]), params.get("e1", [1, 1, 0, 1, 1])
+                t2, e2 = params.get("t2", [5, 8, 12, 16, 20]), params.get("e2", [1, 0, 1, 0, 1])
+                km1 = BiostatsEngine.kaplan_meier(t1, e1)
+                lr = BiostatsEngine.log_rank_test(t1, e1, t2, e2)
+                report = f"=== Kaplan-Meier & Log-Rank Test ===\nGroup 1 Median Survival: {km1['median_survival']}\nLog-Rank chi2 = {lr['chi2_statistic']:.4f}, p = {lr['p_value']:.4e}"
+
+            elif "Biostats ROC / PR" in preset:
+                params = self._parse_safe_params(raw_input)
+                m = BiostatsEngine.roc_pr_calibration_metrics(params.get("y_true", [0, 0, 1, 1]), params.get("y_prob", [0.1, 0.3, 0.7, 0.9]))
+                report = (
+                    f"=== ROC / PR / Calibration Metrics ===\n"
+                    f"ROC-AUC = {m['roc_auc']:.4f} | PR-AUC = {m['pr_auc']:.4f} | Brier = {m['brier_score']:.4f} | ECE = {m['ece']:.4f}\n"
+                    f"Confusion Matrix @ {m['threshold']}: {m['confusion_matrix']}"
                 )
 
             elif "Statistica Six Sigma Process Capability" in preset:
@@ -1771,3 +2202,533 @@ class DataStudioWidget(QWidget):
             return
         code = f"\n```text\n{self._last_math_report}\n```\n"
         self.insert_docx_requested.emit(code)
+
+    # ==========================================================================
+    # Data Wrangling Handlers (Join / Pivot / Melt / Calc / Impute / Undo / SQLite)
+    # ==========================================================================
+    def _refresh_after_wrangle(self) -> None:
+        if not self.dataset:
+            return
+        self._populate_grid(self.dataset)
+        self._update_shelves(self.dataset)
+        self._render_current_plot()
+        self._mark_dirty()
+
+    def wrangle_join(self, other: TabularDataset, on: Any, how: str = "inner") -> Optional[TabularDataset]:
+        if not self.dataset:
+            return None
+        self.dataset = self.dataset.join(other, on=on, how=how)
+        self._refresh_after_wrangle()
+        return self.dataset
+
+    def wrangle_pivot(self, index: str, columns: str, values: str, agg: str = "mean") -> Optional[TabularDataset]:
+        if not self.dataset:
+            return None
+        self.dataset = self.dataset.pivot(index=index, columns=columns, values=values, agg=agg)
+        self._refresh_after_wrangle()
+        return self.dataset
+
+    def wrangle_melt(self, id_vars: List[str], value_vars: Optional[List[str]] = None) -> Optional[TabularDataset]:
+        if not self.dataset:
+            return None
+        self.dataset = self.dataset.melt(id_vars=id_vars, value_vars=value_vars)
+        self._refresh_after_wrangle()
+        return self.dataset
+
+    def wrangle_groupby(self, group_col: Any, agg_specs: Dict[str, Any]) -> Optional[TabularDataset]:
+        if not self.dataset:
+            return None
+        self.dataset = self.dataset.group_by_agg(group_col, agg_specs)
+        self._refresh_after_wrangle()
+        return self.dataset
+
+    def wrangle_calc_column(self, name: str, expr: str) -> Optional[TabularDataset]:
+        if not self.dataset:
+            return None
+        self.dataset.add_calculated_column(name, expr, inplace=True)
+        self._refresh_after_wrangle()
+        return self.dataset
+
+    def wrangle_impute(self, col: str, strategy: str = "mean", constant: Any = 0.0) -> Optional[TabularDataset]:
+        if not self.dataset:
+            return None
+        self.dataset.impute_missing(col, strategy=strategy, constant=constant, inplace=True)
+        self._refresh_after_wrangle()
+        return self.dataset
+
+    def wrangle_undo(self) -> bool:
+        if not self.dataset or not self.dataset.undo():
+            return False
+        self._refresh_after_wrangle()
+        return True
+
+    def wrangle_redo(self) -> bool:
+        if not self.dataset or not self.dataset.redo():
+            return False
+        self._refresh_after_wrangle()
+        return True
+
+    def load_sqlite_table(self, db_path: str, table_name: str) -> TabularDataset:
+        """Loads a SQLite table strictly in read-only mode (mode=ro) into the active workspace."""
+        ds = TabularDataLoader.load_sqlite_table(db_path, table_name)
+        self.load_dataset(ds, file_path=None)
+        return ds
+
+    def _on_wrangle_join_dialog(self):
+        if not self.dataset:
+            return
+        other_path, _ = QFileDialog.getOpenFileName(
+            self, "Select Right Dataset to Join", "", "Data Files (*.csv *.tsv *.xlsx);;All Files (*)"
+        )
+        if not other_path:
+            return
+        key_spec, ok = QInputDialog.getText(self, "Join Key", "Enter key column (and optional ,how e.g. ID,left):")
+        if not ok or not key_spec.strip():
+            return
+        parts = [p.strip() for p in key_spec.split(",")]
+        on_col = parts[0]
+        how = parts[1] if len(parts) > 1 else "inner"
+        try:
+            other_ds = TabularDataLoader.load_file(other_path)
+            self.wrangle_join(other_ds, on=on_col, how=how)
+        except Exception as exc:
+            QMessageBox.warning(self, "Join Error", str(exc))
+
+    def _on_wrangle_pivot_dialog(self):
+        if not self.dataset:
+            return
+        spec, ok = QInputDialog.getText(self, "Pivot Table", "Enter index,columns,values[,agg] (e.g. Sample,Metric,Score,mean):")
+        if not ok or not spec.strip():
+            return
+        parts = [p.strip() for p in spec.split(",")]
+        if len(parts) < 3:
+            return
+        try:
+            self.wrangle_pivot(parts[0], parts[1], parts[2], agg=parts[3] if len(parts) > 3 else "mean")
+        except Exception as exc:
+            QMessageBox.warning(self, "Pivot Error", str(exc))
+
+    def _on_wrangle_melt_dialog(self):
+        if not self.dataset:
+            return
+        spec, ok = QInputDialog.getText(self, "Melt Columns", "Enter comma-separated id_vars (e.g. Sample):")
+        if not ok or not spec.strip():
+            return
+        id_vars = [p.strip() for p in spec.split(",") if p.strip()]
+        try:
+            self.wrangle_melt(id_vars)
+        except Exception as exc:
+            QMessageBox.warning(self, "Melt Error", str(exc))
+
+    def _on_wrangle_calc_dialog(self):
+        if not self.dataset:
+            return
+        spec, ok = QInputDialog.getText(self, "Calculated Column", "Enter NewCol = Expr (e.g. Margin = (Revenue - Cost) / Revenue):")
+        if not ok or "=" not in spec:
+            return
+        name, expr = spec.split("=", 1)
+        try:
+            self.wrangle_calc_column(name.strip(), expr.strip())
+        except Exception as exc:
+            QMessageBox.warning(self, "Calculated Column Error", str(exc))
+
+    def _on_wrangle_impute_dialog(self):
+        if not self.dataset:
+            return
+        spec, ok = QInputDialog.getText(self, "Impute Missing", "Enter Column,Strategy (mean|median|mode|constant):")
+        if not ok or not spec.strip():
+            return
+        parts = [p.strip() for p in spec.split(",")]
+        col = parts[0]
+        strat = parts[1] if len(parts) > 1 else "mean"
+        try:
+            self.wrangle_impute(col, strategy=strat)
+        except Exception as exc:
+            QMessageBox.warning(self, "Impute Error", str(exc))
+
+    def _on_load_sqlite_dialog(self):
+        db_path, _ = QFileDialog.getOpenFileName(
+            self, "Open SQLite Database (Read-Only)", "", "SQLite Databases (*.sqlite *.db *.sqlite3);;All Files (*)"
+        )
+        if not db_path:
+            return
+        try:
+            tables = TabularDataLoader.list_sqlite_tables(db_path)
+            if not tables:
+                QMessageBox.information(self, "SQLite", "No user tables found in database.")
+                return
+            tbl, ok = QInputDialog.getText(self, "Select Table", f"Available: {', '.join(tables[:10])}\nEnter table name:")
+            if ok and tbl.strip():
+                self.load_sqlite_table(db_path, tbl.strip())
+        except Exception as exc:
+            QMessageBox.warning(self, "SQLite Error", str(exc))
+
+    # ==========================================================================
+    # Tab 4: Multi-Sheet CalcWorkbook Integration
+    # ==========================================================================
+    def add_workbook_sheet(self, sheet_name: str) -> CalcSheet:
+        sheet = self.workbook.add_sheet(sheet_name)
+        self.workbook.active_sheet_name = sheet.name
+        if hasattr(self, "cb_wb_sheets"):
+            self.cb_wb_sheets.blockSignals(True)
+            self.cb_wb_sheets.clear()
+            self.cb_wb_sheets.addItems(list(self.workbook.sheets.keys()))
+            self.cb_wb_sheets.setCurrentText(sheet.name)
+            self.cb_wb_sheets.blockSignals(False)
+        self._refresh_workbook_grid()
+        return sheet
+
+    def sync_dataset_to_workbook(self, sheet_name: Optional[str] = None) -> Optional[CalcSheet]:
+        if not self.dataset:
+            return None
+        target_name = sheet_name or self.cb_wb_sheets.currentText() or "Sheet1"
+        sheet = self.workbook.get_sheet(target_name)
+        sheet._grid.clear()
+        sheet.max_row = 0
+        sheet.max_col = 0
+        for ci, col in enumerate(self.dataset.columns):
+            sheet.set_cell(0, ci, col)
+        for ri, row in enumerate(self.dataset.rows, start=1):
+            for ci, val in enumerate(row):
+                if isinstance(val, str) and val.startswith("="):
+                    sheet.set_cell(ri, ci, None, formula=val)
+                else:
+                    sheet.set_cell(ri, ci, val)
+        self.recalculate_workbook()
+        return sheet
+
+    def recalculate_workbook(self) -> None:
+        self.workbook.evaluate_all()
+        self._refresh_workbook_grid()
+
+    def _refresh_workbook_grid(self) -> None:
+        sheet = self.workbook.get_sheet(self.workbook.active_sheet_name)
+        mat = sheet.to_matrix()
+        nrows = max(len(mat), 1)
+        ncols = max(sheet.max_col, 1)
+        self.wb_grid.blockSignals(True)
+        self.wb_grid.clear()
+        self.wb_grid.setRowCount(nrows)
+        self.wb_grid.setColumnCount(ncols)
+        for r_i, row in enumerate(mat):
+            for c_i, val in enumerate(row):
+                self.wb_grid.setItem(r_i, c_i, QTableWidgetItem("" if val is None else str(val)))
+        self.wb_grid.blockSignals(False)
+
+    def _on_wb_sheet_changed(self, name: str):
+        if name and name in self.workbook.sheets:
+            self.workbook.active_sheet_name = name
+            self._refresh_workbook_grid()
+
+    def _on_wb_add_sheet(self):
+        name, ok = QInputDialog.getText(self, "Add Sheet", "Enter new sheet name:")
+        if ok and name.strip():
+            self.add_workbook_sheet(name.strip())
+
+    def _on_wb_apply_formula_bar(self):
+        raw = self.txt_wb_formula.text().strip()
+        if not raw:
+            return
+        parts = raw.split(None, 1)
+        if len(parts) < 2:
+            return
+        ref, expr = parts[0].strip(), parts[1].strip()
+        sheet = self.workbook.get_sheet(self.workbook.active_sheet_name)
+        if expr.startswith("="):
+            sheet.set_cell_by_ref(ref, None, formula=expr)
+        else:
+            sheet.set_cell_by_ref(ref, self._parse_safe_value(expr))
+        self.recalculate_workbook()
+
+    def _on_wb_export_ods(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export Workbook (.ods)", "workbook.ods", "OpenDocument Spreadsheet (*.ods)")
+        if path:
+            self.workbook.export_ods(path)
+            QMessageBox.information(self, "Exported", f"Workbook exported to:\n{path}")
+
+    # ==========================================================================
+    # Tab 5: Interactive ReactiveDashboard Integration
+    # ==========================================================================
+    def build_dashboard(self, slice_col: Optional[str] = None) -> Optional[str]:
+        if not self.dataset:
+            return None
+        dash = ReactiveDashboard(name=f"{self.dataset.name} — Executive Dashboard", base_dataset=self.dataset)
+        dash.add_kpi("Total Records", lambda d: float(d.row_count), format_pattern="{:,.0f}")
+        num_cols = [c for c in self.dataset.columns if self.dataset.col_types.get(c) == "numeric"]
+        for nc in num_cols[:3]:
+            dash.add_kpi(
+                f"Mean {nc}",
+                lambda d, col=nc: (sum(d.get_numeric_values(col)) / max(1, len(d.get_numeric_values(col)))),
+                format_pattern="{:,.2f}",
+            )
+
+        cat_cols = [c for c in self.dataset.columns if self.dataset.col_types.get(c) != "numeric"]
+        chosen_slice = slice_col or (
+            self.cb_dash_slice_col.currentText()
+            if hasattr(self, "cb_dash_slice_col") and self.cb_dash_slice_col.currentText() in self.dataset.columns
+            else (cat_cols[0] if cat_cols else None)
+        )
+        if hasattr(self, "cb_dash_slice_col"):
+            self.cb_dash_slice_col.blockSignals(True)
+            self.cb_dash_slice_col.clear()
+            self.cb_dash_slice_col.addItems(cat_cols or self.dataset.columns)
+            if chosen_slice:
+                self.cb_dash_slice_col.setCurrentText(chosen_slice)
+            self.cb_dash_slice_col.blockSignals(False)
+
+        if chosen_slice and chosen_slice in self.dataset.columns:
+            sl = dash.add_slice(f"Filter {chosen_slice}", "dropdown", chosen_slice)
+            if hasattr(self, "cb_dash_slice_val"):
+                self.cb_dash_slice_val.blockSignals(True)
+                self.cb_dash_slice_val.clear()
+                self.cb_dash_slice_val.addItems([str(o) for o in sl.options])
+                self.cb_dash_slice_val.blockSignals(False)
+
+        self.dashboard = dash
+        html_out = dash.render_html_dashboard()
+        if hasattr(self, "dashboard_preview"):
+            self.dashboard_preview.setHtml(html_out)
+        return html_out
+
+    def set_dashboard_slice(self, value: str) -> Optional[str]:
+        if not self.dashboard or not self.dashboard.slices:
+            return None
+        self.dashboard.set_slice_value(self.dashboard.slices[0].name, value)
+        html_out = self.dashboard.render_html_dashboard()
+        if hasattr(self, "dashboard_preview"):
+            self.dashboard_preview.setHtml(html_out)
+        return html_out
+
+    def _on_dashboard_slice_col_changed(self, col_name: str):
+        if self.dataset and col_name in self.dataset.columns:
+            self.build_dashboard(slice_col=col_name)
+
+    def _on_dashboard_slice_val_changed(self, val: str):
+        if self.dashboard and val:
+            self.set_dashboard_slice(val)
+
+    def _on_export_dashboard_html(self):
+        if not self.dashboard:
+            self.build_dashboard()
+        if not self.dashboard:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Offline Dashboard", "dashboard.html", "HTML Files (*.html)")
+        if path:
+            atomic_write(path, self.dashboard.render_html_dashboard())
+            QMessageBox.information(self, "Exported", f"Offline dashboard saved to:\n{path}")
+
+    # ==========================================================================
+    # Tab 6: KNIME DAG Pipeline Integration
+    # ==========================================================================
+    def add_knime_node(self, node_type: str, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        step = {
+            "id": f"node_{len(self._knime_steps) + 1}",
+            "type": node_type,
+            "config": dict(config or {}),
+        }
+        self._knime_steps.append(step)
+        self._render_knime_status()
+        return step
+
+    def clear_knime_pipeline(self) -> None:
+        self._knime_steps.clear()
+        self._last_knime_output = None
+        self.knime_pipeline = KnimePipeline("Data Studio DAG")
+        if hasattr(self, "txt_knime_output"):
+            self.txt_knime_output.setPlainText("KNIME DAG cleared.")
+
+    def _render_knime_status(self) -> None:
+        lines = ["=== KNIME DAG Pipeline Steps ==="]
+        for idx, st in enumerate(self._knime_steps, start=1):
+            lines.append(f"  {idx}. [{st['type']}] {json.dumps(st['config'])}")
+        if hasattr(self, "txt_knime_output"):
+            self.txt_knime_output.setPlainText("\n".join(lines))
+
+    def _on_knime_add_node(self):
+        ntype = self.cb_knime_node_type.currentText()
+        raw_cfg = self.txt_knime_config.text().strip()
+        try:
+            cfg = self._parse_safe_params(raw_cfg) if raw_cfg else {}
+        except Exception as exc:
+            QMessageBox.warning(self, "Invalid Node Config", str(exc))
+            return
+        self.add_knime_node(ntype, cfg)
+
+    def run_knime_pipeline(self) -> Optional[TabularDataset]:
+        if not self.dataset:
+            if hasattr(self, "txt_knime_output"):
+                self.txt_knime_output.setPlainText("No active dataset loaded for KNIME DAG execution.")
+            return None
+
+        node_cls_map = {
+            "RowFilter": RowFilterNode,
+            "Normalizer": NormalizerNode,
+            "GroupBy": GroupByAggregatorNode,
+            "MissingValueHandler": MissingValueHandlerNode,
+            "DuplicateRemover": DuplicateRemoverNode,
+            "ColumnFilter": ColumnFilterNode,
+        }
+
+        pipe = KnimePipeline(f"DAG: {self.dataset.name}")
+        src = CSVReaderNode("source", name="Active Dataset", config={"dataset": self.dataset})
+        pipe.add_node(src)
+        prev_id = "source"
+
+        for st in self._knime_steps:
+            cls = node_cls_map.get(st["type"])
+            if cls is None:
+                continue
+            node = cls(st["id"], name=st["type"], config=st["config"])
+            pipe.add_node(node)
+            pipe.connect(prev_id, st["id"])
+            prev_id = st["id"]
+
+        self.knime_pipeline = pipe
+        outputs = pipe.execute()
+        final_ds = outputs.get(prev_id, self.dataset)
+        self._last_knime_output = final_ds
+
+        summary = [
+            f"=== KNIME DAG Executed ({len(pipe.nodes)} nodes) ===",
+            f"Output Dataset: {final_ds.name} ({final_ds.row_count} rows x {final_ds.col_count} cols)",
+            f"Columns: {', '.join(final_ds.columns)}",
+        ]
+        if hasattr(self, "txt_knime_output"):
+            self.txt_knime_output.setPlainText("\n".join(summary))
+        return final_ds
+
+    def _on_knime_load_output(self):
+        if self._last_knime_output is not None:
+            self.load_dataset(self._last_knime_output, file_path=None)
+
+    # ==========================================================================
+    # Tab 7: Opt-In Local Python / Rscript Runner (Auto-Pins to Asset Shelf!)
+    # ==========================================================================
+    def run_local_script(
+        self,
+        code: Optional[str] = None,
+        language: Optional[str] = None,
+        *,
+        allow_execute: Optional[bool] = None,
+        timeout: int = 15,
+    ) -> Dict[str, Any]:
+        """
+        Opt-in isolated subprocess runner for local Python or Rscript analytics.
+        Strictly blocked unless ``allow_execute=True`` or ``chk_allow_script_exec`` is checked.
+        Zero ``eval()`` or ``exec()``. Auto-pins any generated PNG/SVG figures to the Asset Shelf!
+        """
+        permitted = self._safe_check_state("chk_allow_script_exec", False) if allow_execute is None else bool(allow_execute)
+        script_src = code if code is not None else self.txt_script_editor.toPlainText()
+        lang_raw = (language or self._safe_combo_text("cb_script_lang", "Python")).strip().lower()
+        is_r = lang_raw.startswith("r")
+
+        if not permitted:
+            msg = "Execution blocked: local script execution is disabled by default (check Opt-In box or pass allow_execute=True)."
+            if hasattr(self, "txt_script_output"):
+                self.txt_script_output.setPlainText(msg)
+            res = {"executed": False, "blocked": True, "stdout": "", "stderr": msg, "pinned_assets": []}
+            self._last_script_result = res
+            return res
+
+        # Isolate each run in a fresh temp directory and force headless Matplotlib
+        # ('Agg') with a private config dir to prevent GUI crashes or cache lock races.
+        run_dir = tempfile.mkdtemp(prefix="mw_ds_runner_")
+        if self.dataset is not None:
+            TabularDataLoader.save_csv(self.dataset, os.path.join(run_dir, "dataset.csv"))
+
+        mpl_dir = os.path.join(run_dir, ".mplconfig")
+        os.makedirs(mpl_dir, exist_ok=True)
+        env = os.environ.copy()
+        env["MPLBACKEND"] = "Agg"
+        env["MPLCONFIGDIR"] = mpl_dir
+        env["PYTHONIOENCODING"] = "utf-8"
+
+        if is_r:
+            rscript_bin = shutil.which("Rscript")
+            if not rscript_bin:
+                err = "Rscript binary not found on PATH."
+                if hasattr(self, "txt_script_output"):
+                    self.txt_script_output.setPlainText(err)
+                return {"executed": False, "blocked": False, "returncode": -1, "stdout": "", "stderr": err, "pinned_assets": []}
+            script_path = os.path.join(run_dir, "analysis.R")
+            atomic_write(script_path, script_src + "\n")
+            cmd = [rscript_bin, "--vanilla", script_path]
+        else:
+            script_path = os.path.join(run_dir, "analysis.py")
+            atomic_write(script_path, script_src + "\n")
+            cmd = [sys.executable, script_path]
+
+        try:
+            proc = subprocess.run(cmd, cwd=run_dir, env=env, capture_output=True, text=True, timeout=max(1, int(timeout)))
+            rc, stdout, stderr = proc.returncode, proc.stdout or "", proc.stderr or ""
+        except subprocess.TimeoutExpired:
+            rc, stdout, stderr = -1, "", f"Script timed out after {timeout}s."
+
+        # Auto-pin generated PNG/SVG figures to Asset Shelf
+        from .asset_shelf import ShelfAsset
+
+        pinned_assets: List[ShelfAsset] = []
+        for fname in sorted(os.listdir(run_dir)):
+            low = fname.lower()
+            if not (low.endswith(".svg") or low.endswith(".png")):
+                continue
+            fpath = os.path.join(run_dir, fname)
+            if not os.path.isfile(fpath):
+                continue
+            asset_id = f"script_{os.path.splitext(fname)[0]}_{uuid.uuid4().hex[:6]}"
+            asset_type = "figure_svg" if low.endswith(".svg") else "figure_png"
+            content = ""
+            if asset_type == "figure_svg":
+                try:
+                    with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
+                        content = fh.read()
+                except OSError:
+                    content = ""
+
+            dest_rel = f"figures/{fname}"
+            if self.project_path:
+                fig_dir = os.path.join(self.project_path, "figures")
+                os.makedirs(fig_dir, exist_ok=True)
+                dest_full = os.path.join(fig_dir, f"{asset_id}{os.path.splitext(fname)[1]}")
+                shutil.copy2(fpath, dest_full)
+                dest_rel = f"figures/{os.path.basename(dest_full)}"
+            else:
+                dest_rel = fpath
+
+            asset = ShelfAsset(
+                id=asset_id,
+                title=f"Script Output: {fname}",
+                caption=f"Generated by local {'R' if is_r else 'Python'} runner ({fname})",
+                label=f"fig:{os.path.splitext(fname)[0]}",
+                asset_type=asset_type,
+                file_path=dest_rel,
+                content=content,
+                created_at=time.time(),
+            )
+            pinned_assets.append(asset)
+            self.pin_to_shelf_requested.emit(asset)
+
+        out_text = f"=== Exit Code: {rc} ===\n{stdout}"
+        if stderr.strip():
+            out_text += f"\n--- stderr ---\n{stderr}"
+        if pinned_assets:
+            out_text += f"\n--- Auto-Pinned to Asset Shelf ({len(pinned_assets)}) ---\n" + "\n".join(
+                f"  • {a.title} ({a.file_path})" for a in pinned_assets
+            )
+        if hasattr(self, "txt_script_output"):
+            self.txt_script_output.setPlainText(out_text)
+
+        res = {
+            "executed": True,
+            "blocked": False,
+            "returncode": rc,
+            "stdout": stdout,
+            "stderr": stderr,
+            "run_dir": run_dir,
+            "pinned_assets": pinned_assets,
+        }
+        self._last_script_result = res
+        return res
+
+    def _on_run_local_script_clicked(self):
+        self.run_local_script()

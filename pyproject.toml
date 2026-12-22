@@ -33,10 +33,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# NOTE: PyQt6 and PyQt6-WebEngine are distributed under GPLv3 (Riverbank Computing),
-# not MIT/LGPLv3. Installing [gui] or freezing PyQt6 desktop bundles triggers GPLv3
-# obligations; core `multiwriter` and `nextgen/` remain 100% permissive MIT/Apache-2.0.
+# Official Commercial-Safe Desktop GUI: PySide6 + PySide6-Addons (LGPLv3 dynamic linking).
+# PyInstaller `--onedir` keeps Qt6/PySide6 shared libraries replaceable per LGPLv3 Section 4(d)(1).
 gui = [
+    "PySide6>=6.6.0",
+    "PySide6-Addons>=6.6.0",
+    "cryptography>=42.0.0",
+    "defusedxml>=0.7.1",
+    "pybtex>=0.24.0",
+    "markdown>=3.5.0",
+]
+# Optional legacy developer fallback ONLY (PyQt6 / PyQt6-WebEngine are GPLv3, NOT shipped in releases)
+pyqt6 = [
     "PyQt6>=6.4.0",
     "PyQt6-WebEngine>=6.4.0",
     "cryptography>=42.0.0",
@@ -65,8 +73,8 @@ dev = [
     "bandit>=1.7.8",
 ]
 full = [
-    "PyQt6>=6.4.0",
-    "PyQt6-WebEngine>=6.4.0",
+    "PySide6>=6.6.0",
+    "PySide6-Addons>=6.6.0",
     "cryptography>=42.0.0",
     "defusedxml>=0.7.1",
     "pybtex>=0.24.0",

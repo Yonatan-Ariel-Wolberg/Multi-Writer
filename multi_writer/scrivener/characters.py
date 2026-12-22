@@ -1,18 +1,54 @@
 """
-Character & World-Building Dossier Studio.
-Structured character sheets, role tracking, and world bible integrated with Scrivener Binder.
+Multi-Writer — Character & World-Building Dossier Studio
+======================================================================
+Module:       multi_writer.scrivener.characters
+Layer:        Scrivener
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
+              multi_writer.core.project
+
+Purpose:
+    Provides the Character & Location Dossier Studio tab for editing structured
+    character sheets, narrative roles, goals, internal flaws, biographies, and
+    relationships backed directly by Markdown Binder items (`character` and
+    `location` types).
+
+Key Invariants & Design Notes:
+    - PySide6-first via qt_compat with zero direct PyQt6 imports and headless
+      dummy-widget shims for automated testing.
+    - Parses Markdown dossiers flexibly across Novel templates, yWriter
+      imports, and native sheets; autosaves or prompts before switching
+      entities and resets role widgets cleanly so character roles never leak
+      onto Location sheets.
 """
 
 import re
 from typing import Optional, Dict, Any, List
-try:
-    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QListWidget,
-                                 QListWidgetItem, QFormLayout, QLineEdit, QTextEdit,
-                                 QComboBox, QPushButton, QSplitter, QLabel, QMessageBox)
-    from PyQt6.QtCore import Qt, pyqtSignal
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QListWidget = QtWidgets.QListWidget
+    QListWidgetItem = QtWidgets.QListWidgetItem
+    QFormLayout = QtWidgets.QFormLayout
+    QLineEdit = QtWidgets.QLineEdit
+    QTextEdit = QtWidgets.QTextEdit
+    QComboBox = QtWidgets.QComboBox
+    QPushButton = QtWidgets.QPushButton
+    QSplitter = QtWidgets.QSplitter
+    QLabel = QtWidgets.QLabel
+    QMessageBox = QtWidgets.QMessageBox
+    Qt = QtCore.Qt
+else:
 
     class _DummySignal:
         def __init__(self): self._cbs = []
@@ -248,6 +284,7 @@ class CharacterDossierTab(QWidget):
         Parses structured fields across Novel template (- **Flaw**:),
         yWriter import (**Role**: Major), and CharacterDossierTab (- **Flaw/Need**:) formats.
         """
+        # Tolerate optional leading bullet prefixes and synonym labels so templates and yWriter imports round-trip
         m_role = re.search(r'(?:^|\n)\s*(?:-\s+)?\*\*Role\*\*:\s*([^\n]+)', text, re.IGNORECASE)
         if m_role:
             role = m_role.group(1).strip()
@@ -277,6 +314,7 @@ class CharacterDossierTab(QWidget):
         if m_bio:
             bio = m_bio.group(1).strip()
         else:
+            # Fallback for freeform sheets without an explicit section heading: strip only the top # Title line
             cleaned_bio = re.sub(r'^#\s+[^\n]+\n*', '', text)
             bio = cleaned_bio.strip()
 
@@ -309,6 +347,7 @@ class CharacterDossierTab(QWidget):
 
         if self.list_entities.count() > 0:
             self.list_entities.setCurrentRow(select_row)
+            # In headless mode (or if row 0 was already active), explicitly hydrate the form
             if not PYQT_AVAILABLE or self.current_char_id is None:
                 self._on_item_selected()
 
@@ -333,6 +372,7 @@ class CharacterDossierTab(QWidget):
                     return item_id
 
         raw_type = (item_type or "character").strip().lower()
+        # Organizations share the 'location' Binder node icon/folder taxonomy while defaulting to Organization role
         is_org = raw_type in ("organization", "org", "faction")
         binder_type = "character" if raw_type in ("character", "person", "char") else "location"
 
@@ -369,6 +409,7 @@ class CharacterDossierTab(QWidget):
         if not self._dirty_form or not self.current_char_id or not self.project:
             return
         if self.auto_save_on_switch:
+            # Skip list reload during switch-triggered autosave to avoid re-entering _on_item_selected mid-switch
             self._save_sheet(show_popup=False, reload_list=False)
         else:
             resp = QMessageBox.question(
@@ -401,6 +442,7 @@ class CharacterDossierTab(QWidget):
         parsed = self.parse_dossier_markdown(text, item_type=doc_item.type)
 
         widgets = (self.name_in, self.role_in, self.goal_in, self.flaw_in, self.bio_in, self.relations_in)
+        # Suppress dirty-tracking callbacks while hydrating form fields from disk
         for w in widgets:
             w.blockSignals(True)
 

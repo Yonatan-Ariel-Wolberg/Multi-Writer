@@ -1,6 +1,27 @@
 """
-Project management and document hierarchy for Multi-Writer.
-Supports Scrivener-style binder hierarchies, metadata, snapshots, and persistence.
+Multi-Writer — Project Container, Binder Tree & Snapshot Manager
+======================================================================
+Module:       multi_writer.core.project
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (optional PySide6 QStandardPaths via qt_compat)
+
+Purpose:
+    Owns Multi-Writer's hierarchical project model (`MultiWriterProject`,
+    `BinderItem`), Scrivener-style Binder CRUD/split/merge operations,
+    content-deduplicated snapshots with SHA-256 restore verification, orphan
+    repair, and cross-platform writable workspace resolution.
+
+Key Invariants & Design Notes:
+    - All document paths and snapshot IDs pass through `PathSecurity.sanitize_filename`
+      and `PathSecurity.safe_join` before disk I/O to block path traversal.
+    - `save_text()` deduplicates identical saves via an in-memory SHA-256 hash
+      cache and writes atomically via `atomic_write`, minimizing SSD churn.
+    - `get_default_user_projects_dir()` rejects Windows Program Files paths and
+      performs a live temp-file create+unlink probe to detect Controlled Folder
+      Access and read-only ACLs.
+    - `restore_snapshot()` verifies the snapshot's SHA-256 digest and captures
+      an automatic pre-restore snapshot before touching live manuscript prose.
 """
 
 import os
@@ -22,6 +43,7 @@ def _is_program_files_path(path: str) -> bool:
     """Return True if `path` resides inside a Windows Program Files directory (case-insensitive)."""
     if not path:
         return False
+    # Check raw path, resolved abspath, and Windows ProgramFiles env vars to block UAC-protected installs
     raw = str(path)
     norm_raw = raw.replace("\\", "/").lower()
     raw_parts = [part for part in norm_raw.split("/") if part]
@@ -61,6 +83,7 @@ def _probe_writable_dir(target: str) -> Optional[str]:
         os.makedirs(resolved, exist_ok=True)
         if not os.path.isdir(resolved):
             return None
+        # Perform a real create+write+unlink probe because os.access/makedirs miss Windows CFA blocks
         with tempfile.NamedTemporaryFile(
             mode="wb",
             dir=resolved,
@@ -90,14 +113,16 @@ def get_default_user_projects_dir() -> str:
     on Windows, then ~/.multi_writer/Projects, and finally system Temp as a fallback.
     Every candidate is verified via a real temp-file create+unlink write probe.
     """
-    # 1. Try PyQt6 QStandardPaths if available
+    # 1. Try Qt QStandardPaths via PySide6-first qt_compat if available
     try:
-        from PyQt6.QtCore import QStandardPaths
-        docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
-        if docs and os.path.isdir(docs):
-            verified = _probe_writable_dir(os.path.join(docs, "Multi-Writer Projects"))
-            if verified:
-                return verified
+        from ..ui.qt_compat import QT_AVAILABLE, QtCore
+        if QT_AVAILABLE and QtCore is not None:
+            QStandardPaths = QtCore.QStandardPaths
+            docs = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+            if docs and os.path.isdir(docs):
+                verified = _probe_writable_dir(os.path.join(docs, "Multi-Writer Projects"))
+                if verified:
+                    return verified
     except Exception:
         pass
 
@@ -164,6 +189,7 @@ def get_default_user_projects_dir() -> str:
 
 def _coerce_tension_rating(value: Any) -> int:
     """Safely coerces int/float/numeric-string tension ratings into clamped [1, 10] range."""
+    # Reject bool explicitly because bool subclasses int in Python (True == 1)
     if isinstance(value, bool) or value is None:
         return 5
     try:
@@ -190,7 +216,9 @@ class BinderItem:
                  in_universe_time: str = "",
                  duration_minutes: int = 0,
                  tension_rating: Any = 5,
-                 is_unused: bool = False):
+                 is_unused: bool = False,
+                 author: str = "",
+                 last_edited_by: str = ""):
         self.id = item_id
         self.title = title
         self.type = item_type  # 'folder', 'text', 'character', 'location', 'research', 'trash'
@@ -214,6 +242,8 @@ class BinderItem:
         self.duration_minutes = duration_minutes
         self.tension_rating = _coerce_tension_rating(tension_rating)
         self.is_unused = bool(is_unused)
+        self.author = str(author or "")
+        self.last_edited_by = str(last_edited_by or author or "")
         self.created_at = time.time()
         self.updated_at = time.time()
 
@@ -241,6 +271,8 @@ class BinderItem:
             "duration_minutes": self.duration_minutes,
             "tension_rating": self.tension_rating,
             "is_unused": self.is_unused,
+            "author": self.author,
+            "last_edited_by": self.last_edited_by,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
@@ -270,6 +302,8 @@ class BinderItem:
             duration_minutes=data.get("duration_minutes", 0),
             tension_rating=data.get("tension_rating", 5),
             is_unused=data.get("is_unused", False),
+            author=data.get("author", ""),
+            last_edited_by=data.get("last_edited_by", data.get("author", "")),
         )
         item.created_at = data.get("created_at", time.time())
         item.updated_at = data.get("updated_at", time.time())
@@ -497,6 +531,7 @@ class MultiWriterProject:
         if candidate_id == ancestor_id:
             return True
         curr = self.items.get(candidate_id)
+        # Guard upward parent traversal with a visited set in case a loaded binder.json contains a cycle
         visited = set()
         while curr and curr.parent_id:
             if curr.parent_id in visited:
@@ -628,16 +663,23 @@ class MultiWriterProject:
                 return ""
         return ""
 
-    def save_text(self, item_id: str, text: str):
+    def save_text(self, item_id: str, text: str, author: Optional[str] = None):
         os.makedirs(self.docs_dir, exist_ok=True)
         safe_id = PathSecurity.sanitize_filename(item_id)
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
 
+        # Skip redundant atomic writes + fsyncs during autosave when content hash matches on-disk file
         h = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if self._text_hash_cache.get(item_id) == h and os.path.exists(doc_path):
             return
 
         atomic_write(doc_path, text)
+        item = self.items.get(item_id)
+        if item is not None:
+            resolved_author = (author or "").strip() or item.last_edited_by or self.author or "Author"
+            if not item.author:
+                item.author = resolved_author
+            item.last_edited_by = resolved_author
         self._text_hash_cache[item_id] = h
         if item_id in self.items:
             self.items[item_id].updated_at = time.time()
@@ -725,8 +767,8 @@ class MultiWriterProject:
     get_total_word_count = get_manuscript_total_words
 
     # --- Snapshots System ---
-    def take_snapshot(self, item_id: str, note: str = "") -> str:
-        """Captures an atomic snapshot version of the document with content deduplication."""
+    def take_snapshot(self, item_id: str, note: str = "", author: Optional[str] = None) -> str:
+        """Captures an atomic snapshot version of the document with content deduplication and author attribution."""
         if item_id not in self.items:
             raise ValueError(f"Item {item_id} not found")
         safe_id = PathSecurity.sanitize_filename(item_id)
@@ -745,6 +787,7 @@ class MultiWriterProject:
             if latest_text is not None and hashlib.sha256(latest_text.encode("utf-8")).hexdigest() == h:
                 return latest_id
 
+        # Millisecond timestamp with collision counter ensures unique IDs even during rapid scripted saves
         base_ts = int(time.time() * 1000)
         snapshot_id = f"snap_{base_ts}"
         suffix = 0
@@ -752,10 +795,19 @@ class MultiWriterProject:
             suffix += 1
             snapshot_id = f"snap_{base_ts}_{suffix}"
 
+        item = self.items.get(item_id)
+        resolved_author = (
+            (author or "").strip()
+            or (item.last_edited_by if item else "")
+            or (item.author if item else "")
+            or self.author
+            or "Author"
+        )
         snap_meta = {
             "id": snapshot_id,
             "timestamp": time.time(),
             "date_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "author": resolved_author,
             "note": note,
             "words": len(content.split()),
             "hash": h
@@ -799,7 +851,10 @@ class MultiWriterProject:
             if fname.endswith(".json"):
                 try:
                     with open(os.path.join(item_dir, fname), "r", encoding="utf-8") as f:
-                        snaps.append(json.load(f))
+                        meta = json.load(f)
+                        if isinstance(meta, dict):
+                            meta.setdefault("author", self.author or "Author")
+                        snaps.append(meta)
                 except Exception:
                     pass
         return snaps
@@ -813,7 +868,7 @@ class MultiWriterProject:
                 return f.read()
         return ""
 
-    def restore_snapshot(self, item_id: str, snapshot_id: str) -> bool:
+    def restore_snapshot(self, item_id: str, snapshot_id: str, author: Optional[str] = None) -> bool:
         """
         Safely restores a snapshot. Verifies the snapshot file exists and matches its
         recorded SHA-256 hash (if metadata is present). Returns False WITHOUT modifying
@@ -851,8 +906,9 @@ class MultiWriterProject:
                 # Corrupt snapshot metadata -> refuse to overwrite live document
                 return False
 
-        self.take_snapshot(item_id, note="Auto-snapshot before restore")
-        self.save_text(item_id, text)
+        # Snapshot current live text first so any restore remains safely undoable
+        self.take_snapshot(item_id, note="Auto-snapshot before restore", author=author)
+        self.save_text(item_id, text, author=author)
         return True
 
     def verify_and_repair_integrity(self) -> Dict[str, Any]:

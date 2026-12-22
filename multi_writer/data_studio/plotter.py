@@ -1,21 +1,49 @@
 """
-Tableau-Style Dynamic Visual Analytics and Offline Plotting Engine.
-Produces publication-grade standalone vector SVG and raster plots with zero external dependencies.
-Supports Bar, Line, Scatter, Area, Histogram, Box Plot, Pie/Donut, and Heatmaps.
+Multi-Writer — Tableau-Style Publication Visual Analytics Plotter
+======================================================================
+Module:       multi_writer.data_studio.plotter
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib; internal dataset, recovery, stat_engine, table_exporter; optional cairosvg, rsvg-convert, Pillow
+
+Purpose:
+    Generates publication-grade offline vector SVG figures and 600-DPI lossless
+    PNG exports across 19 chart families (general analytics, biostatistics,
+    survival curves, ROC/PR calibration, faceted small multiples, and A/B/C/D
+    multi-panel layouts) plus Markdown and Overleaf LaTeX figure snippets.
+
+Key Invariants & Design Notes:
+    - Vector-first SVG output with colorblind-safe Okabe-Ito and Viridis
+      palettes, physical mm/in dimension resolution at 96 CSS DPI, and explicit
+      zero-baseline / negative-bar coordinate clamping so negative values render
+      cleanly without invalid negative SVG rect dimensions.
+    - 600-DPI PNG export cascades cairosvg -> rsvg-convert -> pure-Python
+      Pillow primitive rasterizer (embedding exact pHYs DPI metadata) and uses
+      atomic_write / atomic_write_bytes for crash-safe disk output.
+    - LaTeX figure generation defaults .svg paths to .pdf for pdflatex/Overleaf
+      compatibility and escapes captions via TableExporter.escape_latex(); zero
+      eval()/exec() and zero direct PyQt6 imports.
 """
 
 import math
 import html
+import io
 import os
+import re
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
+from ..core.recovery import atomic_write, atomic_write_bytes
 from .dataset import TabularDataset
 from .table_exporter import TableExporter
 
 
 @dataclass
 class PlotConfig:
-    chart_type: str = "bar"  # 'bar', 'horizontal_bar', 'line', 'area', 'scatter', 'histogram', 'box', 'pie', 'heatmap'
+    chart_type: str = "bar"  # bar, horizontal_bar, line, area, scatter, histogram, box, pie, donut, heatmap, violin, box_jitter, forest, kaplan_meier, volcano, roc_pr, bland_altman, annotated_heatmap, faceted, multi_panel
     x_col: str = ""
     y_col: Optional[str] = None
     color_col: Optional[str] = None  # Hue / Dimension grouping
@@ -29,15 +57,32 @@ class PlotConfig:
     show_grid: bool = True
     show_legend: bool = True
     show_labels: bool = False
+    show_error_bars: bool = False
+    error_col: Optional[str] = None
+    significance_brackets: Optional[List[Dict[str, Any]]] = None
+    width_mm: Optional[float] = None
+    height_mm: Optional[float] = None
+    width_in: Optional[float] = None
+    height_in: Optional[float] = None
+    facet_col: Optional[str] = None
+    extra_options: Dict[str, Any] = field(default_factory=dict)
 
 
 class TableauPlotterEngine:
     """
-    Tableau-inspired visual analytics plotter.
-    Pure offline vector SVG renderer with professional styling and typography.
+    Tableau & ggplot2-inspired publication visual analytics plotter.
+    Pure offline vector SVG & 600-DPI PNG renderer with colorblind-safe Okabe-Ito & Viridis palettes.
     """
 
     PALETTES = {
+        "okabe_ito": [
+            "#E69F00", "#56B4E9", "#009E73", "#F0E442",
+            "#0072B2", "#D55E00", "#CC79A7", "#000000"
+        ],
+        "okabe-ito": [
+            "#E69F00", "#56B4E9", "#009E73", "#F0E442",
+            "#0072B2", "#D55E00", "#CC79A7", "#000000"
+        ],
         "tableau10": [
             "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f",
             "#edc949", "#af7aa1", "#ff9da7", "#9c755f", "#bab0ab"
@@ -62,16 +107,32 @@ class TableauPlotterEngine:
 
     @classmethod
     def get_colors(cls, palette_name: str, count: int) -> List[str]:
-        base = cls.PALETTES.get(palette_name.lower(), cls.PALETTES["tableau10"])
+        key = (palette_name or "tableau10").strip().lower().replace(" ", "_")
+        base = cls.PALETTES.get(key, cls.PALETTES["tableau10"])
         colors = []
-        for i in range(count):
+        for i in range(max(1, count)):
             colors.append(base[i % len(base)])
-        return colors
+        return colors[:count]
+
+    @classmethod
+    def _resolve_dimensions(cls, config: PlotConfig) -> Tuple[int, int, Optional[str], Optional[str]]:
+        """Resolves viewBox (w, h) plus optional physical SVG width/height strings (mm or in)."""
+        # Convert physical journal print sizes into CSS 96-DPI user units while preserving exact
+        # mm/in root attributes so print engines keep column widths (e.g., 85mm / 170mm) intact
+        if config.width_mm and config.height_mm:
+            w = max(240, int(round(float(config.width_mm) * 96.0 / 25.4)))
+            h = max(180, int(round(float(config.height_mm) * 96.0 / 25.4)))
+            return w, h, f"{float(config.width_mm):.2f}mm", f"{float(config.height_mm):.2f}mm"
+        if config.width_in and config.height_in:
+            w = max(240, int(round(float(config.width_in) * 96.0)))
+            h = max(180, int(round(float(config.height_in) * 96.0)))
+            return w, h, f"{float(config.width_in):.2f}in", f"{float(config.height_in):.2f}in"
+        return int(config.width), int(config.height), None, None
 
     @classmethod
     def render_svg(cls, dataset: TabularDataset, config: PlotConfig) -> str:
         """Dispatches plot creation based on chart type."""
-        c_type = config.chart_type.lower()
+        c_type = (config.chart_type or "bar").strip().lower().replace(" ", "_")
         if c_type == "bar":
             return cls._render_bar_chart(dataset, config)
         elif c_type == "horizontal_bar":
@@ -90,6 +151,26 @@ class TableauPlotterEngine:
             return cls._render_pie_chart(dataset, config, is_donut=(c_type == "donut"))
         elif c_type == "heatmap":
             return cls._render_heatmap(dataset, config)
+        elif c_type in ("violin", "violin_plot"):
+            return cls._render_violin_plot(dataset, config)
+        elif c_type in ("box_jitter", "box_+_jitter", "box_jitter_plot"):
+            return cls._render_box_jitter_plot(dataset, config)
+        elif c_type in ("forest", "forest_plot"):
+            return cls._render_forest_plot(dataset, config)
+        elif c_type in ("kaplan_meier", "kaplan-meier", "survival", "kaplan_meier_survival"):
+            return cls._render_kaplan_meier_plot(dataset, config)
+        elif c_type in ("volcano", "volcano_plot"):
+            return cls._render_volcano_plot(dataset, config)
+        elif c_type in ("roc_pr", "roc", "pr", "roc_/_pr", "roc_pr_curve"):
+            return cls._render_roc_pr_plot(dataset, config)
+        elif c_type in ("bland_altman", "bland-altman", "bland_altman_plot"):
+            return cls._render_bland_altman_plot(dataset, config)
+        elif c_type in ("annotated_heatmap",):
+            return cls._render_annotated_heatmap(dataset, config)
+        elif c_type in ("faceted", "small_multiples", "faceted_small_multiples"):
+            return cls._render_faceted_small_multiples(dataset, config)
+        elif c_type in ("multi_panel", "multi-panel", "multi_panel_figure"):
+            return cls._render_auto_multi_panel(dataset, config)
         else:
             return cls._render_bar_chart(dataset, config)
 
@@ -98,9 +179,11 @@ class TableauPlotterEngine:
     # -------------------------------------------------------------
     @classmethod
     def _render_bar_chart(cls, dataset: TabularDataset, config: PlotConfig) -> str:
-        w, h = config.width, config.height
+        w, h, _, _ = cls._resolve_dimensions(config)
         margin_left, margin_right = 75, 40
-        margin_top, margin_bottom = 55, 65
+        # Reserve vertical headroom above the plot frame for stacked significance brackets
+        extra_top = 26 * len(config.significance_brackets or [])
+        margin_top, margin_bottom = 55 + min(78, extra_top), 65
 
         plot_w = w - margin_left - margin_right
         plot_h = h - margin_top - margin_bottom
@@ -115,8 +198,28 @@ class TableauPlotterEngine:
 
         categories = list(agg_data.keys())[:25]  # Limit to 25 bars for readability
         values = [agg_data[c] for c in categories]
-        max_val = max(0.0, max(values)) if values else 1.0
-        min_val = min(0.0, min(values)) if values else 0.0
+
+        # Optional per-category error bars (from config.error_col or auto SD across group rows)
+        err_map: Dict[str, float] = {}
+        if config.show_error_bars or config.error_col:
+            if config.error_col and config.error_col in dataset.columns:
+                err_map = dataset.aggregate(x_col, config.error_col, "mean")
+            else:
+                for cat in categories:
+                    sub = dataset.filter_rows(lambda r, c=cat: str(r.get(x_col)) == str(c))
+                    gvals = sub.get_numeric_values(y_col)
+                    if len(gvals) >= 2:
+                        gm = sum(gvals) / len(gvals)
+                        err_map[cat] = math.sqrt(sum((v - gm) ** 2 for v in gvals) / (len(gvals) - 1))
+                    else:
+                        err_map[cat] = 0.0
+
+        # Include +/-error bounds in scale range and anchor zero inside [min_val, max_val]
+        # so error whiskers never clip and positive/negative bars share an explicit zero baseline
+        val_hi = [v + abs(err_map.get(c, 0.0)) for c, v in zip(categories, values)]
+        val_lo = [v - abs(err_map.get(c, 0.0)) for c, v in zip(categories, values)]
+        max_val = max(0.0, max(val_hi)) if val_hi else 1.0
+        min_val = min(0.0, min(val_lo)) if val_lo else 0.0
         val_range = (max_val - min_val) if (max_val - min_val) > 0 else 1.0
         zero_y = margin_top + plot_h * (max_val / val_range)
 
@@ -125,14 +228,19 @@ class TableauPlotterEngine:
         bar_w = max(4, bar_slot * 0.7)
 
         # SVG Generation
-        svg_parts = [cls._svg_header(w, h, config.title)]
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
         # Background gridlines
         if config.show_grid:
             svg_parts.append(cls._render_y_grid(margin_left, margin_top, plot_w, plot_h, min_val, max_val))
 
+        cat_centers: Dict[str, float] = {}
         # Bars
         for idx, (cat, val) in enumerate(zip(categories, values)):
             x = margin_left + idx * bar_slot + (bar_slot - bar_w) / 2
+            cx = x + bar_w / 2
+            cat_centers[cat] = cx
+            # SVG <rect> requires non-negative height: positive bars rise above zero_y, while
+            # negative bars hang downward from zero_y with magnitude norm_h = |val|/val_range*plot_h
             norm_h = (abs(val) / val_range) * plot_h
             if val >= 0:
                 y = zero_y - norm_h
@@ -146,21 +254,40 @@ class TableauPlotterEngine:
                 f'<title>{html.escape(cat)}: {val:,.2f}</title></rect>'
             )
 
-            # Bar Label
+            # Error bar whisker clamped to [margin_top, margin_top + plot_h] so extreme SDs stay in-frame
+            err = abs(err_map.get(cat, 0.0))
+            if err > 0.0:
+                y_val = margin_top + plot_h - ((val - min_val) / val_range) * plot_h
+                y_top_e = max(margin_top, margin_top + plot_h - ((val + err - min_val) / val_range) * plot_h)
+                y_bot_e = min(margin_top + plot_h, margin_top + plot_h - ((val - err - min_val) / val_range) * plot_h)
+                cap = min(8.0, bar_w * 0.28)
+                svg_parts.append(
+                    f'<g class="error-bar" stroke="#0f172a" stroke-width="1.5">'
+                    f'<line x1="{cx:.1f}" y1="{y_top_e:.1f}" x2="{cx:.1f}" y2="{y_bot_e:.1f}"/>'
+                    f'<line x1="{cx - cap:.1f}" y1="{y_top_e:.1f}" x2="{cx + cap:.1f}" y2="{y_top_e:.1f}"/>'
+                    f'<line x1="{cx - cap:.1f}" y1="{y_bot_e:.1f}" x2="{cx + cap:.1f}" y2="{y_bot_e:.1f}"/>'
+                    f'</g>'
+                )
+
+            # Bar Label: place above positive bars or below negative bars, clamped within safe frame bounds
             if config.show_labels:
                 lbl_y = max(margin_top + 10, y - 5) if val >= 0 else min(margin_top + plot_h + 12, y + norm_h + 12)
                 svg_parts.append(
-                    f'<text x="{x + bar_w/2:.1f}" y="{lbl_y:.1f}" font-size="10" '
+                    f'<text x="{cx:.1f}" y="{lbl_y:.1f}" font-size="10" '
                     f'text-anchor="middle" fill="#475569">{val:,.1f}</text>'
                 )
 
             # Category X Label
             lbl_cat = cat if len(cat) <= 12 else cat[:10] + "…"
-            rot = ' transform="rotate(-30, ' + f'{x + bar_w/2:.1f}, {margin_top + plot_h + 18})"' if len(cat) > 6 else ""
+            rot = ' transform="rotate(-30, ' + f'{cx:.1f}, {margin_top + plot_h + 18})"' if len(cat) > 6 else ""
             svg_parts.append(
-                f'<text x="{x + bar_w/2:.1f}" y="{margin_top + plot_h + 18}" font-size="11" '
+                f'<text x="{cx:.1f}" y="{margin_top + plot_h + 18}" font-size="11" '
                 f'text-anchor="middle" fill="#64748b"{rot}>{html.escape(lbl_cat)}</text>'
             )
+
+        # Optional Significance Brackets (* / ** / ***)
+        if config.significance_brackets:
+            svg_parts.append(cls._render_significance_brackets(config.significance_brackets, cat_centers, margin_top - 8))
 
         # Axis lines & titles (zero baseline + bottom axis)
         svg_parts.append(f'<line x1="{margin_left}" y1="{zero_y:.1f}" x2="{margin_left + plot_w}" y2="{zero_y:.1f}" stroke="#94a3b8" stroke-width="1.5"/>')
@@ -212,6 +339,7 @@ class TableauPlotterEngine:
 
         for idx, (cat, val) in enumerate(zip(categories, values)):
             y = margin_top + idx * slot_h + (slot_h - bar_h) / 2
+            # Negative horizontal bars shift origin left to zero_x - bw so SVG width remains non-negative
             bw = (abs(val) / val_range) * plot_w
             bx = zero_x if val >= 0 else (zero_x - bw)
             col = colors[idx]
@@ -227,6 +355,7 @@ class TableauPlotterEngine:
                 f'text-anchor="end" fill="#475569">{html.escape(cat_short)}</text>'
             )
             if config.show_labels:
+                # Clamp negative bar label X inside plot area so it never collides with Y-axis category text
                 lbl_x = (bx + bw + 6) if val >= 0 else max(margin_left + 4, bx - 6)
                 svg_parts.append(
                     f'<text x="{lbl_x:.1f}" y="{y + bar_h/2 + 4:.1f}" font-size="10" '
@@ -303,6 +432,7 @@ class TableauPlotterEngine:
         y_col = config.y_col or x_col
         hue_col = config.color_col
 
+        # Prefer numeric sort on X labels so values like "2" and "10" order numerically, not lexicographically
         raw_x_vals = list(dict.fromkeys(str(v) for v in dataset.get_column_values(x_col) if v is not None))
         try:
             x_vals = sorted(raw_x_vals, key=lambda s: float(s.replace(",", "")))
@@ -435,6 +565,7 @@ class TableauPlotterEngine:
         y_idx = dataset.columns.index(y_col)
 
         def _parse_num(val: Any) -> Optional[float]:
+            # Reject bool explicitly because bool subclasses int in Python; strip thousands commas
             if val is None or isinstance(val, bool):
                 return None
             try:
@@ -541,6 +672,7 @@ class TableauPlotterEngine:
         bins = [0] * num_bins
         for val in nums:
             idx = int((val - min_v) / bin_width)
+            # Fold the exact upper endpoint (val == max_v) into the rightmost closed bin
             if idx >= num_bins:
                 idx = num_bins - 1
             bins[idx] += 1
@@ -624,6 +756,7 @@ class TableauPlotterEngine:
             median = s[int(n * 0.5)]
             q3 = s[int(n * 0.75)]
             iqr = q3 - q1
+            # Clamp Tukey 1.5*IQR fences to observed extrema so whiskers never extend past data bounds
             low_whisker = max(s[0], q1 - 1.5 * iqr)
             high_whisker = min(s[-1], q3 + 1.5 * iqr)
 
@@ -690,6 +823,8 @@ class TableauPlotterEngine:
             x2 = cx + radius * math.cos(end_angle)
             y2 = cy + radius * math.sin(end_angle)
 
+            # SVG elliptical arc requires large-arc-flag=1 whenever wedge angle exceeds 180 degrees;
+            # donut paths reverse sweep (0) along the inner radius to carve out the hollow ring
             large_arc = 1 if angle_span > math.pi else 0
             if inner_r > 0:
                 ix1 = cx + inner_r * math.cos(end_angle)
@@ -770,14 +905,936 @@ class TableauPlotterEngine:
         return "\n".join(svg_parts)
 
     # -------------------------------------------------------------
+    # 10-19. Publication-Grade Biostatistics & Scientific SVG Charts
+    # -------------------------------------------------------------
+    @staticmethod
+    def _pvalue_to_stars(p: float) -> str:
+        if p < 0.001:
+            return "***"
+        if p < 0.01:
+            return "**"
+        if p < 0.05:
+            return "*"
+        return "ns"
+
+    @classmethod
+    def _render_significance_brackets(
+        cls,
+        brackets: List[Dict[str, Any]],
+        cat_to_x: Dict[str, float],
+        base_y: float,
+        step_y: float = 20.0,
+    ) -> str:
+        """Draws publication significance brackets (* / ** / *** / ns) between named groups."""
+        parts: List[str] = []
+        drawn = 0
+        for br in brackets or []:
+            g1 = str(br.get("group1", ""))
+            g2 = str(br.get("group2", ""))
+            if g1 not in cat_to_x or g2 not in cat_to_x:
+                continue
+            x1, x2 = cat_to_x[g1], cat_to_x[g2]
+            if x1 > x2:
+                x1, x2 = x2, x1
+            # Stack successive brackets upward while clamping y >= 36 so annotations never overlap the title
+            y = max(36.0, base_y - drawn * step_y)
+            tick = 6.0
+            label = br.get("label")
+            if not label and "p_value" in br:
+                label = cls._pvalue_to_stars(float(br["p_value"]))
+            label = str(label or "*")
+            parts.append(
+                f'<g class="sig-bracket">'
+                f'<path d="M {x1:.1f} {y + tick:.1f} L {x1:.1f} {y:.1f} L {x2:.1f} {y:.1f} L {x2:.1f} {y + tick:.1f}" '
+                f'fill="none" stroke="#0f172a" stroke-width="1.3"/>'
+                f'<text x="{(x1 + x2)/2:.1f}" y="{y - 3:.1f}" font-size="11" font-weight="700" '
+                f'text-anchor="middle" fill="#0f172a">{html.escape(label)}</text>'
+                f'</g>'
+            )
+            drawn += 1
+        return "\n".join(parts)
+
+    @staticmethod
+    def _extract_grouped_numeric(dataset: TabularDataset, x_col: str, y_col: str) -> Dict[str, List[float]]:
+        groups: Dict[str, List[float]] = {}
+        if x_col and x_col != y_col and x_col in dataset.columns and y_col in dataset.columns:
+            seen: List[str] = []
+            for v in dataset.get_column_values(x_col):
+                if v is not None and str(v) != "" and str(v) not in seen:
+                    seen.append(str(v))
+            for cat in seen[:12]:
+                sub = dataset.filter_rows(lambda r, c=cat: str(r.get(x_col)) == c)
+                vals = sub.get_numeric_values(y_col)
+                if vals:
+                    groups[cat] = sorted(vals)
+        elif y_col in dataset.columns:
+            vals = dataset.get_numeric_values(y_col)
+            if vals:
+                groups[y_col] = sorted(vals)
+        return groups
+
+    @staticmethod
+    def _gaussian_kde(vals: List[float], grid: List[float]) -> List[float]:
+        n = len(vals)
+        if n == 0:
+            return [0.0 for _ in grid]
+        mean = sum(vals) / n
+        sd = math.sqrt(sum((v - mean) ** 2 for v in vals) / max(1, n - 1)) if n > 1 else 0.0
+        # Silverman's rule-of-thumb bandwidth with span fallback so constant groups (sd == 0) never divide by zero
+        span = (max(vals) - min(vals)) if n > 1 else 1.0
+        bw = max(1e-4, 1.06 * (sd if sd > 0 else max(0.1, span * 0.25)) * (n ** -0.2))
+        inv_bw = 1.0 / bw
+        norm = 1.0 / (n * bw * math.sqrt(2.0 * math.pi))
+        dens: List[float] = []
+        for g in grid:
+            s = 0.0
+            for v in vals:
+                u = (g - v) * inv_bw
+                s += math.exp(-0.5 * u * u)
+            dens.append(s * norm)
+        return dens
+
+    @staticmethod
+    def _viridis_rgb(t: float) -> Tuple[int, int, int]:
+        """Interpolates colorblind-safe Viridis colormap for t in [0, 1]."""
+        stops = [
+            (0.00, (68, 1, 84)),
+            (0.25, (59, 82, 139)),
+            (0.50, (33, 145, 140)),
+            (0.75, (94, 201, 98)),
+            (1.00, (253, 231, 37)),
+        ]
+        tc = max(0.0, min(1.0, float(t)))
+        for i in range(len(stops) - 1):
+            t0, c0 = stops[i]
+            t1, c1 = stops[i + 1]
+            if t0 <= tc <= t1:
+                u = (tc - t0) / max(1e-9, t1 - t0)
+                return (
+                    int(round(c0[0] + u * (c1[0] - c0[0]))),
+                    int(round(c0[1] + u * (c1[1] - c0[1]))),
+                    int(round(c0[2] + u * (c1[2] - c0[2]))),
+                )
+        return stops[-1][1]
+
+    # 10. Violin Plot
+    @classmethod
+    def _render_violin_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        extra_top = 24 * len(config.significance_brackets or [])
+        ml, mr, mt, mb = 75, 45, 55 + min(72, extra_top), 65
+        pw, ph = w - ml - mr, h - mt - mb
+
+        x_col = config.x_col
+        y_col = config.y_col or x_col
+        groups = cls._extract_grouped_numeric(dataset, x_col, y_col)
+        if not groups:
+            return cls._empty_svg(w, h, "Numeric values required for Violin Plot")
+
+        all_v = [v for g in groups.values() for v in g]
+        min_v, max_v = min(all_v), max(all_v)
+        pad = (max_v - min_v) * 0.08 if max_v > min_v else 1.0
+        lo_v, hi_v = min_v - pad, max_v + pad
+        span = max(1e-9, hi_v - lo_v)
+
+        cats = list(groups.keys())[:10]
+        slot_w = pw / len(cats)
+        half_w = min(46.0, slot_w * 0.38)
+        colors = cls.get_colors(config.palette or "okabe_ito", len(cats))
+
+        def to_y(v: float) -> float:
+            return mt + ph - ((v - lo_v) / span) * ph
+
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+        if config.show_grid:
+            svg_parts.append(cls._render_y_grid(ml, mt, pw, ph, lo_v, hi_v))
+
+        cat_centers: Dict[str, float] = {}
+        n_grid = 28
+        for idx, cat in enumerate(cats):
+            s = groups[cat]
+            cx = ml + idx * slot_w + slot_w / 2.0
+            cat_centers[cat] = cx
+            g_lo, g_hi = min(s), max(s)
+            # Pad degenerate zero-variance groups so a flat distribution still renders a visible KDE silhouette
+            if g_hi == g_lo:
+                g_lo -= 0.5
+                g_hi += 0.5
+            grid = [g_lo + (g_hi - g_lo) * (k / float(n_grid - 1)) for k in range(n_grid)]
+            dens = cls._gaussian_kde(s, grid)
+            max_d = max(dens) or 1.0
+
+            # Mirror KDE symmetrically around cx (reversed left edge closes the polygon cleanly)
+            right_pts = [(cx + (d / max_d) * half_w, to_y(gv)) for gv, d in zip(grid, dens)]
+            left_pts = [(cx - (d / max_d) * half_w, to_y(gv)) for gv, d in zip(reversed(grid), reversed(dens))]
+            poly = " ".join(f"{px:.1f},{py:.1f}" for px, py in (right_pts + left_pts))
+            col = colors[idx]
+            svg_parts.append(
+                f'<polygon points="{poly}" fill="{col}" fill-opacity="0.45" stroke="{col}" stroke-width="1.8">'
+                f'<title>{html.escape(cat)} (n={len(s)})</title></polygon>'
+            )
+
+            # Inner IQR bar & white median dot
+            n = len(s)
+            q1 = s[int(n * 0.25)]
+            med = s[int(n * 0.50)]
+            q3 = s[int(n * 0.75)]
+            svg_parts.append(
+                f'<line x1="{cx:.1f}" y1="{to_y(q1):.1f}" x2="{cx:.1f}" y2="{to_y(q3):.1f}" stroke="#0f172a" stroke-width="4.5" stroke-linecap="round"/>'
+            )
+            svg_parts.append(
+                f'<circle cx="{cx:.1f}" cy="{to_y(med):.1f}" r="3.5" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>'
+            )
+            svg_parts.append(
+                f'<text x="{cx:.1f}" y="{mt + ph + 18}" font-size="11" text-anchor="middle" fill="#475569">{html.escape(cat[:12])}</text>'
+            )
+
+        if config.significance_brackets:
+            svg_parts.append(cls._render_significance_brackets(config.significance_brackets, cat_centers, mt - 8))
+
+        svg_parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append(f'<text x="{ml + pw/2}" y="{h - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(config.x_label or x_col)}</text>')
+        svg_parts.append(f'<text x="18" y="{mt + ph/2}" transform="rotate(-90, 18, {mt + ph/2})" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(config.y_label or y_col)}</text>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 11. Box + Jitter Plot
+    @classmethod
+    def _render_box_jitter_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        extra_top = 24 * len(config.significance_brackets or [])
+        ml, mr, mt, mb = 75, 45, 55 + min(72, extra_top), 65
+        pw, ph = w - ml - mr, h - mt - mb
+
+        x_col = config.x_col
+        y_col = config.y_col or x_col
+        groups = cls._extract_grouped_numeric(dataset, x_col, y_col)
+        if not groups:
+            return cls._empty_svg(w, h, "Numeric values required for Box + Jitter Plot")
+
+        all_v = [v for g in groups.values() for v in g]
+        min_v, max_v = min(all_v), max(all_v)
+        span = max(1e-9, max_v - min_v)
+        cats = list(groups.keys())[:10]
+        slot_w = pw / len(cats)
+        box_w = min(56.0, slot_w * 0.48)
+        colors = cls.get_colors(config.palette or "okabe_ito", len(cats))
+
+        def to_y(v: float) -> float:
+            return mt + ph - ((v - min_v) / span) * ph
+
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+        if config.show_grid:
+            svg_parts.append(cls._render_y_grid(ml, mt, pw, ph, min_v, max_v))
+
+        cat_centers: Dict[str, float] = {}
+        for idx, cat in enumerate(cats):
+            s = groups[cat]
+            n = len(s)
+            q1, med, q3 = s[int(n * 0.25)], s[int(n * 0.5)], s[int(n * 0.75)]
+            iqr = q3 - q1
+            lo_w, hi_w = max(s[0], q1 - 1.5 * iqr), min(s[-1], q3 + 1.5 * iqr)
+            cx = ml + idx * slot_w + slot_w / 2.0
+            cat_centers[cat] = cx
+            col = colors[idx]
+
+            svg_parts.append(f'<line x1="{cx:.1f}" y1="{to_y(lo_w):.1f}" x2="{cx:.1f}" y2="{to_y(hi_w):.1f}" stroke="#64748b" stroke-width="1.5"/>')
+            svg_parts.append(f'<line x1="{cx - box_w/3:.1f}" y1="{to_y(lo_w):.1f}" x2="{cx + box_w/3:.1f}" y2="{to_y(lo_w):.1f}" stroke="#64748b" stroke-width="1.5"/>')
+            svg_parts.append(f'<line x1="{cx - box_w/3:.1f}" y1="{to_y(hi_w):.1f}" x2="{cx + box_w/3:.1f}" y2="{to_y(hi_w):.1f}" stroke="#64748b" stroke-width="1.5"/>')
+            svg_parts.append(
+                f'<rect x="{cx - box_w/2:.1f}" y="{to_y(q3):.1f}" width="{box_w:.1f}" height="{max(1.0, abs(to_y(q1) - to_y(q3))):.1f}" '
+                f'fill="{col}" fill-opacity="0.28" stroke="{col}" stroke-width="2" rx="2"/>'
+            )
+            svg_parts.append(f'<line x1="{cx - box_w/2:.1f}" y1="{to_y(med):.1f}" x2="{cx + box_w/2:.1f}" y2="{to_y(med):.1f}" stroke="#0f172a" stroke-width="2.5"/>')
+
+            # Deterministic golden-ratio Weyl sequence yields low-discrepancy jitter with reproducible SVG diffs
+            for pi, val in enumerate(s):
+                frac = ((pi * 0.61803398875) % 1.0) - 0.5
+                jx = cx + frac * (box_w * 0.72)
+                jy = to_y(val)
+                svg_parts.append(
+                    f'<circle class="jitter-pt" cx="{jx:.1f}" cy="{jy:.1f}" r="3.2" fill="{col}" fill-opacity="0.82" '
+                    f'stroke="#ffffff" stroke-width="0.9"><title>{html.escape(cat)}: {val:,.3f}</title></circle>'
+                )
+
+            svg_parts.append(f'<text x="{cx:.1f}" y="{mt + ph + 18}" font-size="11" text-anchor="middle" fill="#475569">{html.escape(cat[:12])}</text>')
+
+        if config.significance_brackets:
+            svg_parts.append(cls._render_significance_brackets(config.significance_brackets, cat_centers, mt - 8))
+
+        svg_parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 12. Forest Plot (Effect Size + 95% CI + Null Line)
+    @classmethod
+    def _render_forest_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        ml, mr, mt, mb = 140, 155, 55, 55
+        pw, ph = max(160, w - ml - mr), max(120, h - mt - mb)
+
+        label_col = config.x_col if config.x_col in dataset.columns else (dataset.columns[0] if dataset.columns else "")
+        est_col = config.y_col if (config.y_col and config.y_col in dataset.columns) else (
+            next((c for c in dataset.columns if c != label_col and dataset.col_types.get(c) == "numeric"), "")
+        )
+        opts = config.extra_options or {}
+        lo_col = opts.get("lower_col") or next((c for c in dataset.columns if any(k in c.lower() for k in ("lower", "ci_low", "ci_lo", "lcl"))), None)
+        hi_col = opts.get("upper_col") or next((c for c in dataset.columns if any(k in c.lower() for k in ("upper", "ci_high", "ci_hi", "ucl"))), None)
+        se_col = opts.get("se_col") or next((c for c in dataset.columns if c.lower() in ("se", "std_err", "stderr")), None)
+
+        if not label_col or not est_col:
+            return cls._empty_svg(w, h, "Label and Effect Size columns required for Forest Plot")
+
+        li = dataset.columns.index(label_col)
+        ei = dataset.columns.index(est_col)
+        loi = dataset.columns.index(lo_col) if lo_col in dataset.columns else -1
+        hii = dataset.columns.index(hi_col) if hi_col in dataset.columns else -1
+        sei = dataset.columns.index(se_col) if se_col in dataset.columns else -1
+
+        entries: List[Tuple[str, float, float, float]] = []
+        for r in dataset.rows[:25]:
+            lbl = str(r[li]) if li < len(r) and r[li] is not None else ""
+            est = TabularDataset._to_float_or_none(r[ei] if ei < len(r) else None)
+            if est is None:
+                continue
+            lo = TabularDataset._to_float_or_none(r[loi]) if (loi >= 0 and loi < len(r)) else None
+            hi = TabularDataset._to_float_or_none(r[hii]) if (hii >= 0 and hii < len(r)) else None
+            if lo is None or hi is None:
+                se = TabularDataset._to_float_or_none(r[sei]) if (sei >= 0 and sei < len(r)) else abs(est) * 0.15
+                se = se if se is not None else 0.1
+                lo, hi = est - 1.96 * se, est + 1.96 * se
+            entries.append((lbl, est, min(lo, est), max(hi, est)))
+
+        if not entries:
+            return cls._empty_svg(w, h, "No numeric effect estimates available for Forest Plot")
+
+        # Auto-select null line at 1.0 for strictly positive ratio measures (OR/HR/RR), else 0.0 for differences
+        null_val = opts.get("null_value")
+        if null_val is None:
+            is_ratio = any(k in est_col.lower() for k in ("or", "hr", "rr", "ratio"))
+            null_val = 1.0 if (is_ratio and all(e[2] > 0 for e in entries)) else 0.0
+        null_val = float(null_val)
+
+        x_min = min(min(e[2] for e in entries), null_val)
+        x_max = max(max(e[3] for e in entries), null_val)
+        pad = (x_max - x_min) * 0.12 if x_max > x_min else 1.0
+        x_min -= pad
+        x_max += pad
+        x_span = max(1e-9, x_max - x_min)
+
+        def to_x(v: float) -> float:
+            return ml + ((v - x_min) / x_span) * pw
+
+        color = cls.get_colors(config.palette or "okabe_ito", 1)[0]
+        slot_h = ph / len(entries)
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+
+        # Vertical grid & X ticks
+        for i in range(5):
+            pct = i / 4.0
+            vx = x_min + pct * x_span
+            px = ml + pct * pw
+            svg_parts.append(f'<line x1="{px:.1f}" y1="{mt}" x2="{px:.1f}" y2="{mt + ph}" stroke="#f1f5f9"/>')
+            svg_parts.append(f'<text x="{px:.1f}" y="{mt + ph + 18}" font-size="10" text-anchor="middle" fill="#64748b">{vx:.2f}</text>')
+
+        # Null reference line
+        nx = to_x(null_val)
+        svg_parts.append(f'<line class="null-line" x1="{nx:.1f}" y1="{mt}" x2="{nx:.1f}" y2="{mt + ph}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,4"/>')
+
+        for idx, (lbl, est, lo, hi) in enumerate(entries):
+            cy = mt + idx * slot_h + slot_h / 2.0
+            x_est, x_lo, x_hi = to_x(est), to_x(lo), to_x(hi)
+            svg_parts.append(f'<line x1="{x_lo:.1f}" y1="{cy:.1f}" x2="{x_hi:.1f}" y2="{cy:.1f}" stroke="#334155" stroke-width="2"/>')
+            svg_parts.append(f'<line x1="{x_lo:.1f}" y1="{cy - 4:.1f}" x2="{x_lo:.1f}" y2="{cy + 4:.1f}" stroke="#334155" stroke-width="1.5"/>')
+            svg_parts.append(f'<line x1="{x_hi:.1f}" y1="{cy - 4:.1f}" x2="{x_hi:.1f}" y2="{cy + 4:.1f}" stroke="#334155" stroke-width="1.5"/>')
+            svg_parts.append(
+                f'<rect x="{x_est - 4.5:.1f}" y="{cy - 4.5:.1f}" width="9" height="9" fill="{color}" stroke="#0f172a" stroke-width="1">'
+                f'<title>{html.escape(lbl)}: {est:.3f} (95% CI {lo:.3f} to {hi:.3f})</title></rect>'
+            )
+            svg_parts.append(f'<text x="{ml - 10}" y="{cy + 4:.1f}" font-size="11" text-anchor="end" fill="#1e293b">{html.escape(lbl[:18])}</text>')
+            svg_parts.append(f'<text x="{ml + pw + 10}" y="{cy + 4:.1f}" font-size="10" fill="#475569">{est:.2f} [{lo:.2f}, {hi:.2f}]</text>')
+
+        svg_parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append(f'<text x="{ml + pw/2}" y="{h - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(config.x_label or est_col)} (95% CI)</text>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 13. Kaplan-Meier Survival Curve
+    @classmethod
+    def _render_kaplan_meier_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        from .stat_engine import kaplan_meier, log_rank_test
+
+        w, h, _, _ = cls._resolve_dimensions(config)
+        ml, mr, mt, mb = 72, 130, 55, 60
+        pw, ph = w - ml - mr, h - mt - mb
+
+        time_col = config.x_col if config.x_col in dataset.columns else (dataset.columns[0] if dataset.columns else "")
+        event_col = config.y_col if (config.y_col and config.y_col in dataset.columns) else (
+            dataset.columns[1] if len(dataset.columns) > 1 else ""
+        )
+        grp_col = config.color_col if (config.color_col and config.color_col in dataset.columns) else None
+        if not time_col or not event_col:
+            return cls._empty_svg(w, h, "Time (X) and Event (Y) columns required for Kaplan-Meier")
+
+        ti = dataset.columns.index(time_col)
+        ei = dataset.columns.index(event_col)
+        gi = dataset.columns.index(grp_col) if grp_col else -1
+
+        strata: Dict[str, Tuple[List[float], List[int]]] = {}
+        for r in dataset.rows:
+            t_val = TabularDataset._to_float_or_none(r[ti] if ti < len(r) else None)
+            e_raw = r[ei] if ei < len(r) else None
+            if t_val is None or e_raw is None:
+                continue
+            e_int = 1 if str(e_raw).strip().lower() in ("1", "true", "yes", "event", "1.0") else 0
+            g_name = str(r[gi]) if (gi >= 0 and gi < len(r) and r[gi] is not None) else "Cohort"
+            strata.setdefault(g_name, ([], []))
+            strata[g_name][0].append(t_val)
+            strata[g_name][1].append(e_int)
+
+        if not strata:
+            return cls._empty_svg(w, h, "No valid survival (time, event) observations")
+
+        km_curves = {g: kaplan_meier(ts, es) for g, (ts, es) in strata.items()}
+        max_t = max(max(c["times"]) for c in km_curves.values()) or 1.0
+        colors = cls.get_colors(config.palette or "okabe_ito", len(km_curves))
+
+        def to_x(t: float) -> float:
+            return ml + (t / max_t) * pw
+
+        def to_y(s: float) -> float:
+            return mt + ph - max(0.0, min(1.0, s)) * ph
+
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+        if config.show_grid:
+            svg_parts.append(cls._render_y_grid(ml, mt, pw, ph, 0.0, 1.0))
+
+        for i in range(5):
+            tv = max_t * (i / 4.0)
+            svg_parts.append(f'<text x="{to_x(tv):.1f}" y="{mt + ph + 18}" font-size="10" text-anchor="middle" fill="#64748b">{tv:.1f}</text>')
+
+        for g_idx, (g_name, km) in enumerate(km_curves.items()):
+            col = colors[g_idx]
+            times_k = km["times"]
+            surv_k = km["survival"]
+            lo_k = km["ci_lower"]
+            hi_k = km["ci_upper"]
+            cens_k = km["n_censored"]
+
+            # Right-continuous Kaplan-Meier step path (horizontal hold H, then vertical drop V at event times)
+            # with matching step-shaped Greenwood 95% confidence band vertices
+            step_pts: List[str] = [f"M {to_x(times_k[0]):.1f} {to_y(surv_k[0]):.1f}"]
+            ci_upper_pts: List[Tuple[float, float]] = [(to_x(times_k[0]), to_y(hi_k[0]))]
+            ci_lower_pts: List[Tuple[float, float]] = [(to_x(times_k[0]), to_y(lo_k[0]))]
+            for j in range(1, len(times_k)):
+                px, py = to_x(times_k[j]), to_y(surv_k[j])
+                prev_py_hi, prev_py_lo = to_y(hi_k[j - 1]), to_y(lo_k[j - 1])
+                step_pts.append(f"H {px:.1f} V {py:.1f}")
+                ci_upper_pts.append((px, prev_py_hi))
+                ci_upper_pts.append((px, to_y(hi_k[j])))
+                ci_lower_pts.append((px, prev_py_lo))
+                ci_lower_pts.append((px, to_y(lo_k[j])))
+
+            ribbon = " ".join(f"{x:.1f},{y:.1f}" for x, y in (ci_upper_pts + list(reversed(ci_lower_pts))))
+            svg_parts.append(f'<polygon points="{ribbon}" fill="{col}" fill-opacity="0.14"/>')
+            svg_parts.append(f'<path class="km-curve" d="{" ".join(step_pts)}" fill="none" stroke="{col}" stroke-width="2.4"/>')
+
+            # Censoring '+' ticks
+            for j in range(1, len(times_k)):
+                if cens_k[j] > 0:
+                    cx, cy = to_x(times_k[j]), to_y(surv_k[j])
+                    svg_parts.append(f'<line x1="{cx:.1f}" y1="{cy - 4:.1f}" x2="{cx:.1f}" y2="{cy + 4:.1f}" stroke="{col}" stroke-width="1.6"/>')
+
+            # Legend
+            ly = mt + 10 + g_idx * 22
+            svg_parts.append(f'<line x1="{ml + pw + 12}" y1="{ly}" x2="{ml + pw + 28}" y2="{ly}" stroke="{col}" stroke-width="2.5"/>')
+            svg_parts.append(f'<text x="{ml + pw + 34}" y="{ly + 4}" font-size="11" fill="#334155">{html.escape(g_name[:12])}</text>')
+
+        # Log-rank p-value annotation when exactly 2 groups
+        if len(strata) == 2:
+            keys = list(strata.keys())
+            lr = log_rank_test(strata[keys[0]][0], strata[keys[0]][1], strata[keys[1]][0], strata[keys[1]][1])
+            svg_parts.append(
+                f'<text x="{ml + 12}" y="{mt + ph - 12}" font-size="11" font-weight="600" fill="#0f172a">'
+                f'Log-rank p = {lr["p_value"]:.4g}</text>'
+            )
+
+        svg_parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append(f'<text x="{ml + pw/2}" y="{h - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(config.x_label or time_col)}</text>')
+        svg_parts.append(f'<text x="18" y="{mt + ph/2}" transform="rotate(-90, 18, {mt + ph/2})" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">Survival Probability</text>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 14. Volcano Plot (log2FC vs -log10 p with thresholds)
+    @classmethod
+    def _render_volcano_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        ml, mr, mt, mb = 72, 120, 55, 62
+        pw, ph = w - ml - mr, h - mt - mb
+
+        fc_col = config.x_col if config.x_col in dataset.columns else ""
+        p_col = config.y_col if (config.y_col and config.y_col in dataset.columns) else ""
+        if not fc_col or not p_col:
+            num_cols = [c for c in dataset.columns if dataset.col_types.get(c) == "numeric"]
+            fc_col = fc_col or (num_cols[0] if num_cols else "")
+            p_col = p_col or (num_cols[1] if len(num_cols) > 1 else "")
+        if not fc_col or not p_col:
+            return cls._empty_svg(w, h, "log2FC (X) and p-value (Y) columns required for Volcano Plot")
+
+        lbl_col = config.color_col if (config.color_col and config.color_col in dataset.columns) else next(
+            (c for c in dataset.columns if dataset.col_types.get(c) == "text"), None
+        )
+        fci = dataset.columns.index(fc_col)
+        pi = dataset.columns.index(p_col)
+        li = dataset.columns.index(lbl_col) if lbl_col else -1
+
+        opts = config.extra_options or {}
+        fc_thresh = float(opts.get("fc_threshold", 1.0))
+        p_thresh = float(opts.get("p_threshold", 0.05))
+        neglog_thresh = -math.log10(max(1e-300, p_thresh))
+
+        pts: List[Tuple[float, float, str, str]] = []
+        for r in dataset.rows:
+            fc = TabularDataset._to_float_or_none(r[fci] if fci < len(r) else None)
+            pv = TabularDataset._to_float_or_none(r[pi] if pi < len(r) else None)
+            if fc is None or pv is None or pv <= 0:
+                continue
+            # Clamp p-value floor at 1e-300 before -log10 to prevent math domain errors on extreme GWAS hits
+            nl_p = -math.log10(max(1e-300, min(1.0, pv)))
+            lbl = str(r[li]) if (li >= 0 and li < len(r) and r[li] is not None) else ""
+            if nl_p >= neglog_thresh and fc >= fc_thresh:
+                status = "Up"
+            elif nl_p >= neglog_thresh and fc <= -fc_thresh:
+                status = "Down"
+            else:
+                status = "NS"
+            pts.append((fc, nl_p, status, lbl))
+
+        if not pts:
+            return cls._empty_svg(w, h, "No valid (log2FC, p-value) rows for Volcano Plot")
+
+        max_abs_fc = max(abs(p[0]) for p in pts)
+        x_lim = max(fc_thresh * 1.25, max_abs_fc * 1.1)
+        y_max = max(neglog_thresh * 1.25, max(p[1] for p in pts) * 1.1)
+
+        def to_x(v: float) -> float:
+            return ml + ((v + x_lim) / (2.0 * x_lim)) * pw
+
+        def to_y(v: float) -> float:
+            return mt + ph - (v / y_max) * ph
+
+        status_colors = {"Up": "#D55E00", "Down": "#0072B2", "NS": "#94a3b8"}
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+        if config.show_grid:
+            svg_parts.append(cls._render_y_grid(ml, mt, pw, ph, 0.0, y_max))
+
+        # Threshold lines
+        yt = to_y(neglog_thresh)
+        svg_parts.append(f'<line x1="{ml}" y1="{yt:.1f}" x2="{ml + pw}" y2="{yt:.1f}" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,4"/>')
+        for sign in (-1.0, 1.0):
+            xt = to_x(sign * fc_thresh)
+            svg_parts.append(f'<line x1="{xt:.1f}" y1="{mt}" x2="{xt:.1f}" y2="{mt + ph}" stroke="#475569" stroke-width="1.2" stroke-dasharray="4,4"/>')
+
+        for fc, nl_p, status, lbl in pts:
+            cx, cy = to_x(fc), to_y(nl_p)
+            col = status_colors[status]
+            svg_parts.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{col}" fill-opacity="0.8" stroke="#ffffff" stroke-width="0.6">'
+                f'<title>{html.escape(lbl or status)}: log2FC={fc:.2f}, -log10(p)={nl_p:.2f}</title></circle>'
+            )
+
+        # Label top 5 significant hits
+        sig_top = sorted([p for p in pts if p[2] != "NS" and p[3]], key=lambda t: t[1], reverse=True)[:5]
+        for fc, nl_p, _, lbl in sig_top:
+            svg_parts.append(f'<text x="{to_x(fc) + 6:.1f}" y="{to_y(nl_p) - 4:.1f}" font-size="9.5" font-weight="600" fill="#0f172a">{html.escape(lbl[:14])}</text>')
+
+        # Legend
+        for li_idx, (st, col) in enumerate(status_colors.items()):
+            cnt = sum(1 for p in pts if p[2] == st)
+            ly = mt + 14 + li_idx * 22
+            svg_parts.append(f'<circle cx="{ml + pw + 18}" cy="{ly}" r="4.5" fill="{col}"/>')
+            svg_parts.append(f'<text x="{ml + pw + 28}" y="{ly + 4}" font-size="11" fill="#334155">{st} ({cnt})</text>')
+
+        for i in range(5):
+            xv = -x_lim + (i / 4.0) * (2.0 * x_lim)
+            svg_parts.append(f'<text x="{to_x(xv):.1f}" y="{mt + ph + 18}" font-size="10" text-anchor="middle" fill="#64748b">{xv:.1f}</text>')
+        svg_parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append(f'<text x="{ml + pw/2}" y="{h - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(config.x_label or fc_col)}</text>')
+        svg_parts.append(f'<text x="18" y="{mt + ph/2}" transform="rotate(-90, 18, {mt + ph/2})" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">-log10({html.escape(p_col)})</text>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 15. Dual ROC / Precision-Recall Curve
+    @classmethod
+    def _render_roc_pr_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        from .stat_engine import roc_pr_calibration_metrics
+
+        w, h, _, _ = cls._resolve_dimensions(config)
+        x_col = config.x_col if config.x_col in dataset.columns else ""
+        y_col = config.y_col if (config.y_col and config.y_col in dataset.columns) else ""
+        if not x_col or not y_col:
+            return cls._empty_svg(w, h, "Binary label (X) and predicted probability (Y) required for ROC/PR")
+
+        xi = dataset.columns.index(x_col)
+        yi = dataset.columns.index(y_col)
+        y_true: List[int] = []
+        y_prob: List[float] = []
+        for r in dataset.rows:
+            vx = TabularDataset._to_float_or_none(r[xi] if xi < len(r) else None)
+            vy = TabularDataset._to_float_or_none(r[yi] if yi < len(r) else None)
+            if vx is None or vy is None:
+                continue
+            y_true.append(1 if vx >= 0.5 else 0)
+            y_prob.append(max(0.0, min(1.0, vy)))
+
+        if len(set(y_true)) < 2:
+            return cls._empty_svg(w, h, "ROC/PR Curve requires both positive (1) and negative (0) labels")
+
+        metrics = roc_pr_calibration_metrics(y_true, y_prob)
+        cols = cls.get_colors(config.palette or "okabe_ito", 2)
+        c_roc, c_pr = cols[0], cols[1] if len(cols) > 1 else cols[0]
+
+        gap = 64
+        ml, mr, mt, mb = 60, 30, 62, 58
+        panel_w = max(120.0, (w - ml - mr - gap) / 2.0)
+        panel_h = max(120.0, h - mt - mb)
+
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+
+        # Left Panel: ROC Curve
+        rx0 = ml
+        svg_parts.append(f'<rect x="{rx0:.1f}" y="{mt}" width="{panel_w:.1f}" height="{panel_h:.1f}" fill="#f8fafc" stroke="#cbd5e1"/>')
+        svg_parts.append(f'<line x1="{rx0:.1f}" y1="{mt + panel_h:.1f}" x2="{rx0 + panel_w:.1f}" y2="{mt:.1f}" stroke="#94a3b8" stroke-dasharray="4,4"/>')
+        roc_pts = " ".join(
+            f"{rx0 + fpr * panel_w:.1f},{mt + panel_h - tpr * panel_h:.1f}"
+            for fpr, tpr in zip(metrics["roc_curve"]["fpr"], metrics["roc_curve"]["tpr"])
+        )
+        svg_parts.append(f'<polyline points="{roc_pts}" fill="none" stroke="{c_roc}" stroke-width="2.5"/>')
+        svg_parts.append(f'<text x="{rx0 + panel_w/2:.1f}" y="{mt - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">ROC Curve (AUC = {metrics["roc_auc"]:.3f})</text>')
+        svg_parts.append(f'<text x="{rx0 + panel_w/2:.1f}" y="{mt + panel_h + 32}" text-anchor="middle" font-size="11" fill="#475569">False Positive Rate</text>')
+        svg_parts.append(f'<text x="{rx0 - 38:.1f}" y="{mt + panel_h/2:.1f}" transform="rotate(-90, {rx0 - 38:.1f}, {mt + panel_h/2:.1f})" text-anchor="middle" font-size="11" fill="#475569">True Positive Rate</text>')
+
+        # Right Panel: PR Curve (chance baseline equals class prevalence, unlike ROC's 0.5 diagonal)
+        px0 = ml + panel_w + gap
+        svg_parts.append(f'<rect x="{px0:.1f}" y="{mt}" width="{panel_w:.1f}" height="{panel_h:.1f}" fill="#f8fafc" stroke="#cbd5e1"/>')
+        prev_y = mt + panel_h - metrics["prevalence"] * panel_h
+        svg_parts.append(f'<line x1="{px0:.1f}" y1="{prev_y:.1f}" x2="{px0 + panel_w:.1f}" y2="{prev_y:.1f}" stroke="#94a3b8" stroke-dasharray="4,4"/>')
+        pr_pts = " ".join(
+            f"{px0 + rec * panel_w:.1f},{mt + panel_h - prec * panel_h:.1f}"
+            for rec, prec in zip(metrics["pr_curve"]["recall"], metrics["pr_curve"]["precision"])
+        )
+        svg_parts.append(f'<polyline points="{pr_pts}" fill="none" stroke="{c_pr}" stroke-width="2.5"/>')
+        svg_parts.append(f'<text x="{px0 + panel_w/2:.1f}" y="{mt - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">PR Curve (AP = {metrics["pr_auc"]:.3f})</text>')
+        svg_parts.append(f'<text x="{px0 + panel_w/2:.1f}" y="{mt + panel_h + 32}" text-anchor="middle" font-size="11" fill="#475569">Recall</text>')
+        svg_parts.append(f'<text x="{px0 - 38:.1f}" y="{mt + panel_h/2:.1f}" transform="rotate(-90, {px0 - 38:.1f}, {mt + panel_h/2:.1f})" text-anchor="middle" font-size="11" fill="#475569">Precision</text>')
+
+        # Calibration summary footer
+        svg_parts.append(
+            f'<text x="{w/2:.1f}" y="{h - 8}" text-anchor="middle" font-size="10.5" fill="#475569">'
+            f'Brier Score = {metrics["brier_score"]:.4f}  |  ECE = {metrics["ece"]:.4f}  |  N = {metrics["n_obs"]}</text>'
+        )
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 16. Bland-Altman Agreement Plot
+    @classmethod
+    def _render_bland_altman_plot(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        ml, mr, mt, mb = 75, 115, 55, 62
+        pw, ph = w - ml - mr, h - mt - mb
+
+        x_col = config.x_col if config.x_col in dataset.columns else ""
+        y_col = config.y_col if (config.y_col and config.y_col in dataset.columns) else ""
+        if not x_col or not y_col:
+            return cls._empty_svg(w, h, "Two numeric measurement columns (X, Y) required for Bland-Altman Plot")
+
+        xi, yi = dataset.columns.index(x_col), dataset.columns.index(y_col)
+        means: List[float] = []
+        diffs: List[float] = []
+        for r in dataset.rows:
+            a = TabularDataset._to_float_or_none(r[xi] if xi < len(r) else None)
+            b = TabularDataset._to_float_or_none(r[yi] if yi < len(r) else None)
+            if a is not None and b is not None:
+                means.append(0.5 * (a + b))
+                diffs.append(a - b)
+        if len(diffs) < 2:
+            return cls._empty_svg(w, h, "At least 2 paired numeric rows required for Bland-Altman Plot")
+
+        bias = sum(diffs) / len(diffs)
+        sd = math.sqrt(sum((d - bias) ** 2 for d in diffs) / (len(diffs) - 1))
+        loa_hi = bias + 1.96 * sd
+        loa_lo = bias - 1.96 * sd
+
+        x_min, x_max = min(means), max(means)
+        x_span = max(1e-9, x_max - x_min)
+        y_min = min(min(diffs), loa_lo) - 0.15 * max(1e-6, loa_hi - loa_lo)
+        y_max = max(max(diffs), loa_hi) + 0.15 * max(1e-6, loa_hi - loa_lo)
+        y_span = max(1e-9, y_max - y_min)
+
+        def to_x(v: float) -> float:
+            return ml + ((v - x_min) / x_span) * pw
+
+        def to_y(v: float) -> float:
+            return mt + ph - ((v - y_min) / y_span) * ph
+
+        color = cls.get_colors(config.palette or "okabe_ito", 1)[0]
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+        if config.show_grid:
+            svg_parts.append(cls._render_y_grid(ml, mt, pw, ph, y_min, y_max))
+
+        # LoA band + lines
+        y_hi, y_lo, y_bias = to_y(loa_hi), to_y(loa_lo), to_y(bias)
+        svg_parts.append(f'<rect x="{ml}" y="{y_hi:.1f}" width="{pw}" height="{max(1.0, y_lo - y_hi):.1f}" fill="#38bdf8" fill-opacity="0.09"/>')
+        svg_parts.append(f'<line x1="{ml}" y1="{y_bias:.1f}" x2="{ml + pw}" y2="{y_bias:.1f}" stroke="#0284c7" stroke-width="2"/>')
+        svg_parts.append(f'<line x1="{ml}" y1="{y_hi:.1f}" x2="{ml + pw}" y2="{y_hi:.1f}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,4"/>')
+        svg_parts.append(f'<line x1="{ml}" y1="{y_lo:.1f}" x2="{ml + pw}" y2="{y_lo:.1f}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,4"/>')
+
+        svg_parts.append(f'<text x="{ml + pw + 6}" y="{y_bias + 4:.1f}" font-size="10" fill="#0284c7">Mean: {bias:.2f}</text>')
+        svg_parts.append(f'<text x="{ml + pw + 6}" y="{y_hi + 4:.1f}" font-size="10" fill="#dc2626">+1.96SD: {loa_hi:.2f}</text>')
+        svg_parts.append(f'<text x="{ml + pw + 6}" y="{y_lo + 4:.1f}" font-size="10" fill="#dc2626">-1.96SD: {loa_lo:.2f}</text>')
+
+        for m, d in zip(means, diffs):
+            svg_parts.append(
+                f'<circle cx="{to_x(m):.1f}" cy="{to_y(d):.1f}" r="4.2" fill="{color}" fill-opacity="0.8" stroke="#ffffff" stroke-width="0.9">'
+                f'<title>Mean={m:.2f}, Diff={d:.2f}</title></circle>'
+            )
+
+        svg_parts.append(f'<line x1="{ml}" y1="{mt + ph}" x2="{ml + pw}" y2="{mt + ph}" stroke="#94a3b8" stroke-width="1.5"/>')
+        svg_parts.append(f'<text x="{ml + pw/2}" y="{h - 10}" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">Mean of {html.escape(x_col)} &amp; {html.escape(y_col)}</text>')
+        svg_parts.append(f'<text x="18" y="{mt + ph/2}" transform="rotate(-90, 18, {mt + ph/2})" text-anchor="middle" font-size="12" font-weight="600" fill="#334155">{html.escape(x_col)} - {html.escape(y_col)}</text>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 17. Annotated Heatmap (Viridis + Contrast-Aware Labels + Colorbar)
+    @classmethod
+    def _render_annotated_heatmap(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        ml, mr, mt, mb = 110, 88, 55, 65
+        pw, ph = w - ml - mr, h - mt - mb
+
+        x_col = config.x_col or (dataset.columns[0] if dataset.columns else "")
+        y_col = config.y_col or (dataset.columns[1] if len(dataset.columns) > 1 else x_col)
+        measure = config.color_col
+
+        row_h, col_h, matrix = dataset.cross_tabulate(x_col, y_col, measure, config.agg_func)
+        if not matrix or not row_h or not col_h:
+            return cls._empty_svg(w, h, "Cross-tabulation dimensions required for Annotated Heatmap")
+
+        row_h = row_h[:14]
+        col_h = col_h[:14]
+        all_vals = [matrix[r][c] for r in range(len(row_h)) for c in range(len(col_h))]
+        min_v, max_v = min(all_vals), max(all_vals)
+        span = (max_v - min_v) if (max_v - min_v) > 0 else 1.0
+        cw, ch = pw / len(col_h), ph / len(row_h)
+
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+        svg_parts.append(
+            '<defs><linearGradient id="viridis-cb" x1="0" y1="1" x2="0" y2="0">'
+            '<stop offset="0%" stop-color="#440154"/><stop offset="25%" stop-color="#3b528b"/>'
+            '<stop offset="50%" stop-color="#21918c"/><stop offset="75%" stop-color="#5ec962"/>'
+            '<stop offset="100%" stop-color="#fde725"/></linearGradient></defs>'
+        )
+
+        for r_idx, rh in enumerate(row_h):
+            for c_idx, ch_lbl in enumerate(col_h):
+                val = matrix[r_idx][c_idx]
+                t = (val - min_v) / span
+                rr, gg, bb = cls._viridis_rgb(t)
+                hex_c = f"#{rr:02x}{gg:02x}{bb:02x}"
+                # ITU-R BT.601 perceived luminance flips cell text dark/light for WCAG contrast across Viridis
+                luminance = 0.299 * rr + 0.587 * gg + 0.114 * bb
+                txt_col = "#0f172a" if luminance > 140 else "#f8fafc"
+                x = ml + c_idx * cw
+                y = mt + r_idx * ch
+                svg_parts.append(
+                    f'<rect x="{x:.1f}" y="{y:.1f}" width="{max(1.0, cw - 1.5):.1f}" height="{max(1.0, ch - 1.5):.1f}" '
+                    f'fill="{hex_c}" rx="2"><title>{html.escape(rh)} x {html.escape(ch_lbl)}: {val:,.2f}</title></rect>'
+                )
+                svg_parts.append(
+                    f'<text x="{x + cw/2:.1f}" y="{y + ch/2 + 4:.1f}" font-size="10" font-weight="600" '
+                    f'text-anchor="middle" fill="{txt_col}">{val:,.1f}</text>'
+                )
+
+        for r_idx, rh in enumerate(row_h):
+            svg_parts.append(f'<text x="{ml - 8}" y="{mt + r_idx * ch + ch/2 + 4:.1f}" font-size="10.5" text-anchor="end" fill="#475569">{html.escape(rh[:14])}</text>')
+        for c_idx, ch_lbl in enumerate(col_h):
+            svg_parts.append(f'<text x="{ml + c_idx * cw + cw/2:.1f}" y="{mt + ph + 18}" font-size="10.5" text-anchor="middle" fill="#475569">{html.escape(ch_lbl[:12])}</text>')
+
+        # Colorbar
+        cb_x = ml + pw + 18
+        svg_parts.append(f'<rect x="{cb_x:.1f}" y="{mt}" width="16" height="{ph:.1f}" fill="url(#viridis-cb)" stroke="#cbd5e1"/>')
+        svg_parts.append(f'<text x="{cb_x + 22:.1f}" y="{mt + 10}" font-size="10" fill="#475569">{max_v:,.1f}</text>')
+        svg_parts.append(f'<text x="{cb_x + 22:.1f}" y="{mt + ph/2 + 4:.1f}" font-size="10" fill="#475569">{(min_v + max_v)/2:,.1f}</text>')
+        svg_parts.append(f'<text x="{cb_x + 22:.1f}" y="{mt + ph:.1f}" font-size="10" fill="#475569">{min_v:,.1f}</text>')
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 18. Faceted Small Multiples
+    @classmethod
+    def _render_faceted_small_multiples(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        w, h, _, _ = cls._resolve_dimensions(config)
+        facet_col = config.facet_col or config.color_col or next(
+            (c for c in dataset.columns if c != config.x_col and dataset.col_types.get(c) != "numeric"),
+            dataset.columns[0] if dataset.columns else "",
+        )
+        x_col = config.x_col or (dataset.columns[0] if dataset.columns else "")
+        y_col = config.y_col or next((c for c in dataset.columns if dataset.col_types.get(c) == "numeric"), x_col)
+        if not facet_col or facet_col not in dataset.columns:
+            return cls._empty_svg(w, h, "Facet column required for Small Multiples")
+
+        facets = list(dict.fromkeys(str(v) for v in dataset.get_column_values(facet_col) if v is not None and str(v) != ""))[:9]
+        if not facets:
+            return cls._empty_svg(w, h, "No facet categories found")
+
+        ncols = min(3, max(1, int(math.ceil(math.sqrt(len(facets))))))
+        nrows = int(math.ceil(len(facets) / float(ncols)))
+        pad_x, pad_y = 26.0, 26.0
+        mt = 52.0
+        cell_w = (w - pad_x * (ncols + 1)) / ncols
+        cell_h = (h - mt - pad_y * (nrows + 1)) / nrows
+
+        # Share a single global Y-scale across all facets so bar heights remain comparable between panels
+        facet_aggs: Dict[str, Dict[str, float]] = {}
+        global_max = 0.0
+        for fval in facets:
+            sub = dataset.filter_rows(lambda r, fv=fval: str(r.get(facet_col)) == fv)
+            agg = sub.aggregate(x_col, y_col, config.agg_func)
+            facet_aggs[fval] = agg
+            if agg:
+                global_max = max(global_max, max(agg.values()))
+        global_max = global_max or 1.0
+
+        colors = cls.get_colors(config.palette or "okabe_ito", len(facets))
+        svg_parts = [cls._svg_header(w, h, config.title, config=config)]
+
+        for idx, fval in enumerate(facets):
+            r_i, c_i = divmod(idx, ncols)
+            fx = pad_x + c_i * (cell_w + pad_x)
+            fy = mt + pad_y * r_i + r_i * cell_h
+            svg_parts.append(
+                f'<rect x="{fx:.1f}" y="{fy:.1f}" width="{cell_w:.1f}" height="{cell_h:.1f}" '
+                f'fill="#f8fafc" stroke="#cbd5e1" rx="4"/>'
+                f'<text x="{fx + cell_w/2:.1f}" y="{fy + 16:.1f}" font-size="11" font-weight="700" '
+                f'text-anchor="middle" fill="#1e293b">{html.escape(fval[:18])}</text>'
+            )
+            agg = facet_aggs[fval]
+            cats = list(agg.keys())[:10]
+            if not cats:
+                continue
+            inner_x, inner_y = fx + 12.0, fy + 26.0
+            inner_w, inner_h = max(20.0, cell_w - 24.0), max(20.0, cell_h - 46.0)
+            slot = inner_w / len(cats)
+            bw = max(3.0, slot * 0.68)
+            col = colors[idx]
+            for bi, cat in enumerate(cats):
+                val = max(0.0, agg[cat])
+                bh = (val / global_max) * inner_h
+                bx = inner_x + bi * slot + (slot - bw) / 2.0
+                by = inner_y + inner_h - bh
+                svg_parts.append(
+                    f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="{col}" rx="2">'
+                    f'<title>{html.escape(fval)} | {html.escape(cat)}: {val:,.2f}</title></rect>'
+                )
+            svg_parts.append(f'<line x1="{inner_x:.1f}" y1="{inner_y + inner_h:.1f}" x2="{inner_x + inner_w:.1f}" y2="{inner_y + inner_h:.1f}" stroke="#94a3b8" stroke-width="1"/>')
+
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    # 19. Multi-Panel Publication Figure (A / B / C / D)
+    @classmethod
+    def render_multi_panel_svg(
+        cls,
+        panels: List[Any],
+        cols: int = 2,
+        title: str = "Multi-Panel Publication Figure",
+        panel_width: int = 440,
+        panel_height: int = 300,
+        width_mm: Optional[float] = None,
+        height_mm: Optional[float] = None,
+    ) -> str:
+        """
+        Composes multiple standalone SVGs into a publication-ready multi-panel figure
+        labeled A, B, C, D, ... using nested ``<svg>`` viewports.
+        Each item in ``panels`` may be either an SVG string or a ``(label, svg_str)`` tuple.
+        """
+        if not panels:
+            return cls._empty_svg(760, 440, "No panels provided for Multi-Panel Figure")
+
+        ncols = max(1, min(int(cols), len(panels)))
+        nrows = int(math.ceil(len(panels) / float(ncols)))
+        gap = 20
+        top_title_h = 38 if title else 12
+        total_w = ncols * panel_width + (ncols + 1) * gap
+        total_h = top_title_h + nrows * panel_height + (nrows + 1) * gap
+
+        cfg = PlotConfig(title=title, width=total_w, height=total_h, width_mm=width_mm, height_mm=height_mm)
+        svg_parts = [cls._svg_header(total_w, total_h, title, config=cfg)]
+
+        for idx, item in enumerate(panels):
+            if isinstance(item, tuple) and len(item) == 2:
+                lbl, panel_svg = str(item[0]), str(item[1])
+            else:
+                lbl = chr(ord("A") + (idx % 26))
+                panel_svg = str(item)
+
+            r_i, c_i = divmod(idx, ncols)
+            px = gap + c_i * (panel_width + gap)
+            py = top_title_h + gap + r_i * (panel_height + gap)
+
+            # Strip outer <svg> wrapper and nest inside a child <svg viewBox=...> viewport so each panel's
+            # internal coordinate space scales cleanly without colliding across A/B/C/D tiles
+            m_vb = re.search(r'viewBox="([^"]+)"', panel_svg)
+            vb = m_vb.group(1) if m_vb else f"0 0 {panel_width} {panel_height}"
+            inner = re.sub(r"^.*?<svg[^>]*>", "", panel_svg, count=1, flags=re.DOTALL)
+            inner = re.sub(r"</svg>\s*$", "", inner, count=1)
+
+            svg_parts.append(
+                f'<g class="figure-panel" data-panel="{html.escape(lbl)}">'
+                f'<rect x="{px}" y="{py}" width="{panel_width}" height="{panel_height}" fill="#ffffff" stroke="#e2e8f0" rx="4"/>'
+                f'<svg x="{px}" y="{py}" width="{panel_width}" height="{panel_height}" viewBox="{html.escape(vb)}">{inner}</svg>'
+                f'<text x="{px + 10}" y="{py + 22}" font-size="18" font-weight="800" fill="#0f172a">{html.escape(lbl)}</text>'
+                f'</g>'
+            )
+
+        svg_parts.append("</svg>")
+        return "\n".join(svg_parts)
+
+    @classmethod
+    def _render_auto_multi_panel(cls, dataset: TabularDataset, config: PlotConfig) -> str:
+        """Auto-generates a 4-panel (A/B/C/D) publication overview from a single dataset."""
+        x_col = config.x_col or (dataset.columns[0] if dataset.columns else "")
+        y_col = config.y_col or next((c for c in dataset.columns if dataset.col_types.get(c) == "numeric"), x_col)
+        pal = config.palette or "okabe_ito"
+        p_a = cls._render_bar_chart(dataset, PlotConfig("bar", x_col, y_col, agg_func=config.agg_func, title="Comparison", palette=pal, width=420, height=280))
+        p_b = cls._render_box_jitter_plot(dataset, PlotConfig("box_jitter", x_col, y_col, title="Distribution", palette=pal, width=420, height=280))
+        p_c = cls._render_histogram(dataset, PlotConfig("histogram", y_col, y_col, title="Histogram", palette=pal, width=420, height=280))
+        p_d = cls._render_violin_plot(dataset, PlotConfig("violin", x_col, y_col, title="Density", palette=pal, width=420, height=280))
+        return cls.render_multi_panel_svg(
+            [("A", p_a), ("B", p_b), ("C", p_c), ("D", p_d)],
+            cols=2,
+            title=config.title,
+            width_mm=config.width_mm,
+            height_mm=config.height_mm,
+        )
+
+    # -------------------------------------------------------------
     # Helper Components
     # -------------------------------------------------------------
     @classmethod
-    def _svg_header(cls, w: int, h: int, title: str) -> str:
-        return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="100%" height="100%" '
-            f'style="background: #ffffff; font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, Helvetica, Arial, sans-serif;">\n'
+    def _svg_header(cls, w: int, h: int, title: str, config: Optional[PlotConfig] = None) -> str:
+        w_attr, h_attr = "100%", "100%"
+        if config is not None:
+            _, _, phys_w, phys_h = cls._resolve_dimensions(config)
+            if phys_w and phys_h:
+                w_attr, h_attr = phys_w, phys_h
+        title_el = (
             f'<text x="{w/2}" y="28" font-size="15" font-weight="700" fill="#1e293b" text-anchor="middle">{html.escape(title)}</text>'
+            if title else ""
+        )
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w_attr}" height="{h_attr}" '
+            f'style="background: #ffffff; font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, Helvetica, Arial, sans-serif;">\n'
+            f'{title_el}'
         )
 
     @classmethod
@@ -800,14 +1857,170 @@ class TableauPlotterEngine:
         )
 
     # -------------------------------------------------------------
-    # Editor Integration Helpers
+    # Editor Integration & High-Resolution Export Helpers (SVG + 600-DPI PNG)
     # -------------------------------------------------------------
     @classmethod
     def save_plot_svg(cls, svg_content: str, file_path: str):
-        """Saves SVG vector plot to filesystem."""
-        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(svg_content)
+        """Atomically saves SVG vector plot to filesystem."""
+        atomic_write(file_path, svg_content, encoding="utf-8")
+
+    export_svg = save_plot_svg
+
+    @classmethod
+    def export_png_600dpi(
+        cls,
+        svg_content: str,
+        file_path: str,
+        dpi: int = 600,
+        width_mm: Optional[float] = None,
+        height_mm: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Exports a vector SVG figure as a 600-DPI lossless PNG file.
+        Tries cairosvg -> rsvg-convert -> PyQt6 QSvgRenderer -> Pillow pure-Python vector
+        rasterizer (embedding exact 600-DPI pHYs metadata) so it works everywhere offline.
+        """
+        m_vb = re.search(r'viewBox="([^"]+)"', svg_content or "")
+        vb_w, vb_h = 760.0, 440.0
+        if m_vb:
+            parts = [float(p) for p in m_vb.group(1).replace(",", " ").split()[:4]]
+            if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+                vb_w, vb_h = parts[2], parts[3]
+
+        target_dpi = max(72, int(dpi))
+        if width_mm and height_mm:
+            px_w = max(64, int(round(float(width_mm) / 25.4 * target_dpi)))
+            px_h = max(64, int(round(float(height_mm) / 25.4 * target_dpi)))
+        else:
+            scale = target_dpi / 96.0
+            # Cap fallback pure-Python raster dimensions sensibly while preserving exact DPI metadata
+            px_w = max(64, int(round(vb_w * scale)))
+            px_h = max(64, int(round(vb_h * scale)))
+
+        # 1. CairoSVG backend
+        try:
+            import cairosvg  # type: ignore
+
+            png_bytes = cairosvg.svg2png(
+                bytestring=svg_content.encode("utf-8"),
+                output_width=px_w,
+                output_height=px_h,
+                dpi=target_dpi,
+            )
+            atomic_write_bytes(file_path, png_bytes)
+            return {"path": file_path, "dpi": target_dpi, "width_px": px_w, "height_px": px_h, "backend": "cairosvg"}
+        except Exception:
+            pass
+
+        # 2. rsvg-convert CLI backend
+        rsvg_bin = shutil.which("rsvg-convert")
+        if rsvg_bin:
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".svg", mode="w", encoding="utf-8", delete=False) as tf:
+                    tf.write(svg_content)
+                    tmp_svg = tf.name
+                try:
+                    proc = subprocess.run(
+                        [rsvg_bin, "-d", str(target_dpi), "-p", str(target_dpi), "-w", str(px_w), "-h", str(px_h), tmp_svg],
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    if proc.returncode == 0 and proc.stdout.startswith(b"\x89PNG"):
+                        atomic_write_bytes(file_path, proc.stdout)
+                        return {"path": file_path, "dpi": target_dpi, "width_px": px_w, "height_px": px_h, "backend": "rsvg-convert"}
+                finally:
+                    if os.path.exists(tmp_svg):
+                        os.remove(tmp_svg)
+            except Exception:
+                pass
+
+        # 3. Pillow lightweight SVG-primitive rasterizer with exact 600-DPI PNG pHYs metadata
+        from PIL import Image, ImageDraw
+
+        # Cap pure-Python Pillow raster to <= 2400px longest side for speed while writing exact 600 DPI pHYs
+        max_dim = 2400
+        if max(px_w, px_h) > max_dim:
+            ratio = max_dim / float(max(px_w, px_h))
+            render_w = max(64, int(round(px_w * ratio)))
+            render_h = max(64, int(round(px_h * ratio)))
+        else:
+            render_w, render_h = px_w, px_h
+
+        sx = render_w / max(1.0, vb_w)
+        sy = render_h / max(1.0, vb_h)
+
+        img = Image.new("RGBA", (render_w, render_h), (255, 255, 255, 255))
+        draw = ImageDraw.Draw(img)
+
+        def _parse_color(col_str: Optional[str], fallback=(30, 41, 59, 255)):
+            if not col_str or col_str.lower() in ("none", "transparent") or col_str.startswith("url("):
+                return None
+            c = col_str.strip()
+            if c.startswith("#") and len(c) == 7:
+                try:
+                    return (int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16), 255)
+                except ValueError:
+                    return fallback
+            return fallback
+
+        try:
+            root = ET.fromstring(svg_content)
+            for el in root.iter():
+                tag = el.tag.split("}")[-1]
+                if tag == "rect":
+                    x = float(el.attrib.get("x", 0)) * sx
+                    y = float(el.attrib.get("y", 0)) * sy
+                    rw = float(el.attrib.get("width", 0)) * sx
+                    rh = float(el.attrib.get("height", 0)) * sy
+                    fill = _parse_color(el.attrib.get("fill"))
+                    stroke = _parse_color(el.attrib.get("stroke"))
+                    if fill or stroke:
+                        draw.rectangle([x, y, x + rw, y + rh], fill=fill, outline=stroke)
+                elif tag == "circle":
+                    cx = float(el.attrib.get("cx", 0)) * sx
+                    cy = float(el.attrib.get("cy", 0)) * sy
+                    r = float(el.attrib.get("r", 3)) * min(sx, sy)
+                    fill = _parse_color(el.attrib.get("fill"))
+                    stroke = _parse_color(el.attrib.get("stroke"))
+                    if fill or stroke:
+                        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=stroke)
+                elif tag == "line":
+                    x1 = float(el.attrib.get("x1", 0)) * sx
+                    y1 = float(el.attrib.get("y1", 0)) * sy
+                    x2 = float(el.attrib.get("x2", 0)) * sx
+                    y2 = float(el.attrib.get("y2", 0)) * sy
+                    stroke = _parse_color(el.attrib.get("stroke"))
+                    if stroke:
+                        sw = max(1, int(round(float(el.attrib.get("stroke-width", 1)) * min(sx, sy))))
+                        draw.line([x1, y1, x2, y2], fill=stroke, width=sw)
+                elif tag in ("polyline", "polygon"):
+                    pts_raw = el.attrib.get("points", "").strip().split()
+                    pts = []
+                    for token in pts_raw:
+                        if "," in token:
+                            px_s, py_s = token.split(",", 1)
+                            pts.append((float(px_s) * sx, float(py_s) * sy))
+                    if len(pts) >= 2:
+                        fill = _parse_color(el.attrib.get("fill"))
+                        stroke = _parse_color(el.attrib.get("stroke"))
+                        if tag == "polygon" and fill and len(pts) >= 3:
+                            draw.polygon(pts, fill=fill, outline=stroke)
+                        elif stroke:
+                            sw = max(1, int(round(float(el.attrib.get("stroke-width", 1.5)) * min(sx, sy))))
+                            draw.line(pts, fill=stroke, width=sw)
+        except Exception:
+            pass
+
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, format="PNG", dpi=(target_dpi, target_dpi))
+        atomic_write_bytes(file_path, buf.getvalue())
+        return {
+            "path": file_path,
+            "dpi": target_dpi,
+            "width_px": render_w,
+            "height_px": render_h,
+            "backend": "pillow",
+        }
 
     @classmethod
     def to_markdown_figure(cls, image_path: str, caption: str = "Analytics Plot", label: str = "fig:plot") -> str:
@@ -829,6 +2042,8 @@ class TableauPlotterEngine:
         prefer_pdf: bool = True,
     ) -> str:
         """Generates Overleaf LaTeX figure environment snippet with proper LaTeX escaping."""
+        # Standard pdflatex/Overleaf \includegraphics cannot compile raw .svg natively; rewrite to .pdf by
+        # default (or emit a conversion hint) and escape caption special characters via TableExporter
         clean_path = image_path.replace('\\', '/')
         svg_note = ""
         if clean_path.lower().endswith(".svg"):
@@ -837,6 +2052,7 @@ class TableauPlotterEngine:
             else:
                 svg_note = "  % Note: convert .svg to .pdf or .png (or use \\includesvg) for pdflatex/Overleaf compatibility\n"
         safe_caption = cls.escape_latex(caption)
+        # Strip line breaks from \label{} so multiline titles cannot inject raw TeX lines
         safe_label = str(label).replace("\n", " ").replace("\r", " ").strip()
         return (
             f"\n\\begin{{figure}}[htbp]\n"

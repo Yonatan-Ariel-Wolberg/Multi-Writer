@@ -1,10 +1,24 @@
 """
-OpenXML Style System, Outline Hierarchy, Bookmarks, and Hyperlinks (ISO/IEC 29500).
-Registers semantic styles (Normal, Heading 1-4, Title, Subtitle, Caption, TableNote,
-Bibliography, TOCEntry, CodeBlock, CalloutQuote, EquationText) ensuring 100% uniform
-body typography (#38 font consistency) alongside Word Navigation Pane outline levels,
-native bookmarks (`w:bookmarkStart`/`w:bookmarkEnd`), and clickable internal/external
-`<w:hyperlink>` elements.
+Multi-Writer — OpenXML Style System, Bookmarks & Hyperlinks
+======================================================================
+Module:       multiwriter.docx_engine.styles
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (re); python-docx; multiwriter.parser.latex_ast
+
+Purpose:
+    Registers semantic ISO/IEC 29500 paragraph styles (`Normal`, `Heading 1-4`,
+    `Title`, `Subtitle`, `Caption`, `TableNote`, `Bibliography`, `TOCEntry`,
+    `CodeBlock`, `CalloutQuote`, `EquationText`), native Word bookmarks, and
+    clickable internal/external `<w:hyperlink>` runs.
+
+Key Invariants & Design Notes:
+    - Enforces uniform body typography (`Normal` Calibri 11pt) and segregates
+      table footnotes/captions into dedicated styles to satisfy the #38 body
+      font-consistency audit gate.
+    - Injects explicit `<w:outlineLvl>` and `keep_with_next` on Heading 1-4 for
+      Word Navigation Pane hierarchy and restricts external hyperlinks to safe
+      schemes (`http`, `https`, `ftp`, `mailto`).
 """
 
 import re
@@ -168,6 +182,7 @@ def add_bookmarks_to_paragraph(
 
     added: List[str] = []
     p_el = paragraph._p
+    # OpenXML requires <w:bookmarkStart> to appear AFTER <w:pPr> (first child of <w:p>)
     pPr = p_el.find(qn("w:pPr"))
     insert_idx = (list(p_el).index(pPr) + 1) if pPr is not None else 0
 
@@ -253,6 +268,7 @@ def _build_hyperlink_run_xml(
 
     r_el.append(rPr)
     t_el = OxmlElement("w:t")
+    # Preserve leading/trailing spaces in OOXML runs so adjacent styled tokens do not collapse
     if text and (text[0].isspace() or text[-1].isspace()):
         t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
     t_el.text = text

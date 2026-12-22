@@ -1,9 +1,24 @@
 """
-Multi-Writer BM25 Text Indexing Engine with Optional Native Extension Hook.
-Default implementation: Pure-Python inverted index with O(1) per-document term frequency
-lookups, stale-token eviction on re-indexing, and BM25 ranking.
-Optional acceleration: If a separately compiled `multi_writer_core_rs` module is installed
-in the Python environment, indexing and search calls dispatch directly to it.
+Multi-Writer — BM25 Text Indexing Engine & Native Accelerator Hook
+======================================================================
+Module:       multi_writer.core.rust_accelerator
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (optional native `multi_writer_core_rs` extension)
+
+Purpose:
+    Provides fast full-text BM25 ranked search across multi-volume manuscripts
+    and project documents. Defaults to a pure-Python inverted index and
+    transparently dispatches to a compiled Rust extension (`multi_writer_core_rs`)
+    whenever one is installed in the host Python environment.
+
+Key Invariants & Design Notes:
+    - Maintains O(1) per-document term-frequency lookups and evicts stale
+      tokens on re-indexing so deleted words never leak into search results or
+      skew document-frequency (DF) statistics.
+    - Uses Lucene-style positive-definite IDF (`log(1 + ...)`) and denominator
+      clamping so small corpora (including 1-2 documents) never produce negative
+      scores or division-by-zero errors.
 """
 
 import re
@@ -34,12 +49,14 @@ class HighPerformanceTextIndexer:
         """Checks whether an optional compiled `multi_writer_core_rs` extension is installed."""
         try:
             import multi_writer_core_rs  # type: ignore
+            # Support both stateful PyO3 class bindings (TextIndexer) and flat module functions
             if hasattr(multi_writer_core_rs, "TextIndexer"):
                 self._rust_module = multi_writer_core_rs.TextIndexer()
             else:
                 self._rust_module = multi_writer_core_rs
             self.use_rust = True
         except ImportError:
+            # Pure-Python BM25 fallback keeps zero-compile portability across platforms
             self._rust_module = None
             self.use_rust = False
 
@@ -51,6 +68,7 @@ class HighPerformanceTextIndexer:
                 postings = self._inverted_index.get(old_tok)
                 if postings is not None:
                     postings.discard(doc_id)
+                    # Prune empty posting sets to prevent unbounded vocabulary growth and stale DF counts
                     if not postings:
                         del self._inverted_index[old_tok]
         self._doc_lengths.pop(doc_id, None)
@@ -109,9 +127,11 @@ class HighPerformanceTextIndexer:
         if not query_terms or self._total_docs == 0:
             return []
 
+        # Standard Okapi BM25 saturation (k1) and length-normalization (b) hyperparameters
         k1 = 1.5
         b = 0.75
         scores: Dict[str, float] = {}
+        # Clamp avg_len >= 1.0 to avoid ZeroDivisionError when all indexed docs are empty
         avg_len = max(1.0, self._avg_doc_len)
 
         for term in query_terms:
@@ -120,7 +140,7 @@ class HighPerformanceTextIndexer:
                 continue
             df = len(matching_docs)
 
-            # Inverse Document Frequency (IDF)
+            # Lucene-style +1.0 smoothed IDF stays strictly non-negative even when df > N/2
             idf = math.log(1.0 + (self._total_docs - df + 0.5) / (df + 0.5))
 
             for doc_id in matching_docs:
@@ -131,6 +151,7 @@ class HighPerformanceTextIndexer:
 
                 numerator = tf * (k1 + 1.0)
                 denominator = tf + k1 * (1.0 - b + b * (doc_len / avg_len))
+                # Guard denominator against pathological near-zero floating-point edge cases
                 bm25_term = idf * (numerator / max(1e-9, denominator))
                 scores[doc_id] = scores.get(doc_id, 0.0) + bm25_term
 

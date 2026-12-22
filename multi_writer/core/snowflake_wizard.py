@@ -1,12 +1,23 @@
 """
-Manuskript-Style Snowflake Method Wizard for Multi-Writer.
-Guides novelists and screenwriters through Randy Ingermanson's 6-step Snowflake Method:
-1. One-Sentence Logline (Premise)
-2. Three-Disaster Paragraph (Setup, Disaster 1, Disaster 2, Disaster 3, Climax)
-3. Character Dossiers (Motivation, Goal, Conflict, Epiphany)
-4. One-Page Synopsis
-5. Character Arcs & POV Synopses
-6. Scene List & Treatment -> Idempotent Sync to Multi-Writer Binder tree!
+Multi-Writer — Snowflake Method 6-Step Novel Blueprint Wizard
+======================================================================
+Module:       multi_writer.core.snowflake_wizard
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (integrates with core.project and core.recovery)
+
+Purpose:
+    Implements Randy Ingermanson's 6-step Snowflake Method (logline, three-
+    disaster arc, character dossiers, one-page synopsis, POV character arcs,
+    and scene spreadsheet) with JSON persistence, Markdown treatment export,
+    and idempotent synchronization into a Multi-Writer project Binder.
+
+Key Invariants & Design Notes:
+    - Blueprint saves use `atomic_write` to protect outline JSON from partial
+      writes on crash.
+    - `sync_to_project_binder()` matches existing chapter folders, scenes, and
+      character sheets case-insensitively so repeated syncs update dramatic
+      metadata without duplicating items or clobbering drafted scene prose.
 """
 
 import json
@@ -253,6 +264,7 @@ class SnowflakeWizard:
                     break
 
             if existing_scene is not None:
+                # Preserve any prose already written in the existing scene; refresh metadata only
                 sc_item = existing_scene
                 sc_item.pov_character = scene.pov_character
                 sc_item.goal = scene.goal
@@ -288,6 +300,7 @@ class SnowflakeWizard:
             if not chars_folder_id:
                 chars_folder_id = project.add_item(title="Characters", item_type="folder").id
 
+            # Track normalized character names so re-running sync never duplicates character dossiers
             existing_chars = {
                 project.items[cid].title.strip().lower()
                 for cid in project.items[chars_folder_id].children

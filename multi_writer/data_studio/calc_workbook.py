@@ -1,15 +1,31 @@
 """
-Pure-Python LibreOffice Calc & Excel Multi-Sheet Workbook Engine.
-Provides complete offline spreadsheet management:
-- Multi-sheet workbook (Sheet1, Sheet2, ...)
-- Formula parser & evaluator supporting cell references (A1, B2) and ranges (A1:B10)
-- 40+ functions (SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT,
-  VLOOKUP, XLOOKUP, INDEX, MATCH, COUNTIF, SUMIF, CONCATENATE, ROUND,
-  ROUNDUP, ROUNDDOWN, ABS, SQRT, POWER, EXP, LN, LOG10, MOD, MEDIAN,
-  STDEV, VAR, PMT, NPV, IRR, UPPER, LOWER, LEN, TRIM, LEFT, RIGHT, MID)
-- Conditional formatting rules (highlight cell, color scales)
-- Multi-column sorting, auto-filtering, freeze panes
-- Export to OpenDocument Spreadsheet (.ods), Excel (.xlsx), CSV, and TSV
+Multi-Writer — Pure-Python Multi-Sheet Spreadsheet Workbook Engine
+======================================================================
+Module:       multi_writer.data_studio.calc_workbook
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib; optional openpyxl for native .xlsx export
+
+Purpose:
+    Implements an offline LibreOffice Calc and Excel compatible multi-sheet
+    workbook engine (``CalcWorkbook``, ``CalcSheet``, ``CalcCell``) with
+    topological DAG formula recalculation, 40+ spreadsheet functions, pivot
+    tables, Goal Seek root-finding, conditional formatting, and ODS/XLSX/CSV/TSV
+    export interoperable with ``TabularDataset``.
+
+Key Invariants & Design Notes:
+    - Zero ``eval()``/``exec()``: compound arithmetic expressions are reduced
+      through ``safe_eval_arithmetic`` after inline function/cell substitution,
+      with explicit ``**`` rejection to block exponentiation CPU/memory DoS.
+    - ``evaluate_all`` builds a cross-sheet formula dependency graph and runs
+      Kahn's topological sort in O(V + E); cyclic or downstream-of-cycle cells
+      are deterministically marked ``#CYCLE!`` without infinite recursion.
+    - Range-aligned functions (``SUMIF``, ``XLOOKUP``, ``MATCH``, ``SUMPRODUCT``,
+      ``CORREL``) pass ``preserve_none=True`` so sparse cells never shift index
+      pairing across parallel ranges.
+    - ``ROUNDUP``/``ROUNDDOWN`` use ``decimal.Decimal`` with ``ROUND_UP`` /
+      ``ROUND_DOWN`` to match Excel's round-away-from/toward-zero semantics on
+      negative numbers without binary floating-point drift.
 """
 
 import os
@@ -31,6 +47,8 @@ from .dataset import TabularDataset, safe_eval_arithmetic
 def col_to_index(col_str: str) -> int:
     """Converts column letter ('A', 'Z', 'AA') to 0-based index."""
     col_str = col_str.upper().strip()
+    # Spreadsheet columns use bijective base-26 ('A'=1..'Z'=26, no zero digit),
+    # so we accumulate 1-based digits and subtract 1 at the end.
     idx = 0
     for char in col_str:
         if 'A' <= char <= 'Z':
@@ -41,6 +59,7 @@ def col_to_index(col_str: str) -> int:
 def index_to_col(idx: int) -> str:
     """Converts 0-based index to column letter (0 -> 'A', 25 -> 'Z', 26 -> 'AA')."""
     chars = []
+    # Bijective base-26 inverse: shift to 1-based and borrow 1 before each divmod.
     idx += 1
     while idx > 0:
         idx, rem = divmod(idx - 1, 26)
@@ -176,6 +195,8 @@ class CalcSheet:
 
     def apply_conditional_formatting(self):
         """Evaluates conditional rules and applies background colors (clearing stale highlights)."""
+        # Only reset cells previously colored by conditional rules so manual
+        # header/user background styles remain untouched across recalculations.
         for coord in self._cond_formatted_cells:
             cell = self._grid.get(coord)
             if cell is not None:
@@ -238,12 +259,16 @@ class CalcWorkbook:
     _CELL_REF_FULL_RE = re.compile(r'^(?:([A-Za-z0-9_]+)!)?\$?([A-Za-z]+)\$?(\d+)$')
     _RANGE_REF_FULL_RE = re.compile(r'^(?:([A-Za-z0-9_]+)!)?\$?([A-Za-z]+)\$?(\d+):\$?([A-Za-z]+)\$?(\d+)$')
     _RANGE_IN_EXPR_RE = re.compile(r'(?:([A-Za-z0-9_]+)!)?\$?([A-Za-z]+)\$?(\d+):\$?([A-Za-z]+)\$?(\d+)')
+    # Negative lookbehind/lookahead prevents matching function calls like LOG10(
+    # or identifier suffixes as standalone cell references.
     _CELL_IN_EXPR_RE = re.compile(r'(?<![A-Za-z0-9_])(?:([A-Za-z0-9_]+)!)?\$?([A-Za-z]+)\$?(\d+)(?!\s*\()')
     _FUNC_START_RE = re.compile(r'([A-Za-z][A-Za-z0-9_.]*)\(')
 
     @staticmethod
     def _strip_quoted_strings(text: str) -> str:
         """Replaces quoted string contents with spaces so regexes ignore string literals."""
+        # Preserve string length using spaces so character offsets stay aligned
+        # while hiding cell-like tokens or operators inside quoted literals.
         out = []
         in_quote: Optional[str] = None
         for ch in text:
@@ -288,6 +313,9 @@ class CalcWorkbook:
             elif ch == ')':
                 depth -= 1
                 if depth == 0:
+                    # Only treat as a single top-level call if the matching ')' closes
+                    # the entire expression; compound forms like SUM(A1:A2)+SUM(B1:B2)
+                    # return None so step 4 evaluates both calls and the arithmetic.
                     if idx == len(s) - 1:
                         return m.group(1).upper(), s[m.end():idx]
                     return None
@@ -311,6 +339,8 @@ class CalcWorkbook:
             r2 = int(m.group(5)) - 1
             r_lo, r_hi = min(r1, r2), max(r1, r2)
             c_lo, c_hi = min(c1, c2), max(c1, c2)
+            # Small ranges probe formula_keys directly; huge ranges iterate existing
+            # formula_keys instead to avoid O(rows * cols) blowup on sparse sheets.
             if (r_hi - r_lo + 1) * (c_hi - c_lo + 1) <= 10000:
                 for r in range(r_lo, r_hi + 1):
                     for c in range(c_lo, c_hi + 1):
@@ -321,6 +351,7 @@ class CalcWorkbook:
                 for key in formula_keys:
                     if key[0] == tgt_sheet and r_lo <= key[1] <= r_hi and c_lo <= key[2] <= c_hi:
                         deps.add(key)
+            # Blank out consumed range text so endpoints are not re-matched as single cells.
             return " " * (m.end() - m.start())
 
         cleaned = self._RANGE_IN_EXPR_RE.sub(_consume_range, cleaned)
@@ -356,6 +387,9 @@ class CalcWorkbook:
             for dep in deps:
                 dependents[dep].append(node_key)
 
+        # Kahn's BFS topological sort guarantees dependencies evaluate before
+        # dependents across sheets without recursion-depth limits; any node whose
+        # in-degree never hits 0 is part of or downstream of a reference cycle.
         queue: deque = deque(k for k, deg in in_degree.items() if deg == 0)
         eval_order: List[Tuple[str, int, int]] = []
         while queue:
@@ -445,8 +479,11 @@ class CalcWorkbook:
                 c_i = col_to_index(m.group(2))
                 r_i = int(m.group(3)) - 1
                 v = tgt_sheet.get_value(r_i, c_i)
+                # Propagate upstream error/cycle markers instead of coercing them to 0.0.
                 if isinstance(v, str) and v in ("#CYCLE!", "#ERROR!"):
                     return "", v
+                # Exclude bool explicitly because Python's bool subclasses int;
+                # wrap numeric literals in parens so unary minus on negative cells stays valid.
                 if v is None or isinstance(v, bool):
                     out.append("(0.0)")
                 else:
@@ -495,6 +532,7 @@ class CalcWorkbook:
 
         # 4. Compound / arithmetic expressions (inline function calls + cell refs + +, -, *, /)
         unquoted = self._strip_quoted_strings(s)
+        # Reject exponentiation up front to block CPU/memory DoS formulas like =9**9**9.
         if "**" in unquoted:
             return "#ERROR!"
 
@@ -502,6 +540,8 @@ class CalcWorkbook:
         has_arith_op = any(op in unquoted for op in ("+", "-", "*", "/"))
         if has_inline_fn or has_arith_op or s.startswith("("):
             expr = s
+            # Iteratively reduce inline function calls with a hard cap (64) to prevent
+            # runaway expansion on pathological nested formulas.
             for _ in range(64):
                 call_info = self._find_next_inline_call(expr)
                 if call_info is None:
@@ -587,6 +627,8 @@ class CalcWorkbook:
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
                 cell_val = target_sheet.get_value(r, c)
+                # Keep None slots when requested so parallel-range functions
+                # (SUMIF, XLOOKUP, MATCH, SUMPRODUCT, CORREL) stay index-aligned.
                 if preserve_none or cell_val is not None:
                     vals.append(cell_val)
         return vals
@@ -761,6 +803,8 @@ class CalcWorkbook:
         if fn == "ROUNDUP":
             val = float(self.evaluate_formula(args[0], sheet))
             digits = int(float(self.evaluate_formula(args[1], sheet))) if len(args) > 1 else 0
+            # Use Decimal ROUND_UP (away from zero) rather than math.ceil so negative
+            # numbers follow Excel semantics (e.g. ROUNDUP(-3.1, 0) == -4) without float drift.
             d_val = Decimal(str(val))
             if digits >= 0:
                 quant = Decimal("1") if digits == 0 else Decimal(10) ** (-digits)
@@ -770,6 +814,8 @@ class CalcWorkbook:
         if fn == "ROUNDDOWN":
             val = float(self.evaluate_formula(args[0], sheet))
             digits = int(float(self.evaluate_formula(args[1], sheet))) if len(args) > 1 else 0
+            # Use Decimal ROUND_DOWN (toward zero) rather than math.floor so negative
+            # numbers truncate toward zero (e.g. ROUNDDOWN(-3.9, 0) == -3).
             d_val = Decimal(str(val))
             if digits >= 0:
                 quant = Decimal("1") if digits == 0 else Decimal(10) ** (-digits)
@@ -859,11 +905,13 @@ class CalcWorkbook:
                 if dt2 < dt1:
                     return 0
                 if unit == "Y":
+                    # Count completed anniversary years rather than dividing days by 365.
                     years = dt2.year - dt1.year
                     if (dt2.month, dt2.day) < (dt1.month, dt1.day):
                         years -= 1
                     return max(0, years)
                 if unit == "M":
+                    # Count completed calendar months using day-of-month boundary check.
                     months = (dt2.year - dt1.year) * 12 + (dt2.month - dt1.month)
                     if dt2.day < dt1.day:
                         months -= 1
@@ -886,6 +934,8 @@ class CalcWorkbook:
             return total
 
         if fn == "CORREL":
+            # preserve_none=True keeps (x_i, y_i) observations paired by cell slot before
+            # dropping any incomplete, boolean, or non-finite pair.
             raw1 = self._resolve_range(args[0], sheet, preserve_none=True) if ":" in args[0] else [self.evaluate_formula(args[0], sheet)]
             raw2 = self._resolve_range(args[1], sheet, preserve_none=True) if ":" in args[1] else [self.evaluate_formula(args[1], sheet)]
             pairs = []
@@ -1117,6 +1167,8 @@ class CalcWorkbook:
         )
 
         with zipfile.ZipFile(filepath, "w") as z:
+            # ODF 1.2 mandates 'mimetype' as the first uncompressed entry (ZIP_STORED)
+            # so magic-byte sniffers and LibreOffice recognize the archive immediately.
             z.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
             z.writestr("META-INF/manifest.xml", manifest_xml, compress_type=zipfile.ZIP_DEFLATED)
             z.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
@@ -1142,6 +1194,7 @@ class CalcWorkbook:
                     first = False
                 for (r, c), cell in sheet._grid.items():
                     if cell.formula:
+                        # Avoid double '==' prefix when stored formula already starts with '='.
                         target_val = cell.formula if cell.formula.startswith("=") else f"={cell.formula}"
                     else:
                         target_val = cell.value
@@ -1314,6 +1367,7 @@ class CalcWorkbook:
             return x1
 
         for _ in range(max_iterations):
+            # Guard against flat/constant objectives where secant slope collapses to 0.
             if abs(f1 - f0) < 1e-12:
                 break
             x2 = x1 - f1 * (x1 - x0) / (f1 - f0)

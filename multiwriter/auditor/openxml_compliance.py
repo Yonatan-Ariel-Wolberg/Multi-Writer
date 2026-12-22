@@ -1,12 +1,23 @@
 """
-OpenXML ISO/IEC 29500 Compliance & Native Formatting Auditor.
-Inspects the underlying XML package of a .docx file to enforce strict compliance:
-  - Zero floating text frames (w:framePr)
-  - Real data tables (bordered / multi-row tables) distinguished from borderless
-    1-row layout containers (equations/callouts/code blocks)
-  - Every data table enforces <w:tblHeader/> and every data row enforces <w:cantSplit/>
-  - Every heading enforces <w:keepNext/>
-  - Zero body font-family / font-size drift (#38 gate)
+Multi-Writer — ISO/IEC 29500 OpenXML Compliance Auditor
+======================================================================
+Module:       multiwriter.auditor.openxml_compliance
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (collections, os, zipfile, xml.etree.ElementTree)
+
+Purpose:
+    Inspects the raw `word/document.xml` and `word/styles.xml` members inside a
+    generated `.docx` package to certify native OpenXML structural hygiene:
+    zero floating frames (`w:framePr`), repeating data-table headers, anti-split
+    table rows, heading `keepNext`, outline hierarchy, and body font consistency.
+
+Key Invariants & Design Notes:
+    - Separates real data tables from 1-row borderless layout containers
+      (equations, callouts, code blocks) so equation tables never trigger false
+      missing-`<w:tblHeader/>` failures.
+    - Resolves full `<w:basedOn>` style inheritance chains when evaluating the
+      #38 body font-family and font-size consistency gate.
 """
 
 import collections
@@ -92,6 +103,7 @@ def _parse_styles(styles_root: Optional[ET.Element]):
             }
 
     def resolve(sid: Optional[str]) -> Tuple[str, float]:
+        # Walk <w:basedOn> inheritance chain with cycle guard before falling back to Normal/docDefaults
         ff, sz = None, None
         cur = sid
         seen = set()

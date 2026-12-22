@@ -1,7 +1,25 @@
 """
-Apache Superset & R Shiny Reactive Dashboard Engine for Multi-Writer Data Studio.
-Enables dynamic KPI summary cards, interactive control slices (sliders, dropdowns),
-and reactive recalculation loops with 100% offline self-contained HTML dashboards.
+Multi-Writer — Reactive Offline KPI Dashboard Engine
+======================================================================
+Module:       multi_writer.data_studio.dashboard_engine
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only
+
+Purpose:
+    Provides an offline Superset/Shiny-inspired reactive dashboard model
+    (``ReactiveDashboard``, ``KpiCard``, ``ControlSlice``) over ``TabularDataset``.
+    Re-evaluates slice filters and dependent KPI targets whenever control values
+    change, and renders a self-contained HTML dashboard with zero CDN dependencies.
+
+Key Invariants & Design Notes:
+    - All dynamic fields (dashboard title, KPI titles/formatted values/deltas,
+      slice names/options, table headers, and cell contents) are sanitized via
+      ``html.escape`` to eliminate XSS in rendered HTML dashboards.
+    - Slider slice filtering explicitly excludes ``bool`` values before
+      ``float()`` coercion because ``bool`` subclasses ``int`` in Python.
+    - Pure-Python rendering embeds inline CSS and previews up to 20 filtered rows
+      so generated HTML files work identically in offline browsers and Qt views.
 """
 
 import html
@@ -30,9 +48,11 @@ class KpiCard:
             self.current_value = 0.0
 
         if self.target is not None and self.target != 0:
+            # Divide by abs(target) so delta sign stays intuitive even for negative targets.
             self.delta_percent = round(((self.current_value - self.target) / abs(self.target)) * 100.0, 1)
             is_better = self.current_value >= self.target
             if self.invert_trend:
+                # For lower-is-better KPIs (e.g. error rate, latency), invert polarity.
                 is_better = not is_better
             self.status = "positive" if is_better else "negative"
         else:
@@ -91,6 +111,8 @@ class ReactiveDashboard:
                 for row in self.base_dataset.rows
                 if col_idx < len(row) and row[col_idx] is not None
             )
+            # Sort via str(v) because columns can contain mixed int/float/str values
+            # that raise TypeError under direct '<' comparison in Python 3.
             uniq = sorted(uniq_raw, key=lambda v: str(v))
             options = ["(All)"] + uniq
             if current_value is None and options:
@@ -128,6 +150,7 @@ class ReactiveDashboard:
                         continue
                     filtered_rows = []
                     for r in rows:
+                        # Exclude bool before float() because Python's bool subclasses int (True -> 1.0).
                         if col_idx < len(r) and r[col_idx] is not None and not isinstance(r[col_idx], bool):
                             try:
                                 if float(r[col_idx]) >= thresh:
@@ -138,6 +161,7 @@ class ReactiveDashboard:
             elif s.slice_type == "toggle":
                 if s.current_value is not None:
                     want = bool(s.current_value)
+                    # Normalize common CSV/Excel string boolean tokens alongside Python bools.
                     truthy = ("true", "1", "yes")
                     falsy = ("false", "0", "no")
                     rows = [
@@ -161,6 +185,8 @@ class ReactiveDashboard:
             arrow = "▲" if card.delta_percent > 0 else ("▼" if card.delta_percent < 0 else "—")
             target_str = f"Target: {card.target:,.1f}" if card.target is not None else ""
 
+            # Escape every interpolated field (including formatted_value, which can
+            # inherit untrusted markup from custom format_pattern strings) to block XSS.
             cards_html.append(f"""
             <div style="background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; min-width: 200px; flex: 1;">
                 <div style="color: #94a3b8; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;">

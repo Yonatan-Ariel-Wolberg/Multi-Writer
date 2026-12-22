@@ -1,7 +1,21 @@
 """
-Modern Dark and Light Stylesheets and Semantic Design Tokens for Multi-Writer.
-High-contrast VS Code / Scrivener-grade styling covering every Qt widget cleanly
-across Windows, macOS, and Linux with zero white-box or dark-on-dark clashes.
+Multi-Writer — Semantic Design Tokens & Dark/Light QSS Stylesheets
+======================================================================
+Module:       multi_writer.ui.theme
+Layer:        Desktop UI
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (typing)
+
+Purpose:
+    Defines Multi-Writer's high-contrast semantic color tokens (`DARK_TOKENS`,
+    `LIGHT_TOKENS`) and complete Qt Style Sheet (`DARK_THEME`, `LIGHT_THEME`)
+    definitions applied uniformly across windows, docks, editors, and dialogs.
+
+Key Invariants & Design Notes:
+    - Zero Qt import dependency so headless modules and HTML preview generators
+      can call `get_theme_tokens(dark=...)` without triggering GUI initialization.
+    - Returns a defensive copy from `get_theme_tokens()` to prevent cross-widget
+      mutation of shared palette dictionaries.
 """
 
 from typing import Dict

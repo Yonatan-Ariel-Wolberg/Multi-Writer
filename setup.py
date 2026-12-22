@@ -1,3 +1,23 @@
+"""
+Multi-Writer — Setuptools Packaging Mirror
+======================================================================
+Module:       setup.py
+Layer:        Packaging & Scripts
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: setuptools
+
+Purpose:
+    Mirrors the canonical PEP 621 metadata in `pyproject.toml` for legacy
+    editable installs and packaging environments that invoke `setup.py` directly,
+    exposing both the desktop GUI (`multi-writer`) and dual-engine CLI (`multiwriter`).
+
+Key Invariants & Design Notes:
+    - Official `gui` and `full` extras pin LGPLv3 `PySide6` + `PySide6-Addons`
+      for commercial-safe dynamic linking; the legacy `pyqt6` extra is opt-in only.
+    - Packages both `multi_writer*` (desktop studio) and `multiwriter*` (dual-engine
+      LaTeX <-> DOCX compiler) along with offline UI assets (`ui/assets/*`).
+"""
+
 from setuptools import find_packages, setup
 
 # NOTE: pyproject.toml is the canonical PEP 621 package specification.
@@ -22,8 +42,17 @@ setup(
         "lxml>=4.9.0",
     ],
     extras_require={
-        # NOTE: PyQt6 and PyQt6-WebEngine are GPLv3 (Riverbank Computing).
+        # Official commercial-safe desktop GUI (PySide6 / PySide6-Addons — LGPLv3 dynamic linking).
         "gui": [
+            "PySide6>=6.6.0",
+            "PySide6-Addons>=6.6.0",
+            "cryptography>=42.0.0",
+            "defusedxml>=0.7.1",
+            "pybtex>=0.24.0",
+            "markdown>=3.5.0",
+        ],
+        # Optional legacy developer fallback ONLY (PyQt6 / PyQt6-WebEngine are GPLv3).
+        "pyqt6": [
             "PyQt6>=6.4.0",
             "PyQt6-WebEngine>=6.4.0",
             "cryptography>=42.0.0",
@@ -52,8 +81,8 @@ setup(
             "bandit>=1.7.8",
         ],
         "full": [
-            "PyQt6>=6.4.0",
-            "PyQt6-WebEngine>=6.4.0",
+            "PySide6>=6.6.0",
+            "PySide6-Addons>=6.6.0",
             "cryptography>=42.0.0",
             "defusedxml>=0.7.1",
             "pybtex>=0.24.0",

@@ -43,12 +43,15 @@ _QT_APP = None
 
 
 def _ensure_qt_app():
-    """Initialize and retain a singleton offscreen QApplication when PyQt6 is installed."""
+    """Initialize and retain a singleton offscreen QApplication when PySide6 or PyQt6 is installed."""
     global _QT_APP
     try:
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
     except ImportError:
-        return None
+        try:
+            from PyQt6.QtWidgets import QApplication
+        except ImportError:
+            return None
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance()
     if app is None:
@@ -82,14 +85,16 @@ class TestTrustedModelCatalogAndLocalAIConfig(unittest.TestCase):
     """Verifies trusted US/European model catalog, defaults, and thermal/RAM option clamping."""
 
     def test_trusted_model_catalog_and_zero_untrusted_models(self):
-        self.assertEqual(DEFAULT_OFFLINE_MODEL, "gemma3:1b")
+        self.assertEqual(DEFAULT_OFFLINE_MODEL, "smollm2:1.7b")
         names = [m["name"] for m in SAFE_OFFLINE_MODELS]
-        self.assertEqual(names, ["gemma3:1b", "llama3.2:1b", "smollm2:360m"])
+        self.assertEqual(names, ["smollm2:1.7b", "smollm2:360m", "granite3.1-dense:2b"])
 
         forbidden_tokens = ("qwen", "deepseek", "baichuan", "chatglm", "yi:")
         for entry in SAFE_OFFLINE_MODELS:
-            for req_key in ("name", "label", "origin", "disk_mb", "ram_mb", "license"):
+            for req_key in ("name", "label", "origin", "disk_mb", "ram_mb", "license", "commercial_safe"):
                 self.assertIn(req_key, entry)
+            self.assertEqual(entry["license"], "Apache-2.0")
+            self.assertTrue(entry["commercial_safe"])
             joined = f"{entry['name']} {entry['label']} {entry['origin']}".lower()
             for bad in forbidden_tokens:
                 self.assertNotIn(bad, joined)
@@ -107,9 +112,9 @@ class TestTrustedModelCatalogAndLocalAIConfig(unittest.TestCase):
         cfg = LocalAIConfig()
         self.assertEqual(cfg.backend, "ollama")
         self.assertEqual(cfg.endpoint, "http://127.0.0.1:11434")
-        self.assertEqual(cfg.model, "gemma3:1b")
+        self.assertEqual(cfg.model, "smollm2:1.7b")
         self.assertAlmostEqual(cfg.temperature, 0.3)
-        self.assertAlmostEqual(cfg.timeout_seconds, 90.0)
+        self.assertAlmostEqual(cfg.timeout_seconds, 180.0)
         self.assertFalse(cfg.allow_remote)
         self.assertEqual(cfg.max_chunk_chars, 2500)
         self.assertEqual(cfg.chunk_overlap_chars, 200)
@@ -181,7 +186,23 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
         self.assertEqual(env["OLLAMA_KEEP_ALIVE"], "2m")
         self.assertEqual(env["OLLAMA_FLASH_ATTENTION"], "1")
         self.assertEqual(env["OLLAMA_NOHISTORY"], "1")
+        self.assertEqual(env["OLLAMA_NUM_THREAD"], "2")
+        self.assertEqual(env["OMP_NUM_THREADS"], "2")
+        self.assertEqual(env["GGML_NUM_THREADS"], "2")
+        self.assertEqual(env["OPENBLAS_NUM_THREADS"], "2")
+        self.assertEqual(env["MKL_NUM_THREADS"], "2")
         self.assertEqual(env["DO_NOT_TRACK"], "1")
+
+        # Custom max_threads override must propagate cleanly to all CPU thread caps
+        env4 = ManagedOllamaRuntime.build_airgapped_serve_env(models_dir, max_threads=4)
+        for tvar in (
+            "OLLAMA_NUM_THREAD",
+            "OMP_NUM_THREADS",
+            "GGML_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+        ):
+            self.assertEqual(env4[tvar], "4")
         self.assertEqual(env["OLLAMA_ORIGINS"], "http://127.0.0.1,http://localhost")
         self.assertEqual(env["HTTP_PROXY"], AIRGAP_DISCARD_PROXY)
         self.assertEqual(env["HTTPS_PROXY"], AIRGAP_DISCARD_PROXY)
@@ -213,8 +234,8 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
             "manifests",
             "registry.ollama.ai",
             "library",
-            "gemma3",
-            "1b",
+            "smollm2",
+            "1.7b",
         )
         os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
         with open(manifest_path, "w", encoding="utf-8") as fh:
@@ -226,8 +247,8 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
         found_models = ManagedOllamaRuntime.find_models_dir(app_root=app_root)
         self.assertEqual(found_models, os.path.join(app_root, "ollama_bundle", "models"))
 
-        self.assertTrue(ManagedOllamaRuntime.has_bundled_model("gemma3:1b", app_root=app_root))
-        self.assertFalse(ManagedOllamaRuntime.has_bundled_model("llama3.2:1b", app_root=app_root))
+        self.assertTrue(ManagedOllamaRuntime.has_bundled_model("smollm2:1.7b", app_root=app_root))
+        self.assertFalse(ManagedOllamaRuntime.has_bundled_model("granite3.1-dense:2b", app_root=app_root))
         self.assertFalse(ManagedOllamaRuntime.has_bundled_model("../../etc/passwd", app_root=app_root))
 
         # Empty app_root falls back to user-space models dir
@@ -300,7 +321,7 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
 
             stopped = rt.stop_managed_daemon()
             self.assertTrue(stopped)
-            mock_unload.assert_called_once_with("gemma3:1b", endpoint=DEFAULT_OLLAMA_ENDPOINT)
+            mock_unload.assert_called_once_with("smollm2:1.7b", endpoint=DEFAULT_OLLAMA_ENDPOINT)
             fake_proc.terminate.assert_called_once()
             mock_atexit_unreg.assert_called_once_with(rt.stop_managed_daemon)
 
@@ -339,10 +360,10 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
              mock.patch("subprocess.Popen", side_effect=fake_popen), \
              mock.patch.object(rt, "start_managed_daemon", return_value=(True, "ok")) as mock_restart, \
              mock.patch.dict(os.environ, {"HTTP_PROXY": AIRGAP_DISCARD_PROXY, "HTTPS_PROXY": AIRGAP_DISCARD_PROXY}):
-            ok, msg = rt.pull_model_once("gemma3:1b", progress_callback=progress_msgs.append)
+            ok, msg = rt.pull_model_once("smollm2:1.7b", progress_callback=progress_msgs.append)
 
         self.assertTrue(ok)
-        self.assertIn("gemma3:1b", msg)
+        self.assertIn("smollm2:1.7b", msg)
         self.assertTrue(any("success" in m for m in progress_msgs))
         self.assertEqual(len(captured_envs), 2)
         for _cmd, env in captured_envs:
@@ -362,12 +383,12 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
             return _make_mock_http_response({"done": True})
 
         with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            self.assertTrue(ManagedOllamaRuntime.unload_model("gemma3:1b"))
+            self.assertTrue(ManagedOllamaRuntime.unload_model("smollm2:1.7b"))
 
         self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/generate")
         self.assertEqual(
             captured["body"],
-            {"model": "gemma3:1b", "prompt": "", "keep_alive": 0, "stream": False},
+            {"model": "smollm2:1.7b", "prompt": "", "keep_alive": 0, "stream": False},
         )
 
         # Engine helper delegates cleanly
@@ -383,7 +404,7 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
             "http://0.0.0.0:11434",
         ):
             with self.assertRaises(SecurityError):
-                ManagedOllamaRuntime.unload_model("gemma3:1b", endpoint=bad_url)
+                ManagedOllamaRuntime.unload_model("smollm2:1.7b", endpoint=bad_url)
 
 
 class TestOfflineAIEngineEndpointsReviewAndPayload(unittest.TestCase):
@@ -430,7 +451,7 @@ class TestOfflineAIEngineEndpointsReviewAndPayload(unittest.TestCase):
 
         self.assertEqual(reply, "Tighten the opening sentence.")
         self.assertEqual(captured["url"], "http://127.0.0.1:11434/api/generate")
-        self.assertEqual(captured["body"]["model"], "gemma3:1b")
+        self.assertEqual(captured["body"]["model"], "smollm2:1.7b")
         self.assertEqual(captured["body"]["keep_alive"], "2m")
         self.assertFalse(captured["body"]["stream"])
         self.assertEqual(
@@ -467,7 +488,7 @@ class TestOfflineAIEngineEndpointsReviewAndPayload(unittest.TestCase):
 
         self.assertTrue(res_llm.success)
         self.assertEqual(res_llm.source, "ollama")
-        self.assertEqual(res_llm.data["model"], "gemma3:1b")
+        self.assertEqual(res_llm.data["model"], "smollm2:1.7b")
         self.assertTrue(res_llm.data["eco_mode"])
         self.assertEqual(res_llm.data["threads"], 2)
         self.assertIn("Split the opening", res_llm.data["feedback"])
@@ -763,7 +784,7 @@ class TestFullProjectContextAndCrossModuleAskProject(unittest.TestCase):
         self.assertTrue(res.success)
         self.assertEqual(res.source, "ollama")
         self.assertEqual(res.data["scope"], "entire_project")
-        self.assertEqual(res.data["model"], "gemma3:1b")
+        self.assertEqual(res.data["model"], "smollm2:1.7b")
         self.assertEqual(len(captured_prompts), 1)
         sent_prompt = captured_prompts[0]["prompt"]
         for expected_token in (
@@ -833,8 +854,8 @@ class TestAntigravityDockOfflineUXIntegration(unittest.TestCase):
              mock.patch.object(ManagedOllamaRuntime, "find_ollama_binary", return_value=None):
             dock = AntigravityDock()
 
-        # Air-gapped defaults & trusted models
-        self.assertEqual(dock.selected_model(), "gemma3:1b")
+        # Air-gapped defaults & pure Apache-2.0 US/EU models
+        self.assertEqual(dock.selected_model(), "smollm2:1.7b")
         self.assertEqual(dock.selected_scope(), "entire_project")
         self.assertEqual(dock.spin_threads.value(), 2)
         self.assertTrue(dock.chk_eco_cpu.isChecked())
@@ -885,7 +906,7 @@ class TestAntigravityDockOfflineUXIntegration(unittest.TestCase):
              mock.patch.object(dock.ollama_runtime, "is_daemon_running", return_value=False), \
              mock.patch.object(dock.ollama_runtime, "find_ollama_binary", return_value=None):
             dock.unload_and_cool_down()
-            mock_unload.assert_called_once_with("gemma3:1b")
+            mock_unload.assert_called_once_with("smollm2:1.7b")
             mock_stop.assert_called_once()
 
             dock.shutdown_runtime()

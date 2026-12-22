@@ -1,8 +1,22 @@
-"""
-Offline LaTeX Math Engine and Renderer for Multi-Writer.
-Converts LaTeX equations (environments, display math, inline math)
-into robust HTML for offline rendering in QTextBrowser and QWebEngineView,
-while retaining KaTeX/MathJax compatibility tags.
+r"""
+Multi-Writer — Pure-Python Offline LaTeX Math HTML Renderer
+======================================================================
+Module:       multi_writer.editors.latex_math
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (re, html, typing)
+
+Purpose:
+    Extracts LaTeX display/inline math environments (`equation`, `align`,
+    `cases`, matrices, `$$...$$`, `\[...\]`, `$...$`, `\(...\)`) and renders
+    them into styled HTML fragments plus syntax diagnostics without external JS.
+
+Key Invariants & Design Notes:
+    - HTML-escapes all untrusted TeX input UP FRONT inside `_convert_tex_math`
+      (tracking `_already_escaped` across recursive calls) so malicious HTML
+      tags inside `$...$` or `$$...$$` cannot inject XSS into preview panes.
+    - Assigns deterministic sequential equation numbers `(1)`, `(2)`, ... across
+      numbered `\begin{equation}` environments in document order.
 """
 
 import re
@@ -267,6 +281,7 @@ class LaTeXMathRenderer:
             return ""
 
         # Escape all untrusted HTML characters up front before emitting any HTML tags
+        # (`_already_escaped=True` prevents double-escaping on recursive fraction/root calls)
         if not _already_escaped:
             s = html.escape(s, quote=True)
 

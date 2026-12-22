@@ -1,8 +1,22 @@
 """
-Multi-Format Manuscript Compiler & Dual-Engine Parity Export Dialog for Multi-Writer.
-Assembles selected Binder chapters in exact Binder order and compiles to Word (.docx),
-LaTeX (.tex), Overleaf (.zip), Markdown (.md), HTML (.html), or Dual-Engine Parity
-(Overleaf .zip + native OpenXML .docx + ISO/IEC 29500 compliance audit).
+Multi-Writer — Multi-Format Manuscript Compiler & Parity Export Dialog
+======================================================================
+Module:       multi_writer.ui.compile_dialog
+Layer:        Desktop UI
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os, re); multi_writer.core/export/editors; optional PySide6 via qt_compat
+
+Purpose:
+    Assembles selected Binder chapters in exact Binder order and compiles them
+    into Word (`.docx`), Overleaf `.zip`, Dual-Engine Parity (`.zip` + audited
+    `.docx`), LaTeX (`.tex`), EPUB 3, Fountain Screenplay PDF, Beamer, offline
+    Reveal.js HTML, Typst, Markdown, or standalone HTML.
+
+Key Invariants & Design Notes:
+    - Keeps Quarto `{python}` / `{r}` executable code-chunk evaluation strictly
+      opt-in (`allow_execute=False` by default) to guarantee air-gap safety.
+    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with headless
+      stubs so export assembly and dialog controls stay testable offscreen.
 """
 
 import os
@@ -11,39 +25,39 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..core.project import MultiWriterProject, BinderItem
 from ..export.exporter import ManuscriptExporter
+from ..export.epub_fountain import Epub3Exporter, FountainParser, FountainExporter
+from ..export.quarto_slides import execute_code_chunks, SlideDeckExporter, TypstExporter
 from ..editors.live_preview import PreviewRenderer
 from .theme import get_theme_tokens
+from multi_writer.ui.qt_compat import (
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+    Slot,
+    pyqtSlot,
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    WEBENGINE_AVAILABLE,
+    can_use_webengine,
+)
 
-try:
-    from PyQt6.QtWidgets import (
-        QDialog,
-        QVBoxLayout,
-        QHBoxLayout,
-        QLabel,
-        QListWidget,
-        QListWidgetItem,
-        QComboBox,
-        QLineEdit,
-        QPushButton,
-        QPlainTextEdit,
-        QFileDialog,
-    )
-    from PyQt6.QtCore import Qt
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
-
-    class _DummySignal:
-        def __init__(self):
-            self._cbs = []
-
-        def connect(self, cb):
-            self._cbs.append(cb)
-
-        def emit(self, *a, **k):
-            for cb in list(self._cbs):
-                cb(*a, **k)
-
+if QT_AVAILABLE:
+    QDialog = QtWidgets.QDialog
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QLabel = QtWidgets.QLabel
+    QListWidget = QtWidgets.QListWidget
+    QListWidgetItem = QtWidgets.QListWidgetItem
+    QComboBox = QtWidgets.QComboBox
+    QLineEdit = QtWidgets.QLineEdit
+    QPushButton = QtWidgets.QPushButton
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QFileDialog = QtWidgets.QFileDialog
+    QCheckBox = QtWidgets.QCheckBox
+    Qt = QtCore.Qt
+else:
     class _HeadlessWidget:
         def __init__(self, *a, **k):
             self._title = ""
@@ -63,8 +77,14 @@ except ImportError:
         def setStyleSheet(self, ss: str):
             self._stylesheet = str(ss)
 
+        def styleSheet(self) -> str:
+            return self._stylesheet
+
         def setToolTip(self, tip: str):
             self._tooltip = str(tip)
+
+        def toolTip(self) -> str:
+            return self._tooltip
 
         def setContentsMargins(self, *a):
             pass
@@ -161,7 +181,7 @@ except ImportError:
             super().__init__(*a, **k)
             self._entries: List[Tuple[str, Any]] = []
             self._idx = -1
-            self.currentIndexChanged = _DummySignal()
+            self.currentIndexChanged = Signal()
 
         def addItem(self, label: str, userData: Any = None):
             self._entries.append((str(label), userData))
@@ -189,6 +209,16 @@ except ImportError:
                 return self._entries[self._idx][0]
             return ""
 
+        def itemData(self, idx: int) -> Any:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][1]
+            return None
+
+        def itemText(self, idx: int) -> str:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][0]
+            return ""
+
         def findData(self, val: Any) -> int:
             for i, (_lbl, d) in enumerate(self._entries):
                 if d == val:
@@ -213,10 +243,32 @@ except ImportError:
         def __init__(self, text: str = "", *a, **k):
             super().__init__(*a, **k)
             self._text = str(text)
-            self.clicked = _DummySignal()
+            self.clicked = Signal()
 
         def click(self):
             self.clicked.emit(False)
+
+    class QCheckBox(_HeadlessWidget):
+        def __init__(self, text: str = "", *a, **k):
+            super().__init__(*a, **k)
+            self._text = str(text)
+            self._checked = False
+            self.toggled = Signal()
+            self.stateChanged = Signal()
+
+        def text(self) -> str:
+            return self._text
+
+        def isChecked(self) -> bool:
+            return self._checked
+
+        def setChecked(self, val: bool):
+            new_val = bool(val)
+            changed = new_val != self._checked
+            self._checked = new_val
+            if changed:
+                self.toggled.emit(self._checked)
+                self.stateChanged.emit(2 if self._checked else 0)
 
     class QPlainTextEdit(_HeadlessWidget):
         def __init__(self, *a, **k):
@@ -267,6 +319,11 @@ COMPILE_FORMATS: List[Tuple[str, str, str]] = [
     ("Overleaf LaTeX Package (.zip)", "overleaf_zip", ".zip"),
     ("Dual-Engine Parity (Overleaf .zip + Audited .docx)", "dual_parity", ""),
     ("LaTeX Source (.tex)", "latex", ".tex"),
+    ("EPUB 3 Book (.epub)", "epub", ".epub"),
+    ("Fountain Screenplay PDF (.pdf)", "fountain_pdf", ".pdf"),
+    ("LaTeX Beamer Slides (.tex)", "beamer", ".tex"),
+    ("Reveal.js Offline HTML Slides (.html)", "reveal_html", ".html"),
+    ("Typst Document (.typ)", "typst", ".typ"),
     ("Markdown Manuscript (.md)", "markdown", ".md"),
     ("Standalone HTML (.html)", "html", ".html"),
 ]
@@ -279,6 +336,22 @@ _FORMAT_ALIASES = {
     "overleaf_zip": "overleaf_zip",
     "overleaf": "overleaf_zip",
     "zip": "overleaf_zip",
+    "epub": "epub",
+    "epub3": "epub",
+    "epub_3": "epub",
+    "fountain_pdf": "fountain_pdf",
+    "fountain": "fountain_pdf",
+    "screenplay": "fountain_pdf",
+    "screenplay_pdf": "fountain_pdf",
+    "beamer": "beamer",
+    "beamer_slides": "beamer",
+    "latex_beamer": "beamer",
+    "reveal_html": "reveal_html",
+    "reveal": "reveal_html",
+    "revealjs": "reveal_html",
+    "reveal_slides": "reveal_html",
+    "typst": "typst",
+    "typ": "typst",
     "markdown": "markdown",
     "md": "markdown",
     "html": "html",
@@ -357,10 +430,20 @@ def compile_project(
     fmt: str,
     output_path: str,
     ref_manager: Any = None,
+    *,
+    execute_quarto_chunks: bool = False,
+    quarto_work_dir: Optional[str] = None,
+    epub_style: str = "classic",
+    epub_drop_caps: bool = True,
+    slide_theme: str = "dark",
+    typst_compile_pdf: bool = False,
 ) -> Dict[str, Any]:
     """
     Compile selected Binder items into one of:
-      'docx', 'latex', 'overleaf_zip', 'markdown', 'html', or 'dual_parity'.
+      'docx', 'latex', 'overleaf_zip', 'epub', 'fountain_pdf', 'beamer',
+      'reveal_html', 'typst', 'markdown', 'html', or 'dual_parity'.
+    Quarto `{python}`/`{r}` chunk execution is strictly OPT-IN (`execute_quarto_chunks=False`
+    by default) and delegates to `execute_code_chunks(..., allow_execute=...)`.
     Returns a structured status & audit report dictionary.
     """
     fmt_key = _FORMAT_ALIASES.get((fmt or "").strip().lower())
@@ -373,12 +456,27 @@ def compile_project(
     assembled = assemble_manuscript(project, valid_ids)
     title = (getattr(project, "title", None) or "Manuscript") if project else "Manuscript"
     author = (getattr(project, "author", None) or "Author") if project else "Author"
-    word_count = len(assembled.split()) if assembled else 0
 
     abs_out = os.path.abspath(os.path.expanduser(str(output_path)))
     parent_dir = os.path.dirname(abs_out)
     if parent_dir:
         os.makedirs(parent_dir, exist_ok=True)
+
+    # Opt-in Quarto {python}/{r} executable code-chunk pre-pass (STRICTLY allow_execute=False by default!)
+    allow_exec = bool(execute_quarto_chunks)
+    chunk_work = quarto_work_dir or (os.path.join(parent_dir or os.getcwd(), "_quarto_chunks") if allow_exec else None)
+    chunk_res = execute_code_chunks(assembled, allow_execute=allow_exec, work_dir=chunk_work)
+    if allow_exec and chunk_res.executed:
+        assembled = chunk_res.markdown
+
+    quarto_meta: Dict[str, Any] = {
+        "quarto_chunks_executed": bool(chunk_res.executed),
+        "quarto_chunks_blocked": bool(chunk_res.blocked),
+        "quarto_chunk_count": len(chunk_res.chunks),
+        "quarto_figures": list(chunk_res.figures),
+    }
+
+    word_count = len(assembled.split()) if assembled else 0
 
     refs_dict = None
     if ref_manager is not None and getattr(ref_manager, "references", None):
@@ -393,6 +491,7 @@ def compile_project(
         content_md = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
         ManuscriptExporter.export_markdown(content_md, abs_out)
         return {
+            **quarto_meta,
             "format": "markdown",
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
@@ -412,12 +511,142 @@ def compile_project(
         with open(abs_out, "w", encoding="utf-8") as fh:
             fh.write(rendered_html)
         return {
+            **quarto_meta,
             "format": "html",
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
             "words": word_count,
             "passed": os.path.isfile(abs_out),
             "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to HTML: {abs_out}",
+        }
+
+    if fmt_key == "epub":
+        chapters_payload: List[Dict[str, str]] = []
+        if allow_exec and chunk_res.executed:
+            for iid in valid_ids:
+                item = project.items[iid]
+                raw_ch = (project.get_text(iid) or "").strip()
+                if raw_ch:
+                    ch_chunk = execute_code_chunks(raw_ch, allow_execute=True, work_dir=chunk_work)
+                    chapters_payload.append({"title": item.title, "content": ch_chunk.markdown})
+        else:
+            for iid in valid_ids:
+                item = project.items[iid]
+                raw_ch = (project.get_text(iid) or "").strip()
+                if raw_ch:
+                    chapters_payload.append({"title": item.title, "content": raw_ch})
+        epub_path = Epub3Exporter.export_epub(
+            chapters_payload or assembled,
+            abs_out,
+            title=title,
+            author=author,
+            style=epub_style,
+            drop_caps=epub_drop_caps,
+        )
+        return {
+            **quarto_meta,
+            "format": "epub",
+            "output_path": epub_path,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(epub_path),
+            "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to EPUB 3 Book: {epub_path}",
+        }
+
+    if fmt_key == "fountain_pdf":
+        fountain_doc = FountainParser.parse(assembled)
+        if not fountain_doc.title_page.get("title"):
+            fountain_doc.title_page["title"] = title
+        if not (fountain_doc.title_page.get("author") or fountain_doc.title_page.get("authors")):
+            fountain_doc.title_page["author"] = author
+        pdf_out = FountainExporter.export_screenplay_pdf(
+            fountain_doc,
+            abs_out,
+            include_title_page=True,
+        )
+        est_pages = FountainExporter.estimate_page_count(fountain_doc, include_title_page=True)
+        return {
+            **quarto_meta,
+            "format": "fountain_pdf",
+            "output_path": pdf_out,
+            "estimated_pages": est_pages,
+            "elements_count": len(fountain_doc.elements),
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(pdf_out),
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words, ~{est_pages} pages) "
+                f"to Fountain Screenplay PDF: {pdf_out}"
+            ),
+        }
+
+    if fmt_key == "beamer":
+        SlideDeckExporter.export_beamer(
+            assembled,
+            output_path=abs_out,
+            title=title,
+            author=author,
+        )
+        return {
+            **quarto_meta,
+            "format": "beamer",
+            "output_path": abs_out,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(abs_out),
+            "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to LaTeX Beamer Slides: {abs_out}",
+        }
+
+    if fmt_key == "reveal_html":
+        SlideDeckExporter.export_reveal_html(
+            assembled,
+            output_path=abs_out,
+            title=title,
+            author=author,
+            theme=slide_theme,
+        )
+        return {
+            **quarto_meta,
+            "format": "reveal_html",
+            "output_path": abs_out,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(abs_out),
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) "
+                f"to Reveal.js Offline HTML Slides: {abs_out}"
+            ),
+        }
+
+    if fmt_key == "typst":
+        content_md = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
+        bib_rel: Optional[str] = None
+        if ref_manager is not None and getattr(ref_manager, "references", None):
+            try:
+                bib_target = os.path.join(os.path.dirname(abs_out), "references.bib")
+                ref_manager.export_bibtex(bib_target)
+                bib_rel = "references.bib"
+            except Exception:
+                bib_rel = None
+        typ_res = TypstExporter.export_typst(
+            content_md,
+            output_path=abs_out,
+            title=title,
+            author=author,
+            bibliography=bib_rel,
+            compile_pdf=typst_compile_pdf,
+        )
+        return {
+            **quarto_meta,
+            "format": "typst",
+            "output_path": abs_out,
+            "typ_path": typ_res.get("typ_path"),
+            "pdf_path": typ_res.get("pdf_path"),
+            "compiled_pdf": bool(typ_res.get("compiled", False)),
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(abs_out),
+            "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Typst: {abs_out}",
         }
 
     if fmt_key == "latex":
@@ -434,6 +663,7 @@ def compile_project(
                 assembled, abs_out, title=title, author=author, ref_manager=ref_manager
             )
         return {
+            **quarto_meta,
             "format": "latex",
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
@@ -447,6 +677,7 @@ def compile_project(
             assembled, abs_out, title=title, author=author, ref_manager=ref_manager
         )
         return {
+            **quarto_meta,
             "format": "overleaf_zip",
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
@@ -481,6 +712,7 @@ def compile_project(
 
         openxml_audit = _safe_audit_openxml(abs_out) if os.path.isfile(abs_out) else {"passed": False}
         return {
+            **quarto_meta,
             "format": "docx",
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
@@ -549,6 +781,7 @@ def compile_project(
     )
 
     return {
+        **quarto_meta,
         "format": "dual_parity",
         "output_path": out_dir,
         "overleaf_zip": zip_path,
@@ -641,6 +874,15 @@ class CompileDialog(QDialog):
         out_row.addWidget(self.btn_browse)
         layout.addLayout(out_row)
 
+        # Strictly Opt-In Quarto {python}/{r} Code-Chunk Execution Toggle (Default: False!)
+        self.chk_execute_quarto = QCheckBox("Execute Quarto {python}/{r} code chunks before compile")
+        self.chk_execute_quarto.setChecked(False)
+        self.chk_execute_quarto.setToolTip(
+            "Disabled by default for air-gapped safety. Check ONLY to run fenced {python}/{r} "
+            "Quarto code chunks locally before exporting."
+        )
+        layout.addWidget(self.chk_execute_quarto)
+
         # Live status & OpenXML audit summary
         self.lbl_status_hdr = QLabel("<b>Compile & Compliance Report:</b>")
         layout.addWidget(self.lbl_status_hdr)
@@ -712,6 +954,11 @@ class CompileDialog(QDialog):
             "docx": "Word Documents (*.docx)",
             "overleaf_zip": "ZIP Archives (*.zip)",
             "latex": "LaTeX Files (*.tex)",
+            "epub": "EPUB 3 Books (*.epub)",
+            "fountain_pdf": "Fountain Screenplay PDF (*.pdf)",
+            "beamer": "LaTeX Beamer Slides (*.tex)",
+            "reveal_html": "Reveal.js Offline HTML Slides (*.html)",
+            "typst": "Typst Documents (*.typ)",
             "markdown": "Markdown Files (*.md)",
             "html": "HTML Files (*.html)",
         }
@@ -720,6 +967,15 @@ class CompileDialog(QDialog):
         )
         if chosen:
             self.txt_output.setText(chosen)
+
+    def get_available_formats(self) -> List[str]:
+        return [key for _lbl, key, _ext in COMPILE_FORMATS]
+
+    def is_quarto_execute_enabled(self) -> bool:
+        return bool(self.chk_execute_quarto.isChecked())
+
+    def set_quarto_execute_enabled(self, enabled: bool) -> None:
+        self.chk_execute_quarto.setChecked(bool(enabled))
 
     def get_selected_item_ids(self) -> List[str]:
         selected: List[str] = []
@@ -761,6 +1017,7 @@ class CompileDialog(QDialog):
                 self.get_selected_format(),
                 out_path,
                 ref_manager=self.ref_manager,
+                execute_quarto_chunks=self.is_quarto_execute_enabled(),
             )
             self.last_result = result
             self.txt_status.setPlainText(result.get("summary", "Compilation succeeded."))
@@ -775,3 +1032,5 @@ class CompileDialog(QDialog):
         self.txt_status.setStyleSheet(
             f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
         )
+        if hasattr(self, "chk_execute_quarto"):
+            self.chk_execute_quarto.setStyleSheet(f"color: {t['text']}; font-size: 12px;")

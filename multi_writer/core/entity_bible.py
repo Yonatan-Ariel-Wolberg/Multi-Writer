@@ -1,12 +1,25 @@
 """
-World-Building Entity Bible, Dialogue Tracker, and Structural Hierarchy Engine.
-Provides:
-1. Entity Bible & Encyclopedia: Profiles for Characters, Organizations, Locations/Scenes,
-   Items, and Lore Concepts, with auto-dictionary registration and accurate occurrence tracking.
-2. Dialogue Tracker: Extracts speech, speaker attribution, and dialogue analytics per character.
-3. Manuscript Structure Engine: Splits and organizes documents into Arcs -> Acts -> Chapters -> Scenes.
-4. Local System Language Manager: Scans OS-installed spelling/language dictionaries.
-100% offline, lightweight, and zero external dependencies.
+Multi-Writer — World-Building Entity Bible, Dialogue & Hierarchy Engine
+======================================================================
+Module:       multi_writer.core.entity_bible
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (integrates with core.recovery.atomic_write)
+
+Purpose:
+    Implements four offline narrative-intelligence subsystems: (1) `EntityBible`
+    for world-building profiles and alias-aware occurrence counting, (2)
+    `DialogueTracker` for multi-style quote extraction and speaker attribution,
+    (3) `ManuscriptStructureEngine` for 4-tier Arc/Act/Chapter/Scene parsing,
+    and (4) `LocalSystemLanguageManager` for local OS proofing dictionary discovery.
+
+Key Invariants & Design Notes:
+    - `world_bible.json` is persisted atomically via `atomic_write`.
+    - Occurrence scanning compiles a single longest-first alternation regex per
+      entity with non-word boundaries so overlapping full names and sub-aliases
+      (e.g., "Alex Vance" vs. "Vance") are never double-counted.
+    - Structural parsing preserves preamble prose before headings or directly
+      under Arc/Act headings by wrapping it into an implicit "Opening" scene.
 """
 
 import os
@@ -141,6 +154,7 @@ class EntityBible:
 
             total_matches = 0
             if clean_terms:
+                # Non-word lookarounds handle punctuation-adjacent aliases safely where \b can fail
                 pattern = r'(?<!\w)(?:' + '|'.join(re.escape(nm) for nm in clean_terms) + r')(?!\w)'
                 total_matches = len(re.findall(pattern, text, re.IGNORECASE))
 
@@ -245,6 +259,7 @@ class DialogueTracker:
             for char in entity_bible.get_by_type("character"):
                 known_characters.append(char.name)
                 known_characters.extend(char.aliases)
+        # Sort longest-first so multi-word character names match before shorter surnames/aliases
         known_characters.sort(key=len, reverse=True)
 
         text_lines = text.splitlines()
@@ -255,6 +270,7 @@ class DialogueTracker:
                 if not quote:
                     continue
 
+                # Restrict attribution context to spans between adjacent quotes on the same line
                 prev_end = matches[match_idx - 1].end() if match_idx > 0 else 0
                 next_start = matches[match_idx + 1].start() if match_idx + 1 < len(matches) else len(raw_line)
                 between_prev = raw_line[prev_end:m.start()].strip()
@@ -532,6 +548,7 @@ class LocalSystemLanguageManager:
                 if fname.startswith(".") or fname.endswith((".dat", ".plist", ".db")):
                     continue
                 base, ext = os.path.splitext(fname)
+                # Require BCP-47-like locale stems to exclude auxiliary macOS metadata files
                 if ext.lower() in (".dic", "") and re.fullmatch(r'[a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]{2,4})?', base):
                     if base not in seen_tags:
                         seen_tags.add(base)

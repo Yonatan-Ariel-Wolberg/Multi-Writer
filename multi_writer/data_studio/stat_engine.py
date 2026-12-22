@@ -1,11 +1,28 @@
 """
-Unified Statistical Analytics Engine replicating libraries and capabilities of:
-- R (stats, lm, t.test, anova, distributions, tidyverse pipe transforms)
-- Excel (SUM, AVERAGE, VLOOKUP, INDEX/MATCH, financial PMT/NPV/IRR, pivot tables)
-- Tableau (Level of Detail LOD expressions, trend line regression, confidence bands)
-- Stata (summarize detail, robust OLS regress HC1, logit, pwcorr)
-- Statistica (Quality Control SQC, X-bar R/S charts, Cp/Cpk capability, PCA, time series)
-100% offline pure Python engine with zero external dependencies.
+Multi-Writer — Unified Statistical, Econometric & Biostatistics Engine
+======================================================================
+Module:       multi_writer.data_studio.stat_engine
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (math, random, typing, dataclasses); internal dataset, math_prog; optional scipy.stats
+
+Purpose:
+    Provides an offline pure-Python statistical computing suite spanning exact
+    probability distributions, R-style OLS/ANOVA/t-tests, Excel lookup and
+    financial formulas, Stata HC1 robust regression, Statistica Six Sigma/PCA,
+    and clinical biostatistics (non-parametric tests, FDR control, IRLS GLMs,
+    Kaplan-Meier survival, log-rank, VIF, bootstrap CI, and ROC/PR calibration).
+
+Key Invariants & Design Notes:
+    - Exact Student-t, F, and Chi-Square CDFs are evaluated via regularized
+      incomplete beta and gamma functions using modified Lentz's continued
+      fraction (3e-14 convergence tolerance, fpmin=1e-300 zero-pivot guard).
+    - Regression, hypothesis testing, and IRLS GLM routines enforce paired
+      None/NaN/Inf filtering, perfect-fit zero-RSS/zero-SE edge guards, step
+      damping, and Levenberg-Marquardt ridge fallback on near-singular Hessian
+      matrices.
+    - Pure offline numerical execution with optional scipy.stats parity hooks,
+      zero eval()/exec(), and zero direct PyQt6 UI imports.
 """
 
 import math
@@ -41,7 +58,8 @@ class StatDistributions:
         """Quantile function (inverse CDF) for Normal(mean, sd) via rational approximation."""
         if not (0.0 < p < 1.0):
             raise ValueError("Probability p must be in (0, 1)")
-        # Beasley-Springer-Moro rational approximation
+        # Beasley-Springer-Moro rational approximation: central region |p-0.5| < 0.42 uses a rational
+        # quotient, while extreme tails switch to a Chebyshev-style polynomial in log(-log(r))
         a = [0, 2.50662823884, -18.61500062529, 41.39119773534, -25.44106049637]
         b = [0, -8.47351093090, 23.08336743743, -21.06224101826, 3.13082909833]
         c = [0.3374754822726147, 0.9761690190917186, 0.1607979714918209,
@@ -62,6 +80,8 @@ class StatDistributions:
     @staticmethod
     def _betacf(a: float, b: float, x: float, max_iter: int = 300, eps: float = 3e-14) -> float:
         """Modified Lentz's continued fraction for the regularized incomplete beta function."""
+        # Floor tiny intermediate denominators at fpmin=1e-300 (Press et al., Numerical Recipes)
+        # so zero pivots never trigger division-by-zero or subnormal underflow during CF evaluation
         fpmin = 1e-300
         qab = a + b
         qap = a + 1.0
@@ -74,6 +94,7 @@ class StatDistributions:
         h = d
         for m in range(1, max_iter + 1):
             m2 = 2 * m
+            # Even step of the continued fraction recurrence
             aa = m * (b - m) * x / ((qam + m2) * (a + m2))
             d = 1.0 + aa * d
             if abs(d) < fpmin:
@@ -83,6 +104,7 @@ class StatDistributions:
                 c = fpmin
             d = 1.0 / d
             h *= d * c
+            # Odd step of the continued fraction recurrence; stop once multiplicative delta -> 1
             aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
             d = 1.0 + aa * d
             if abs(d) < fpmin:
@@ -104,6 +126,8 @@ class StatDistributions:
             return 0.0
         if x >= 1.0:
             return 1.0
+        # Compute prefactor in log-space via lgamma to avoid Gamma overflow on large df;
+        # guard log_bt > -745 against IEEE-754 exp() underflow
         log_bt = (
             math.lgamma(a + b)
             - math.lgamma(a)
@@ -112,6 +136,7 @@ class StatDistributions:
             + b * math.log(1.0 - x)
         )
         bt = math.exp(log_bt) if log_bt > -745.0 else 0.0
+        # Use symmetry identity I_x(a, b) = 1 - I_{1-x}(b, a) above (a+1)/(a+b+2) for fast CF convergence
         if x < (a + 1.0) / (a + b + 2.0):
             res = bt * cls._betacf(a, b, x) / a
         else:
@@ -126,6 +151,8 @@ class StatDistributions:
         if math.isinf(x):
             return 1.0
         log_pref = -x + a * math.log(x) - math.lgamma(a)
+        # Split at x = a + 1: power series converges rapidly below the inflection point,
+        # whereas modified Lentz's CF for upper tail Q(a, x) converges rapidly for x >= a + 1
         if x < a + 1.0:
             # Series expansion for P(a, x)
             ap = a
@@ -173,8 +200,10 @@ class StatDistributions:
             return 1.0 if t > 0 else 0.0
         if t == 0.0:
             return 0.5
+        # For huge df (> 1e7), Student-t converges to N(0, 1) and avoids lgamma cancellation
         if df > 1e7:
             return cls.pnorm(t)
+        # Exact identity mapping two-tailed Student-t probability onto regularized incomplete beta
         x = df / (df + t * t)
         ib = cls._betainc(df / 2.0, 0.5, x)
         return (1.0 - 0.5 * ib) if t > 0.0 else (0.5 * ib)
@@ -280,7 +309,7 @@ class RLibrary:
         y_col = parts[0].strip()
         x_terms = [t.strip() for t in parts[1].split("+") if t.strip()]
 
-        # Collect clean finite observations (guards None, NaN, Inf, and ragged rows)
+        # Collect clean finite observations (guards None, bool subclassing int, NaN, Inf, and ragged rows)
         valid_rows = []
         for r in dataset.rows:
             row_dict = {dataset.columns[i]: (r[i] if i < len(r) else None) for i in range(len(dataset.columns))}
@@ -334,6 +363,8 @@ class RLibrary:
 
         rss = sum(e * e for e in residuals)
         df_res = n - p - 1
+        # Snap floating-point noise on exact noiseless linear fits (e.g. y = 2x + 1) to rss = 0.0
+        # so R^2 == 1.0 and F/t statistics transition cleanly to +/-inf without spurious finite p-values
         perfect_fit = rss <= 1e-24 * max(1.0, tss)
         if perfect_fit:
             rss = 0.0
@@ -343,7 +374,7 @@ class RLibrary:
         r_sq = 1.0 - (rss / tss) if tss > 0 else (1.0 if perfect_fit else 0.0)
         adj_r_sq = 1.0 - ((rss / df_res) / (tss / (n - 1))) if tss > 0 and n > 1 else (1.0 if perfect_fit else 0.0)
 
-        # F-statistic (handle perfect-fit zero-RSS cleanly)
+        # F-statistic (handle perfect-fit zero-RSS cleanly: inf if model explains variance, else 0)
         mss = max(0.0, tss - rss)
         if p > 0 and df_res > 0:
             if perfect_fit:
@@ -371,6 +402,7 @@ class RLibrary:
             var_beta = sigma_sq * xtx_inv[j][j]
             se = math.sqrt(max(0.0, var_beta))
             se_dict[names[j]] = se
+            # Perfect-fit zero-SE guard: avoid 0/0 or beta/0 division errors
             if se <= 1e-15:
                 if abs(beta[j]) > 1e-12:
                     t_val = math.copysign(float("inf"), beta[j])
@@ -416,6 +448,8 @@ class RLibrary:
             return out
 
         if y is not None and paired:
+            # Verify raw lengths before filtering and drop None/bool/non-finite entries pairwise
+            # so a missing observation in one arm always drops its matched partner
             if len(x) != len(y):
                 raise ValueError("Paired t-test requires equal sample sizes")
             diffs = []
@@ -431,6 +465,7 @@ class RLibrary:
                     diffs.append(fx - fy)
             if len(diffs) < 2:
                 raise ValueError("Paired t-test requires at least 2 complete pairs")
+            # Paired t-test reduces identically to a one-sample t-test on pairwise differences
             res = RLibrary.t_test(diffs, mu=mu)
             res["test"] = "Paired t-test"
             res["mean_difference"] = res["mean"]
@@ -535,6 +570,7 @@ class RLibrary:
         ms_between = ss_between / df_between if df_between > 0 else 0.0
         ms_within = ss_within / df_within if df_within > 0 else 0.0
 
+        # Guard zero within-group variance so identical groups yield F=0, distinct constant groups yield F=inf
         if ms_within <= 1e-24:
             if ms_between > 1e-24:
                 f_stat, p_val = float("inf"), 0.0
@@ -574,6 +610,7 @@ class RLibrary:
 
         r = cov / math.sqrt(var_x * var_y) if var_x > 0 and var_y > 0 else 0.0
         df = n - 2
+        # Guard |r| == 1 against division by zero in sqrt(df / (1 - r^2))
         if abs(r) >= 1.0 - 1e-12:
             t_stat = math.copysign(float('inf'), r)
             p_val = 0.0
@@ -650,6 +687,7 @@ class ExcelEngine:
             flows = list(values[0])
         else:
             flows = list(values)
+        # When flows[0] < 0, treat it as an undiscounted t=0 initial outlay and discount inflows from t=1
         if flows and flows[0] < 0:
             return flows[0] + sum(val / ((1.0 + rate) ** i) for i, val in enumerate(flows[1:], 1))
         return sum(val / ((1.0 + rate) ** (i + 1)) for i, val in enumerate(flows))
@@ -826,6 +864,7 @@ class StataEngine:
                 for c in range(k):
                     meat[r][c] += x_ri * e_sq[i] * x_mat[i][c]
 
+        # White-Huber HC1 sandwich covariance: n/(n-k) finite-sample adjustment matches Stata ", robust"
         hc0 = MatrixEngine.matmul(MatrixEngine.matmul(xtx_inv, meat), xtx_inv)
         df_adj = n / (n - k) if n > k else 1.0  # HC1 adjustment
 
@@ -994,7 +1033,8 @@ class StatisticaEngine:
         p = len(matrix[0])
         var_names = var_names or [f"Var_{i+1}" for i in range(p)]
 
-        # 1. Standardize matrix (Z-scores)
+        # 1. Standardize matrix (Z-scores) so correlation-matrix PCA weights all feature scales equally;
+        # zero-SD constant features divide by 1.0 to avoid NaN propagation
         means = [sum(matrix[r][c] for r in range(n)) / n for c in range(p)]
         sds = [math.sqrt(sum((matrix[r][c] - means[c]) ** 2 for r in range(n)) / (n - 1)) for c in range(p)]
 
@@ -1016,7 +1056,7 @@ class StatisticaEngine:
             cur += v
             cum_variance.append(cur)
 
-        # Loadings = eigenvector * sqrt(eigenvalue)
+        # Loadings = eigenvector * sqrt(eigenvalue); clamp tiny negative numerical eigenvalues to 0.0
         loadings = []
         for r in range(p):
             row_load = [eigenvecs[r][c] * math.sqrt(max(0.0, eigenvals[c])) for c in range(p)]
@@ -1033,3 +1073,1235 @@ class StatisticaEngine:
             "loadings": loadings,
             "correlation_matrix": corr
         }
+
+
+# ==============================================================================
+# 6. Biostatistics, Survival Analysis, GLMs & ML Calibration Metrics
+#    (Uses scipy when installed; exact pure-Python math fallbacks always work!)
+# ==============================================================================
+
+import random
+
+try:
+    from scipy import stats as _scipy_stats
+    _SCIPY_AVAILABLE = True
+except Exception:
+    _scipy_stats = None
+    _SCIPY_AVAILABLE = False
+
+
+def _clean_finite_floats(seq: Any) -> List[float]:
+    out: List[float] = []
+    for v in seq:
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            fv = float(v)
+            if math.isfinite(fv):
+                out.append(fv)
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
+def _midranks(values: List[float]) -> Tuple[List[float], List[int]]:
+    """Computes 1-based midranks and tie-group sizes for a list of floats."""
+    n = len(values)
+    indexed = sorted(enumerate(values), key=lambda t: t[1])
+    ranks = [0.0] * n
+    tie_sizes: List[int] = []
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and indexed[j][1] == indexed[i][1]:
+            j += 1
+        avg_rank = 0.5 * ((i + 1) + j)
+        for k in range(i, j):
+            ranks[indexed[k][0]] = avg_rank
+        t_sz = j - i
+        if t_sz > 1:
+            tie_sizes.append(t_sz)
+        i = j
+    return ranks, tie_sizes
+
+
+def _beta_ppf_pure(p: float, a: float, b: float, tol: float = 1e-12, max_iter: int = 120) -> float:
+    """Pure-Python inverse regularized incomplete beta via monotone bisection."""
+    if p <= 0.0:
+        return 0.0
+    if p >= 1.0:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(max_iter):
+        mid = 0.5 * (lo + hi)
+        cdf = StatDistributions._betainc(a, b, mid)
+        if abs(cdf - p) < tol or (hi - lo) < tol:
+            return mid
+        if cdf < p:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def mann_whitney_u(
+    x: List[float],
+    y: List[float],
+    alternative: str = "two-sided",
+    use_scipy: bool = True,
+) -> Dict[str, Any]:
+    """
+    Two-sample Mann-Whitney U (Wilcoxon rank-sum) test with tie correction,
+    continuity correction, and rank-biserial correlation effect size.
+    """
+    xc = _clean_finite_floats(x)
+    yc = _clean_finite_floats(y)
+    n1, n2 = len(xc), len(yc)
+    if n1 < 1 or n2 < 1:
+        raise ValueError("Mann-Whitney U requires at least 1 finite observation per group.")
+
+    combined = xc + yc
+    ranks, tie_sizes = _midranks(combined)
+    r1 = sum(ranks[:n1])
+    u1 = r1 - n1 * (n1 + 1) / 2.0
+    u2 = n1 * n2 - u1
+    r_rb = (2.0 * u1) / (n1 * n2) - 1.0  # rank-biserial correlation in [-1, 1]
+
+    # Normal approximation with exact tie variance adjustment
+    n_tot = n1 + n2
+    mu_u = n1 * n2 / 2.0
+    tie_term = sum(t * t * t - t for t in tie_sizes)
+    denom_tie = (n_tot * (n_tot - 1)) if n_tot > 1 else 1.0
+    var_u = (n1 * n2 / 12.0) * max(0.0, (n_tot + 1.0) - tie_term / denom_tie)
+    sd_u = math.sqrt(var_u)
+
+    alt = alternative.lower()
+    if sd_u <= 1e-15:
+        z_stat = 0.0
+        p_val = 1.0
+    else:
+        if alt == "greater":
+            z_stat = (u1 - mu_u - 0.5) / sd_u
+            p_val = max(0.0, min(1.0, 1.0 - StatDistributions.pnorm(z_stat)))
+        elif alt == "less":
+            z_stat = (u1 - mu_u + 0.5) / sd_u
+            p_val = max(0.0, min(1.0, StatDistributions.pnorm(z_stat)))
+        else:
+            diff = abs(u1 - mu_u)
+            z_abs = max(0.0, diff - 0.5) / sd_u
+            z_stat = math.copysign(z_abs, u1 - mu_u)
+            p_val = max(0.0, min(1.0, 2.0 * (1.0 - StatDistributions.pnorm(z_abs))))
+
+    if use_scipy and _SCIPY_AVAILABLE and _scipy_stats is not None:
+        try:
+            sc_res = _scipy_stats.mannwhitneyu(xc, yc, alternative=alt)
+            u1 = float(sc_res.statistic)
+            u2 = n1 * n2 - u1
+            p_val = float(sc_res.pvalue)
+        except Exception:
+            pass
+
+    return {
+        "test": "Mann-Whitney U test",
+        "u_statistic": float(u1),
+        "u_min": float(min(u1, u2)),
+        "u2_statistic": float(u2),
+        "z_statistic": float(z_stat),
+        "p_value": float(p_val),
+        "rank_biserial_r": float(r_rb),
+        "n_x": n1,
+        "n_y": n2,
+        "alternative": alt,
+    }
+
+
+def _wilcoxon_exact_cdf(w_int: int, n: int) -> float:
+    """Exact null CDF P(W+ <= w_int) for untied Wilcoxon signed-rank with n non-zero diffs."""
+    max_s = n * (n + 1) // 2
+    if w_int < 0:
+        return 0.0
+    if w_int >= max_s:
+        return 1.0
+    # Subset-sum DP counts exact sign combinations achieving W+ <= w_int across all 2^n equally likely assignments
+    dp = [0] * (max_s + 1)
+    dp[0] = 1
+    for k in range(1, n + 1):
+        for s in range(max_s, k - 1, -1):
+            dp[s] += dp[s - k]
+    total = 1 << n
+    return sum(dp[: w_int + 1]) / float(total)
+
+
+def wilcoxon_signed_rank(
+    x: List[float],
+    y: Optional[List[float]] = None,
+    alternative: str = "two-sided",
+    use_scipy: bool = True,
+) -> Dict[str, Any]:
+    """
+    Paired (or one-sample) Wilcoxon signed-rank test with exact small-sample DP
+    and tie-corrected normal approximation fallback.
+    """
+    diffs: List[float] = []
+    if y is None:
+        diffs = _clean_finite_floats(x)
+    else:
+        if len(x) != len(y):
+            raise ValueError("Wilcoxon signed-rank test requires equal-length paired samples.")
+        for vx, vy in zip(x, y):
+            if vx is None or vy is None or isinstance(vx, bool) or isinstance(vy, bool):
+                continue
+            try:
+                fx, fy = float(vx), float(vy)
+                if math.isfinite(fx) and math.isfinite(fy):
+                    diffs.append(fx - fy)
+            except (ValueError, TypeError):
+                continue
+
+    nz = [d for d in diffs if d != 0.0]
+    n = len(nz)
+    if n == 0:
+        return {
+            "test": "Wilcoxon signed-rank test",
+            "w_statistic": 0.0,
+            "w_plus": 0.0,
+            "w_minus": 0.0,
+            "z_statistic": 0.0,
+            "p_value": 1.0,
+            "n_nonzero": 0,
+            "alternative": alternative.lower(),
+        }
+
+    abs_d = [abs(d) for d in nz]
+    ranks, tie_sizes = _midranks(abs_d)
+    w_plus = sum(r for d, r in zip(nz, ranks) if d > 0.0)
+    w_minus = sum(r for d, r in zip(nz, ranks) if d < 0.0)
+    w_stat = min(w_plus, w_minus)
+
+    mean_w = n * (n + 1) / 4.0
+    tie_corr = sum(t * t * t - t for t in tie_sizes) / 48.0
+    var_w = max(0.0, n * (n + 1) * (2 * n + 1) / 24.0 - tie_corr)
+    sd_w = math.sqrt(var_w)
+
+    alt = alternative.lower()
+    if sd_w <= 1e-15:
+        z_stat = 0.0
+    else:
+        z_stat = (w_plus - mean_w) / sd_w
+
+    # Exact distribution when n <= 20 and no ties; else tie-corrected normal approx
+    if n <= 20 and not tie_sizes:
+        wp_int = int(round(w_plus))
+        wm_int = int(round(w_minus))
+        if alt == "greater":
+            p_val = _wilcoxon_exact_cdf(wm_int, n)
+        elif alt == "less":
+            p_val = _wilcoxon_exact_cdf(wp_int, n)
+        else:
+            p_val = min(1.0, 2.0 * _wilcoxon_exact_cdf(min(wp_int, wm_int), n))
+    elif sd_w <= 1e-15:
+        p_val = 1.0
+    else:
+        if alt == "greater":
+            p_val = 1.0 - StatDistributions.pnorm((w_plus - mean_w - 0.5) / sd_w)
+        elif alt == "less":
+            p_val = StatDistributions.pnorm((w_plus - mean_w + 0.5) / sd_w)
+        else:
+            z_cc = max(0.0, abs(w_plus - mean_w) - 0.5) / sd_w
+            p_val = 2.0 * (1.0 - StatDistributions.pnorm(z_cc))
+
+    if use_scipy and _SCIPY_AVAILABLE and _scipy_stats is not None:
+        try:
+            sc_res = _scipy_stats.wilcoxon(nz, alternative=alt)
+            p_val = float(sc_res.pvalue)
+        except Exception:
+            pass
+
+    return {
+        "test": "Wilcoxon signed-rank test",
+        "w_statistic": float(w_stat),
+        "w_plus": float(w_plus),
+        "w_minus": float(w_minus),
+        "z_statistic": float(z_stat),
+        "p_value": float(max(0.0, min(1.0, p_val))),
+        "n_nonzero": n,
+        "alternative": alt,
+    }
+
+
+def kruskal_wallis(*groups: Any) -> Dict[str, Any]:
+    """Kruskal-Wallis H non-parametric rank-based one-way ANOVA with tie correction."""
+    if len(groups) == 1 and isinstance(groups[0], (list, tuple)) and groups[0] and isinstance(groups[0][0], (list, tuple)):
+        target_groups = groups[0]
+    else:
+        target_groups = groups
+
+    clean_groups = [_clean_finite_floats(g) for g in target_groups]
+    clean_groups = [g for g in clean_groups if g]
+    k = len(clean_groups)
+    if k < 2:
+        raise ValueError("Kruskal-Wallis test requires at least 2 non-empty groups.")
+
+    pooled: List[float] = []
+    group_slices: List[Tuple[int, int]] = []
+    for g in clean_groups:
+        start = len(pooled)
+        pooled.extend(g)
+        group_slices.append((start, len(pooled)))
+
+    n_tot = len(pooled)
+    if n_tot <= k:
+        raise ValueError("Kruskal-Wallis requires more total observations than groups.")
+
+    ranks, tie_sizes = _midranks(pooled)
+    sum_sq_r = 0.0
+    for start, end in group_slices:
+        n_i = end - start
+        r_i = sum(ranks[start:end])
+        sum_sq_r += (r_i * r_i) / float(n_i)
+
+    h_raw = (12.0 / (n_tot * (n_tot + 1.0))) * sum_sq_r - 3.0 * (n_tot + 1.0)
+    tie_denom = float(n_tot ** 3 - n_tot)
+    tie_corr = 1.0 - (sum(t * t * t - t for t in tie_sizes) / tie_denom) if tie_denom > 0 else 1.0
+    h_stat = max(0.0, h_raw / tie_corr) if tie_corr > 1e-15 else 0.0
+    df = k - 1
+    p_val = max(0.0, min(1.0, 1.0 - StatDistributions.pchisq(h_stat, df)))
+    eps_sq = max(0.0, (h_stat - k + 1.0) / max(1.0, n_tot - k))
+
+    return {
+        "test": "Kruskal-Wallis H test",
+        "h_statistic": float(h_stat),
+        "df": df,
+        "p_value": float(p_val),
+        "epsilon_squared": float(eps_sq),
+        "n_groups": k,
+        "n_total": n_tot,
+    }
+
+
+def fisher_exact_2x2(
+    a: int,
+    b: int,
+    c: int,
+    d: int,
+    alternative: str = "two-sided",
+) -> Dict[str, Any]:
+    """Exact 2x2 Fisher's exact test via log-gamma hypergeometric PMF (zero overflow)."""
+    ia, ib, ic, id_ = int(a), int(b), int(c), int(d)
+    if min(ia, ib, ic, id_) < 0:
+        raise ValueError("Contingency table counts must be non-negative integers.")
+
+    r1 = ia + ib
+    r2 = ic + id_
+    c1 = ia + ic
+    c2 = ib + id_
+    n = r1 + r2
+    if n == 0:
+        return {
+            "test": "Fisher's Exact Test (2x2)",
+            "odds_ratio": float("nan"),
+            "p_value": 1.0,
+            "table": [[ia, ib], [ic, id_]],
+            "n": 0,
+            "alternative": alternative.lower(),
+        }
+
+    log_const = (
+        math.lgamma(r1 + 1)
+        + math.lgamma(r2 + 1)
+        + math.lgamma(c1 + 1)
+        + math.lgamma(c2 + 1)
+        - math.lgamma(n + 1)
+    )
+
+    def _hypergeom_prob(k: int) -> float:
+        log_p = (
+            log_const
+            - math.lgamma(k + 1)
+            - math.lgamma(r1 - k + 1)
+            - math.lgamma(c1 - k + 1)
+            - math.lgamma(r2 - c1 + k + 1)
+        )
+        return math.exp(log_p) if log_p > -745.0 else 0.0
+
+    k_min = max(0, c1 - r2)
+    k_max = min(r1, c1)
+    p_obs = _hypergeom_prob(ia)
+
+    alt = alternative.lower()
+    if alt == "less":
+        p_val = sum(_hypergeom_prob(k) for k in range(k_min, ia + 1))
+    elif alt == "greater":
+        p_val = sum(_hypergeom_prob(k) for k in range(ia, k_max + 1))
+    else:
+        cutoff = p_obs * (1.0 + 1e-12)
+        p_val = sum(p for p in (_hypergeom_prob(k) for k in range(k_min, k_max + 1)) if p <= cutoff)
+
+    p_val = max(0.0, min(1.0, p_val))
+    if ib * ic == 0:
+        odds_ratio = float("inf") if ia * id_ > 0 else float("nan")
+    else:
+        odds_ratio = (ia * id_) / float(ib * ic)
+
+    haldane_or = ((ia + 0.5) * (id_ + 0.5)) / ((ib + 0.5) * (ic + 0.5))
+    return {
+        "test": "Fisher's Exact Test (2x2)",
+        "odds_ratio": float(odds_ratio),
+        "haldane_odds_ratio": float(haldane_or),
+        "p_value": float(p_val),
+        "table": [[ia, ib], [ic, id_]],
+        "n": n,
+        "alternative": alt,
+    }
+
+
+def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> Dict[str, Any]:
+    """Exact Clopper-Pearson binomial confidence interval for k successes in n trials."""
+    ik, in_ = int(k), int(n)
+    if in_ <= 0:
+        raise ValueError("Total trials n must be a positive integer.")
+    if ik < 0 or ik > in_:
+        raise ValueError("Success count k must satisfy 0 <= k <= n.")
+    if not (0.0 < alpha < 1.0):
+        raise ValueError("alpha must be in (0, 1).")
+
+    lower = 0.0 if ik == 0 else _beta_ppf_pure(alpha / 2.0, float(ik), float(in_ - ik + 1))
+    upper = 1.0 if ik == in_ else _beta_ppf_pure(1.0 - alpha / 2.0, float(ik + 1), float(in_ - ik))
+    return {
+        "k": ik,
+        "n": in_,
+        "proportion": ik / float(in_),
+        "lower": float(lower),
+        "upper": float(upper),
+        "alpha": float(alpha),
+        "confidence_level": float(1.0 - alpha),
+    }
+
+
+def adjust_pvalues(pvals: List[float], method: str = "bh") -> List[float]:
+    """
+    Multiple-testing p-value correction.
+    Supports ``"bh"`` / ``"fdr_bh"`` / ``"fdr"`` (Benjamini-Hochberg),
+    ``"bonferroni"``, and ``"holm"`` (Holm-Bonferroni).
+    """
+    m = len(pvals)
+    if m == 0:
+        return []
+
+    raw = [float(p) for p in pvals]
+    meth = (method or "bh").strip().lower()
+
+    if meth in ("bonferroni", "bonf"):
+        return [min(1.0, max(0.0, p * m)) if math.isfinite(p) else float("nan") for p in raw]
+
+    valid_idx = [i for i, p in enumerate(raw) if math.isfinite(p)]
+    mv = len(valid_idx)
+    out = [float("nan")] * m
+    if mv == 0:
+        return out
+
+    order = sorted(valid_idx, key=lambda idx: raw[idx])
+
+    if meth in ("bh", "fdr", "fdr_bh", "benjamini-hochberg"):
+        # Benjamini-Hochberg step-up: sweep from largest rank down to 1 taking a cumulative minimum
+        # so adjusted q-values preserve monotone ordering with raw p-values
+        adj_sorted = [0.0] * mv
+        running_min = 1.0
+        for rank_desc in range(mv, 0, -1):
+            orig_i = order[rank_desc - 1]
+            val = raw[orig_i] * mv / float(rank_desc)
+            running_min = min(running_min, val)
+            adj_sorted[rank_desc - 1] = min(1.0, max(0.0, running_min))
+        for pos, orig_i in enumerate(order):
+            out[orig_i] = adj_sorted[pos]
+        return out
+
+    if meth in ("holm", "holm-bonferroni"):
+        # Holm step-down: sweep ascending taking a cumulative maximum to enforce monotonic adjusted p-values
+        running_max = 0.0
+        for pos, orig_i in enumerate(order):
+            val = raw[orig_i] * (mv - pos)
+            running_max = max(running_max, val)
+            out[orig_i] = min(1.0, max(0.0, running_max))
+        return out
+
+    raise ValueError(f"Unsupported p-value adjustment method: {method!r}")
+
+
+def _prepare_design_matrix(
+    X: Any,
+    add_intercept: bool = True,
+    feature_names: Optional[List[str]] = None,
+) -> Tuple[List[List[float]], List[str]]:
+    if not X:
+        raise ValueError("Feature matrix X cannot be empty.")
+    if not isinstance(X[0], (list, tuple)):
+        rows = [[float(v)] for v in X]
+    else:
+        rows = [[float(v) for v in r] for r in X]
+    p = len(rows[0])
+    names = list(feature_names) if feature_names and len(feature_names) == p else [f"x{j + 1}" for j in range(p)]
+    if add_intercept:
+        design = [[1.0] + r for r in rows]
+        names = ["(Intercept)"] + names
+    else:
+        design = rows
+    return design, names
+
+
+def _safe_invert_symmetric(mat: List[List[float]]) -> List[List[float]]:
+    """Inverts symmetric matrix with tiny Levenberg-Marquardt ridge fallback if near-singular."""
+    try:
+        return MatrixEngine.inverse(mat)
+    except Exception:
+        k = len(mat)
+        for eps in (1e-9, 1e-7, 1e-5, 1e-3):
+            reg = [[mat[r][c] + (eps if r == c else 0.0) for c in range(k)] for r in range(k)]
+            try:
+                return MatrixEngine.inverse(reg)
+            except Exception:
+                continue
+        raise ValueError("Design information matrix is singular even after regularization.")
+
+
+def logistic_regression_irls(
+    X: Any,
+    y: List[float],
+    max_iter: int = 50,
+    tol: float = 1e-8,
+    add_intercept: bool = True,
+    feature_names: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Pure-Python Iteratively Reweighted Least Squares (IRLS / Newton-Raphson) binary
+    logistic regression returning coefficients, SEs, Wald z-stats, p-values, odds ratios,
+    and 95% confidence intervals.
+    """
+    x_mat, names = _prepare_design_matrix(X, add_intercept=add_intercept, feature_names=feature_names)
+    y_vec = [float(v) for v in y]
+    n = len(y_vec)
+    k = len(names)
+    if len(x_mat) != n or n <= k:
+        raise ValueError(f"Logistic regression requires len(X)==len(y) and n > k (got n={n}, k={k}).")
+    if any(v not in (0.0, 1.0) for v in y_vec):
+        raise ValueError("Binary logistic regression requires y values in {0, 1}.")
+
+    beta = [0.0] * k
+    converged = False
+    iters = 0
+    cov = [[0.0] * k for _ in range(k)]
+
+    for it in range(1, max_iter + 1):
+        iters = it
+        xtwx = [[0.0] * k for _ in range(k)]
+        grad = [0.0] * k
+        for i in range(n):
+            eta = sum(x_mat[i][j] * beta[j] for j in range(k))
+            # Clamp linear predictor eta to [-30, 30] against exp() overflow and floor Fisher weight
+            # w_i = p_i(1-p_i) at 1e-12 so quasi-complete separation does not collapse the Hessian
+            eta_c = max(-30.0, min(30.0, eta))
+            p_i = 1.0 / (1.0 + math.exp(-eta_c))
+            w_i = max(1e-12, p_i * (1.0 - p_i))
+            resid = y_vec[i] - p_i
+            row = x_mat[i]
+            # Accumulate only the upper triangle of symmetric Fisher information X^T W X, then mirror
+            for r in range(k):
+                grad[r] += row[r] * resid
+                xr_w = row[r] * w_i
+                for c in range(r, k):
+                    xtwx[r][c] += xr_w * row[c]
+        for r in range(k):
+            for c in range(r):
+                xtwx[r][c] = xtwx[c][r]
+
+        cov = _safe_invert_symmetric(xtwx)
+        delta = MatrixEngine.mat_vec_mul(cov, grad)
+        # Step damping caps large Newton updates under near-separation to prevent divergence
+        max_step = max(abs(d) for d in delta) if delta else 0.0
+        scale = min(1.0, 5.0 / max_step) if max_step > 5.0 else 1.0
+        for j in range(k):
+            beta[j] += scale * delta[j]
+        if max_step < tol:
+            converged = True
+            break
+
+    # Final log-likelihood and covariance
+    ll = 0.0
+    xtwx = [[0.0] * k for _ in range(k)]
+    for i in range(n):
+        eta = max(-30.0, min(30.0, sum(x_mat[i][j] * beta[j] for j in range(k))))
+        p_i = 1.0 / (1.0 + math.exp(-eta))
+        p_clip = max(1e-15, min(1.0 - 1e-15, p_i))
+        ll += y_vec[i] * math.log(p_clip) + (1.0 - y_vec[i]) * math.log(1.0 - p_clip)
+        w_i = max(1e-12, p_i * (1.0 - p_i))
+        row = x_mat[i]
+        for r in range(k):
+            xr_w = row[r] * w_i
+            for c in range(r, k):
+                xtwx[r][c] += xr_w * row[c]
+    for r in range(k):
+        for c in range(r):
+            xtwx[r][c] = xtwx[c][r]
+    cov = _safe_invert_symmetric(xtwx)
+
+    z_crit = StatDistributions.qnorm(0.975)
+    coefs: Dict[str, float] = {}
+    ses: Dict[str, float] = {}
+    z_stats: Dict[str, float] = {}
+    p_vals: Dict[str, float] = {}
+    odds_ratios: Dict[str, float] = {}
+    ci_95: Dict[str, Tuple[float, float]] = {}
+
+    for j, name in enumerate(names):
+        b_j = beta[j]
+        se_j = math.sqrt(max(0.0, cov[j][j]))
+        z_j = (b_j / se_j) if se_j > 1e-15 else 0.0
+        p_j = max(0.0, min(1.0, 2.0 * (1.0 - StatDistributions.pnorm(abs(z_j)))))
+        lo_log = max(-50.0, min(50.0, b_j - z_crit * se_j))
+        hi_log = max(-50.0, min(50.0, b_j + z_crit * se_j))
+        coefs[name] = b_j
+        ses[name] = se_j
+        z_stats[name] = z_j
+        p_vals[name] = p_j
+        odds_ratios[name] = math.exp(max(-50.0, min(50.0, b_j)))
+        ci_95[name] = (math.exp(lo_log), math.exp(hi_log))
+
+    y_bar = max(1e-15, min(1.0 - 1e-15, sum(y_vec) / n))
+    ll_null = sum(yi * math.log(y_bar) + (1.0 - yi) * math.log(1.0 - y_bar) for yi in y_vec)
+    pseudo_r2 = 1.0 - (ll / ll_null) if ll_null < 0 else 0.0
+
+    return {
+        "model": "Logistic Regression (IRLS)",
+        "feature_names": names,
+        "coefficients": coefs,
+        "std_errors": ses,
+        "z_stats": z_stats,
+        "p_values": p_vals,
+        "odds_ratios": odds_ratios,
+        "ci_95": ci_95,
+        "log_likelihood": float(ll),
+        "aic": float(2.0 * k - 2.0 * ll),
+        "pseudo_r2": float(pseudo_r2),
+        "converged": converged,
+        "iterations": iters,
+        "n_obs": n,
+    }
+
+
+def poisson_regression_irls(
+    X: Any,
+    y: List[float],
+    max_iter: int = 50,
+    tol: float = 1e-8,
+    add_intercept: bool = True,
+    feature_names: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Pure-Python IRLS Poisson log-linear regression for count outcomes (y >= 0),
+    returning coefficients, SEs, z-stats, p-values, incidence rate ratios (IRR),
+    and 95% confidence intervals.
+    """
+    x_mat, names = _prepare_design_matrix(X, add_intercept=add_intercept, feature_names=feature_names)
+    y_vec = [float(v) for v in y]
+    n = len(y_vec)
+    k = len(names)
+    if len(x_mat) != n or n <= k:
+        raise ValueError(f"Poisson regression requires len(X)==len(y) and n > k (got n={n}, k={k}).")
+    if any(v < 0.0 or not math.isfinite(v) for v in y_vec):
+        raise ValueError("Poisson regression requires finite non-negative count values y >= 0.")
+
+    beta = [0.0] * k
+    # Warm-start intercept at log(mean(y)) so initial IRLS weights mu_i match count scale immediately
+    if add_intercept:
+        y_mean = sum(y_vec) / n
+        beta[0] = math.log(max(0.1, y_mean))
+
+    converged = False
+    iters = 0
+    cov = [[0.0] * k for _ in range(k)]
+
+    for it in range(1, max_iter + 1):
+        iters = it
+        xtwx = [[0.0] * k for _ in range(k)]
+        grad = [0.0] * k
+        for i in range(n):
+            # Clamp log-link eta to [-20, 20] so exp(eta) stays bounded and Fisher weights never overflow
+            eta = max(-20.0, min(20.0, sum(x_mat[i][j] * beta[j] for j in range(k))))
+            mu_i = math.exp(eta)
+            w_i = max(1e-12, mu_i)
+            resid = y_vec[i] - mu_i
+            row = x_mat[i]
+            for r in range(k):
+                grad[r] += row[r] * resid
+                xr_w = row[r] * w_i
+                for c in range(r, k):
+                    xtwx[r][c] += xr_w * row[c]
+        for r in range(k):
+            for c in range(r):
+                xtwx[r][c] = xtwx[c][r]
+
+        cov = _safe_invert_symmetric(xtwx)
+        delta = MatrixEngine.mat_vec_mul(cov, grad)
+        # Tighter step damping (2.5) prevents exponential overshoot under the canonical log link
+        max_step = max(abs(d) for d in delta) if delta else 0.0
+        scale = min(1.0, 2.5 / max_step) if max_step > 2.5 else 1.0
+        for j in range(k):
+            beta[j] += scale * delta[j]
+        if max_step < tol:
+            converged = True
+            break
+
+    ll = 0.0
+    deviance = 0.0
+    xtwx = [[0.0] * k for _ in range(k)]
+    for i in range(n):
+        eta = max(-20.0, min(20.0, sum(x_mat[i][j] * beta[j] for j in range(k))))
+        mu_i = max(1e-12, math.exp(eta))
+        yi = y_vec[i]
+        ll += yi * math.log(mu_i) - mu_i - math.lgamma(yi + 1.0)
+        if yi > 0.0:
+            deviance += 2.0 * (yi * math.log(yi / mu_i) - (yi - mu_i))
+        else:
+            deviance += 2.0 * mu_i
+        row = x_mat[i]
+        for r in range(k):
+            xr_w = row[r] * mu_i
+            for c in range(r, k):
+                xtwx[r][c] += xr_w * row[c]
+    for r in range(k):
+        for c in range(r):
+            xtwx[r][c] = xtwx[c][r]
+    cov = _safe_invert_symmetric(xtwx)
+
+    z_crit = StatDistributions.qnorm(0.975)
+    coefs: Dict[str, float] = {}
+    ses: Dict[str, float] = {}
+    z_stats: Dict[str, float] = {}
+    p_vals: Dict[str, float] = {}
+    rate_ratios: Dict[str, float] = {}
+    ci_95: Dict[str, Tuple[float, float]] = {}
+
+    for j, name in enumerate(names):
+        b_j = beta[j]
+        se_j = math.sqrt(max(0.0, cov[j][j]))
+        z_j = (b_j / se_j) if se_j > 1e-15 else 0.0
+        p_j = max(0.0, min(1.0, 2.0 * (1.0 - StatDistributions.pnorm(abs(z_j)))))
+        lo_log = max(-50.0, min(50.0, b_j - z_crit * se_j))
+        hi_log = max(-50.0, min(50.0, b_j + z_crit * se_j))
+        coefs[name] = b_j
+        ses[name] = se_j
+        z_stats[name] = z_j
+        p_vals[name] = p_j
+        rate_ratios[name] = math.exp(max(-50.0, min(50.0, b_j)))
+        ci_95[name] = (math.exp(lo_log), math.exp(hi_log))
+
+    return {
+        "model": "Poisson Regression (IRLS)",
+        "feature_names": names,
+        "coefficients": coefs,
+        "std_errors": ses,
+        "z_stats": z_stats,
+        "p_values": p_vals,
+        "rate_ratios": rate_ratios,
+        "ci_95": ci_95,
+        "log_likelihood": float(ll),
+        "deviance": float(deviance),
+        "aic": float(2.0 * k - 2.0 * ll),
+        "converged": converged,
+        "iterations": iters,
+        "n_obs": n,
+    }
+
+
+def kaplan_meier(
+    times: List[float],
+    events: List[int],
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
+    """
+    Product-limit Kaplan-Meier survival curve estimator with Greenwood standard error,
+    95% confidence intervals, censoring counts, and median survival time.
+    """
+    if len(times) != len(events) or not times:
+        raise ValueError("kaplan_meier requires non-empty equal-length times and events sequences.")
+
+    records: List[Tuple[float, int]] = []
+    for t, e in zip(times, events):
+        ft = float(t)
+        ie = 1 if int(bool(e)) else 0
+        if math.isfinite(ft):
+            records.append((ft, ie))
+    if not records:
+        raise ValueError("No finite survival times provided.")
+
+    records.sort(key=lambda r: r[0])
+    n_total = len(records)
+    z_crit = StatDistributions.qnorm(1.0 - alpha / 2.0)
+
+    distinct_times = sorted(set(r[0] for r in records))
+    km_times: List[float] = [0.0]
+    survival: List[float] = [1.0]
+    ci_lower: List[float] = [1.0]
+    ci_upper: List[float] = [1.0]
+    n_at_risk_list: List[int] = [n_total]
+    n_events_list: List[int] = [0]
+    n_censored_list: List[int] = [0]
+
+    s_curr = 1.0
+    greenwood_sum = 0.0
+    n_risk = n_total
+    median_surv: Optional[float] = None
+    idx = 0
+
+    for t in distinct_times:
+        d_i = 0
+        c_i = 0
+        while idx < n_total and records[idx][0] == t:
+            if records[idx][1] == 1:
+                d_i += 1
+            else:
+                c_i += 1
+            idx += 1
+
+        # Standard KM convention: update S(t) and Greenwood variance term BEFORE removing subjects
+        # censored at t (subjects censored at t are still at risk for events occurring at time t)
+        if n_risk > 0 and d_i > 0:
+            s_curr *= 1.0 - (d_i / float(n_risk))
+            if n_risk > d_i:
+                greenwood_sum += d_i / float(n_risk * (n_risk - d_i))
+
+        se = s_curr * math.sqrt(max(0.0, greenwood_sum))
+        lo = max(0.0, min(1.0, s_curr - z_crit * se))
+        hi = max(0.0, min(1.0, s_curr + z_crit * se))
+
+        km_times.append(t)
+        survival.append(s_curr)
+        ci_lower.append(lo)
+        ci_upper.append(hi)
+        n_at_risk_list.append(n_risk)
+        n_events_list.append(d_i)
+        n_censored_list.append(c_i)
+
+        if median_surv is None and s_curr <= 0.5:
+            median_surv = t
+
+        n_risk -= (d_i + c_i)
+
+    return {
+        "times": km_times,
+        "survival": survival,
+        "ci_lower": ci_lower,
+        "ci_upper": ci_upper,
+        "n_at_risk": n_at_risk_list,
+        "n_events": n_events_list,
+        "n_censored": n_censored_list,
+        "median_survival": median_surv,
+        "n_total": n_total,
+    }
+
+
+def log_rank_test(
+    t1: List[float],
+    e1: List[int],
+    t2: List[float],
+    e2: List[int],
+) -> Dict[str, Any]:
+    """Mantel-Haenszel log-rank test comparing two Kaplan-Meier survival curves."""
+    if len(t1) != len(e1) or len(t2) != len(e2) or not t1 or not t2:
+        raise ValueError("log_rank_test requires non-empty paired (times, events) for both groups.")
+
+    g1 = [(float(t), 1 if int(bool(e)) else 0) for t, e in zip(t1, e1) if math.isfinite(float(t))]
+    g2 = [(float(t), 1 if int(bool(e)) else 0) for t, e in zip(t2, e2) if math.isfinite(float(t))]
+
+    event_times = sorted(set(t for t, e in g1 if e == 1) | set(t for t, e in g2 if e == 1))
+    obs1 = 0.0
+    exp1 = 0.0
+    obs2 = 0.0
+    exp2 = 0.0
+    var_sum = 0.0
+
+    for t in event_times:
+        n1 = sum(1 for ti, _ in g1 if ti >= t)
+        n2 = sum(1 for ti, _ in g2 if ti >= t)
+        d1 = sum(1 for ti, ei in g1 if ti == t and ei == 1)
+        d2 = sum(1 for ti, ei in g2 if ti == t and ei == 1)
+        n = n1 + n2
+        d = d1 + d2
+        if n <= 0 or d <= 0:
+            continue
+        e1_t = n1 * (d / float(n))
+        e2_t = n2 * (d / float(n))
+        obs1 += d1
+        exp1 += e1_t
+        obs2 += d2
+        exp2 += e2_t
+        if n > 1:
+            var_sum += (n1 * n2 * d * (n - d)) / float(n * n * (n - 1))
+
+    if var_sum <= 1e-15:
+        chi2 = 0.0
+        p_val = 1.0
+    else:
+        chi2 = ((obs1 - exp1) ** 2) / var_sum
+        p_val = max(0.0, min(1.0, 1.0 - StatDistributions.pchisq(chi2, 1.0)))
+
+    return {
+        "test": "Log-Rank Test (Mantel-Haenszel)",
+        "chi2_statistic": float(chi2),
+        "df": 1,
+        "p_value": float(p_val),
+        "observed_1": float(obs1),
+        "expected_1": float(exp1),
+        "observed_2": float(obs2),
+        "expected_2": float(exp2),
+        "variance": float(var_sum),
+    }
+
+
+def shapiro_wilk_approx(x: List[float], use_scipy: bool = True) -> Dict[str, Any]:
+    """
+    Shapiro-Wilk normality test (uses ``scipy.stats.shapiro`` when available,
+    with pure-Python Blom normal-order correlation + Royston (1992) transformation fallback).
+    """
+    xc = sorted(_clean_finite_floats(x))
+    n = len(xc)
+    if n < 3:
+        raise ValueError("Shapiro-Wilk test requires at least 3 finite observations.")
+
+    mean_x = sum(xc) / n
+    ss = sum((v - mean_x) ** 2 for v in xc)
+    if ss <= 1e-24:
+        return {"test": "Shapiro-Wilk normality test", "w_statistic": 1.0, "p_value": 1.0, "n": n, "is_normal_05": True}
+
+    if use_scipy and _SCIPY_AVAILABLE and _scipy_stats is not None:
+        try:
+            sc_w, sc_p = _scipy_stats.shapiro(xc)
+            return {
+                "test": "Shapiro-Wilk normality test",
+                "w_statistic": float(sc_w),
+                "p_value": float(sc_p),
+                "n": n,
+                "is_normal_05": bool(sc_p >= 0.05),
+            }
+        except Exception:
+            pass
+
+    # Pure-Python Blom normal order scores + Royston (1992) log-W normal approximation
+    m = [StatDistributions.qnorm((i + 1 - 0.375) / (n + 0.25)) for i in range(n)]
+    m_norm = math.sqrt(sum(v * v for v in m)) or 1.0
+    a = [v / m_norm for v in m]
+    num = sum(a[i] * xc[i] for i in range(n))
+    w_stat = min(1.0, max(0.0, (num * num) / ss))
+
+    if w_stat >= 1.0 - 1e-12:
+        p_val = 1.0
+    else:
+        ln_n = math.log(n)
+        if n <= 11:
+            gamma = 0.459 * n - 2.273
+            y = -math.log(max(1e-15, gamma - math.log(max(1e-15, 1.0 - w_stat)))) if (gamma - math.log(max(1e-15, 1.0 - w_stat))) > 0 else 0.0
+            mu = -0.0006714 * (n ** 3) + 0.025054 * (n ** 2) - 0.39978 * n + 0.5440
+            sigma = math.exp(-0.0020322 * (n ** 3) + 0.062767 * (n ** 2) - 0.77857 * n + 1.3822)
+        else:
+            y = math.log(max(1e-15, 1.0 - w_stat))
+            mu = 0.0038915 * (ln_n ** 3) - 0.083751 * (ln_n ** 2) - 0.31082 * ln_n - 1.5861
+            sigma = math.exp(0.0030302 * (ln_n ** 2) - 0.082676 * ln_n - 0.4803)
+        z = (y - mu) / max(1e-12, sigma)
+        p_val = max(0.0, min(1.0, 1.0 - StatDistributions.pnorm(z)))
+
+    return {
+        "test": "Shapiro-Wilk normality test",
+        "w_statistic": float(w_stat),
+        "p_value": float(p_val),
+        "n": n,
+        "is_normal_05": bool(p_val >= 0.05),
+    }
+
+
+def levene_test(*groups: Any, center: str = "median") -> Dict[str, Any]:
+    """
+    Levene / Brown-Forsythe test for homogeneity of variances across 2+ groups.
+    Defaults to ``center="median"`` (Brown-Forsythe robust variant).
+    """
+    if len(groups) == 1 and isinstance(groups[0], (list, tuple)) and groups[0] and isinstance(groups[0][0], (list, tuple)):
+        target_groups = groups[0]
+    else:
+        target_groups = groups
+
+    clean_groups = [_clean_finite_floats(g) for g in target_groups]
+    clean_groups = [g for g in clean_groups if g]
+    if len(clean_groups) < 2:
+        raise ValueError("Levene's test requires at least 2 non-empty groups.")
+
+    c_mode = (center or "median").strip().lower()
+    z_groups: List[List[float]] = []
+    for g in clean_groups:
+        if c_mode == "mean":
+            ctr = sum(g) / len(g)
+        else:
+            sg = sorted(g)
+            m = len(sg)
+            ctr = sg[m // 2] if m % 2 == 1 else 0.5 * (sg[m // 2 - 1] + sg[m // 2])
+        z_groups.append([abs(v - ctr) for v in g])
+
+    anova = RLibrary.anova_oneway(*z_groups)
+    return {
+        "test": f"Levene's Test (center={c_mode})",
+        "f_statistic": float(anova["f_statistic"]),
+        "p_value": float(anova["p_value"]),
+        "df_between": int(anova["df_between"]),
+        "df_within": int(anova["df_within"]),
+        "center": c_mode,
+    }
+
+
+def compute_vif(X: Any, feature_names: Optional[List[str]] = None) -> Dict[str, float]:
+    """
+    Computes Variance Inflation Factor (VIF) for every predictor column in X.
+    VIF_j = 1 / (1 - R_j^2) where R_j^2 comes from regressing X_j on all other predictors.
+    """
+    if not X or not isinstance(X[0], (list, tuple)):
+        raise ValueError("compute_vif requires a 2D matrix X with at least 2 columns.")
+    rows = [[float(v) for v in r] for r in X]
+    n = len(rows)
+    p = len(rows[0])
+    if p < 2 or n <= p:
+        raise ValueError(f"compute_vif requires at least 2 predictors and n > p (got n={n}, p={p}).")
+
+    names = list(feature_names) if feature_names and len(feature_names) == p else [f"x{j + 1}" for j in range(p)]
+    vifs: Dict[str, float] = {}
+
+    for j in range(p):
+        y_j = [rows[i][j] for i in range(n)]
+        other_cols = [c for c in range(p) if c != j]
+        x_other = [[1.0] + [rows[i][c] for c in other_cols] for i in range(n)]
+        y_mean = sum(y_j) / n
+        tss = sum((v - y_mean) ** 2 for v in y_j)
+        if tss <= 1e-24:
+            vifs[names[j]] = float("inf")
+            continue
+        xt = MatrixEngine.transpose(x_other)
+        xtx = MatrixEngine.matmul(xt, x_other)
+        try:
+            xtx_inv = MatrixEngine.inverse(xtx)
+            beta = MatrixEngine.mat_vec_mul(xtx_inv, MatrixEngine.mat_vec_mul(xt, y_j))
+            rss = sum(
+                (y_j[i] - sum(x_other[i][m] * beta[m] for m in range(len(beta)))) ** 2
+                for i in range(n)
+            )
+            r2 = max(0.0, min(1.0, 1.0 - rss / tss))
+            vifs[names[j]] = float("inf") if r2 >= 1.0 - 1e-12 else float(1.0 / (1.0 - r2))
+        except Exception:
+            vifs[names[j]] = float("inf")
+
+    return vifs
+
+
+def bootstrap_ci(
+    values: List[float],
+    stat_fn: Callable[[List[float]], float],
+    n_boot: int = 500,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    """Deterministic seeded non-parametric percentile bootstrap confidence interval."""
+    clean = _clean_finite_floats(values)
+    n = len(clean)
+    if n < 2:
+        raise ValueError("bootstrap_ci requires at least 2 finite observations.")
+    if n_boot < 10:
+        raise ValueError("n_boot must be at least 10.")
+
+    # Use an isolated Random(seed) instance so bootstrap resampling never mutates global random state
+    rng = random.Random(seed)
+    estimate = float(stat_fn(clean))
+    replicates: List[float] = []
+    for _ in range(int(n_boot)):
+        sample = [clean[rng.randrange(n)] for _ in range(n)]
+        val = float(stat_fn(sample))
+        if math.isfinite(val):
+            replicates.append(val)
+
+    if not replicates:
+        raise ValueError("Bootstrap statistic produced no finite replicates.")
+
+    replicates.sort()
+    m = len(replicates)
+
+    def _pctl(q: float) -> float:
+        pos = (m - 1) * q
+        lo = int(math.floor(pos))
+        hi = int(math.ceil(pos))
+        if lo == hi:
+            return replicates[lo]
+        return replicates[lo] + (pos - lo) * (replicates[hi] - replicates[lo])
+
+    mean_rep = sum(replicates) / m
+    se = math.sqrt(sum((r - mean_rep) ** 2 for r in replicates) / max(1, m - 1))
+
+    return {
+        "estimate": estimate,
+        "lower": float(_pctl(alpha / 2.0)),
+        "upper": float(_pctl(1.0 - alpha / 2.0)),
+        "std_error": float(se),
+        "n_boot": m,
+        "alpha": float(alpha),
+        "seed": seed,
+    }
+
+
+def roc_pr_calibration_metrics(
+    y_true: List[int],
+    y_prob: List[float],
+    threshold: float = 0.5,
+    n_bins: int = 10,
+) -> Dict[str, Any]:
+    """
+    Computes binary classification discrimination & calibration metrics:
+    ROC curve & ROC-AUC, Precision-Recall curve & PR-AUC (Average Precision),
+    Brier score, Expected Calibration Error (ECE), and confusion matrix at ``threshold``.
+    """
+    if len(y_true) != len(y_prob) or not y_true:
+        raise ValueError("roc_pr_calibration_metrics requires equal-length non-empty y_true and y_prob.")
+
+    pairs: List[Tuple[int, float]] = []
+    for yt, yp in zip(y_true, y_prob):
+        fp = float(yp)
+        if math.isfinite(fp):
+            pairs.append((1 if int(bool(yt)) else 0, max(0.0, min(1.0, fp))))
+    n = len(pairs)
+    n_pos = sum(y for y, _ in pairs)
+    n_neg = n - n_pos
+    if n == 0 or n_pos == 0 or n_neg == 0:
+        raise ValueError("roc_pr_calibration_metrics requires both positive (1) and negative (0) examples.")
+
+    # Sort descending by predicted probability
+    pairs_desc = sorted(pairs, key=lambda t: t[1], reverse=True)
+
+    # Exact ROC and PR curves handling tied probabilities as simultaneous threshold steps
+    fpr_list: List[float] = [0.0]
+    tpr_list: List[float] = [0.0]
+    roc_thresholds: List[float] = [float("inf")]
+
+    recall_list: List[float] = [0.0]
+    precision_list: List[float] = [1.0]
+    pr_thresholds: List[float] = []
+
+    # Process all tied probabilities together before emitting curve points so ROC/PR coordinates
+    # remain invariant to input ordering of tied scores
+    tp_cum = 0
+    fp_cum = 0
+    idx = 0
+    while idx < n:
+        prob_val = pairs_desc[idx][1]
+        while idx < n and pairs_desc[idx][1] == prob_val:
+            if pairs_desc[idx][0] == 1:
+                tp_cum += 1
+            else:
+                fp_cum += 1
+            idx += 1
+        tpr = tp_cum / float(n_pos)
+        fpr = fp_cum / float(n_neg)
+        prec = tp_cum / float(tp_cum + fp_cum) if (tp_cum + fp_cum) > 0 else 1.0
+        fpr_list.append(fpr)
+        tpr_list.append(tpr)
+        roc_thresholds.append(prob_val)
+        recall_list.append(tpr)
+        precision_list.append(prec)
+        pr_thresholds.append(prob_val)
+
+    # Trapezoidal ROC-AUC
+    roc_auc = 0.0
+    for i in range(1, len(fpr_list)):
+        roc_auc += (fpr_list[i] - fpr_list[i - 1]) * 0.5 * (tpr_list[i] + tpr_list[i - 1])
+
+    # Average Precision (stepwise PR-AUC, matches scikit-learn average_precision_score)
+    pr_auc = 0.0
+    for i in range(1, len(recall_list)):
+        pr_auc += (recall_list[i] - recall_list[i - 1]) * precision_list[i]
+
+    # Brier score
+    brier = sum((p - y) ** 2 for y, p in pairs) / float(n)
+
+    # Expected Calibration Error (ECE) over n_bins uniform bins in [0, 1];
+    # the final bin is closed on the right [lo, 1.0] so exact probability 1.0 is never dropped
+    nb = max(2, int(n_bins))
+    ece = 0.0
+    cal_bins: List[Dict[str, Any]] = []
+    for b in range(nb):
+        lo = b / float(nb)
+        hi = (b + 1) / float(nb)
+        in_bin = [
+            (y, p) for y, p in pairs
+            if (lo <= p <= hi if b == nb - 1 else lo <= p < hi)
+        ]
+        if not in_bin:
+            continue
+        acc_b = sum(y for y, _ in in_bin) / float(len(in_bin))
+        conf_b = sum(p for _, p in in_bin) / float(len(in_bin))
+        ece += (len(in_bin) / float(n)) * abs(acc_b - conf_b)
+        cal_bins.append(
+            {
+                "bin_lower": lo,
+                "bin_upper": hi,
+                "count": len(in_bin),
+                "accuracy": acc_b,
+                "confidence": conf_b,
+            }
+        )
+
+    # Confusion matrix at threshold
+    tp = sum(1 for y, p in pairs if y == 1 and p >= threshold)
+    fp = sum(1 for y, p in pairs if y == 0 and p >= threshold)
+    tn = sum(1 for y, p in pairs if y == 0 and p < threshold)
+    fn = sum(1 for y, p in pairs if y == 1 and p < threshold)
+
+    accuracy = (tp + tn) / float(n)
+    prec_t = tp / float(tp + fp) if (tp + fp) > 0 else 0.0
+    rec_t = tp / float(tp + fn) if (tp + fn) > 0 else 0.0
+    spec_t = tn / float(tn + fp) if (tn + fp) > 0 else 0.0
+    f1_t = (2.0 * prec_t * rec_t / (prec_t + rec_t)) if (prec_t + rec_t) > 0 else 0.0
+
+    return {
+        "roc_auc": float(roc_auc),
+        "pr_auc": float(pr_auc),
+        "brier_score": float(brier),
+        "ece": float(ece),
+        "threshold": float(threshold),
+        "confusion_matrix": {
+            "tp": tp,
+            "fp": fp,
+            "tn": tn,
+            "fn": fn,
+            "accuracy": float(accuracy),
+            "precision": float(prec_t),
+            "recall": float(rec_t),
+            "specificity": float(spec_t),
+            "f1": float(f1_t),
+        },
+        "roc_curve": {"fpr": fpr_list, "tpr": tpr_list, "thresholds": roc_thresholds},
+        "pr_curve": {"recall": recall_list, "precision": precision_list, "thresholds": pr_thresholds},
+        "calibration_bins": cal_bins,
+        "n_obs": n,
+        "prevalence": n_pos / float(n),
+    }
+
+
+class BiostatsEngine:
+    """Namespace wrapper exposing all biostatistics, survival, GLM, and ML calibration routines."""
+
+    mann_whitney_u = staticmethod(mann_whitney_u)
+    wilcoxon_signed_rank = staticmethod(wilcoxon_signed_rank)
+    kruskal_wallis = staticmethod(kruskal_wallis)
+    fisher_exact_2x2 = staticmethod(fisher_exact_2x2)
+    clopper_pearson_ci = staticmethod(clopper_pearson_ci)
+    adjust_pvalues = staticmethod(adjust_pvalues)
+    logistic_regression_irls = staticmethod(logistic_regression_irls)
+    poisson_regression_irls = staticmethod(poisson_regression_irls)
+    kaplan_meier = staticmethod(kaplan_meier)
+    log_rank_test = staticmethod(log_rank_test)
+    shapiro_wilk_approx = staticmethod(shapiro_wilk_approx)
+    levene_test = staticmethod(levene_test)
+    compute_vif = staticmethod(compute_vif)
+    bootstrap_ci = staticmethod(bootstrap_ci)
+    roc_pr_calibration_metrics = staticmethod(roc_pr_calibration_metrics)

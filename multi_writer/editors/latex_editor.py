@@ -1,17 +1,28 @@
 """
-Dedicated Offline Overleaf-Compatible LaTeX Editor Module for Multi-Writer.
-Features:
-- Full offline Overleaf functionality: 40+ standard packages library catalog,
-  instant symbol palette, publication templates (IEEE, ACM, Nature, LNCS, Beamer, Thesis)
-- Real-time offline LaTeX diagnostics & linting engine (unclosed braces, mismatched environments,
-  math delimiters, undefined citations, undefined cross-references, missing packages)
-- Dual compilation: Built-in instant KaTeX/HTML live preview + native offline TeX detection & compile (pdflatex, xelatex, tectonic)
-- Publication-grade table creator and corrector (booktabs, alignment balance, Markdown/CSV conversion)
-- Figure & subfigure dialog generator
-- Overleaf-style bottom diagnostics drawer with click-to-jump to line
-- Two-way interaction and synchronization with Markdown Editor
+Multi-Writer — Offline Overleaf-Compatible LaTeX Editor & Compiler Studio
+======================================================================
+Module:       multi_writer.editors.latex_editor
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (gzip, os, re, shutil, subprocess, tempfile); optional PySide6 via qt_compat
+
+Purpose:
+    Provides the full offline Overleaf-compatible LaTeX authoring studio:
+    40+ package catalog, symbol/math toolbar, publication templates, real-time
+    diagnostics drawer, KaTeX-compatible HTML preview, SyncTeX PDF navigation,
+    and hardened local TeX compilation (`pdflatex`/`xelatex`/`lualatex`/`tectonic`).
+
+Key Invariants & Design Notes:
+    - Hardens local `OfflinePDFCompiler` invocations with `-no-shell-escape`,
+      `--` end-of-options separator, sanitized `job_name`, and paranoid
+      `openin_any=p`/`openout_any=p` environment variables.
+    - Places `hyperref` last in `LaTeXPreambleManager.get_default_preamble()`
+      and maintains exact index parity across `MATH_TOOL_ENTRIES`.
+    - Coalesces rapid keystrokes via a 300 ms single-shot `render_timer` while
+      preserving dual headless/Qt API parity.
 """
 
+import gzip
 import os
 import sys
 import re
@@ -22,8 +33,21 @@ import time
 from typing import Optional, Dict, List, Any, Tuple, Set
 from dataclasses import dataclass, field
 
-from .markdown_editor import get_completion_candidates
+from .markdown_editor import (
+    get_completion_candidates,
+    SLASH_COMMANDS,
+    expand_slash_command,
+    build_environment_snippet,
+    compute_focus_span,
+    discover_project_images,
+    LATEX_ENVIRONMENTS,
+    LATEX_COMMON_COMMANDS,
+)
+from .spellcheck import OfflineSpellChecker, SpellCheckHighlighter
 from .typewriter_mode import center_cursor_in_viewport
+from ..analysis.readability_linter import ReadabilityStyleLinter, HIGHLIGHT_COLORS
+from ..core.review_comments import ReviewManager, ReviewComment
+from ..core.security import PathSecurity, SecurityError
 
 
 # BibLaTeX & Natbib citation parsing / normalization patterns (including plural multi-brace commands)
@@ -1203,6 +1227,7 @@ class CompileResult:
     log: str
     errors: List[DiagnosticIssue] = field(default_factory=list)
     duration: float = 0.0
+    synctex_path: Optional[str] = None
 
 
 class OfflinePDFCompiler:
@@ -1295,31 +1320,40 @@ class OfflinePDFCompiler:
         with open(tex_path, "w", encoding="utf-8") as f:
             f.write(latex_text)
 
+        # Enforce paranoid TeX file-access boundaries so untrusted .tex inputs cannot escape work_dir
         env = os.environ.copy()
         env["openin_any"] = "p"
         env["openout_any"] = "p"
 
+        tex_filename = f"{safe_job}.tex"
         if target_engine == "tectonic":
-            cmd = ["tectonic", "--outdir", work_dir, "--", tex_path]
+            cmd = ["tectonic", "--synctex", "--outdir", ".", "--", tex_filename]
         else:
             cmd = [
                 target_engine,
                 "-no-shell-escape",
+                "-synctex=1",
                 "-interaction=nonstopmode",
                 "-halt-on-error",
-                f"-output-directory={work_dir}",
+                "-output-directory=.",
                 "--",
-                tex_path,
+                tex_filename,
             ]
 
         try:
-            res = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45, text=True)
+            res = subprocess.run(cmd, cwd=work_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45, text=True)
             log_content = res.stdout or ""
             if os.path.exists(log_path):
                 with open(log_path, "r", encoding="utf-8", errors="replace") as f_log:
                     log_content = f_log.read()
 
             success = os.path.exists(pdf_path) and os.path.getsize(pdf_path) > 0
+            synctex_gz = os.path.join(work_dir, f"{safe_job}.synctex.gz")
+            synctex_raw = os.path.join(work_dir, f"{safe_job}.synctex")
+            synctex_found = (
+                synctex_gz if os.path.isfile(synctex_gz)
+                else (synctex_raw if os.path.isfile(synctex_raw) else None)
+            )
             errors = cls.parse_tex_log(log_content)
             if not success and created_tmp:
                 shutil.rmtree(work_dir, ignore_errors=True)
@@ -1329,7 +1363,8 @@ class OfflinePDFCompiler:
                 pdf_path=pdf_path if success else None,
                 log=log_content,
                 errors=errors,
-                duration=time.time() - start_time
+                duration=time.time() - start_time,
+                synctex_path=synctex_found if success else None,
             )
         except Exception as e:
             if created_tmp:
@@ -2018,24 +2053,565 @@ class LaTeXAutoCompleteEngine:
 
 
 # ==============================================================================
-# 8. GUI Components (PyQt6-dependent)
+# 7b. Multi-File TeX Project Explorer, SyncTeX Parser & Embedded PDF Renderer
 # ==============================================================================
 
-try:
-    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit,
-                                 QPushButton, QSplitter, QLabel, QComboBox,
-                                 QTextBrowser, QDialog, QFormLayout, QLineEdit,
-                                 QFileDialog, QMessageBox, QCheckBox, QSpinBox,
-                                 QTabWidget, QListWidget, QListWidgetItem,
-                                 QTableWidget, QTableWidgetItem, QHeaderView,
-                                 QGridLayout, QScrollArea, QToolButton, QMenu, QFrame,
-                                 QCompleter)
-    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QRegularExpression, QStringListModel
-    from PyQt6.QtGui import (QFont, QTextCursor, QSyntaxHighlighter,
-                             QTextCharFormat, QColor, QKeySequence, QShortcut)
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+_TEX_INCLUDE_DIRECTIVE_RE = re.compile(
+    r"\\(input|include|subfile|addbibresource|bibliography)\*?(?:\s*\[[^\]]*\])?\s*\{([^}]+)\}"
+)
+
+
+def _normalize_tex_ref_target(raw_target: str, directive: str) -> str:
+    """Normalize a TeX directive argument to its relative POSIX filename."""
+    cleaned = str(raw_target or "").strip().strip('"').strip("'").replace("\\", "/")
+    if not cleaned:
+        return ""
+    ext = os.path.splitext(cleaned)[1].lower()
+    if directive in ("input", "include", "subfile"):
+        if not ext:
+            return f"{cleaned}.tex"
+        return cleaned
+    if directive in ("bibliography", "addbibresource"):
+        if not ext:
+            return f"{cleaned}.bib"
+        return cleaned
+    return cleaned
+
+
+def _is_unsafe_raw_target(raw_target: str) -> bool:
+    """Return True if a raw TeX target attempts absolute-path or drive-letter escape."""
+    s = str(raw_target or "").strip().replace("\\", "/")
+    if not s or "\x00" in s:
+        return True
+    if s.startswith("/") or s.startswith("~"):
+        return True
+    if re.match(r"^[A-Za-z]:", s):
+        return True
+    return False
+
+
+def parse_tex_project_tree(
+    root_tex_text: str,
+    base_dir: str,
+    *,
+    root_filename: str = "main.tex",
+    max_depth: int = 16,
+) -> Dict[str, Any]:
+    """
+    Recursively discover multi-file LaTeX project dependencies (`\\input{...}`,
+    `\\include{...}`, `\\subfile{...}`, `\\addbibresource{...}`, `\\bibliography{...}`)
+    rooted at `base_dir`.
+
+    Security & safety guarantees:
+    - Enforces symlink-safe containment via `PathSecurity.safe_join` (rejects `../`
+      path traversal, absolute paths, and symlink escapes into `blocked_paths`)
+    - Detects and halts circular includes (`a.tex -> b.tex -> a.tex`) without recursion errors
+    - Strips TeX `%` comments so commented-out directives are ignored
+    """
+    real_base = os.path.realpath(base_dir) if base_dir else os.getcwd()
+    root_rel = str(root_filename or "main.tex").replace("\\", "/").lstrip("/")
+    try:
+        root_abs = PathSecurity.safe_join(real_base, root_rel)
+    except SecurityError:
+        root_rel = "main.tex"
+        root_abs = os.path.join(real_base, root_rel)
+
+    discovered_files: List[str] = [root_rel]
+    discovered_set: Set[str] = {root_rel}
+    cycles: List[str] = []
+    blocked_paths: List[str] = []
+
+    def _extract_directives(tex_content: str) -> List[Tuple[str, str]]:
+        directives: List[Tuple[str, str]] = []
+        for raw_line in (tex_content or "").splitlines():
+            clean_line = LaTeXDiagnosticsEngine._strip_comments(raw_line)
+            for m in _TEX_INCLUDE_DIRECTIVE_RE.finditer(clean_line):
+                kind = m.group(1).lower()
+                arg = m.group(2).strip()
+                if not arg:
+                    continue
+                if kind == "bibliography":
+                    for part in arg.split(","):
+                        p = part.strip()
+                        if p:
+                            directives.append((kind, p))
+                else:
+                    directives.append((kind, arg))
+        return directives
+
+    def _walk(
+        tex_content: str,
+        current_rel: str,
+        active_stack: Set[str],
+        depth: int,
+    ) -> List[Dict[str, Any]]:
+        if depth >= max_depth:
+            return []
+        children: List[Dict[str, Any]] = []
+        for directive, raw_arg in _extract_directives(tex_content):
+            if _is_unsafe_raw_target(raw_arg):
+                if raw_arg not in blocked_paths:
+                    blocked_paths.append(raw_arg)
+                continue
+
+            norm_rel = _normalize_tex_ref_target(raw_arg, directive)
+            if not norm_rel:
+                continue
+
+            # Resolve safely within real_base (first relative to base_dir; also fallback relative to current file dir)
+            candidate_paths = [norm_rel]
+            cur_dir = os.path.dirname(current_rel)
+            if cur_dir and not norm_rel.startswith(cur_dir + "/"):
+                candidate_paths.append(f"{cur_dir}/{norm_rel}")
+
+            resolved_abs: Optional[str] = None
+            resolved_rel: Optional[str] = None
+            traversal_blocked = False
+
+            for cand in candidate_paths:
+                try:
+                    safe_abs = PathSecurity.safe_join(real_base, cand)
+                except SecurityError:
+                    traversal_blocked = True
+                    continue
+                if resolved_abs is None:
+                    resolved_abs = safe_abs
+                    resolved_rel = os.path.relpath(safe_abs, real_base).replace("\\", "/")
+                if os.path.isfile(safe_abs):
+                    resolved_abs = safe_abs
+                    resolved_rel = os.path.relpath(safe_abs, real_base).replace("\\", "/")
+                    break
+
+            if resolved_abs is None or resolved_rel is None:
+                if traversal_blocked and raw_arg not in blocked_paths:
+                    blocked_paths.append(raw_arg)
+                continue
+
+            node_kind = "bibliography" if directive in ("bibliography", "addbibresource") else directive
+            exists = os.path.isfile(resolved_abs)
+
+            if resolved_abs in active_stack:
+                cycle_edge = f"{current_rel} -> {resolved_rel}"
+                if cycle_edge not in cycles:
+                    cycles.append(cycle_edge)
+                children.append(
+                    {
+                        "name": os.path.basename(resolved_rel),
+                        "rel_path": resolved_rel,
+                        "abs_path": resolved_abs,
+                        "kind": node_kind,
+                        "exists": exists,
+                        "cycle": True,
+                        "children": [],
+                    }
+                )
+                continue
+
+            if resolved_rel not in discovered_set:
+                discovered_set.add(resolved_rel)
+                discovered_files.append(resolved_rel)
+
+            sub_children: List[Dict[str, Any]] = []
+            if node_kind != "bibliography" and exists:
+                try:
+                    with open(resolved_abs, "r", encoding="utf-8", errors="replace") as fh:
+                        sub_text = fh.read()
+                    next_stack = set(active_stack)
+                    next_stack.add(resolved_abs)
+                    sub_children = _walk(sub_text, resolved_rel, next_stack, depth + 1)
+                except OSError:
+                    sub_children = []
+
+            children.append(
+                {
+                    "name": os.path.basename(resolved_rel),
+                    "rel_path": resolved_rel,
+                    "abs_path": resolved_abs,
+                    "kind": node_kind,
+                    "exists": exists,
+                    "cycle": False,
+                    "children": sub_children,
+                }
+            )
+        return children
+
+    root_children = _walk(root_tex_text or "", root_rel, {root_abs}, 0)
+    return {
+        "name": os.path.basename(root_rel),
+        "rel_path": root_rel,
+        "abs_path": root_abs,
+        "kind": "root",
+        "exists": os.path.isfile(root_abs),
+        "cycle": False,
+        "children": root_children,
+        "files": discovered_files,
+        "cycles": cycles,
+        "blocked_paths": blocked_paths,
+    }
+
+
+def flatten_tex_project_tree(tree: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Flatten a `parse_tex_project_tree()` result into a unique display-ordered file list."""
+    out: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+
+    def _visit(node: Dict[str, Any], depth: int) -> None:
+        rel = node.get("rel_path", "")
+        if rel and rel not in seen:
+            seen.add(rel)
+            out.append(
+                {
+                    "name": node.get("name", os.path.basename(rel)),
+                    "rel_path": rel,
+                    "abs_path": node.get("abs_path", ""),
+                    "kind": node.get("kind", "input"),
+                    "exists": bool(node.get("exists", False)),
+                    "cycle": bool(node.get("cycle", False)),
+                    "depth": depth,
+                }
+            )
+        for ch in node.get("children", []):
+            _visit(ch, depth + 1)
+
+    if isinstance(tree, dict):
+        _visit(tree, 0)
+    return out
+
+
+_SYNCTEX_INPUT_RE = re.compile(r"^Input:(\d+):(.+)$")
+_SYNCTEX_PAGE_START_RE = re.compile(r"^\{(\d+)\s*$")
+_SYNCTEX_PAGE_END_RE = re.compile(r"^\}(\d+)\s*$")
+_SYNCTEX_RECORD_RE = re.compile(r"^[hvkgx\(\[\$](\d+),(\d+)(?:,\d+)?:")
+
+
+def parse_synctex_mapping(synctex_path: str) -> Dict[str, Any]:
+    """
+    Parse a SyncTeX v1 file (`.synctex.gz` or uncompressed `.synctex`) using stdlib `gzip`
+    and return bidirectional `(file, line) <-> page` lookup tables.
+    """
+    result: Dict[str, Any] = {
+        "synctex_path": synctex_path,
+        "inputs": {},
+        "source_to_page": {},
+        "page_to_sources": {},
+        "pages": [],
+    }
+    if not synctex_path or not os.path.isfile(synctex_path):
+        return result
+
+    try:
+        with open(synctex_path, "rb") as probe:
+            magic = probe.read(2)
+        is_gzip = (magic == b"\x1f\x8b") or synctex_path.lower().endswith(".gz")
+        if is_gzip:
+            with gzip.open(synctex_path, "rt", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+        else:
+            with open(synctex_path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()
+    except (OSError, EOFError, gzip.BadGzipFile):
+        return result
+
+    inputs: Dict[int, str] = {}
+    source_to_page: Dict[Tuple[str, int], int] = {}
+    page_to_sources: Dict[int, List[Tuple[str, int]]] = {}
+    page_seen_pairs: Dict[int, Set[Tuple[str, int]]] = {}
+    pages_set: Set[int] = set()
+    current_page: Optional[int] = None
+
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+
+        m_in = _SYNCTEX_INPUT_RE.match(line)
+        if m_in:
+            tag = int(m_in.group(1))
+            fpath = m_in.group(2).strip().replace("\\", "/")
+            # Clean redundant `/./` segments emitted by TeX Live SyncTeX
+            fpath = re.sub(r"/\./", "/", fpath)
+            if fpath.startswith("./"):
+                fpath = fpath[2:]
+            inputs[tag] = fpath
+            continue
+
+        m_ps = _SYNCTEX_PAGE_START_RE.match(line)
+        if m_ps:
+            current_page = int(m_ps.group(1))
+            pages_set.add(current_page)
+            page_to_sources.setdefault(current_page, [])
+            page_seen_pairs.setdefault(current_page, set())
+            continue
+
+        m_pe = _SYNCTEX_PAGE_END_RE.match(line)
+        if m_pe:
+            current_page = None
+            continue
+
+        if current_page is not None:
+            m_rec = _SYNCTEX_RECORD_RE.match(line)
+            if m_rec:
+                tag = int(m_rec.group(1))
+                line_no = int(m_rec.group(2))
+                fpath = inputs.get(tag)
+                if fpath and line_no > 0:
+                    key = (fpath, line_no)
+                    if key not in source_to_page:
+                        source_to_page[key] = current_page
+                    base_key = (os.path.basename(fpath), line_no)
+                    if base_key not in source_to_page:
+                        source_to_page[base_key] = current_page
+                    if key not in page_seen_pairs[current_page]:
+                        page_seen_pairs[current_page].add(key)
+                        page_to_sources[current_page].append(key)
+
+    result["inputs"] = inputs
+    result["source_to_page"] = source_to_page
+    result["page_to_sources"] = page_to_sources
+    result["pages"] = sorted(pages_set)
+    return result
+
+
+def synctex_source_to_page(
+    mapping: Dict[str, Any],
+    filename: str,
+    line_no: int,
+) -> Optional[int]:
+    """Resolve `(filename, line_no)` to a 1-based PDF page number using a SyncTeX mapping."""
+    if not mapping or not filename:
+        return None
+    src_map = mapping.get("source_to_page", {})
+    norm = str(filename).replace("\\", "/")
+    if norm.startswith("./"):
+        norm = norm[2:]
+    base = os.path.basename(norm)
+
+    for candidate in (norm, base):
+        if (candidate, line_no) in src_map:
+            return src_map[(candidate, line_no)]
+
+    # Nearest-line fallback within the matching file
+    best_dist: Optional[int] = None
+    best_page: Optional[int] = None
+    for (fpath, ln), pg in src_map.items():
+        if fpath == norm or os.path.basename(fpath) == base:
+            dist = abs(int(ln) - int(line_no))
+            if best_dist is None or dist < best_dist:
+                best_dist = dist
+                best_page = pg
+    return best_page
+
+
+def synctex_page_to_source(
+    mapping: Dict[str, Any],
+    page_num: int,
+) -> Optional[Tuple[str, int]]:
+    """Resolve a 1-based PDF page number to its primary `(filepath, line_no)` source anchor."""
+    if not mapping:
+        return None
+    entries = mapping.get("page_to_sources", {}).get(int(page_num), [])
+    return entries[0] if entries else None
+
+
+def render_pdf_page_image(
+    pdf_path: str,
+    page_num: int = 1,
+    *,
+    output_dir: Optional[str] = None,
+    dpi: int = 144,
+) -> Dict[str, Any]:
+    """
+    Render a single 1-based PDF page to PNG using `pdftoppm` or Ghostscript (`gs`) if available.
+    Always returns a structured status dict `{success, image_path, page, renderer, message}`
+    with graceful fallback when PDF tools are absent or inputs are invalid.
+    """
+    try:
+        page = int(page_num)
+    except (TypeError, ValueError):
+        page = 1
+    if page < 1:
+        return {
+            "success": False,
+            "image_path": None,
+            "page": page,
+            "renderer": "none",
+            "message": f"Invalid page number {page_num}; page numbers are 1-based.",
+        }
+
+    if not pdf_path or not os.path.isfile(pdf_path):
+        return {
+            "success": False,
+            "image_path": None,
+            "page": page,
+            "renderer": "none",
+            "message": f"PDF file not found: {pdf_path}",
+        }
+
+    abs_pdf = os.path.abspath(pdf_path)
+    render_dpi = max(72, min(300, int(dpi)))
+    pdftoppm_bin = shutil.which("pdftoppm")
+    gs_bin = shutil.which("gs") or shutil.which("gswin64c") or shutil.which("gswin32c")
+
+    if not pdftoppm_bin and not gs_bin:
+        return {
+            "success": False,
+            "image_path": None,
+            "page": page,
+            "renderer": "none",
+            "message": (
+                "Neither `pdftoppm` (Poppler) nor `gs` (Ghostscript) was found on PATH. "
+                "Install poppler-utils or ghostscript to enable embedded PDF page raster preview."
+            ),
+        }
+
+    target_dir = os.path.abspath(output_dir) if output_dir else tempfile.mkdtemp(prefix="multiwriter_pdfpage_")
+    os.makedirs(target_dir, exist_ok=True)
+    stem = re.sub(r"[^a-zA-Z0-9._\-]", "_", os.path.splitext(os.path.basename(abs_pdf))[0]) or "page"
+    out_prefix = os.path.join(target_dir, f"{stem}_p{page}")
+    out_png = f"{out_prefix}.png"
+
+    if pdftoppm_bin:
+        cmd = [
+            pdftoppm_bin,
+            "-png",
+            "-r",
+            str(render_dpi),
+            "-f",
+            str(page),
+            "-l",
+            str(page),
+            "-singlefile",
+            abs_pdf,
+            out_prefix,
+        ]
+        try:
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, text=True)
+            if proc.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
+                return {
+                    "success": True,
+                    "image_path": out_png,
+                    "page": page,
+                    "renderer": "pdftoppm",
+                    "message": f"Rendered page {page} via pdftoppm ({render_dpi} DPI).",
+                }
+        except Exception as exc:
+            if not gs_bin:
+                return {
+                    "success": False,
+                    "image_path": None,
+                    "page": page,
+                    "renderer": "pdftoppm",
+                    "message": f"pdftoppm failed: {exc}",
+                }
+
+    if gs_bin:
+        cmd = [
+            gs_bin,
+            "-dSAFER",
+            "-dBATCH",
+            "-dNOPAUSE",
+            "-q",
+            "-sDEVICE=png16m",
+            f"-r{render_dpi}",
+            f"-dFirstPage={page}",
+            f"-dLastPage={page}",
+            f"-sOutputFile={out_png}",
+            abs_pdf,
+        ]
+        try:
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, text=True)
+            if proc.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
+                return {
+                    "success": True,
+                    "image_path": out_png,
+                    "page": page,
+                    "renderer": "gs",
+                    "message": f"Rendered page {page} via Ghostscript ({render_dpi} DPI).",
+                }
+            return {
+                "success": False,
+                "image_path": None,
+                "page": page,
+                "renderer": "gs",
+                "message": (proc.stderr or proc.stdout or f"Ghostscript exited with code {proc.returncode}").strip(),
+            }
+        except Exception as exc:
+            return {
+                "success": False,
+                "image_path": None,
+                "page": page,
+                "renderer": "gs",
+                "message": f"Ghostscript failed: {exc}",
+            }
+
+    return {
+        "success": False,
+        "image_path": None,
+        "page": page,
+        "renderer": "pdftoppm",
+        "message": f"Failed to render page {page} from {os.path.basename(abs_pdf)}.",
+    }
+
+
+# ==============================================================================
+# 8. GUI Components (LGPLv3 PySide6-first via qt_compat)
+# ==============================================================================
+
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QT_BINDING,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QTextEdit = QtWidgets.QTextEdit
+    QPushButton = QtWidgets.QPushButton
+    QSplitter = QtWidgets.QSplitter
+    QLabel = QtWidgets.QLabel
+    QComboBox = QtWidgets.QComboBox
+    QStackedWidget = QtWidgets.QStackedWidget
+    QTextBrowser = QtWidgets.QTextBrowser
+    QDialog = QtWidgets.QDialog
+    QFormLayout = QtWidgets.QFormLayout
+    QLineEdit = QtWidgets.QLineEdit
+    QInputDialog = QtWidgets.QInputDialog
+    QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QCheckBox = QtWidgets.QCheckBox
+    QSpinBox = QtWidgets.QSpinBox
+    QTabWidget = QtWidgets.QTabWidget
+    QListWidget = QtWidgets.QListWidget
+    QListWidgetItem = QtWidgets.QListWidgetItem
+    QTableWidget = QtWidgets.QTableWidget
+    QTableWidgetItem = QtWidgets.QTableWidgetItem
+    QHeaderView = QtWidgets.QHeaderView
+    QGridLayout = QtWidgets.QGridLayout
+    QScrollArea = QtWidgets.QScrollArea
+    QToolButton = QtWidgets.QToolButton
+    QMenu = QtWidgets.QMenu
+    QFrame = QtWidgets.QFrame
+    QCompleter = QtWidgets.QCompleter
+    Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
+    QRegularExpression = QtCore.QRegularExpression
+    QStringListModel = QtCore.QStringListModel
+    QFont = QtGui.QFont
+    QTextCursor = QtGui.QTextCursor
+    QSyntaxHighlighter = QtGui.QSyntaxHighlighter
+    QTextCharFormat = QtGui.QTextCharFormat
+    QColor = QtGui.QColor
+    QKeySequence = QtGui.QKeySequence
+    QShortcut = QtGui.QShortcut
+    QPixmap = QtGui.QPixmap
 
 
 # Lazy/defensive FindReplaceBar import
@@ -2883,6 +3459,9 @@ if PYQT_AVAILABLE:
         text_changed = pyqtSignal()
         send_to_markdown = pyqtSignal(str)
         request_citation_picker = pyqtSignal()
+        file_opened = pyqtSignal(str)
+        comment_added = pyqtSignal(object)
+        request_add_comment = pyqtSignal(str, int)
 
         DEFAULT_FONT_SIZE = 11
         MIN_FONT_SIZE = 8
@@ -2901,6 +3480,25 @@ if PYQT_AVAILABLE:
             self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
             self._completer = None
             self._completer_model = None
+            self._project_dir: Optional[str] = None
+            self._root_filename: str = "main.tex"
+            self._current_file_rel_path: str = "main.tex"
+            self._project_tree: Dict[str, Any] = {}
+            self._project_files: List[Dict[str, Any]] = []
+            self._preview_pane_mode: str = "html"  # "html" | "pdf" | "log"
+            self._last_pdf_path: Optional[str] = None
+            self._last_compile_log: str = ""
+            self._last_synctex_mapping: Optional[Dict[str, Any]] = None
+            self._current_pdf_page: int = 1
+            self._focus_dimming_mode: str = "off"
+            self._active_focus_span: Optional[Tuple[int, int]] = None
+            self._readability_overlay_enabled: bool = False
+            self._last_readability_report: Optional[Dict[str, Any]] = None
+            self._spellcheck_enabled: bool = False
+            self._linter = ReadabilityStyleLinter()
+            self._spellchecker = OfflineSpellChecker(load_system_dict=True)
+            self._review_manager: Optional[ReviewManager] = None
+            self._local_comments: List[ReviewComment] = []
 
             self._main_layout = QVBoxLayout(self)
             self._main_layout.setContentsMargins(0, 0, 0, 0)
@@ -2945,6 +3543,13 @@ if PYQT_AVAILABLE:
             act_stats.triggered.connect(self._show_word_count_dialog)
             self.btn_menu.setMenu(menu)
             h_layout.addWidget(self.btn_menu)
+
+            self.btn_toggle_files = QPushButton("📁 Files")
+            self.btn_toggle_files.setCheckable(True)
+            self.btn_toggle_files.setChecked(False)
+            self.btn_toggle_files.setToolTip("Show/hide multi-file TeX project explorer")
+            self.btn_toggle_files.toggled.connect(self.toggle_file_explorer)
+            h_layout.addWidget(self.btn_toggle_files)
 
             self.lbl_title = QLabel("Overleaf LaTeX")
             h_layout.addWidget(self.lbl_title)
@@ -3158,6 +3763,23 @@ if PYQT_AVAILABLE:
             btn_find.clicked.connect(lambda: self.open_find(False))
             r_layout.addWidget(btn_find)
 
+            self.btn_readability = QPushButton("📊 Readability")
+            self.btn_readability.setCheckable(True)
+            self.btn_readability.setToolTip("Toggle Hemingway / Style Readability Overlay")
+            self.btn_readability.toggled.connect(self.set_readability_overlay)
+            r_layout.addWidget(self.btn_readability)
+
+            self.btn_spellcheck = QPushButton("✓ Spell")
+            self.btn_spellcheck.setCheckable(True)
+            self.btn_spellcheck.setToolTip("Toggle Live Inline Spellcheck")
+            self.btn_spellcheck.toggled.connect(self.set_spellcheck_enabled)
+            r_layout.addWidget(self.btn_spellcheck)
+
+            self.btn_comment = QPushButton("💬 Comment")
+            self.btn_comment.setToolTip("Add Margin Comment at Current Line / Selection")
+            self.btn_comment.clicked.connect(self._prompt_add_comment)
+            r_layout.addWidget(self.btn_comment)
+
             r_layout.addStretch()
 
             btn_pkgs = QPushButton("📦 Packages")
@@ -3180,10 +3802,10 @@ if PYQT_AVAILABLE:
                 self.editor.document().setDocumentMargin(10)
             except Exception:
                 pass
-            self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here...")
+            self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here (type / for slash commands)...")
             self.highlighter = LaTeXSyntaxHighlighter(self.editor.document(), dark=self._is_dark_theme)
             self.editor.textChanged.connect(self._on_text_modified)
-            self.editor.cursorPositionChanged.connect(self._on_typewriter_cursor_moved)
+            self.editor.cursorPositionChanged.connect(self._on_cursor_moved)
             self._init_completer()
 
             # Inline Find & Replace Bar
@@ -3197,16 +3819,113 @@ if PYQT_AVAILABLE:
                     self.find_bar = None
 
             # ---------------------------------------------------------
-            # Central Splitter: Editor on Left, Live Rendered Preview on Right
+            # Central Splitter: Collapsible TeX File Tree | Editor | Preview/PDF/Log
             # ---------------------------------------------------------
             self.splitter = QSplitter(Qt.Orientation.Horizontal)
+
+            # Collapsible Left Multi-File TeX Project Explorer
+            self.file_explorer_panel = QWidget()
+            self.file_explorer_panel.setObjectName("LatexFileExplorer")
+            fe_layout = QVBoxLayout(self.file_explorer_panel)
+            fe_layout.setContentsMargins(4, 4, 4, 4)
+            fe_layout.setSpacing(4)
+            fe_hdr = QHBoxLayout()
+            self.lbl_files_hdr = QLabel("<b>TeX Files</b>")
+            btn_refresh_files = QPushButton("↻")
+            btn_refresh_files.setFixedWidth(24)
+            btn_refresh_files.setToolTip("Refresh multi-file TeX project tree")
+            btn_refresh_files.clicked.connect(self.refresh_project_files)
+            fe_hdr.addWidget(self.lbl_files_hdr)
+            fe_hdr.addStretch()
+            fe_hdr.addWidget(btn_refresh_files)
+            fe_layout.addLayout(fe_hdr)
+            self.file_list = QListWidget()
+            self.file_list.itemClicked.connect(self._on_file_item_clicked)
+            fe_layout.addWidget(self.file_list)
+            self.file_explorer_panel.setMinimumWidth(140)
+            self.file_explorer_panel.setMaximumWidth(280)
+            self.file_explorer_panel.hide()
+            self.splitter.addWidget(self.file_explorer_panel)
+
             self.splitter.addWidget(self.editor)
 
-            # Preview
+            # Right Preview Container with KaTeX Live / PDF Pages / Raw .log Mode Switcher
+            self.preview_container = QWidget()
+            self.preview_container.setObjectName("LatexPreviewContainer")
+            pv_layout = QVBoxLayout(self.preview_container)
+            pv_layout.setContentsMargins(0, 0, 0, 0)
+            pv_layout.setSpacing(0)
+
+            self.preview_mode_bar = QWidget()
+            self.preview_mode_bar.setObjectName("LatexPreviewModeBar")
+            pm_layout = QHBoxLayout(self.preview_mode_bar)
+            pm_layout.setContentsMargins(6, 3, 6, 3)
+            pm_layout.setSpacing(4)
+            self.btn_mode_html = QPushButton("⚡ Live HTML")
+            self.btn_mode_html.setCheckable(True)
+            self.btn_mode_html.setChecked(True)
+            self.btn_mode_html.clicked.connect(lambda: self.set_preview_pane_mode("html"))
+            self.btn_mode_pdf = QPushButton("📄 PDF Pages")
+            self.btn_mode_pdf.setCheckable(True)
+            self.btn_mode_pdf.clicked.connect(lambda: self.set_preview_pane_mode("pdf"))
+            self.btn_mode_log = QPushButton("📜 Raw .log")
+            self.btn_mode_log.setCheckable(True)
+            self.btn_mode_log.clicked.connect(lambda: self.set_preview_pane_mode("log"))
+            pm_layout.addWidget(self.btn_mode_html)
+            pm_layout.addWidget(self.btn_mode_pdf)
+            pm_layout.addWidget(self.btn_mode_log)
+            pm_layout.addStretch()
+            pv_layout.addWidget(self.preview_mode_bar)
+
+            self.preview_stack = QStackedWidget()
+
+            # Stack Page 0: KaTeX Live HTML Preview
             self.preview_view = QTextBrowser()
             self.preview_view.setOpenExternalLinks(True)
-            self.splitter.addWidget(self.preview_view)
-            self.splitter.setSizes([600, 500])
+            self.preview_stack.addWidget(self.preview_view)
+
+            # Stack Page 1: Embedded PDF Page Viewer + SyncTeX controls
+            self.pdf_page_widget = QWidget()
+            pdf_layout = QVBoxLayout(self.pdf_page_widget)
+            pdf_layout.setContentsMargins(6, 6, 6, 6)
+            pdf_layout.setSpacing(4)
+            pdf_nav = QHBoxLayout()
+            self.btn_pdf_prev = QPushButton("◀ Prev")
+            self.btn_pdf_prev.clicked.connect(lambda: self.show_pdf_page(max(1, self._current_pdf_page - 1)))
+            self.lbl_pdf_page = QLabel("Page 1")
+            self.btn_pdf_next = QPushButton("Next ▶")
+            self.btn_pdf_next.clicked.connect(lambda: self.show_pdf_page(self._current_pdf_page + 1))
+            self.btn_synctex_jump = QPushButton("🎯 SyncTeX")
+            self.btn_synctex_jump.setToolTip("Jump PDF page to current source line via SyncTeX")
+            self.btn_synctex_jump.clicked.connect(self.sync_cursor_to_pdf_page)
+            pdf_nav.addWidget(self.btn_pdf_prev)
+            pdf_nav.addWidget(self.lbl_pdf_page)
+            pdf_nav.addWidget(self.btn_pdf_next)
+            pdf_nav.addStretch()
+            pdf_nav.addWidget(self.btn_synctex_jump)
+            pdf_layout.addLayout(pdf_nav)
+
+            self.pdf_scroll = QScrollArea()
+            self.pdf_scroll.setWidgetResizable(True)
+            self.lbl_pdf_canvas = QLabel("Compile with local TeX or attach a compiled PDF to view pages here.")
+            self.lbl_pdf_canvas.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lbl_pdf_canvas.setWordWrap(True)
+            self.pdf_scroll.setWidget(self.lbl_pdf_canvas)
+            pdf_layout.addWidget(self.pdf_scroll)
+            self.preview_stack.addWidget(self.pdf_page_widget)
+
+            # Stack Page 2: Raw TeX Compiler .log Drawer
+            self.log_viewer = QPlainTextEdit()
+            self.log_viewer.setReadOnly(True)
+            self.log_viewer.setPlaceholderText("Raw TeX compiler .log output will appear here after compilation.")
+            log_font = QFont("Consolas", 10)
+            log_font.setStyleHint(QFont.StyleHint.Monospace)
+            self.log_viewer.setFont(log_font)
+            self.preview_stack.addWidget(self.log_viewer)
+
+            pv_layout.addWidget(self.preview_stack)
+            self.splitter.addWidget(self.preview_container)
+            self.splitter.setSizes([0, 600, 500])
             self._main_layout.addWidget(self.splitter)
 
             # ---------------------------------------------------------
@@ -3226,7 +3945,7 @@ if PYQT_AVAILABLE:
             self.status_bar.addStretch()
             self._main_layout.addWidget(self.status_bar_widget)
 
-            # Debounced render timer (300ms)
+            # Coalesce rapid edits into a single 300ms preview + diagnostics refresh
             self.render_timer = QTimer()
             self.render_timer.setSingleShot(True)
             self.render_timer.timeout.connect(self._on_debounced_render)
@@ -3354,6 +4073,13 @@ if PYQT_AVAILABLE:
                 f"border: 1px solid {ctrl_border}; border-radius: 4px; padding: 3px 9px; font-size: 11px; }} "
                 f"QToolButton:hover {{ background-color: {ctrl_hover}; }}"
             )
+            if hasattr(self, "btn_toggle_files"):
+                self.btn_toggle_files.setStyleSheet(
+                    f"QPushButton {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
+                    f"border-radius: 4px; padding: 3px 8px; font-size: 11px; }} "
+                    f"QPushButton:hover {{ background-color: {ctrl_hover}; }} "
+                    f"QPushButton:checked {{ background-color: #4f46e5; color: #ffffff; border-color: #4f46e5; }}"
+                )
             combo_qss = (
                 f"QComboBox {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
                 f"border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 25px; }}"
@@ -3398,6 +4124,22 @@ if PYQT_AVAILABLE:
             self.preview_view.setStyleSheet(
                 f"QTextBrowser {{ background-color: {preview_bg}; color: {rib_fg}; border: none; }}"
             )
+            if hasattr(self, "file_explorer_panel"):
+                self.file_explorer_panel.setStyleSheet(
+                    f"QWidget#LatexFileExplorer {{ background-color: {rib_bg}; color: {rib_fg}; border-right: 1px solid {rib_border}; }}"
+                    f"QListWidget {{ background-color: {editor_bg}; color: {editor_fg}; border: 1px solid {rib_border}; }}"
+                )
+            if hasattr(self, "preview_mode_bar"):
+                self.preview_mode_bar.setStyleSheet(
+                    f"QWidget#LatexPreviewModeBar {{ background-color: {rib_bg}; border-bottom: 1px solid {rib_border}; }}"
+                    f"QWidget#LatexPreviewModeBar QPushButton {{ background-color: {rib_btn_bg}; color: {rib_fg}; "
+                    f"border: 1px solid {rib_btn_border}; border-radius: 4px; padding: 2px 7px; font-size: 11px; }}"
+                    f"QWidget#LatexPreviewModeBar QPushButton:checked {{ background-color: #4f46e5; color: #ffffff; border-color: #4f46e5; }}"
+                )
+            if hasattr(self, "log_viewer"):
+                self.log_viewer.setStyleSheet(
+                    f"QPlainTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 6px; }}"
+                )
             self.status_bar_widget.setStyleSheet(
                 f"QWidget#LatexStatsBar {{ background-color: {hdr_bg}; border-top: 1px solid {hdr_border}; }}"
             )
@@ -3414,6 +4156,7 @@ if PYQT_AVAILABLE:
                     pass
 
             self._update_preview()
+            self._refresh_editor_decorations()
 
         def open_find(self, show_replace: bool = False) -> None:
             """Opens inline Find & Replace bar attached to the LaTeX source editor."""
@@ -3498,8 +4241,391 @@ if PYQT_AVAILABLE:
             if self._typewriter_mode:
                 center_cursor_in_viewport(self.editor)
 
+        def _on_cursor_moved(self) -> None:
+            self._on_typewriter_cursor_moved()
+            if self._focus_dimming_mode != "off":
+                self._refresh_editor_decorations()
+
+        # ------------------------------------------------------------------
+        # Multi-File TeX Project Explorer, Preview Modes, Readability & Spell
+        # ------------------------------------------------------------------
+
+        def set_project_dir(self, base_dir: Optional[str], root_filename: str = "main.tex") -> Dict[str, Any]:
+            """Bind multi-file TeX explorer, image autocomplete, spellcheck, and review comments to `base_dir`."""
+            self._project_dir = os.path.abspath(base_dir) if base_dir else None
+            self._root_filename = str(root_filename or "main.tex")
+            self._current_file_rel_path = self._root_filename
+            self._linter = ReadabilityStyleLinter(project_root=self._project_dir)
+            self._spellchecker = OfflineSpellChecker(project_root=self._project_dir, load_system_dict=True)
+            self._review_manager = ReviewManager(self._project_dir) if self._project_dir else None
+            return self.refresh_project_files()
+
+        def refresh_project_files(self) -> Dict[str, Any]:
+            """Re-parse the multi-file TeX project tree and update the left file explorer panel."""
+            if not self._project_dir:
+                self._project_tree = {}
+                self._project_files = []
+                if hasattr(self, "file_list"):
+                    self.file_list.clear()
+                return {}
+            self._project_tree = parse_tex_project_tree(
+                self.editor.toPlainText(),
+                self._project_dir,
+                root_filename=self._root_filename,
+            )
+            self._project_files = flatten_tex_project_tree(self._project_tree)
+            if hasattr(self, "file_list"):
+                self.file_list.clear()
+                for entry in self._project_files:
+                    indent = "  " * int(entry.get("depth", 0))
+                    icon = "📚" if entry.get("kind") == "bibliography" else "📄"
+                    suffix = " (missing)" if not entry.get("exists", True) else ""
+                    item = QListWidgetItem(f"{indent}{icon} {entry['rel_path']}{suffix}")
+                    item.setData(Qt.ItemDataRole.UserRole, entry["rel_path"])
+                    self.file_list.addItem(item)
+            return self._project_tree
+
+        def toggle_file_explorer(self, visible: Optional[bool] = None) -> bool:
+            """Show or hide the collapsible left TeX file explorer panel."""
+            if not hasattr(self, "file_explorer_panel"):
+                return False
+            target = (not self.file_explorer_panel.isVisible()) if visible is None else bool(visible)
+            self.file_explorer_panel.setVisible(target)
+            if hasattr(self, "btn_toggle_files"):
+                self.btn_toggle_files.blockSignals(True)
+                self.btn_toggle_files.setChecked(target)
+                self.btn_toggle_files.blockSignals(False)
+            if target:
+                self.refresh_project_files()
+                self.splitter.setSizes([190, 560, 450])
+            else:
+                self.splitter.setSizes([0, 600, 500])
+            return target
+
+        def _on_file_item_clicked(self, item: QListWidgetItem) -> None:
+            rel_path = item.data(Qt.ItemDataRole.UserRole)
+            if rel_path:
+                self.open_subfile(str(rel_path))
+
+        def open_subfile(self, rel_path: str) -> bool:
+            """Safely open a sub-file inside `self._project_dir` (blocked against path traversal)."""
+            if not self._project_dir or not rel_path:
+                return False
+            try:
+                safe_abs = PathSecurity.safe_join(self._project_dir, rel_path)
+            except SecurityError:
+                return False
+            if not os.path.isfile(safe_abs):
+                return False
+            try:
+                with open(safe_abs, "r", encoding="utf-8", errors="replace") as fh:
+                    content = fh.read()
+            except OSError:
+                return False
+            self._current_file_rel_path = os.path.relpath(safe_abs, self._project_dir).replace("\\", "/")
+            self.set_text(content)
+            self.file_opened.emit(self._current_file_rel_path)
+            return True
+
+        def set_preview_pane_mode(self, mode: str) -> str:
+            """Switch the right pane between `'html'` (KaTeX Live), `'pdf'` (PDF Pages), and `'log'` (Raw .log)."""
+            norm = str(mode or "html").strip().lower()
+            if norm not in ("html", "pdf", "log"):
+                raise ValueError(f"Invalid preview pane mode {mode!r}; expected 'html', 'pdf', or 'log'")
+            self._preview_pane_mode = norm
+            idx_map = {"html": 0, "pdf": 1, "log": 2}
+            if hasattr(self, "preview_stack"):
+                self.preview_stack.setCurrentIndex(idx_map[norm])
+            for key, btn_name in (("html", "btn_mode_html"), ("pdf", "btn_mode_pdf"), ("log", "btn_mode_log")):
+                btn = getattr(self, btn_name, None)
+                if btn is not None:
+                    btn.blockSignals(True)
+                    btn.setChecked(key == norm)
+                    btn.blockSignals(False)
+            if norm == "pdf" and self._last_pdf_path:
+                self.show_pdf_page(self._current_pdf_page)
+            elif norm == "log" and hasattr(self, "log_viewer"):
+                self.log_viewer.setPlainText(self._last_compile_log or "(No compiler log recorded yet.)")
+            return self._preview_pane_mode
+
+        def get_preview_pane_mode(self) -> str:
+            return self._preview_pane_mode
+
+        def set_compiled_artifacts(
+            self,
+            pdf_path: Optional[str] = None,
+            log_text: str = "",
+            synctex_path: Optional[str] = None,
+        ) -> None:
+            """Attach compiled PDF, raw `.log`, and optional `.synctex(.gz)` artifacts to the preview pane."""
+            self._last_pdf_path = pdf_path
+            self._last_compile_log = str(log_text or "")
+            if hasattr(self, "log_viewer"):
+                self.log_viewer.setPlainText(self._last_compile_log)
+            if synctex_path and os.path.isfile(synctex_path):
+                self._last_synctex_mapping = parse_synctex_mapping(synctex_path)
+            if pdf_path and self._preview_pane_mode == "pdf":
+                self.show_pdf_page(self._current_pdf_page)
+
+        def show_pdf_page(self, page_num: int = 1) -> Dict[str, Any]:
+            """Render and display page `page_num` of the latest compiled PDF inside the PDF Pages viewer."""
+            self._current_pdf_page = max(1, int(page_num))
+            if hasattr(self, "lbl_pdf_page"):
+                self.lbl_pdf_page.setText(f"Page {self._current_pdf_page}")
+            if not self._last_pdf_path:
+                res = {
+                    "success": False,
+                    "image_path": None,
+                    "page": self._current_pdf_page,
+                    "renderer": "none",
+                    "message": "No compiled PDF available yet.",
+                }
+                if hasattr(self, "lbl_pdf_canvas"):
+                    self.lbl_pdf_canvas.setText(res["message"])
+                return res
+            res = render_pdf_page_image(self._last_pdf_path, self._current_pdf_page)
+            if hasattr(self, "lbl_pdf_canvas"):
+                if res["success"] and res["image_path"]:
+                    pix = QPixmap(res["image_path"])
+                    if not pix.isNull():
+                        self.lbl_pdf_canvas.setPixmap(pix)
+                        self.lbl_pdf_canvas.setText("")
+                    else:
+                        self.lbl_pdf_canvas.setText(res["message"])
+                else:
+                    self.lbl_pdf_canvas.setText(res["message"])
+            return res
+
+        def sync_cursor_to_pdf_page(self) -> Optional[int]:
+            """Map current editor cursor line via SyncTeX to its PDF page and jump PDF viewer."""
+            if not self._last_synctex_mapping:
+                return None
+            full_text = self.editor.toPlainText()
+            try:
+                pos = self.editor.textCursor().position()
+            except Exception:
+                pos = 0
+            line_no = full_text[:pos].count("\n") + 1
+            page = synctex_source_to_page(self._last_synctex_mapping, self._current_file_rel_path, line_no)
+            if page is not None:
+                self.set_preview_pane_mode("pdf")
+                self.show_pdf_page(page)
+            return page
+
+        def set_focus_dimming(self, mode: str) -> str:
+            norm = str(mode or "off").strip().lower()
+            if norm not in ("off", "sentence", "paragraph"):
+                raise ValueError(f"Invalid focus dimming mode {mode!r}")
+            self._focus_dimming_mode = norm
+            self._refresh_editor_decorations()
+            return self._focus_dimming_mode
+
+        def get_focus_dimming(self) -> str:
+            return self._focus_dimming_mode
+
+        def set_readability_overlay(self, enabled: bool) -> bool:
+            self._readability_overlay_enabled = bool(enabled)
+            if hasattr(self, "btn_readability"):
+                self.btn_readability.blockSignals(True)
+                self.btn_readability.setChecked(self._readability_overlay_enabled)
+                self.btn_readability.blockSignals(False)
+            self._refresh_editor_decorations()
+            return self._readability_overlay_enabled
+
+        def is_readability_overlay_enabled(self) -> bool:
+            return bool(self._readability_overlay_enabled)
+
+        def get_readability_report(
+            self,
+            *,
+            spelling_standard: Optional[str] = None,
+            custom_rules: Optional[Dict[str, Any]] = None,
+            full_project_text: Optional[str] = None,
+        ) -> Dict[str, Any]:
+            report = self._linter.analyze_text(
+                self.editor.toPlainText(),
+                spelling_standard=spelling_standard,
+                custom_rules=custom_rules,
+                full_project_text=full_project_text,
+            )
+            self._last_readability_report = report
+            return report
+
+        def set_spellcheck_enabled(self, enabled: bool) -> bool:
+            self._spellcheck_enabled = bool(enabled)
+            if hasattr(self, "btn_spellcheck"):
+                self.btn_spellcheck.blockSignals(True)
+                self.btn_spellcheck.setChecked(self._spellcheck_enabled)
+                self.btn_spellcheck.blockSignals(False)
+            self._refresh_editor_decorations()
+            return self._spellcheck_enabled
+
+        def is_spellcheck_enabled(self) -> bool:
+            return bool(self._spellcheck_enabled)
+
+        def get_spellcheck_issues(self) -> List[Dict[str, Any]]:
+            return self._spellchecker.check_text(self.editor.toPlainText())
+
+        def apply_slash_command(self, cmd: str) -> bool:
+            snippet = expand_slash_command(cmd, mode="latex")
+            if snippet is None:
+                return False
+            self.insert_text_at_cursor(snippet)
+            return True
+
+        def add_margin_comment(
+            self,
+            text: str,
+            author: str = "Author",
+            *,
+            doc_id: Optional[str] = None,
+            quote: Optional[str] = None,
+            line_no: Optional[int] = None,
+        ) -> ReviewComment:
+            full_text = self.editor.toPlainText()
+            target_doc = str(doc_id or self._current_file_rel_path or "main.tex")
+            resolved_quote = quote
+            resolved_line = line_no
+            try:
+                cursor = self.editor.textCursor()
+                if resolved_quote is None and cursor.hasSelection():
+                    resolved_quote = cursor.selectedText().replace("\u2029", "\n")
+                if resolved_line is None:
+                    resolved_line = full_text[:cursor.position()].count("\n") + 1
+            except Exception:
+                if resolved_quote is None:
+                    resolved_quote = ""
+                if resolved_line is None:
+                    resolved_line = 1
+            resolved_quote = str(resolved_quote or "")
+            resolved_line = max(1, int(resolved_line or 1))
+            if self._review_manager is not None:
+                comment = self._review_manager.add_comment(
+                    doc_id=target_doc,
+                    author=author,
+                    text=text,
+                    quote=resolved_quote,
+                    line_no=resolved_line,
+                )
+            else:
+                comment = ReviewComment(
+                    id=f"cmt_{len(self._local_comments) + 1:04d}",
+                    doc_id=target_doc,
+                    author=author,
+                    text=text,
+                    quote=resolved_quote,
+                    line_no=resolved_line,
+                )
+                self._local_comments.append(comment)
+            self.comment_added.emit(comment)
+            self.request_add_comment.emit(resolved_quote, resolved_line)
+            return comment
+
+        def get_margin_comments(self, doc_id: Optional[str] = None) -> List[ReviewComment]:
+            target_doc = doc_id if doc_id is not None else self._current_file_rel_path
+            if self._review_manager is not None:
+                return self._review_manager.list_comments(doc_id=target_doc)
+            return [c for c in self._local_comments if c.doc_id == target_doc]
+
+        def _prompt_add_comment(self) -> None:
+            full_text = self.editor.toPlainText()
+            quote = ""
+            line_no = 1
+            try:
+                cursor = self.editor.textCursor()
+                if cursor.hasSelection():
+                    quote = cursor.selectedText().replace("\u2029", "\n")
+                line_no = full_text[:cursor.position()].count("\n") + 1
+            except Exception:
+                pass
+            self.request_add_comment.emit(quote, line_no)
+            try:
+                note, ok = QInputDialog.getText(self, "Add Margin Comment", f"Comment for line {line_no}:")
+                if ok and note.strip():
+                    self.add_margin_comment(note.strip(), quote=quote, line_no=line_no)
+            except Exception:
+                pass
+
+        def _refresh_editor_decorations(self) -> None:
+            """Apply Focus Dimming + Readability Overlay + Spellcheck wavy underlines via ExtraSelections (preserving LaTeXSyntaxHighlighter)."""
+            text = self.editor.toPlainText()
+            try:
+                pos = self.editor.textCursor().position()
+            except Exception:
+                pos = len(text)
+            self._active_focus_span = compute_focus_span(text, pos, self._focus_dimming_mode)
+
+            report = self.get_readability_report() if self._readability_overlay_enabled else None
+            spell_issues = self._spellchecker.check_text(text, include_suggestions=False) if self._spellcheck_enabled else []
+
+            selections = []
+            try:
+                if self._active_focus_span is not None and text:
+                    f_start, f_end = self._active_focus_span
+                    dim_fmt = QTextCharFormat()
+                    dim_fmt.setForeground(QColor("#475569" if self._is_dark_theme else "#94a3b8"))
+                    if f_start > 0:
+                        sel = QTextEdit.ExtraSelection()
+                        c = self.editor.textCursor()
+                        c.setPosition(0)
+                        c.setPosition(f_start, QTextCursor.MoveMode.KeepAnchor)
+                        sel.cursor = c
+                        sel.format = dim_fmt
+                        selections.append(sel)
+                    if f_end < len(text):
+                        sel = QTextEdit.ExtraSelection()
+                        c = self.editor.textCursor()
+                        c.setPosition(f_end)
+                        c.setPosition(len(text), QTextCursor.MoveMode.KeepAnchor)
+                        sel.cursor = c
+                        sel.format = dim_fmt
+                        selections.append(sel)
+
+                if report is not None:
+                    for h in report.get("highlights", []):
+                        h_start = max(0, min(int(h["start"]), len(text)))
+                        h_end = max(h_start, min(int(h["end"]), len(text)))
+                        if h_end <= h_start:
+                            continue
+                        sel = QTextEdit.ExtraSelection()
+                        c = self.editor.textCursor()
+                        c.setPosition(h_start)
+                        c.setPosition(h_end, QTextCursor.MoveMode.KeepAnchor)
+                        fmt = QTextCharFormat()
+                        bg = QColor(h.get("color", HIGHLIGHT_COLORS.get(h["category"], "#f59e0b")))
+                        bg.setAlpha(60 if self._is_dark_theme else 75)
+                        fmt.setBackground(bg)
+                        fmt.setToolTip(h.get("suggestion", ""))
+                        sel.cursor = c
+                        sel.format = fmt
+                        selections.append(sel)
+
+                if spell_issues:
+                    spell_fmt = QTextCharFormat()
+                    spell_fmt.setUnderlineColor(QColor("#ef4444"))
+                    try:
+                        spell_fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
+                    except AttributeError:
+                        spell_fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.WaveUnderline)
+                    for item in spell_issues:
+                        s_start = max(0, min(int(item["start"]), len(text)))
+                        s_end = max(s_start, min(int(item["end"]), len(text)))
+                        if s_end <= s_start:
+                            continue
+                        sel = QTextEdit.ExtraSelection()
+                        c = self.editor.textCursor()
+                        c.setPosition(s_start)
+                        c.setPosition(s_end, QTextCursor.MoveMode.KeepAnchor)
+                        sel.cursor = c
+                        sel.format = spell_fmt
+                        selections.append(sel)
+
+                self.editor.setExtraSelections(selections)
+            except Exception:
+                pass
+
         def trigger_autocomplete(self) -> List[str]:
-            """Compute citation/cross-reference completions at cursor and display popup when matches exist."""
+            """Compute citation, cross-ref, \\begin{}, \\includegraphics{}, \\cmd, and slash completions."""
             full_text = self.editor.toPlainText()
             try:
                 cursor = self.editor.textCursor()
@@ -3507,7 +4633,13 @@ if PYQT_AVAILABLE:
             except Exception:
                 pos = len(full_text)
             before = full_text[:pos]
-            trigger, prefix, matches = get_completion_candidates(before, self.references_dict, full_text)
+            trigger, prefix, matches = get_completion_candidates(
+                before,
+                self.references_dict,
+                full_text,
+                project_dir=self._project_dir,
+                enable_slash=True,
+            )
             self._completion_context = (trigger, prefix, matches)
 
             if self._completer is not None and self._completer_model is not None:
@@ -3527,7 +4659,7 @@ if PYQT_AVAILABLE:
             return matches
 
         def apply_completion(self, candidate: str) -> bool:
-            """Insert selected completion candidate at cursor, preserving balanced braces."""
+            """Insert selected completion candidate at cursor (auto-closing \\end{} and expanding / commands)."""
             if not candidate:
                 return False
             trigger, prefix, _ = self._completion_context
@@ -3542,12 +4674,22 @@ if PYQT_AVAILABLE:
                 full_text = self.editor.toPlainText()
                 end_pos = cursor.selectionEnd() if hasattr(cursor, "selectionEnd") else cursor.position()
                 next_ch = full_text[end_pos:end_pos + 1] if 0 <= end_pos < len(full_text) else ""
-                suffix = ""
-                if trigger == "[@" and next_ch not in ("]", ";"):
-                    suffix = "]"
-                elif trigger.startswith("\\") and next_ch not in ("}", ","):
-                    suffix = "}"
-                cursor.insertText(f"{candidate}{suffix}")
+                if trigger == "/" or candidate.startswith("/"):
+                    insertion = expand_slash_command(candidate, mode="latex")
+                    if insertion is None:
+                        return False
+                elif trigger == "\\begin{":
+                    insertion = build_environment_snippet(candidate)
+                elif trigger == "\\":
+                    insertion = candidate
+                else:
+                    suffix = ""
+                    if trigger == "[@" and next_ch not in ("]", ";"):
+                        suffix = "]"
+                    elif trigger.startswith("\\") and next_ch not in ("}", ","):
+                        suffix = "}"
+                    insertion = f"{candidate}{suffix}"
+                cursor.insertText(insertion)
                 self.editor.setTextCursor(cursor)
                 self._completion_context = ("", "", [])
                 return True
@@ -3745,6 +4887,7 @@ if PYQT_AVAILABLE:
             if selected_engine and selected_engine not in engines:
                 selected_engine = engines[0]
             res = OfflinePDFCompiler.compile(self.get_text(), engine=selected_engine, output_dir=out_dir, job_name=stem)
+            self.set_compiled_artifacts(pdf_path=res.pdf_path, log_text=res.log, synctex_path=res.synctex_path)
             if res.success:
                 QMessageBox.information(self, "Compilation Successful", f"PDF compiled successfully via {res.engine} in {res.duration:.2f}s:\n{path}")
             else:
@@ -3876,6 +5019,8 @@ if PYQT_AVAILABLE:
             self._update_metrics()
             if hasattr(self.editor, "hasFocus") and self.editor.hasFocus():
                 self.trigger_autocomplete()
+            if self._focus_dimming_mode != "off" or self._readability_overlay_enabled or self._spellcheck_enabled:
+                self._refresh_editor_decorations()
             self.text_changed.emit()
 
         def _on_debounced_render(self):
@@ -3937,16 +5082,17 @@ if PYQT_AVAILABLE:
                 pass
 
         def _on_view_changed(self, mode_text: str):
+            left_w = 190 if (hasattr(self, "file_explorer_panel") and self.file_explorer_panel.isVisible()) else 0
             if "Split" in mode_text:
                 self.editor.show()
-                self.preview_view.show()
-                self.splitter.setSizes([600, 500])
+                self.preview_container.show()
+                self.splitter.setSizes([left_w, 600, 500])
             elif "Code" in mode_text:
                 self.editor.show()
-                self.preview_view.hide()
+                self.preview_container.hide()
             elif "Preview" in mode_text:
                 self.editor.hide()
-                self.preview_view.show()
+                self.preview_container.show()
                 self._update_preview()
 else:
     class _HeadlessLatexTextStub:
@@ -3965,6 +5111,7 @@ else:
             class _Cursor:
                 def hasSelection(self): return False
                 def selectedText(self): return ""
+                def position(self): return len(self._owner._text)
                 def insertText(self, t): self._owner._text += str(t)
                 def movePosition(self, *a, **k): pass
             c = _Cursor()
@@ -4009,6 +5156,26 @@ else:
             self._font_size: int = self.DEFAULT_FONT_SIZE
             self._typewriter_mode: bool = False
             self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
+            self._project_dir: Optional[str] = None
+            self._root_filename: str = "main.tex"
+            self._current_file_rel_path: str = "main.tex"
+            self._project_tree: Dict[str, Any] = {}
+            self._project_files: List[Dict[str, Any]] = []
+            self._file_explorer_visible: bool = False
+            self._preview_pane_mode: str = "html"
+            self._last_pdf_path: Optional[str] = None
+            self._last_compile_log: str = ""
+            self._last_synctex_mapping: Optional[Dict[str, Any]] = None
+            self._current_pdf_page: int = 1
+            self._focus_dimming_mode: str = "off"
+            self._active_focus_span: Optional[Tuple[int, int]] = None
+            self._readability_overlay_enabled: bool = False
+            self._last_readability_report: Optional[Dict[str, Any]] = None
+            self._spellcheck_enabled: bool = False
+            self._linter = ReadabilityStyleLinter()
+            self._spellchecker = OfflineSpellChecker(load_system_dict=True)
+            self._review_manager: Optional[ReviewManager] = None
+            self._local_comments: List[ReviewComment] = []
             self.editor = _HeadlessLatexTextStub(self)
             self.find_bar = None
             frb_cls = _resolve_find_replace_bar()
@@ -4024,9 +5191,191 @@ else:
         def is_typewriter_mode(self) -> bool:
             return bool(self._typewriter_mode)
 
+        def set_project_dir(self, base_dir: Optional[str], root_filename: str = "main.tex") -> Dict[str, Any]:
+            self._project_dir = os.path.abspath(base_dir) if base_dir else None
+            self._root_filename = str(root_filename or "main.tex")
+            self._current_file_rel_path = self._root_filename
+            self._linter = ReadabilityStyleLinter(project_root=self._project_dir)
+            self._spellchecker = OfflineSpellChecker(project_root=self._project_dir, load_system_dict=True)
+            self._review_manager = ReviewManager(self._project_dir) if self._project_dir else None
+            return self.refresh_project_files()
+
+        def refresh_project_files(self) -> Dict[str, Any]:
+            if not self._project_dir:
+                self._project_tree = {}
+                self._project_files = []
+                return {}
+            self._project_tree = parse_tex_project_tree(
+                self._text,
+                self._project_dir,
+                root_filename=self._root_filename,
+            )
+            self._project_files = flatten_tex_project_tree(self._project_tree)
+            return self._project_tree
+
+        def toggle_file_explorer(self, visible: Optional[bool] = None) -> bool:
+            self._file_explorer_visible = (not self._file_explorer_visible) if visible is None else bool(visible)
+            if self._file_explorer_visible:
+                self.refresh_project_files()
+            return self._file_explorer_visible
+
+        def open_subfile(self, rel_path: str) -> bool:
+            if not self._project_dir or not rel_path:
+                return False
+            try:
+                safe_abs = PathSecurity.safe_join(self._project_dir, rel_path)
+            except SecurityError:
+                return False
+            if not os.path.isfile(safe_abs):
+                return False
+            try:
+                with open(safe_abs, "r", encoding="utf-8", errors="replace") as fh:
+                    self._text = fh.read()
+            except OSError:
+                return False
+            self._current_file_rel_path = os.path.relpath(safe_abs, self._project_dir).replace("\\", "/")
+            return True
+
+        def set_preview_pane_mode(self, mode: str) -> str:
+            norm = str(mode or "html").strip().lower()
+            if norm not in ("html", "pdf", "log"):
+                raise ValueError(f"Invalid preview pane mode {mode!r}; expected 'html', 'pdf', or 'log'")
+            self._preview_pane_mode = norm
+            return self._preview_pane_mode
+
+        def get_preview_pane_mode(self) -> str:
+            return self._preview_pane_mode
+
+        def set_compiled_artifacts(
+            self,
+            pdf_path: Optional[str] = None,
+            log_text: str = "",
+            synctex_path: Optional[str] = None,
+        ) -> None:
+            self._last_pdf_path = pdf_path
+            self._last_compile_log = str(log_text or "")
+            if synctex_path and os.path.isfile(synctex_path):
+                self._last_synctex_mapping = parse_synctex_mapping(synctex_path)
+
+        def show_pdf_page(self, page_num: int = 1) -> Dict[str, Any]:
+            self._current_pdf_page = max(1, int(page_num))
+            if not self._last_pdf_path:
+                return {
+                    "success": False,
+                    "image_path": None,
+                    "page": self._current_pdf_page,
+                    "renderer": "none",
+                    "message": "No compiled PDF available yet.",
+                }
+            return render_pdf_page_image(self._last_pdf_path, self._current_pdf_page)
+
+        def sync_cursor_to_pdf_page(self, line_no: Optional[int] = None) -> Optional[int]:
+            if not self._last_synctex_mapping:
+                return None
+            ln = int(line_no) if line_no is not None else (self._text.count("\n") + 1)
+            page = synctex_source_to_page(self._last_synctex_mapping, self._current_file_rel_path, ln)
+            if page is not None:
+                self._preview_pane_mode = "pdf"
+                self._current_pdf_page = page
+            return page
+
+        def set_focus_dimming(self, mode: str) -> str:
+            norm = str(mode or "off").strip().lower()
+            if norm not in ("off", "sentence", "paragraph"):
+                raise ValueError(f"Invalid focus dimming mode {mode!r}")
+            self._focus_dimming_mode = norm
+            self._active_focus_span = compute_focus_span(self._text, len(self._text), norm)
+            return self._focus_dimming_mode
+
+        def get_focus_dimming(self) -> str:
+            return self._focus_dimming_mode
+
+        def set_readability_overlay(self, enabled: bool) -> bool:
+            self._readability_overlay_enabled = bool(enabled)
+            if self._readability_overlay_enabled:
+                self.get_readability_report()
+            return self._readability_overlay_enabled
+
+        def is_readability_overlay_enabled(self) -> bool:
+            return bool(self._readability_overlay_enabled)
+
+        def get_readability_report(
+            self,
+            *,
+            spelling_standard: Optional[str] = None,
+            custom_rules: Optional[Dict[str, Any]] = None,
+            full_project_text: Optional[str] = None,
+        ) -> Dict[str, Any]:
+            report = self._linter.analyze_text(
+                self._text,
+                spelling_standard=spelling_standard,
+                custom_rules=custom_rules,
+                full_project_text=full_project_text,
+            )
+            self._last_readability_report = report
+            return report
+
+        def set_spellcheck_enabled(self, enabled: bool) -> bool:
+            self._spellcheck_enabled = bool(enabled)
+            return self._spellcheck_enabled
+
+        def is_spellcheck_enabled(self) -> bool:
+            return bool(self._spellcheck_enabled)
+
+        def get_spellcheck_issues(self) -> List[Dict[str, Any]]:
+            return self._spellchecker.check_text(self._text)
+
+        def apply_slash_command(self, cmd: str) -> bool:
+            snippet = expand_slash_command(cmd, mode="latex")
+            if snippet is None:
+                return False
+            self.insert_text_at_cursor(snippet)
+            return True
+
+        def add_margin_comment(
+            self,
+            text: str,
+            author: str = "Author",
+            *,
+            doc_id: Optional[str] = None,
+            quote: str = "",
+            line_no: int = 1,
+        ) -> ReviewComment:
+            target_doc = str(doc_id or self._current_file_rel_path or "main.tex")
+            if self._review_manager is not None:
+                return self._review_manager.add_comment(
+                    doc_id=target_doc,
+                    author=author,
+                    text=text,
+                    quote=quote,
+                    line_no=line_no,
+                )
+            comment = ReviewComment(
+                id=f"cmt_{len(self._local_comments) + 1:04d}",
+                doc_id=target_doc,
+                author=author,
+                text=text,
+                quote=quote,
+                line_no=line_no,
+            )
+            self._local_comments.append(comment)
+            return comment
+
+        def get_margin_comments(self, doc_id: Optional[str] = None) -> List[ReviewComment]:
+            target_doc = doc_id if doc_id is not None else self._current_file_rel_path
+            if self._review_manager is not None:
+                return self._review_manager.list_comments(doc_id=target_doc)
+            return [c for c in self._local_comments if c.doc_id == target_doc]
+
         def trigger_autocomplete(self) -> List[str]:
             full_text = self._text
-            trigger, prefix, matches = get_completion_candidates(full_text, self.references_dict, full_text)
+            trigger, prefix, matches = get_completion_candidates(
+                full_text,
+                self.references_dict,
+                full_text,
+                project_dir=self._project_dir,
+                enable_slash=True,
+            )
             self._completion_context = (trigger, prefix, matches)
             return matches
 
@@ -4035,8 +5384,18 @@ else:
                 return False
             trigger, prefix, _ = self._completion_context
             base = self._text[:-len(prefix)] if (prefix and self._text.endswith(prefix)) else self._text
-            suffix = "]" if trigger == "[@" else ("}" if trigger.startswith("\\") else "")
-            self._text = f"{base}{candidate}{suffix}"
+            if trigger == "/" or candidate.startswith("/"):
+                snippet = expand_slash_command(candidate, mode="latex")
+                if snippet is None:
+                    return False
+                self._text = f"{base}{snippet}"
+            elif trigger == "\\begin{":
+                self._text = f"{base}{build_environment_snippet(candidate)}"
+            elif trigger == "\\":
+                self._text = f"{base}{candidate}"
+            else:
+                suffix = "]" if trigger == "[@" else ("}" if trigger.startswith("\\") else "")
+                self._text = f"{base}{candidate}{suffix}"
             self._completion_context = ("", "", [])
             return True
 

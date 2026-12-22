@@ -1,16 +1,30 @@
 #!/usr/bin/env python3
 """
-Cross-Platform Rootless Offline Ollama Bundle Builder for Multi-Writer.
+Multi-Writer — Offline Ollama Runtime & Model Bundle Builder
+======================================================================
+Module:       scripts/bundle_offline_ollama.py
+Layer:        Packaging & Scripts
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (urllib, zipfile, tarfile, subprocess, socket, json)
 
-Downloads the official portable Ollama binary + CPU runtime libraries for
-Windows, macOS, or Linux, optionally strips large GPU-specific runtime
-libraries (CUDA / ROCm / Vulkan) in `--cpu-only-eco` mode so the full
-all-in-one bundle stays cool on CPU and well below GitHub Releases' 2 GB cap,
-pre-packs a lightweight, trusted-provenance open-source model (default: `gemma3:1b`
-by Google USA/UK) into `<out-dir>/models`, and writes `<out-dir>/BUNDLE_MANIFEST.json`.
+Purpose:
+    Builds a self-contained, rootless, air-gapped portable Ollama bundle for
+    Windows, macOS, or Linux by downloading the official portable Ollama
+    release, stripping multi-GB GPU runtimes in `--cpu-only-eco` mode,
+    pre-packing a pure Apache-2.0 US/European model (`smollm2:1.7b`), and
+    writing `BUNDLE_MANIFEST.json`.
 
-Strictly Python 3 standard library only (zero third-party dependencies,
-zero administrator or privilege elevation requirements).
+Key Invariants & Design Notes:
+    - Strictly rootless and stdlib-only: requires zero administrator privileges
+      and zero third-party Python packages so CI release runners work cleanly.
+    - Enforces Zip-Slip, Tar path-traversal, and symlink/hardlink escape guards
+      BEFORE skipping or extracting any archive member.
+    - Streams `.tar.zst` archives via `zstd -dc` (draining trailing tar zero
+      blocks to avoid SIGPIPE) with automatic fallback to Python 3.14+ stdlib
+      `compression.zstd`, `zstandard`, or `tar --zstd` pre-listing.
+    - Restricts bundled catalog metadata to pure Apache-2.0 US/European models
+      (`smollm2`, `granite3.1-dense`) and binds temporary `ollama serve` strictly
+      to an ephemeral `127.0.0.1` loopback port.
 """
 
 import argparse
@@ -61,23 +75,18 @@ GPU_STRIP_TOKENS: Tuple[str, ...] = (
     "vulkan",
 )
 
-DEFAULT_MODEL = "gemma3:1b"
+DEFAULT_MODEL = "smollm2:1.7b"
 
 TRUSTED_MODEL_METADATA: Dict[str, Dict[str, str]] = {
-    "gemma3": {
-        "label": "Gemma 3",
-        "license": "Gemma Terms",
-        "origin": "Google (USA/UK)",
-    },
-    "llama3.2": {
-        "label": "Llama 3.2",
-        "license": "Llama 3.2 Community",
-        "origin": "Meta (USA)",
-    },
     "smollm2": {
         "label": "SmolLM2",
         "license": "Apache-2.0",
         "origin": "Hugging Face (USA/France)",
+    },
+    "granite3.1-dense": {
+        "label": "Granite 3.1 Dense",
+        "license": "Apache-2.0",
+        "origin": "IBM (USA)",
     },
 }
 
@@ -503,8 +512,11 @@ def extract_ollama_archive_safe(
     if lower.endswith(".zip"):
         stats = extract_zip_archive_safe(archive_path, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
     elif lower.endswith(".tar.zst") or lower.endswith(".tzst"):
+        # Multi-tier .tar.zst decoder chain: external `zstd` CLI -> Python 3.14+ stdlib
+        # `compression.zstd` -> third-party `zstandard` -> pre-validated `tar --zstd`.
         zstd_bin = shutil.which("zstd")
         if zstd_bin:
+            # Capture stderr in a temp file rather than PIPE to avoid pipe deadlocks on large blobs
             with tempfile.TemporaryFile() as err_fh:
                 proc = subprocess.Popen(
                     [zstd_bin, "-dc", archive_path],
@@ -513,9 +525,11 @@ def extract_ollama_archive_safe(
                 )
                 try:
                     assert proc.stdout is not None
+                    # Use streaming mode ("r|") because pipes are non-seekable
                     with tarfile.open(fileobj=proc.stdout, mode="r|") as tf:
                         stats = _extract_tar_stream_safe(tf, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
-                    # Drain any trailing tar zero-padding blocks so zstd exits 0 without SIGPIPE
+                    # Drain trailing tar zero-padding blocks (> pipe buffer) before closing stdout
+                    # so `zstd` finishes cleanly with exit code 0 instead of dying on SIGPIPE
                     while proc.stdout.read(1024 * 1024):
                         pass
                     proc.stdout.close()
@@ -535,23 +549,46 @@ def extract_ollama_archive_safe(
                         proc.wait()
                     raise
         else:
-            # Fallback: inspect tar --zstd -tf first for traversal, then extract into temp dir & filter
-            tar_bin = shutil.which("tar")
-            if not tar_bin:
-                raise RuntimeError("Neither `zstd` nor `tar` is installed to extract .tar.zst archive.")
-            listing = subprocess.run(
-                [tar_bin, "--zstd", "-tf", archive_path],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            with tempfile.TemporaryDirectory() as stage_dir:
-                for line in listing.stdout.splitlines():
-                    entry = line.strip()
-                    if entry and entry not in (".", "./"):
-                        validate_safe_archive_member(entry, stage_dir)
-                subprocess.run([tar_bin, "--zstd", "-xf", archive_path, "-C", stage_dir], check=True)
-                stats = _copy_filtered_stage_tree(stage_dir, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
+            # Prefer Python 3.14+ stdlib compression.zstd or pip zstandard when `zstd` CLI is absent
+            py_zstd_stream = None
+            try:
+                from compression import zstd as _py_zstd  # type: ignore[import-not-found]
+                py_zstd_stream = ("stdlib", _py_zstd)
+            except ImportError:
+                try:
+                    import zstandard as _zstandard  # type: ignore[import-not-found]
+                    py_zstd_stream = ("zstandard", _zstandard)
+                except ImportError:
+                    py_zstd_stream = None
+
+            if py_zstd_stream is not None and py_zstd_stream[0] == "stdlib":
+                with py_zstd_stream[1].open(archive_path, "rb") as zf:
+                    with tarfile.open(fileobj=zf, mode="r|") as tf:
+                        stats = _extract_tar_stream_safe(tf, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
+            elif py_zstd_stream is not None and py_zstd_stream[0] == "zstandard":
+                dctx = py_zstd_stream[1].ZstdDecompressor()
+                with open(archive_path, "rb") as raw_fh:
+                    with dctx.stream_reader(raw_fh) as zf:
+                        with tarfile.open(fileobj=zf, mode="r|") as tf:
+                            stats = _extract_tar_stream_safe(tf, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
+            else:
+                # Fallback: inspect tar --zstd -tf first for traversal, then extract into temp dir & filter
+                tar_bin = shutil.which("tar")
+                if not tar_bin:
+                    raise RuntimeError("Neither `zstd`, Python zstd, nor `tar` is installed to extract .tar.zst archive.")
+                listing = subprocess.run(
+                    [tar_bin, "--zstd", "-tf", archive_path],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                with tempfile.TemporaryDirectory() as stage_dir:
+                    for line in listing.stdout.splitlines():
+                        entry = line.strip()
+                        if entry and entry not in (".", "./"):
+                            validate_safe_archive_member(entry, stage_dir)
+                    subprocess.run([tar_bin, "--zstd", "-xf", archive_path, "-C", stage_dir], check=True)
+                    stats = _copy_filtered_stage_tree(stage_dir, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
     elif lower.endswith((".tgz", ".tar.gz")):
         with tarfile.open(archive_path, "r:gz") as tf:
             stats = _extract_tar_stream_safe(tf, out_dir, target_platform, cpu_only_eco=cpu_only_eco)
@@ -624,6 +661,7 @@ def get_expected_ollama_binary(out_dir: str, target_platform: str) -> str:
 
 
 def _find_free_loopback_port() -> int:
+    # Bind to port 0 on IPv4 loopback so the OS assigns an unused ephemeral port
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
@@ -817,6 +855,13 @@ def get_model_origin(model: str) -> str:
     return "Custom user-specified model"
 
 
+def is_commercial_safe_model(model: str) -> bool:
+    """Return True if the model belongs to the pure Apache-2.0 US/European commercial-safe catalog."""
+    family = model.split(":")[0].strip().lower()
+    meta = TRUSTED_MODEL_METADATA.get(family)
+    return bool(meta and meta.get("license") == "Apache-2.0")
+
+
 def write_bundle_manifest(
     out_dir: str,
     *,
@@ -842,6 +887,7 @@ def write_bundle_manifest(
         "ollama_asset_name": asset_name,
         "model": model,
         "model_origin": get_model_origin(model),
+        "commercial_safe": is_commercial_safe_model(model),
         "cpu_only_eco": bool(cpu_only_eco),
         "bundle_size_bytes": size_bytes,
         "bundle_size_mb": round(size_bytes / (1024 * 1024), 2),
@@ -870,6 +916,7 @@ def build_dry_run_plan(
         "platform": target_platform,
         "model": model,
         "model_origin": get_model_origin(model),
+        "commercial_safe": is_commercial_safe_model(model),
         "cpu_only_eco": bool(cpu_only_eco),
         "out_dir": abs_out,
         "expected_binary": get_expected_ollama_binary(abs_out, target_platform),

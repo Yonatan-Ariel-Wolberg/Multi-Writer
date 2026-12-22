@@ -1,10 +1,22 @@
 """
-Multi-Modal PDF <-> DOCX Structural, Textual, Numerical & Typographic Parity Auditor.
-Dynamically extracts headings, figures, tables, equations, numerical tokens (distinguishing
-prose vs table numeric fidelity from PDF vector figure-axis labels), and body text from
-BOTH the compiled Overleaf LaTeX PDF and the generated Word DOCX, strictly failing on any
-missing figures, missing tables, leaked LaTeX tokens, unresolved markers, or word-count
-ratio drift outside [0.80, 1.20].
+Multi-Writer — Multi-Modal PDF <-> DOCX Parity Auditor
+======================================================================
+Module:       multiwriter.auditor.pdf_docx_parity
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (os, re, zipfile, xml.etree.ElementTree); pypdf
+
+Purpose:
+    Cross-audits a compiled Overleaf LaTeX PDF against its paired native Word
+    `.docx` to certify structural, textual, numerical, and typographic parity
+    across word counts, figure/table numbers, equations, and raw LaTeX leakage.
+
+Key Invariants & Design Notes:
+    - Enforces hard failure gates on word-count ratio drift outside `[0.80, 1.20]`,
+      missing numbered figures or tables, leaked raw LaTeX commands, and
+      unresolved `??` / `[fig:...]` cross-reference markers.
+    - Separately tracks DOCX prose vs DOCX table numeric precision against the
+      PDF so vector figure-axis labels rasterized into PNGs do not mask real drift.
 """
 
 import os
@@ -55,7 +67,7 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
     omml_count = len(root.findall(".//m:oMath", NS))
     tables_count = len(root.findall(".//w:tbl", NS))
 
-    # Track paragraphs inside <w:tbl> vs top-level body prose
+    # Track object IDs of paragraphs nested inside <w:tbl> to separate prose vs table metrics
     table_para_ids: Set[int] = set()
     for tbl in root.findall(".//w:tbl", NS):
         for tp in tbl.findall(".//w:p", NS):

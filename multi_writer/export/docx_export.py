@@ -1,8 +1,29 @@
-"""
-DOCX & ODT Import, Export, and Parsing Engine for Multi-Writer.
-Supports Microsoft Word (.docx), LibreOffice Writer (.odt), and Rich Text (.rtf)
-with pure-Python air-gapped fallbacks, Table of Contents generation, readability
-scoring, Track Changes review mode, running headers/footers, and bookmarks.
+r"""
+Multi-Writer — DOCX, ODT & RTF Import/Export and Editorial Engine
+======================================================================
+Module:       multi_writer.export.docx_export
+Layer:        Exporters
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib (zipfile, xml.etree, html, re, datetime), optional python-docx, multi_writer.utils.syntax_highlighter
+
+Purpose:
+    Provides bidirectional Microsoft Word (.docx), LibreOffice Writer (.odt),
+    and Rich Text (.rtf) import/export alongside manuscript utilities (Table of
+    Contents generation, multi-index readability scoring, CriticMarkup Track
+    Changes, footnotes/endnotes, bookmarks, and mail merge). Pairs python-docx
+    with a full pure-Python ISO/IEC 29500 OOXML archive emitter for air-gapped
+    deployments and native review metadata.
+
+Key Invariants & Design Notes:
+    - Automatically routes documents containing margin comments, Track Changes
+      (<w:ins>/<w:del>), footnotes, custom margins, or running headers/footers
+      to the pure-Python ISO/IEC 29500 OOXML generator so word/comments.xml,
+      word/footnotes.xml, [Content_Types].xml, and .rels stay repair-free.
+    - Renders syntax-highlighted fenced code blocks and shaded inline code pills
+      via multi_writer.utils.syntax_highlighter with xml:space="preserve" and
+      <w:cantSplit/> so indentation and code frames survive Word pagination.
+    - Enforces 50 MB XML member caps on ZIP imports and os.path.realpath
+      containment on mail-merge outputs to block zip bombs and path traversal.
 """
 
 import os
@@ -13,6 +34,13 @@ import datetime
 import html
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple
+
+from ..utils.syntax_highlighter import (
+    LIGHT_PALETTE,
+    format_language_badge,
+    normalize_language,
+    tokenize_code,
+)
 
 
 class DocxEngine:
@@ -87,6 +115,7 @@ class DocxEngine:
         with zipfile.ZipFile(filepath, "r") as z:
             if "word/document.xml" not in z.namelist():
                 raise ValueError("Invalid DOCX format: word/document.xml missing")
+            # Guard against zip-bomb XML expansion before loading into ElementTree
             info = z.getinfo("word/document.xml")
             if info.file_size > 50 * 1024 * 1024:
                 raise ValueError("DOCX document.xml exceeds safe size limit.")
@@ -216,21 +245,229 @@ class DocxEngine:
 
         return "\n".join(md_lines)
 
+    @classmethod
+    def extract_docx_comments_and_revisions(cls, docx_path: str) -> Dict[str, Any]:
+        """
+        Reads native ISO/IEC 29500 OOXML margin comments (`word/comments.xml`),
+        Track Changes revisions (`<w:ins>` / `<w:del>`), footnotes (`word/footnotes.xml`),
+        headers/footers, and page margins back from a `.docx` file.
+        """
+        if not os.path.exists(docx_path):
+            raise FileNotFoundError(f"DOCX file not found: {docx_path}")
+
+        w_uri = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        w_ns = f"{{{w_uri}}}"
+        ns = {"w": w_uri}
+
+        comments: List[Dict[str, Any]] = []
+        insertions: List[Dict[str, Any]] = []
+        deletions: List[Dict[str, Any]] = []
+        revisions: List[Dict[str, Any]] = []
+        footnotes: Dict[str, str] = {}
+        headers: List[str] = []
+        footers: List[str] = []
+        page_margins_in: Dict[str, float] = {}
+        anchor_map: Dict[str, List[str]] = {}
+
+        with zipfile.ZipFile(docx_path, "r") as z:
+            names = set(z.namelist())
+            if "word/document.xml" not in names:
+                raise ValueError("Invalid DOCX format: word/document.xml missing")
+
+            def _read_xml(member: str) -> ET.Element:
+                info = z.getinfo(member)
+                if info.file_size > 50 * 1024 * 1024:
+                    raise ValueError(f"DOCX member {member} exceeds safe size limit.")
+                return ET.fromstring(z.read(member))
+
+            doc_root = _read_xml("word/document.xml")
+
+            # Track open commentRangeStart/End IDs in document order so nested or overlapping
+            # margin comments capture the exact anchored <w:t> text spans.
+            active_comment_ids: List[str] = []
+            for elem in doc_root.iter():
+                tag = elem.tag
+                if tag == f"{w_ns}commentRangeStart":
+                    cid = elem.get(f"{w_ns}id")
+                    if cid is not None:
+                        active_comment_ids.append(cid)
+                        anchor_map.setdefault(cid, [])
+                elif tag == f"{w_ns}commentRangeEnd":
+                    cid = elem.get(f"{w_ns}id")
+                    if cid in active_comment_ids:
+                        active_comment_ids.remove(cid)
+                elif tag == f"{w_ns}t" and elem.text and active_comment_ids:
+                    for cid in active_comment_ids:
+                        anchor_map[cid].append(elem.text)
+                elif tag == f"{w_ns}ins":
+                    rev_text = "".join(
+                        t.text for t in elem.findall(".//w:t", ns) if t.text
+                    )
+                    entry = {
+                        "id": elem.get(f"{w_ns}id", ""),
+                        "type": "ins",
+                        "author": elem.get(f"{w_ns}author", ""),
+                        "date": elem.get(f"{w_ns}date", ""),
+                        "text": rev_text,
+                    }
+                    insertions.append(entry)
+                    revisions.append(entry)
+                elif tag == f"{w_ns}del":
+                    # ISO/IEC 29500 stores deleted runs in <w:delText>; fall back to <w:t> for non-standard producers
+                    del_parts = [
+                        t.text for t in elem.findall(".//w:delText", ns) if t.text
+                    ]
+                    if not del_parts:
+                        del_parts = [
+                            t.text for t in elem.findall(".//w:t", ns) if t.text
+                        ]
+                    entry = {
+                        "id": elem.get(f"{w_ns}id", ""),
+                        "type": "del",
+                        "author": elem.get(f"{w_ns}author", ""),
+                        "date": elem.get(f"{w_ns}date", ""),
+                        "text": "".join(del_parts),
+                    }
+                    deletions.append(entry)
+                    revisions.append(entry)
+
+            # Page margins from sectPr/pgMar (OOXML stores dimensions in twips: 1440 dxa = 1 inch)
+            pg_mar = doc_root.find(".//w:sectPr/w:pgMar", ns)
+            if pg_mar is not None:
+                for side in ("top", "right", "bottom", "left"):
+                    raw_val = pg_mar.get(f"{w_ns}{side}")
+                    if raw_val is not None:
+                        try:
+                            page_margins_in[side] = round(int(raw_val) / 1440.0, 4)
+                        except ValueError:
+                            pass
+
+            # Native comments part
+            if "word/comments.xml" in names:
+                c_root = _read_xml("word/comments.xml")
+                for c_elem in c_root.findall("w:comment", ns):
+                    cid = c_elem.get(f"{w_ns}id", "")
+                    c_text = "".join(t.text for t in c_elem.findall(".//w:t", ns) if t.text).strip()
+                    comments.append({
+                        "id": cid,
+                        "author": c_elem.get(f"{w_ns}author", ""),
+                        "initials": c_elem.get(f"{w_ns}initials", ""),
+                        "date": c_elem.get(f"{w_ns}date", ""),
+                        "text": c_text,
+                        "anchor_text": "".join(anchor_map.get(cid, [])).strip(),
+                    })
+
+            # Native footnotes part
+            if "word/footnotes.xml" in names:
+                f_root = _read_xml("word/footnotes.xml")
+                for f_elem in f_root.findall("w:footnote", ns):
+                    fid = f_elem.get(f"{w_ns}id", "")
+                    f_type = (f_elem.get(f"{w_ns}type", "") or "").lower()
+                    # Skip mandatory Word separator (id=-1) and continuationSeparator (id=0) records
+                    if f_type in ("separator", "continuationseparator"):
+                        continue
+                    try:
+                        if int(fid) <= 0:
+                            continue
+                    except ValueError:
+                        pass
+                    f_text = "".join(t.text for t in f_elem.findall(".//w:t", ns) if t.text).strip()
+                    if f_text:
+                        footnotes[fid] = f_text
+
+            # Headers & footers
+            for member in sorted(names):
+                if re.fullmatch(r"word/header\d*\.xml", member):
+                    h_root = _read_xml(member)
+                    h_txt = "".join(t.text for t in h_root.findall(".//w:t", ns) if t.text).strip()
+                    if h_txt:
+                        headers.append(h_txt)
+                elif re.fullmatch(r"word/footer\d*\.xml", member):
+                    ft_root = _read_xml(member)
+                    ft_txt = "".join(t.text for t in ft_root.findall(".//w:t", ns) if t.text).strip()
+                    if ft_txt:
+                        footers.append(ft_txt)
+
+        return {
+            "comments": comments,
+            "insertions": insertions,
+            "deletions": deletions,
+            "revisions": revisions,
+            "footnotes": footnotes,
+            "headers": headers,
+            "footers": footers,
+            "page_margins_in": page_margins_in,
+        }
+
     # -------------------------------------------------------------------------
     # 2. Document Export (.docx, .odt, .rtf)
     # -------------------------------------------------------------------------
     @classmethod
-    def export_docx(cls, markdown_text: str, output_path: str, title: str = "Manuscript",
-                    author: str = "Author", bibliography: Optional[str] = None) -> str:
-        """Exports Markdown text to a professional Microsoft Word .docx document."""
-        if cls.is_available():
+    def _has_ooxml_pro_features(
+        cls,
+        markdown_text: str,
+        comments: Optional[List[Any]],
+        track_changes: Optional[List[Any]],
+        footnotes: Optional[Dict[str, str]],
+        page_margins_in: Optional[Any],
+        header_text: Optional[str],
+        footer_text: Optional[str],
+    ) -> bool:
+        if any(x is not None for x in (comments, track_changes, footnotes, page_margins_in, header_text, footer_text)):
+            return True
+        if not markdown_text:
+            return False
+        if re.search(r"\{\+\+.*?\+\+\}|\{--.*?--\}|\[\^comment:|\[\^[a-zA-Z0-9_\-]+\]:", markdown_text):
+            return True
+        return False
+
+    @classmethod
+    def export_docx(
+        cls,
+        markdown_text: str,
+        output_path: str,
+        title: str = "Manuscript",
+        author: str = "Author",
+        bibliography: Optional[str] = None,
+        comments: Optional[List[Dict[str, Any]]] = None,
+        track_changes: Optional[List[Dict[str, Any]]] = None,
+        footnotes: Optional[Dict[str, str]] = None,
+        page_margins_in: Optional[Any] = None,
+        header_text: Optional[str] = None,
+        footer_text: Optional[str] = None,
+    ) -> str:
+        """
+        Exports Markdown text to a professional ISO/IEC 29500 Microsoft Word `.docx` document.
+        Supports native OOXML Track Changes (`<w:ins>` / `<w:del>`), margin comments
+        (`word/comments.xml`), native footnotes (`word/footnotes.xml`), custom page margins,
+        and running headers/footers.
+        """
+        # Bypass python-docx when pro OOXML features are requested because python-docx
+        # lacks native <w:ins>/<w:del> Track Changes, word/comments.xml, and word/footnotes.xml emitters.
+        use_native_ooxml = cls._has_ooxml_pro_features(
+            markdown_text, comments, track_changes, footnotes,
+            page_margins_in, header_text, footer_text,
+        )
+        if not use_native_ooxml and cls.is_available():
             try:
                 cls._export_via_docx(markdown_text, output_path, title, author, bibliography)
                 return output_path
             except Exception:
                 pass
-        # Pure-Python OOXML .docx generator fallback
-        return cls._export_via_pure_docx(markdown_text, output_path, title, author, bibliography)
+        # Full ISO/IEC 29500 pure-Python OOXML .docx generator (also python-docx & Word/LO compatible)
+        return cls._export_via_pure_docx(
+            markdown_text,
+            output_path,
+            title,
+            author,
+            bibliography,
+            comments=comments,
+            track_changes=track_changes,
+            footnotes=footnotes,
+            page_margins_in=page_margins_in,
+            header_text=header_text,
+            footer_text=footer_text,
+        )
 
     @classmethod
     def _export_via_docx(cls, markdown_text: str, output_path: str, title: str,
@@ -266,6 +503,7 @@ class DocxEngine:
         lines = markdown_text.split("\n")
         in_code_block = False
         code_lines = []
+        code_lang = ""
         in_table = False
         table_lines = []
 
@@ -306,15 +544,13 @@ class DocxEngine:
                     _flush_table()
                 if in_code_block:
                     in_code_block = False
-                    p_code = doc.add_paragraph()
-                    run = p_code.add_run("\n".join(code_lines))
-                    run.font.name = "Consolas"
-                    run.font.size = Pt(9.5)
-                    run.font.color.rgb = RGBColor(40, 40, 40)
+                    cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
                     code_lines = []
+                    code_lang = ""
                 else:
                     in_code_block = True
                     code_lines = []
+                    code_lang = stripped[3:].strip()
                 continue
 
             if in_code_block:
@@ -363,6 +599,9 @@ class DocxEngine:
                 p.paragraph_format.line_spacing = 1.15
                 cls._add_styled_runs(p, stripped)
 
+        if in_code_block and code_lines:
+            cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
+
         if in_table:
             _flush_table()
 
@@ -380,8 +619,92 @@ class DocxEngine:
         doc.save(output_path)
 
     @classmethod
+    def _add_docx_code_block(cls, doc, code_text: str, raw_lang: str = "") -> None:
+        """Renders a shaded, left-accented, syntax-highlighted code box via python-docx."""
+        from docx.shared import Pt, Inches, RGBColor
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls, qn
+
+        # Render code inside a 1x1 borderless <w:tbl> with <w:cantSplit/> and a 3 pt (sz=24 eighth-pts) left accent bar
+        tbl = doc.add_table(rows=1, cols=1)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl._tbl.tblPr.append(
+            parse_xml(
+                f'<w:tblBorders {nsdecls("w")}>'
+                '<w:top w:val="none"/><w:left w:val="none"/>'
+                '<w:bottom w:val="none"/><w:right w:val="none"/>'
+                '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+                "</w:tblBorders>"
+            )
+        )
+        tbl.rows[0]._tr.get_or_add_trPr().append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+
+        cell = tbl.rows[0].cells[0]
+        cell.width = Inches(6.5)
+        tcPr = cell._tc.get_or_add_tcPr()
+        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>'))
+        tcPr.append(
+            parse_xml(
+                f'<w:tcBorders {nsdecls("w")}>'
+                '<w:left w:val="single" w:sz="24" w:space="0" w:color="0284C7"/>'
+                '<w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/>'
+                "</w:tcBorders>"
+            )
+        )
+        tcPr.append(
+            parse_xml(
+                f'<w:tcMar {nsdecls("w")}>'
+                '<w:top w:w="100" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/>'
+                '<w:left w:w="160" w:type="dxa"/><w:right w:w="140" w:type="dxa"/>'
+                "</w:tcMar>"
+            )
+        )
+
+        norm_lang = normalize_language(raw_lang)
+        badge = format_language_badge(raw_lang)
+        if badge:
+            p_badge = cell.paragraphs[0]
+            p_badge.paragraph_format.space_before = Pt(0)
+            p_badge.paragraph_format.space_after = Pt(3)
+            r_badge = p_badge.add_run(badge)
+            r_badge.font.name = "Consolas"
+            r_badge.font.size = Pt(7.5)
+            r_badge.bold = True
+            r_badge.font.color.rgb = RGBColor(0x02, 0x84, 0xC7)
+            p_code = cell.add_paragraph()
+        else:
+            p_code = cell.paragraphs[0]
+
+        p_code.paragraph_format.space_before = Pt(0)
+        p_code.paragraph_format.space_after = Pt(0)
+        p_code.paragraph_format.line_spacing = 1.15
+
+        # Emit one Word run per lexical token using the light-mode palette, preserving spaces and line breaks
+        tokens = tokenize_code(code_text, norm_lang)
+        for tok_type, tok_text in tokens:
+            hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
+            rgb = RGBColor.from_string(hex_rgb)
+            parts = tok_text.split("\n")
+            for idx_part, seg in enumerate(parts):
+                if seg:
+                    r = p_code.add_run(seg)
+                    r.font.name = "Consolas"
+                    r.font.size = Pt(9.0)
+                    r.font.color.rgb = rgb
+                    r.bold = is_bold
+                    r.italic = is_italic
+                    # Force xml:space="preserve" so leading/internal indentation never collapses
+                    for t_el in r._r.findall(qn("w:t")):
+                        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                if idx_part < len(parts) - 1:
+                    p_code.add_run().add_break()
+
+    @classmethod
     def _add_styled_runs(cls, paragraph, text: str):
         from docx.shared import Pt, RGBColor
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
         token_pattern = r"(\*\*[^*]+?\*\*|\*[^*]+?\*|`[^`]+?`)"
         tokens = re.split(token_pattern, text)
         for token in tokens:
@@ -400,53 +723,536 @@ class DocxEngine:
             elif token.startswith("`") and token.endswith("`") and len(token) > 2:
                 r = paragraph.add_run(token[1:-1])
                 r.font.name = "Consolas"
-                r.font.size = Pt(10)
-                r.font.color.rgb = RGBColor(40, 40, 40)
+                r.font.size = Pt(9.5)
+                r.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
+                r._r.get_or_add_rPr().append(
+                    parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>')
+                )
             else:
                 r = paragraph.add_run(token)
                 r.font.name = "Georgia"
                 r.font.size = Pt(11)
 
     @classmethod
-    def _export_via_pure_docx(cls, markdown_text: str, output_path: str, title: str,
-                              author: str, bibliography: Optional[str]) -> str:
-        """Pure-Python OOXML generator creating valid .docx binary zip without dependencies."""
+    def _normalize_margins_twips(cls, page_margins_in: Optional[Any]) -> Dict[str, int]:
+        # OOXML measures page margins in twips (1440 dxa/in); floor at 180 dxa (0.125 in) for valid geometry
+        default_twips = 1440  # 1.0 inch
+        margins = {"top": default_twips, "right": default_twips, "bottom": default_twips, "left": default_twips}
+        if page_margins_in is None:
+            return margins
+        if isinstance(page_margins_in, (int, float)):
+            tw = max(180, int(round(float(page_margins_in) * 1440.0)))
+            return {"top": tw, "right": tw, "bottom": tw, "left": tw}
+        if isinstance(page_margins_in, dict):
+            for side in ("top", "right", "bottom", "left"):
+                if side in page_margins_in and page_margins_in[side] is not None:
+                    margins[side] = max(180, int(round(float(page_margins_in[side]) * 1440.0)))
+        return margins
+
+    @classmethod
+    def _build_ooxml_styles_xml(cls) -> str:
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
+            '  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">\n'
+            '    <w:name w:val="Normal"/>\n'
+            '    <w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/><w:sz w:val="22"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Heading1">\n'
+            '    <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr>\n'
+            '    <w:rPr><w:b/><w:color w:val="1E3A8A"/><w:sz w:val="40"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Heading2">\n'
+            '    <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80"/></w:pPr>\n'
+            '    <w:rPr><w:b/><w:color w:val="1E40AF"/><w:sz w:val="32"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Heading3">\n'
+            '    <w:name w:val="heading 3"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:keepNext/><w:spacing w:before="160" w:after="60"/></w:pPr>\n'
+            '    <w:rPr><w:b/><w:color w:val="3B82F6"/><w:sz w:val="26"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="table" w:default="1" w:styleId="TableGrid">\n'
+            '    <w:name w:val="Table Grid"/>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="character" w:styleId="CommentReference">\n'
+            '    <w:name w:val="annotation reference"/><w:rPr><w:sz w:val="16"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="CommentText">\n'
+            '    <w:name w:val="annotation text"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:rPr><w:sz w:val="20"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="character" w:styleId="FootnoteReference">\n'
+            '    <w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="FootnoteText">\n'
+            '    <w:name w:val="footnote text"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:rPr><w:sz w:val="20"/></w:rPr>\n'
+            '  </w:style>\n'
+            '</w:styles>'
+        )
+
+    @classmethod
+    def _build_header_footer_xml(cls, root_tag: str, template: str, title: str, author: str) -> str:
+        """Builds a valid ISO/IEC 29500 `w:hdr` or `w:ftr` XML part supporting {PAGE}/{NUMPAGES} fields."""
+        today_str = datetime.date.today().strftime("%B %d, %Y")
+        expanded = (
+            str(template)
+            .replace("{TITLE}", title)
+            .replace("{AUTHOR}", author)
+            .replace("{DATE}", today_str)
+        )
+        run_parts: List[str] = []
+        tokens = re.split(r"(\{PAGE\}|\{NUMPAGES\})", expanded)
+        for tok in tokens:
+            if not tok:
+                continue
+            if tok == "{PAGE}":
+                run_parts.append(
+                    '<w:fldSimple w:instr=" PAGE "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>'
+                )
+            elif tok == "{NUMPAGES}":
+                run_parts.append(
+                    '<w:fldSimple w:instr=" NUMPAGES "><w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:t>1</w:t></w:r></w:fldSimple>'
+                )
+            else:
+                run_parts.append(
+                    '<w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/>'
+                    '<w:sz w:val="18"/><w:color w:val="475569"/></w:rPr>'
+                    f'<w:t xml:space="preserve">{html.escape(tok)}</w:t></w:r>'
+                )
+        jc = "right" if root_tag == "hdr" else "center"
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<w:{root_tag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
+            f'  <w:p><w:pPr><w:jc w:val="{jc}"/></w:pPr>{"".join(run_parts)}</w:p>\n'
+            f'</w:{root_tag}>'
+        )
+
+    @classmethod
+    def _export_via_pure_docx(
+        cls,
+        markdown_text: str,
+        output_path: str,
+        title: str,
+        author: str,
+        bibliography: Optional[str],
+        comments: Optional[List[Dict[str, Any]]] = None,
+        track_changes: Optional[List[Dict[str, Any]]] = None,
+        footnotes: Optional[Dict[str, str]] = None,
+        page_margins_in: Optional[Any] = None,
+        header_text: Optional[str] = None,
+        footer_text: Optional[str] = None,
+    ) -> str:
+        """
+        Pure-Python ISO/IEC 29500 OOXML generator creating valid `.docx` archives with
+        native `<w:ins>`/`<w:del>` Track Changes, `word/comments.xml`, `word/footnotes.xml`,
+        `word/header1.xml`, `word/footer1.xml`, `word/styles.xml`, custom margins, and
+        consistent `[Content_Types].xml` & `_rels` parts (zero Word/LibreOffice repair warnings).
+        """
         if not output_path.lower().endswith(".docx"):
             output_path += ".docx"
 
-        body_elements = []
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        default_initials = "".join(w[0].upper() for w in (author or "A").split()[:2]) or "AU"
 
-        def add_p(text, style=None, align=None, bold=False, italic=False, size_pt=11, font="Georgia"):
+        # 1. Extract inline footnote definitions and merge explicit footnotes
+        cleaned_body, inline_fns, inline_ends = cls.extract_footnotes_and_endnotes(markdown_text or "")
+        all_footnotes_raw: Dict[str, str] = {}
+        all_footnotes_raw.update(inline_fns)
+        all_footnotes_raw.update(inline_ends)
+        if isinstance(footnotes, dict):
+            for k, v in footnotes.items():
+                all_footnotes_raw[str(k)] = str(v)
+        elif isinstance(footnotes, list):
+            for idx, v in enumerate(footnotes, 1):
+                all_footnotes_raw[str(idx)] = str(v)
+
+        fn_label_to_id: Dict[str, int] = {}
+        fn_id_to_text: Dict[int, str] = {}
+        referenced_fn_ids = set()
+        next_fn_id = 1
+        for label, ftxt in all_footnotes_raw.items():
+            fn_label_to_id[str(label)] = next_fn_id
+            fn_id_to_text[next_fn_id] = str(ftxt)
+            next_fn_id += 1
+
+        # 2. Prepare comments registry (explicit + inline [^comment: ...])
+        comments_registry: List[Dict[str, Any]] = []
+        pending_explicit_comments: List[Dict[str, Any]] = []
+        next_comment_id = 0
+
+        def _register_comment(text_val: str, c_author: Optional[str] = None,
+                              initials: Optional[str] = None, date_val: Optional[str] = None,
+                              anchor: str = "") -> int:
+            nonlocal next_comment_id
+            cid = next_comment_id
+            next_comment_id += 1
+            auth = (c_author or author or "Reviewer").strip()
+            init = (initials or "".join(w[0].upper() for w in auth.split()[:2]) or default_initials)
+            entry = {
+                "id": cid,
+                "author": auth,
+                "initials": init,
+                "date": date_val or now_iso,
+                "text": str(text_val),
+                "anchor": str(anchor or ""),
+                "placed": False,
+            }
+            comments_registry.append(entry)
+            return cid
+
+        for raw_c in (comments or []):
+            if isinstance(raw_c, str):
+                cid = _register_comment(raw_c)
+            elif isinstance(raw_c, dict):
+                cid = _register_comment(
+                    raw_c.get("text", ""),
+                    c_author=raw_c.get("author"),
+                    initials=raw_c.get("initials"),
+                    date_val=raw_c.get("date"),
+                    anchor=raw_c.get("anchor", ""),
+                )
+            else:
+                continue
+            pending_explicit_comments.append(comments_registry[cid])
+
+        # 3. Track Changes revision ID counter & explicit track_changes list
+        rev_counter = [0]
+
+        def _next_rev_id() -> int:
+            val = rev_counter[0]
+            rev_counter[0] += 1
+            return val
+
+        pending_revisions: List[Dict[str, Any]] = []
+        for raw_tc in (track_changes or []):
+            if isinstance(raw_tc, dict):
+                pending_revisions.append({
+                    "type": str(raw_tc.get("type", "ins")).lower(),
+                    "text": str(raw_tc.get("text", "")),
+                    "old": str(raw_tc.get("old", "")),
+                    "new": str(raw_tc.get("new", "")),
+                    "author": str(raw_tc.get("author") or author or "Author"),
+                    "date": str(raw_tc.get("date") or now_iso),
+                    "anchor": str(raw_tc.get("anchor") or ""),
+                    "placed": False,
+                })
+
+        # Helpers to emit runs, <w:ins>, <w:del>, comment ranges, footnote refs
+        # Note: OOXML w:sz uses half-points (size_pt * 2); w:ins/w:del require unique monotonic w:id attributes.
+        def _rpr_xml(bold=False, italic=False, underline=False, strike=False, size_pt=11, font="Georgia", color=None, shading=None):
+            parts = [
+                f'<w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/>',
+                f'<w:sz w:val="{int(round(size_pt * 2))}"/>',
+            ]
+            if bold:
+                parts.append("<w:b/>")
+            if italic:
+                parts.append("<w:i/>")
+            if underline:
+                parts.append('<w:u w:val="single"/>')
+            if strike:
+                parts.append("<w:strike/>")
+            if color:
+                parts.append(f'<w:color w:val="{html.escape(color)}"/>')
+            if shading:
+                parts.append(f'<w:shd w:val="clear" w:fill="{html.escape(shading)}"/>')
+            return f"<w:rPr>{''.join(parts)}</w:rPr>"
+
+        def _run_xml(txt: str, **r_kwargs) -> str:
+            return f'<w:r>{_rpr_xml(**r_kwargs)}<w:t xml:space="preserve">{html.escape(txt)}</w:t></w:r>'
+
+        def _build_ooxml_code_block(code_text: str, raw_lang: str = "") -> str:
+            """Builds a 1x1 OOXML shaded syntax-highlighted code box with <w:cantSplit/>."""
+            norm_lang = normalize_language(raw_lang)
+            badge = format_language_badge(raw_lang)
+            cell_paras: List[str] = []
+            if badge:
+                cell_paras.append(
+                    '<w:p><w:pPr><w:spacing w:before="0" w:after="60"/></w:pPr>'
+                    + _run_xml(badge, bold=True, size_pt=7.5, font="Consolas", color="0284C7")
+                    + "</w:p>"
+                )
+
+            run_chunks: List[str] = []
+            for tok_type, tok_text in tokenize_code(code_text, norm_lang):
+                hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
+                parts = tok_text.split("\n")
+                for idx_part, seg in enumerate(parts):
+                    if seg:
+                        run_chunks.append(
+                            _run_xml(
+                                seg,
+                                bold=is_bold,
+                                italic=is_italic,
+                                size_pt=9.0,
+                                font="Consolas",
+                                color=hex_rgb,
+                            )
+                        )
+                    if idx_part < len(parts) - 1:
+                        run_chunks.append("<w:r><w:br/></w:r>")
+
+            cell_paras.append(
+                '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="260" w:lineRule="auto"/></w:pPr>'
+                + "".join(run_chunks)
+                + "</w:p>"
+            )
+
+            # 9360 dxa = 6.5 in standard Letter body width (8.5 in minus 1.0 in left/right margins)
+            return (
+                "<w:tbl>"
+                "<w:tblPr>"
+                '<w:tblW w:w="9360" w:type="dxa"/>'
+                "<w:tblBorders>"
+                '<w:top w:val="none"/><w:left w:val="none"/>'
+                '<w:bottom w:val="none"/><w:right w:val="none"/>'
+                '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+                "</w:tblBorders>"
+                "</w:tblPr>"
+                "<w:tr><w:trPr><w:cantSplit/></w:trPr>"
+                "<w:tc><w:tcPr>"
+                '<w:tcW w:w="9360" w:type="dxa"/>'
+                '<w:shd w:val="clear" w:fill="F1F5F9"/>'
+                "<w:tcBorders>"
+                '<w:left w:val="single" w:sz="24" w:space="0" w:color="0284C7"/>'
+                '<w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/>'
+                "</w:tcBorders>"
+                "<w:tcMar>"
+                '<w:top w:w="100" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/>'
+                '<w:left w:w="160" w:type="dxa"/><w:right w:w="140" w:type="dxa"/>'
+                "</w:tcMar>"
+                "</w:tcPr>"
+                + "".join(cell_paras)
+                + "</w:tc></w:tr></w:tbl>"
+            )
+
+        def _ins_xml(txt: str, rev_author: Optional[str] = None, rev_date: Optional[str] = None, **r_kwargs) -> str:
+            rid = _next_rev_id()
+            ra = html.escape(rev_author or author or "Author")
+            rd = html.escape(rev_date or now_iso)
+            return f'<w:ins w:id="{rid}" w:author="{ra}" w:date="{rd}">{_run_xml(txt, **r_kwargs)}</w:ins>'
+
+        def _del_xml(txt: str, rev_author: Optional[str] = None, rev_date: Optional[str] = None, **r_kwargs) -> str:
+            rid = _next_rev_id()
+            ra = html.escape(rev_author or author or "Author")
+            rd = html.escape(rev_date or now_iso)
+            return (
+                f'<w:del w:id="{rid}" w:author="{ra}" w:date="{rd}">'
+                f'<w:r>{_rpr_xml(**r_kwargs)}<w:delText xml:space="preserve">{html.escape(txt)}</w:delText></w:r>'
+                '</w:del>'
+            )
+
+        def _comment_ref_run(cid: int) -> str:
+            return (
+                '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr>'
+                f'<w:commentReference w:id="{cid}"/></w:r>'
+            )
+
+        def _footnote_ref_run(fid: int) -> str:
+            referenced_fn_ids.add(fid)
+            return (
+                '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:vertAlign w:val="superscript"/></w:rPr>'
+                f'<w:footnoteReference w:id="{fid}"/></w:r>'
+            )
+
+        inline_token_re = re.compile(
+            r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
+            r"\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~|`[^`]+?`)"
+        )
+
+        def _build_inline_xml(text: str, base_bold=False, base_italic=False, size_pt=11, font="Georgia") -> str:
+            # First inject any explicit anchored track changes via sentinel placeholders (%%MW_TC_N%%)
+            # so subsequent inline Markdown tokenization does not split or escape raw revision XML.
+            work = text
+            tc_placeholders: Dict[str, str] = {}
+            anchored_comments_in_line: List[Tuple[str, int]] = []
+            for idx_tc, tc in enumerate(pending_revisions):
+                if not tc["placed"] and tc["anchor"] and tc["anchor"] in work:
+                    tc["placed"] = True
+                    placeholder = f"%%MW_TC_{idx_tc}%%"
+                    if tc["type"] == "del":
+                        tc_xml = _del_xml(
+                            tc["text"] or tc["anchor"],
+                            rev_author=tc["author"],
+                            rev_date=tc["date"],
+                            bold=base_bold,
+                            italic=base_italic,
+                            size_pt=size_pt,
+                            font=font,
+                        )
+                        work = work.replace(tc["anchor"], placeholder, 1)
+                    elif tc["type"] == "replace":
+                        tc_xml = (
+                            _del_xml(
+                                tc["old"] or tc["anchor"],
+                                rev_author=tc["author"],
+                                rev_date=tc["date"],
+                                bold=base_bold,
+                                italic=base_italic,
+                                size_pt=size_pt,
+                                font=font,
+                            )
+                            + _ins_xml(
+                                tc["new"] or tc["text"],
+                                rev_author=tc["author"],
+                                rev_date=tc["date"],
+                                bold=base_bold,
+                                italic=base_italic,
+                                size_pt=size_pt,
+                                font=font,
+                            )
+                        )
+                        work = work.replace(tc["anchor"], placeholder, 1)
+                    else:
+                        tc_xml = _ins_xml(
+                            tc["text"] or tc["new"],
+                            rev_author=tc["author"],
+                            rev_date=tc["date"],
+                            bold=base_bold,
+                            italic=base_italic,
+                            size_pt=size_pt,
+                            font=font,
+                        )
+                        work = work.replace(tc["anchor"], f"{tc['anchor']}{placeholder}", 1)
+                    tc_placeholders[placeholder] = tc_xml
+
+            for c_entry in pending_explicit_comments:
+                if not c_entry["placed"] and c_entry["anchor"] and c_entry["anchor"] in work:
+                    c_entry["placed"] = True
+                    anchored_comments_in_line.append((c_entry["anchor"], c_entry["id"]))
+
+            xml_runs: List[str] = []
+
+            # Split plain segments recursively around anchored comment substrings so each
+            # commentRangeStart/End pair wraps visible runs cleanly without breaking sibling tags.
+            def _emit_plain_with_anchors(segment: str) -> None:
+                if not segment:
+                    return
+                for anc_txt, cid in list(anchored_comments_in_line):
+                    if anc_txt in segment:
+                        before, after = segment.split(anc_txt, 1)
+                        anchored_comments_in_line.remove((anc_txt, cid))
+                        if before:
+                            _emit_plain_with_anchors(before)
+                        xml_runs.append(f'<w:commentRangeStart w:id="{cid}"/>')
+                        xml_runs.append(_run_xml(anc_txt, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+                        xml_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
+                        xml_runs.append(_comment_ref_run(cid))
+                        if after:
+                            _emit_plain_with_anchors(after)
+                        return
+                xml_runs.append(_run_xml(segment, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+
+            for tok in inline_token_re.split(work):
+                if not tok:
+                    continue
+                if tok in tc_placeholders:
+                    xml_runs.append(tc_placeholders[tok])
+                elif tok.startswith("{++") and tok.endswith("++}"):
+                    xml_runs.append(_ins_xml(tok[3:-3], bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+                elif tok.startswith("{--") and tok.endswith("--}"):
+                    xml_runs.append(_del_xml(tok[3:-3], bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+                elif tok.startswith("[^comment:") and tok.endswith("]"):
+                    c_txt = tok[len("[^comment:"):-1].strip()
+                    cid = _register_comment(c_txt)
+                    comments_registry[cid]["placed"] = True
+                    # Wrap previous run if one exists so commentRange covers visible text
+                    if xml_runs:
+                        prev_run = xml_runs.pop()
+                        xml_runs.append(f'<w:commentRangeStart w:id="{cid}"/>')
+                        xml_runs.append(prev_run)
+                        xml_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
+                        xml_runs.append(_comment_ref_run(cid))
+                    else:
+                        xml_runs.append(f'<w:commentRangeStart w:id="{cid}"/>')
+                        xml_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
+                        xml_runs.append(_comment_ref_run(cid))
+                elif tok.startswith("[^") and tok.endswith("]"):
+                    fn_lbl = tok[2:-1].strip()
+                    if fn_lbl in fn_label_to_id:
+                        xml_runs.append(_footnote_ref_run(fn_label_to_id[fn_lbl]))
+                    else:
+                        _emit_plain_with_anchors(tok)
+                elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+                    xml_runs.append(_run_xml(tok[2:-2], bold=True, italic=base_italic, size_pt=size_pt, font=font))
+                elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
+                    xml_runs.append(_run_xml(tok[1:-1], bold=base_bold, italic=True, size_pt=size_pt, font=font))
+                elif tok.startswith("__") and tok.endswith("__") and len(tok) > 4:
+                    xml_runs.append(_run_xml(tok[2:-2], bold=base_bold, italic=base_italic, underline=True, size_pt=size_pt, font=font))
+                elif tok.startswith("~~") and tok.endswith("~~") and len(tok) > 4:
+                    xml_runs.append(_run_xml(tok[2:-2], bold=base_bold, italic=base_italic, strike=True, size_pt=size_pt, font=font))
+                elif tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
+                    xml_runs.append(
+                        _run_xml(
+                            tok[1:-1],
+                            size_pt=max(9.0, size_pt - 1.5),
+                            font="Consolas",
+                            color="1E293B",
+                            shading="F1F5F9",
+                        )
+                    )
+                else:
+                    _emit_plain_with_anchors(tok)
+
+            return "".join(xml_runs)
+
+        body_elements: List[str] = []
+
+        def add_p(text: str, style: Optional[str] = None, align: Optional[str] = None,
+                  bold: bool = False, italic: bool = False, size_pt: int = 11,
+                  font: str = "Georgia", raw_runs: Optional[str] = None):
             p_pr = []
             if style:
                 p_pr.append(f'<w:pStyle w:val="{html.escape(style)}"/>')
             if align:
                 p_pr.append(f'<w:jc w:val="{align}"/>')
             p_pr_xml = f"<w:pPr>{''.join(p_pr)}</w:pPr>" if p_pr else ""
-
-            r_pr = [f'<w:rFonts w:ascii="{font}" w:hAnsi="{font}"/>', f'<w:sz w:val="{int(size_pt*2)}"/>']
-            if bold: r_pr.append('<w:b/>')
-            if italic: r_pr.append('<w:i/>')
-            r_pr_xml = f"<w:rPr>{''.join(r_pr)}</w:rPr>"
-
-            t_xml = f'<w:t xml:space="preserve">{html.escape(text)}</w:t>'
-            body_elements.append(f"<w:p>{p_pr_xml}<w:r>{r_pr_xml}{t_xml}</w:r></w:p>")
+            inner = raw_runs if raw_runs is not None else _build_inline_xml(
+                text, base_bold=bold, base_italic=italic, size_pt=size_pt, font=font
+            )
+            body_elements.append(f"<w:p>{p_pr_xml}{inner}</w:p>")
 
         # Title & Author
         add_p(title, align="center", bold=True, size_pt=24)
         add_p(author, align="center", italic=True, size_pt=13)
-        add_p("")
+        add_p("", raw_runs="")
 
-        # Parse Markdown
-        lines = markdown_text.split("\n")
+        # Parse Markdown body
+        lines = cleaned_body.split("\n")
         in_table = False
-        table_rows = []
+        table_rows: List[str] = []
+        in_code = False
+        code_buf: List[str] = []
+        code_lang = ""
 
         for line in lines:
             stripped = line.strip()
 
-            # Table handling
-            if stripped.startswith("|") and stripped.endswith("|"):
+            if stripped.startswith("```"):
+                if in_table:
+                    in_table = False
+                    body_elements.append(cls._build_ooxml_table(table_rows))
+                    table_rows = []
+                if in_code:
+                    in_code = False
+                    body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
+                    code_buf = []
+                    code_lang = ""
+                else:
+                    in_code = True
+                    code_buf = []
+                    code_lang = stripped[3:].strip()
+                continue
+
+            if in_code:
+                code_buf.append(line)
+                continue
+
+            if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
                 if not in_table:
                     in_table = True
                     table_rows = []
@@ -477,8 +1283,49 @@ class DocxEngine:
             else:
                 add_p(stripped, size_pt=11)
 
+        if in_code and code_buf:
+            body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
+
         if in_table and table_rows:
             body_elements.append(cls._build_ooxml_table(table_rows))
+
+        # Place any remaining unanchored explicit track_changes as tracked revision paragraphs
+        for tc in pending_revisions:
+            if tc["placed"]:
+                continue
+            tc["placed"] = True
+            if tc["type"] == "del":
+                runs = _del_xml(tc["text"] or tc["old"], rev_author=tc["author"], rev_date=tc["date"])
+            elif tc["type"] == "replace":
+                runs = (
+                    _del_xml(tc["old"], rev_author=tc["author"], rev_date=tc["date"])
+                    + _ins_xml(tc["new"] or tc["text"], rev_author=tc["author"], rev_date=tc["date"])
+                )
+            else:
+                runs = _ins_xml(tc["text"] or tc["new"], rev_author=tc["author"], rev_date=tc["date"])
+            add_p("", raw_runs=runs)
+
+        # Place any unanchored explicit comments cleanly so comments.xml has 0 orphaned entries
+        unplaced_comments = [c for c in pending_explicit_comments if not c["placed"]]
+        if unplaced_comments:
+            c_runs = []
+            for c_entry in unplaced_comments:
+                c_entry["placed"] = True
+                cid = c_entry["id"]
+                anchor_lbl = c_entry["anchor"] or title
+                c_runs.append(f'<w:commentRangeStart w:id="{cid}"/>')
+                c_runs.append(_run_xml(anchor_lbl, italic=True, size_pt=10, color="475569"))
+                c_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
+                c_runs.append(_comment_ref_run(cid))
+            add_p("", raw_runs="".join(c_runs))
+
+        # Place any unreferenced explicit footnotes cleanly so footnotes.xml has 0 orphaned entries
+        unreferenced_fns = [fid for fid in sorted(fn_id_to_text) if fid not in referenced_fn_ids]
+        if unreferenced_fns:
+            fn_runs = [_run_xml("Notes:", italic=True, size_pt=10)]
+            for fid in unreferenced_fns:
+                fn_runs.append(_footnote_ref_run(fid))
+            add_p("", raw_runs="".join(fn_runs))
 
         if bibliography:
             body_elements.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
@@ -487,22 +1334,134 @@ class DocxEngine:
                 if ref_line.strip():
                     add_p(ref_line.strip(), size_pt=10)
 
-        # Standard 1-inch margins
+        # Relationships & Content Types assembly
+        doc_rels: List[Tuple[str, str, str]] = [
+            ("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles", "styles.xml"),
+        ]
+        ct_overrides: List[Tuple[str, str]] = [
+            ("/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"),
+            ("/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"),
+        ]
+        extra_parts: Dict[str, str] = {
+            "word/styles.xml": cls._build_ooxml_styles_xml(),
+        }
+        next_rid = 2
+
+        # Comments part
+        if comments_registry:
+            c_rid = f"rId{next_rid}"
+            next_rid += 1
+            doc_rels.append((
+                c_rid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments",
+                "comments.xml",
+            ))
+            ct_overrides.append((
+                "/word/comments.xml",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
+            ))
+            c_nodes = []
+            for c_entry in comments_registry:
+                c_nodes.append(
+                    f'  <w:comment w:id="{c_entry["id"]}" '
+                    f'w:author="{html.escape(c_entry["author"])}" '
+                    f'w:date="{html.escape(c_entry["date"])}" '
+                    f'w:initials="{html.escape(c_entry["initials"])}">\n'
+                    '    <w:p><w:pPr><w:pStyle w:val="CommentText"/></w:pPr>'
+                    f'<w:r><w:t xml:space="preserve">{html.escape(c_entry["text"])}</w:t></w:r></w:p>\n'
+                    '  </w:comment>'
+                )
+            extra_parts["word/comments.xml"] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
+                + "\n".join(c_nodes) + "\n"
+                "</w:comments>"
+            )
+
+        # Footnotes part
+        if fn_id_to_text:
+            fn_rid = f"rId{next_rid}"
+            next_rid += 1
+            doc_rels.append((
+                fn_rid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes",
+                "footnotes.xml",
+            ))
+            ct_overrides.append((
+                "/word/footnotes.xml",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+            ))
+            # ISO/IEC 29500 requires separator (-1) and continuationSeparator (0) footnotes before body notes
+            fn_nodes = [
+                '  <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>',
+                '  <w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>',
+            ]
+            for fid in sorted(fn_id_to_text):
+                fn_nodes.append(
+                    f'  <w:footnote w:id="{fid}">\n'
+                    '    <w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr>'
+                    '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>'
+                    f'<w:r><w:t xml:space="preserve"> {html.escape(fn_id_to_text[fid])}</w:t></w:r></w:p>\n'
+                    '  </w:footnote>'
+                )
+            extra_parts["word/footnotes.xml"] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
+                + "\n".join(fn_nodes) + "\n"
+                "</w:footnotes>"
+            )
+
+        # Header & Footer parts
+        sect_refs = []
+        if header_text:
+            h_rid = f"rId{next_rid}"
+            next_rid += 1
+            doc_rels.append((
+                h_rid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+                "header1.xml",
+            ))
+            ct_overrides.append((
+                "/word/header1.xml",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+            ))
+            extra_parts["word/header1.xml"] = cls._build_header_footer_xml("hdr", header_text, title, author)
+            sect_refs.append(f'<w:headerReference w:type="default" r:id="{h_rid}"/>')
+
+        if footer_text:
+            ft_rid = f"rId{next_rid}"
+            next_rid += 1
+            doc_rels.append((
+                ft_rid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+                "footer1.xml",
+            ))
+            ct_overrides.append((
+                "/word/footer1.xml",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+            ))
+            extra_parts["word/footer1.xml"] = cls._build_header_footer_xml("ftr", footer_text, title, author)
+            sect_refs.append(f'<w:footerReference w:type="default" r:id="{ft_rid}"/>')
+
+        margins = cls._normalize_margins_twips(page_margins_in)
         sect_pr = (
-            '<w:sectPr>'
-            '<w:pgSz w:w="12240" w:h="15840"/>'
-            '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
-            '</w:sectPr>'
+            "<w:sectPr>"
+            + "".join(sect_refs)
+            + '<w:pgSz w:w="12240" w:h="15840"/>'
+            + f'<w:pgMar w:top="{margins["top"]}" w:right="{margins["right"]}" '
+            + f'w:bottom="{margins["bottom"]}" w:left="{margins["left"]}" '
+            + 'w:header="720" w:footer="720" w:gutter="0"/>'
+            "</w:sectPr>"
         )
 
         doc_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
-            '<w:body>\n'
+            "<w:body>\n"
             + "\n".join(body_elements) + "\n"
             + sect_pr + "\n"
-            '</w:body>\n</w:document>'
+            "</w:body>\n</w:document>"
         )
 
         content_types_xml = (
@@ -510,21 +1469,37 @@ class DocxEngine:
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
             '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
             '  <Default Extension="xml" ContentType="application/xml"/>\n'
-            '  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>\n'
-            '</Types>'
+            + "".join(
+                f'  <Override PartName="{part}" ContentType="{ctype}"/>\n'
+                for part, ctype in ct_overrides
+            )
+            + "</Types>"
         )
 
         rels_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
             '  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>\n'
-            '</Relationships>'
+            "</Relationships>"
+        )
+
+        doc_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+            + "".join(
+                f'  <Relationship Id="{rid}" Type="{rtype}" Target="{target}"/>\n'
+                for rid, rtype, target in doc_rels
+            )
+            + "</Relationships>"
         )
 
         with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("[Content_Types].xml", content_types_xml)
             z.writestr("_rels/.rels", rels_xml)
+            z.writestr("word/_rels/document.xml.rels", doc_rels_xml)
             z.writestr("word/document.xml", doc_xml)
+            for member_path, member_xml in extra_parts.items():
+                z.writestr(member_path, member_xml)
 
         return output_path
 
@@ -1031,6 +2006,7 @@ class DocxEngine:
             if not fname or fname in (".", ".."):
                 ext = "odt" if format_type.lower() == "odt" else "docx"
                 fname = f"merged_{idx}.{ext}"
+            # Containment guard: verify resolved path stays strictly inside output_dir after symlink normalization
             fpath = os.path.realpath(os.path.join(out_real, fname))
             if not (fpath == out_real or fpath.startswith(out_real + os.sep)):
                 raise ValueError(f"Unsafe mail merge filename outside output directory: {raw_fname!r}")

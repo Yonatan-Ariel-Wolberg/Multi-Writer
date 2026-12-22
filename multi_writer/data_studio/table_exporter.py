@@ -1,6 +1,25 @@
 """
-Table Exporter and Manuscript Editor Integration.
-Converts TabularDataset models into formatted Markdown and publication-grade Overleaf LaTeX tables.
+Multi-Writer — Publication Table Exporter (LaTeX, Markdown, CSV, TSV)
+======================================================================
+Module:       multi_writer.data_studio.table_exporter
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only
+
+Purpose:
+    Converts ``TabularDataset`` instances into GitHub-Flavored Markdown pipe
+    tables, Overleaf/LaTeX ``booktabs`` table environments, and RFC-compliant
+    CSV/TSV strings for one-click manuscript insertion and archival export.
+
+Key Invariants & Design Notes:
+    - ``escape_latex`` escapes all 10 LaTeX special characters in a single
+      compiled-regex pass so replacement tokens like ``\\textbackslash{}`` are
+      never re-escaped into broken ``\\textbackslash\\{\\}`` sequences.
+    - Column alignments derive automatically from ``dataset.col_types``
+      (right-aligned numbers, centered dates/booleans, left-aligned text) across
+      both Markdown and LaTeX outputs.
+    - Embedded line breaks in cell text are flattened to spaces so multi-line
+      cell payloads cannot break Markdown pipe rows or LaTeX tabular rows.
 """
 
 import io
@@ -13,6 +32,9 @@ from .dataset import TabularDataset
 class TableExporter:
     """Exports tabular datasets into academic Markdown and LaTeX formats."""
 
+    # Single-pass replacement map + compiled alternation regex: sequential .replace()
+    # calls would double-escape braces/backslashes introduced by \textbackslash{},
+    # \textasciitilde{}, or \textasciicircum{} into invalid LaTeX like \textbackslash\{\}.
     _LATEX_SPECIAL_MAP = {
         '\\': r'\textbackslash{}',
         '&': r'\&',
@@ -32,6 +54,7 @@ class TableExporter:
         """Escapes LaTeX special characters in tabular cells in a single pass."""
         if text is None or text == "":
             return ""
+        # Flatten line breaks first so multi-line cell values cannot split LaTeX tabular rows.
         s = str(text).replace('\r\n', ' ').replace('\n', ' ').replace('\r', ' ')
         return TableExporter._LATEX_ESCAPE_RE.sub(
             lambda m: TableExporter._LATEX_SPECIAL_MAP[m.group(0)], s
@@ -71,7 +94,7 @@ class TableExporter:
                 delimiters.append(":---")  # Left align text
         delim_line = "| " + " | ".join(delimiters) + " |"
 
-        # Format Data rows
+        # Format Data rows (escape pipe delimiters and flatten newlines to preserve GFM row syntax)
         data_lines = []
         for r in rows:
             formatted_cells = []
@@ -140,6 +163,7 @@ class TableExporter:
         if center:
             lines.append(r"  \centering")
         lines.append(f"  \\caption{{{cls.escape_latex(caption)}}}")
+        # Keep label unescaped: LaTeX \label keys rely on raw underscores/colons.
         lines.append(f"  \\label{{{label}}}")
         lines.append(f"  \\begin{{tabular}}{{{col_format}}}")
 

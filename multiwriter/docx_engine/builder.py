@@ -1,10 +1,33 @@
-"""
-Native Word Document Builder (DocxBuilder).
-Encapsulates all ISO/IEC 29500 OpenXML logic for academic thesis and paper generation:
-native styles, zero-drift body typography (#38), booktabs tables, 300-DPI Ghostscript
-vector figure conversion, native Word OMML display equations & subequations,
-bookmarks & clickable internal/external hyperlinks, real Word TOC fields, callout boxes,
-code blocks, nested lists, nomenclature, and Harvard BibLaTeX/natbib references.
+r"""
+Multi-Writer — Native ISO/IEC 29500 Word Document Builder (DocxBuilder)
+======================================================================
+Module:       multiwriter.docx_engine.builder
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib (hashlib, os, re, subprocess, tempfile), python-docx, Pillow, optional Ghostscript (gs), multiwriter.docx_engine.*, multiwriter.parser.*, multi_writer.utils.syntax_highlighter
+
+Purpose:
+    Encapsulates all ISO/IEC 29500 OpenXML document synthesis for Multi-Writer's
+    dual-engine LaTeX-to-Word compiler. Translates parsed LaTeX AST elements
+    into publication-ready Microsoft Word (.docx) manuscripts featuring native
+    heading outlines, bookmarks and clickable cross-references, booktabs tables
+    with auto-landscape rotation, 300-DPI Ghostscript vector figures and TikZ
+    diagrams, native Word OMML display equations, syntax-highlighted code
+    listings, real Word TOC/LOF/LOT fields, and Harvard-sorted bibliographies.
+
+Key Invariants & Design Notes:
+    - Synchronizes Normal body font size and line spacing from extracted LaTeX
+      layout geometry while enforcing <w:widowControl/>, <w:keepNext/> binding
+      for headings and figure captions, and <w:updateFields w:val="true"/> so
+      Word automatically refreshes TOC/LOF/LOT page numbers on open.
+    - Renders lstlisting, minted, and verbatim code blocks inside <w:cantSplit/>
+      1x1 shaded accent boxes tokenized via multi_writer.utils.syntax_highlighter
+      with xml:space="preserve" on every <w:t>, and applies #F1F5F9 pill shading
+      to inline \texttt/\code/\verb monospace runs.
+    - Embeds display equations and \begin{subequations} blocks in borderless
+      2-column tables pairing centered native OMML (<m:oMathPara>) with
+      right-aligned (X.Y)/(X.Ya) numbers, and caches Ghostscript 300-DPI PNG
+      conversions by SHA-256 + mtime inside a managed temporary directory.
 """
 
 import hashlib
@@ -51,6 +74,12 @@ from multiwriter.parser.latex_ast import (
     parse_latex_to_runs,
 )
 from multiwriter.parser.tikz_renderer import render_tikz_block
+from multi_writer.utils.syntax_highlighter import (
+    LIGHT_PALETTE,
+    format_language_badge,
+    normalize_language,
+    tokenize_code,
+)
 
 
 def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: int = 300) -> Optional[str]:
@@ -58,6 +87,7 @@ def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: i
     if not os.path.isfile(pdf_path):
         return None
     os.makedirs(cache_dir, exist_ok=True)
+    # Content-addressable cache key includes mtime so regenerated PDF figures invalidate stale PNGs
     key = hashlib.sha256(f"{os.path.abspath(pdf_path)}|{page}|{dpi}|{os.path.getmtime(pdf_path)}".encode()).hexdigest()[:16]
     out_png = os.path.join(cache_dir, f"fig_{key}_p{page}.png")
     if os.path.isfile(out_png) and os.path.getsize(out_png) > 512:
@@ -86,6 +116,7 @@ def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: i
     return None
 
 
+# OOXML complex field helpers: begin (w:dirty="true") -> instrText -> separate -> cached text -> end
 def _append_fld_char(paragraph, fld_type: str, dirty: bool = False) -> None:
     r_el = OxmlElement("w:r")
     fc = OxmlElement("w:fldChar")
@@ -190,6 +221,7 @@ class DocxBuilder:
         inherit_heading: bool = False,
     ) -> None:
         for cr in runs:
+            before_len = len(paragraph._p)
             append_styled_run_or_hyperlink(
                 paragraph,
                 cr,
@@ -199,6 +231,26 @@ class DocxBuilder:
                 color_rgb=color_rgb,
                 inherit_heading=inherit_heading,
             )
+            # Style inline \texttt{...} / \code{...} / \verb|...| runs with subtle pill shading (#F1F5F9);
+            # skip hyperlinks, headings, and white-on-dark banner text to preserve visual contrast.
+            if (
+                cr.get("mono")
+                and not cr.get("anchor")
+                and not cr.get("url")
+                and not inherit_heading
+                and color_rgb != (255, 255, 255)
+                and len(paragraph._p) > before_len
+            ):
+                last_el = paragraph._p[-1]
+                if last_el.tag == qn("w:r"):
+                    rPr = last_el.get_or_add_rPr()
+                    if rPr.find(qn("w:shd")) is None:
+                        rPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>'))
+                    col_el = rPr.find(qn("w:color"))
+                    if col_el is not None:
+                        col_el.set(qn("w:val"), "1E293B")
+                    else:
+                        rPr.append(parse_xml(f'<w:color {nsdecls("w")} w:val="1E293B"/>'))
 
     def add_page_break(self) -> None:
         self.doc.add_page_break()
@@ -421,6 +473,7 @@ class DocxBuilder:
         cur_buf: List[str] = []
         seen_first = False
 
+        # Track nested list environment depth so only top-level \item tokens split items at this ilvl
         while pos < n:
             if body.startswith(r"\begin{itemize}", pos) or body.startswith(r"\begin{enumerate}", pos) or body.startswith(r"\begin{description}", pos):
                 depth += 1
@@ -549,6 +602,7 @@ class DocxBuilder:
                 return sum(c[1] if isinstance(c, tuple) else 1 for c in r)
             return 1
 
+        # Rotate wide tables (>= 6 effective columns) into an isolated landscape section and restore portrait afterward
         target_cols = max((_row_w(r) for r in rows), default=1)
         is_wide = force_landscape or (target_cols >= 6)
 
@@ -596,6 +650,7 @@ class DocxBuilder:
         trailing_space_pt: float = 4.0,
         keep_with_next: bool = False,
     ) -> None:
+        # Borderless 2-column <w:cantSplit/> layout: centered native OMML (avail - 0.85 in) + right-aligned (X.Y) number
         tbl = self.doc.add_table(rows=1, cols=2)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         tbl._tbl.tblPr.append(
@@ -689,6 +744,7 @@ class DocxBuilder:
                         for lb in extra_outer:
                             if lb not in combined_labels:
                                 combined_labels.append(lb)
+                    # Chain keep_with_next across subequation rows so (X.Ya)..(X.Yz) stay visually grouped on one page
                     is_last = idx == len(sub_rows) - 1
                     self._render_single_equation_row(
                         [omp],
@@ -830,19 +886,64 @@ class DocxBuilder:
         p_sp.paragraph_format.space_before = Pt(0)
         p_sp.paragraph_format.space_after = Pt(4)
 
-    def add_code_block(self, code_block: str, caption: Optional[str] = None, labels: Optional[List[str]] = None) -> None:
-        """Add a syntax-styled code block (`lstlisting` or raw text)."""
+    def add_code_block(
+        self,
+        code_block: str,
+        caption: Optional[str] = None,
+        labels: Optional[List[str]] = None,
+        language: Optional[str] = None,
+    ) -> None:
+        """Add a syntax-highlighted code block (`lstlisting`, `minted`, `verbatim`, or raw text)."""
         raw = code_block
         lst_labels = list(labels or [])
-        if raw.lstrip().startswith(r"\begin{lstlisting}"):
-            if not caption:
-                cm = re.search(r"caption\s*=\s*\{", raw)
-                if cm:
-                    c_in, _ = extract_balanced_arg(raw, cm.end() - 1)
-                    if c_in:
-                        caption = clean_plain_text(c_in)
-            m_open = re.match(r"^\s*\\begin\{lstlisting\}", raw)
-            pos = m_open.end() if m_open else 0
+        detected_lang = (language or "").strip()
+
+        def _extract_language_from_opts(opt_str: str) -> str:
+            lm = re.search(r"language\s*=\s*", opt_str, re.IGNORECASE)
+            if not lm:
+                return ""
+            lpos = lm.end()
+            if lpos < len(opt_str) and opt_str[lpos] == "{":
+                lang_in, _ = extract_balanced_arg(opt_str, lpos)
+                val = (lang_in or "").strip()
+            else:
+                end_c = opt_str.find(",", lpos)
+                val = opt_str[lpos : end_c if end_c != -1 else len(opt_str)].strip()
+            # Handle listings dialect prefix such as "[LaTeX]TeX"
+            if val.startswith("[") and "]" in val:
+                dialect = val[1 : val.index("]")].strip()
+                base = val[val.index("]") + 1 :].strip()
+                return dialect or base
+            return val
+
+        # Normalize listings/minted/verbatim headers, extract caption/language/labels, then tokenize via syntax_highlighter
+        lst_m = re.match(r"^\s*\\begin\{(lstlisting\*?)\}", raw)
+        mint_m = re.match(r"^\s*\\begin\{(minted\*?)\}", raw)
+        if lst_m:
+            env_name = lst_m.group(1)
+            pos = lst_m.end()
+            while pos < len(raw) and raw[pos].isspace():
+                pos += 1
+            if pos < len(raw) and raw[pos] == "[":
+                opt_inner, pos = extract_balanced_arg(raw, pos, "[", "]")
+                if opt_inner:
+                    if not caption:
+                        cm = re.search(r"caption\s*=\s*\{", opt_inner)
+                        if cm:
+                            c_in, _ = extract_balanced_arg(opt_inner, cm.end() - 1)
+                            if c_in:
+                                caption = clean_plain_text(c_in)
+                    if not detected_lang:
+                        detected_lang = _extract_language_from_opts(opt_inner)
+                    for lm in re.finditer(r"label\s*=\s*\{?([^},\]]+)\}?", opt_inner):
+                        lb = lm.group(1).strip()
+                        if lb and lb not in lst_labels:
+                            lst_labels.append(lb)
+            end_i = raw.rfind(f"\\end{{{env_name}}}")
+            raw = raw[pos : end_i if end_i != -1 else len(raw)].strip("\n")
+        elif mint_m:
+            env_name = mint_m.group(1)
+            pos = mint_m.end()
             while pos < len(raw) and raw[pos].isspace():
                 pos += 1
             if pos < len(raw) and raw[pos] == "[":
@@ -852,7 +953,13 @@ class DocxBuilder:
                         lb = lm.group(1).strip()
                         if lb and lb not in lst_labels:
                             lst_labels.append(lb)
-            end_i = raw.rfind(r"\end{lstlisting}")
+                while pos < len(raw) and raw[pos].isspace():
+                    pos += 1
+            if pos < len(raw) and raw[pos] == "{":
+                mint_lang, pos = extract_balanced_arg(raw, pos)
+                if mint_lang and not detected_lang:
+                    detected_lang = mint_lang.strip()
+            end_i = raw.rfind(f"\\end{{{env_name}}}")
             raw = raw[pos : end_i if end_i != -1 else len(raw)].strip("\n")
         elif raw.lstrip().startswith(r"\begin{verbatim}"):
             raw = re.sub(r"^\s*\\begin\{verbatim\}\s*", "", raw)
@@ -872,16 +979,24 @@ class DocxBuilder:
                 add_bookmarks_to_paragraph(p_cap, lst_labels, self._bookmark_state)
                 bm_placed = True
 
-        lines = raw.splitlines()
         tbl = self.doc.add_table(rows=1, cols=1)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl._tbl.tblPr.append(
+            parse_xml(
+                f'<w:tblBorders {nsdecls("w")}>'
+                '<w:top w:val="none"/><w:left w:val="none"/>'
+                '<w:bottom w:val="none"/><w:right w:val="none"/>'
+                '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+                "</w:tblBorders>"
+            )
+        )
         tbl.rows[0]._tr.get_or_add_trPr().append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
 
         cell = tbl.rows[0].cells[0]
         cell.width = Inches(8.8 if self.is_landscape else 6.2)
 
         tcPr = cell._tc.get_or_add_tcPr()
-        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F1F5F9"/>'))
+        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>'))
         tcPr.append(
             parse_xml(
                 f'<w:tcBorders {nsdecls("w")}>'
@@ -890,14 +1005,51 @@ class DocxBuilder:
                 f"</w:tcBorders>"
             )
         )
+        tcPr.append(
+            parse_xml(
+                f'<w:tcMar {nsdecls("w")}>'
+                '<w:top w:w="100" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/>'
+                '<w:left w:w="160" w:type="dxa"/><w:right w:w="140" w:type="dxa"/>'
+                "</w:tcMar>"
+            )
+        )
 
-        p = cell.paragraphs[0]
-        p.style = "CodeBlock"
-        for idx, line in enumerate(lines):
-            r = p.add_run(line + ("\n" if idx < len(lines) - 1 else ""))
-            r.font.name = "Consolas"
-            r.font.size = Pt(8.5)
-            r.font.color.rgb = RGBColor(15, 23, 42)
+        norm_lang = normalize_language(detected_lang)
+        badge = format_language_badge(detected_lang)
+        if badge:
+            p_badge = cell.paragraphs[0]
+            p_badge.style = "CodeBlock"
+            p_badge.paragraph_format.space_before = Pt(0)
+            p_badge.paragraph_format.space_after = Pt(2)
+            r_badge = p_badge.add_run(badge)
+            r_badge.font.name = "Consolas"
+            r_badge.font.size = Pt(7.5)
+            r_badge.bold = True
+            r_badge.font.color.rgb = RGBColor(0x02, 0x84, 0xC7)
+            p = cell.add_paragraph(style="CodeBlock")
+        else:
+            p = cell.paragraphs[0]
+            p.style = "CodeBlock"
+
+        # Emit colored Consolas runs per lexical token with xml:space="preserve" so indentation never collapses
+        tokens = tokenize_code(raw, norm_lang)
+        for tok_type, tok_text in tokens:
+            hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
+            rgb = RGBColor.from_string(hex_rgb)
+            parts = tok_text.split("\n")
+            for idx_part, seg in enumerate(parts):
+                if seg:
+                    r = p.add_run(seg)
+                    r.font.name = "Consolas"
+                    r.font.size = Pt(8.5)
+                    r.font.color.rgb = rgb
+                    r.bold = is_bold
+                    r.italic = is_italic
+                    for t_el in r._r.findall(qn("w:t")):
+                        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                if idx_part < len(parts) - 1:
+                    p.add_run().add_break()
+
         if lst_labels and not bm_placed:
             add_bookmarks_to_paragraph(p, lst_labels, self._bookmark_state)
 
@@ -1086,6 +1238,7 @@ class DocxBuilder:
 
         tikz_re = re.compile(r"\\begin\{(tikzpicture|pgfpicture|forest|circuitikz)\}.*?\\end\{\1\}", re.DOTALL)
 
+        # Dispatch priority: (1) subfigure grid -> (2) pure TikZ figure -> (3) tcolorbox fallback -> (4) \includegraphics (+ trailing TikZ)
         if subfigs:
             for s_idx, sf in enumerate(subfigs):
                 sub_letter = chr(ord("a") + s_idx)

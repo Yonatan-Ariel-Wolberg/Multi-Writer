@@ -1,27 +1,76 @@
 """
-Overleaf / Markdown Split-Pane Live Editor.
-Synchronized editor and rendered preview with LaTeX math, citations, and Mermaid diagrams.
+Multi-Writer — Overleaf / Markdown Split-Pane Live Editor
+======================================================================
+Module:       multi_writer.editors.markdown_editor
+Layer:        Editors
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (hashlib, json, os, re); optional PySide6 via qt_compat; live_preview; spellcheck
+
+Purpose:
+    Implements the split-pane Markdown authoring tab with live rendered preview,
+    inline spellcheck, readability overlays, slash-command & autocomplete
+    helpers, focus/typewriter modes, review comments, and LaTeX tab sync.
+
+Key Invariants & Design Notes:
+    - Guards `QWebEngineView` behind `can_use_webengine()` (falling back to
+      `QTextBrowser` in offscreen/CI environments) and disables remote URLs,
+      popup windows, and native plugins for 100% air-gap security.
+    - Separates fast preview updates (250 ms debounce) from heavier readability
+      analytics (500 ms debounce) so typing stays responsive on long chapters.
 """
 
 import hashlib
 import json
 import os
 import re
-from typing import Optional, Dict, List, Tuple
+from typing import Optional, Dict, List, Tuple, Any
 
-try:
-    from PyQt6.QtWidgets import (
-        QWidget, QVBoxLayout, QHBoxLayout, QPlainTextEdit,
-        QPushButton, QSplitter, QLabel, QComboBox,
-        QTextBrowser, QMenu, QToolBar, QFileDialog,
-        QScrollArea, QFrame, QSizePolicy, QCompleter,
-    )
-    from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QUrl, QStringListModel
-    from PyQt6.QtGui import QFont, QTextCursor, QColor, QKeySequence, QShortcut
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QT_BINDING,
+    WEBENGINE_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    QtWebEngineWidgets,
+    QtWebEngineCore,
+    Signal,
+    pyqtSignal,
+    can_use_webengine,
+)
 
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QTextEdit = QtWidgets.QTextEdit
+    QPushButton = QtWidgets.QPushButton
+    QSplitter = QtWidgets.QSplitter
+    QLabel = QtWidgets.QLabel
+    QComboBox = QtWidgets.QComboBox
+    QTextBrowser = QtWidgets.QTextBrowser
+    QMenu = QtWidgets.QMenu
+    QToolBar = QtWidgets.QToolBar
+    QFileDialog = QtWidgets.QFileDialog
+    QInputDialog = QtWidgets.QInputDialog
+    QScrollArea = QtWidgets.QScrollArea
+    QFrame = QtWidgets.QFrame
+    QSizePolicy = QtWidgets.QSizePolicy
+    QCompleter = QtWidgets.QCompleter
+    Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
+    QUrl = QtCore.QUrl
+    QStringListModel = QtCore.QStringListModel
+    QFont = QtGui.QFont
+    QTextCursor = QtGui.QTextCursor
+    QTextCharFormat = QtGui.QTextCharFormat
+    QColor = QtGui.QColor
+    QKeySequence = QtGui.QKeySequence
+    QShortcut = QtGui.QShortcut
+
+if not PYQT_AVAILABLE:
     class _BoundSignal:
         def __init__(self):
             self._cbs = []
@@ -94,10 +143,17 @@ except ImportError:
             self._stylesheet = ""
             self._center_on_scroll = False
             self._viewport = _DummyViewport()
+            self._checked = False
+            self._checkable = False
+            self._extra_selections = []
+            self._items = []
+            self._current_index = 0
 
         def __getattr__(self, name):
             if name.endswith("Changed") or name in (
-                "clicked", "timeout", "activated", "request_citation_picker", "send_to_latex", "text_changed"
+                "clicked", "toggled", "timeout", "activated",
+                "request_citation_picker", "send_to_latex", "text_changed",
+                "comment_added", "request_add_comment",
             ):
                 if name not in self._signals:
                     self._signals[name] = _BoundSignal()
@@ -114,7 +170,17 @@ except ImportError:
         def styleSheet(self): return self._stylesheet
         def setObjectName(self, *a, **k): pass
         def setToolTip(self, *a, **k): pass
-        def addItems(self, *a, **k): pass
+        def setCheckable(self, b): self._checkable = bool(b)
+        def setChecked(self, b): self._checked = bool(b)
+        def isChecked(self): return self._checked
+        def addItems(self, items): self._items.extend(items)
+        def setCurrentIndex(self, idx): self._current_index = int(idx)
+        def currentText(self):
+            if 0 <= self._current_index < len(self._items):
+                return self._items[self._current_index]
+            return ""
+        def setExtraSelections(self, sels): self._extra_selections = list(sels)
+        def extraSelections(self): return list(self._extra_selections)
         def setSizes(self, *a, **k): pass
         def setFont(self, f): self._font = f
         def font(self): return self._font
@@ -182,6 +248,18 @@ except ImportError:
     QVBoxLayout = _DummyWidget
     QHBoxLayout = _DummyWidget
     QPlainTextEdit = _DummyWidget
+
+    class QTextEdit(_DummyWidget):
+        class ExtraSelection:
+            def __init__(self):
+                self.cursor = None
+                self.format = QTextCharFormat()
+
+    class QInputDialog:
+        @staticmethod
+        def getText(*a, **k):
+            return ("", False)
+
     QPushButton = _DummyWidget
     QSplitter = _DummyWidget
     QLabel = _DummyWidget
@@ -247,10 +325,18 @@ except ImportError:
 
     class QColor:
         def __init__(self, *a, **k): pass
+        def setAlpha(self, *a): pass
+
+    class QTextCharFormat:
+        def __init__(self, *a, **k): pass
+        def setForeground(self, *a): pass
+        def setBackground(self, *a): pass
+        def setToolTip(self, *a): pass
 
     class _DummyCursor:
         class MoveOperation:
             Left = 0
+            Start = 1
 
         class MoveMode:
             MoveAnchor = 0
@@ -276,7 +362,11 @@ except ImportError:
 
 from .live_preview import PreviewRenderer
 from .typewriter_mode import center_cursor_in_viewport
+from .spellcheck import OfflineSpellChecker, SpellCheckHighlighter
 from ..analysis.stats import compute_text_statistics
+from ..analysis.readability_linter import ReadabilityStyleLinter, HIGHLIGHT_COLORS
+from ..core.review_comments import ReviewManager, ReviewComment
+from ..core.security import PathSecurity, SecurityError
 
 # Lazy/defensive FindReplaceBar import
 try:
@@ -284,17 +374,334 @@ try:
 except Exception:
     FindReplaceBar = None
 
-# Try importing QWebEngineView for rich browser rendering
-try:
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
-    WEBENGINE_AVAILABLE = True
-except ImportError:
-    WEBENGINE_AVAILABLE = False
+# WebEngine classes resolved via PySide6-first qt_compat
+QWebEngineView = (
+    QtWebEngineWidgets.QWebEngineView
+    if (WEBENGINE_AVAILABLE and QtWebEngineWidgets is not None)
+    else None
+)
+QWebEngineSettings = (
+    QtWebEngineCore.QWebEngineSettings
+    if (WEBENGINE_AVAILABLE and QtWebEngineCore is not None)
+    else None
+)
 
 
 # ==============================================================================
-# Inline Citation & Cross-Reference Autocomplete Engine (Pure-Python, Testable)
+# Notion-Style Slash Commands Registry (Pure-Python, Markdown + LaTeX)
 # ==============================================================================
+
+SLASH_COMMANDS: Dict[str, Dict[str, str]] = {
+    "/table": {
+        "label": "Table",
+        "description": "Insert a structured 3-column table",
+        "markdown": (
+            "\n| Column 1 | Column 2 | Column 3 |\n"
+            "| :--- | :---: | ---: |\n"
+            "| Value A | 0.95 | 120 |\n"
+            "| Value B | 0.98 | 85 |\n"
+        ),
+        "latex": (
+            "\n\\begin{table}[htbp]\n"
+            "  \\centering\n"
+            "  \\caption{Summary of Results}\n"
+            "  \\label{tab:results}\n"
+            "  \\begin{tabular}{l c r}\n"
+            "    \\toprule\n"
+            "    Column 1 & Column 2 & Column 3 \\\\\n"
+            "    \\midrule\n"
+            "    Value A & 0.95 & 120 \\\\\n"
+            "    Value B & 0.98 & 85 \\\\\n"
+            "    \\bottomrule\n"
+            "  \\end{tabular}\n"
+            "\\end{table}\n"
+        ),
+    },
+    "/equation": {
+        "label": "Equation",
+        "description": "Insert a display mathematical equation",
+        "markdown": "\n$$\nE = mc^2\n$$\n",
+        "latex": (
+            "\n\\begin{equation}\n"
+            "  E = mc^2\n"
+            "  \\label{eq:energy}\n"
+            "\\end{equation}\n"
+        ),
+    },
+    "/figure": {
+        "label": "Figure",
+        "description": "Insert a figure block with caption",
+        "markdown": "\n![Figure caption](figures/figure.png)\n",
+        "latex": (
+            "\n\\begin{figure}[htbp]\n"
+            "  \\centering\n"
+            "  \\includegraphics[width=0.8\\linewidth]{figures/figure.png}\n"
+            "  \\caption{Figure caption}\n"
+            "  \\label{fig:example}\n"
+            "\\end{figure}\n"
+        ),
+    },
+    "/citation": {
+        "label": "Citation",
+        "description": "Insert an inline bibliographic citation",
+        "markdown": "[@citekey]",
+        "latex": "\\cite{citekey}",
+    },
+    "/mermaid": {
+        "label": "Mermaid Diagram",
+        "description": "Insert a Mermaid flowchart diagram",
+        "markdown": (
+            "\n```mermaid\n"
+            "flowchart TD\n"
+            "    A[Input] --> B[Process]\n"
+            "    B --> C[Output]\n"
+            "```\n"
+        ),
+        "latex": (
+            "\n% Mermaid flowchart block (export/render via Multi-Writer)\n"
+            "\\begin{figure}[htbp]\n"
+            "  \\centering\n"
+            "  \\fbox{Diagram placeholder: Input $\\rightarrow$ Process $\\rightarrow$ Output}\n"
+            "  \\caption{Workflow diagram}\n"
+            "  \\label{fig:workflow}\n"
+            "\\end{figure}\n"
+        ),
+    },
+    "/callout": {
+        "label": "Callout Box",
+        "description": "Insert a highlighted note callout",
+        "markdown": "\n> [!NOTE]\n> Key insight or methodological note here.\n",
+        "latex": (
+            "\n\\begin{tcolorbox}[title=Note]\n"
+            "  Key insight or methodological note here.\n"
+            "\\end{tcolorbox}\n"
+        ),
+    },
+    "/todo": {
+        "label": "TODO Item",
+        "description": "Insert a draft TODO marker / checklist item",
+        "markdown": "- [ ] TODO: ",
+        "latex": "\\todo{TODO: }",
+    },
+    "/footnote": {
+        "label": "Footnote",
+        "description": "Insert a numbered footnote",
+        "markdown": "[^1]\n\n[^1]: Footnote explanation.",
+        "latex": "\\footnote{Footnote explanation.}",
+    },
+    "/pagebreak": {
+        "label": "Page Break",
+        "description": "Insert a manual page break",
+        "markdown": "\n\\newpage\n",
+        "latex": "\n\\clearpage\n",
+    },
+}
+
+
+def expand_slash_command(cmd: str, *, mode: str = "markdown") -> Optional[str]:
+    """
+    Expand a registered Notion-style slash command (e.g. `/table`, `/equation`, `/figure`,
+    `/citation`, `/mermaid`, `/callout`, `/todo`, `/footnote`, `/pagebreak`) into its
+    Markdown or LaTeX snippet. Returns `None` if unknown.
+    """
+    if not cmd:
+        return None
+    norm = str(cmd).strip().lower()
+    if not norm.startswith("/"):
+        norm = "/" + norm
+    entry = SLASH_COMMANDS.get(norm)
+    if entry is None:
+        return None
+    target_mode = "latex" if str(mode or "").strip().lower() == "latex" else "markdown"
+    return entry.get(target_mode)
+
+
+def get_slash_command_candidates(text_before_cursor: str) -> Tuple[str, List[str]]:
+    """
+    Detect an active `/command` trigger at the start of a line or after whitespace
+    (never inside URLs like `https://...` or relative paths like `figures/img`).
+    Returns `(matched_prefix_with_slash, sorted_matching_commands)`.
+    """
+    if not text_before_cursor:
+        return ("", [])
+    m = re.search(r"(?:^|[\s\n])(/([a-zA-Z]*))$", text_before_cursor)
+    if not m:
+        return ("", [])
+    token = m.group(1).lower()
+    matches = sorted(k for k in SLASH_COMMANDS.keys() if k.startswith(token))
+    return (m.group(1), matches)
+
+
+# ==============================================================================
+# Sentence / Paragraph Focus Dimming Helper (Pure-Python, Testable)
+# ==============================================================================
+
+_FOCUS_VALID_MODES = ("off", "sentence", "paragraph")
+_FOCUS_ABBREV_RE = re.compile(
+    r"\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|vs|etc|Fig|Figs|Eq|Eqs|No|Vol|Ch|Sec|Ref|Refs|cf|al|e\.g|i\.e)\.",
+    re.IGNORECASE,
+)
+
+
+def compute_focus_span(text: str, cursor_pos: int, mode: str) -> Optional[Tuple[int, int]]:
+    """
+    Compute the `(start, end)` character span of the active sentence or paragraph
+    surrounding `cursor_pos`. Returns `None` when `mode == "off"` or `text` is empty.
+    """
+    norm_mode = str(mode or "off").strip().lower()
+    if norm_mode == "off" or not text:
+        return None
+    if norm_mode not in _FOCUS_VALID_MODES:
+        raise ValueError(f"Invalid focus dimming mode {mode!r}; expected one of {_FOCUS_VALID_MODES}")
+
+    n = len(text)
+    pos = max(0, min(int(cursor_pos), n))
+
+    if norm_mode == "paragraph":
+        # Find paragraph boundaries delimited by blank lines (\n\s*\n)
+        breaks = [(m.start(), m.end()) for m in re.finditer(r"\n[ \t]*\n", text)]
+        start = 0
+        end = n
+        for b_start, b_end in breaks:
+            if b_end <= pos:
+                start = b_end
+            elif b_start >= pos:
+                end = b_start
+                break
+            else:
+                # Cursor sits directly inside blank separator; anchor to preceding paragraph if non-empty
+                end = b_start
+                break
+        return (start, max(start, end))
+
+    # Sentence mode: protect common abbreviations & decimal points before locating terminators
+    chars = list(text)
+    for m in _FOCUS_ABBREV_RE.finditer(text):
+        for i in range(m.start(), m.end()):
+            if chars[i] == ".":
+                chars[i] = "_"
+    for m in re.finditer(r"\d\.\d", text):
+        chars[m.start() + 1] = "_"
+    safe = "".join(chars)
+
+    boundaries: List[Tuple[int, int]] = []
+    cur = 0
+    for m in re.finditer(r"[.!?]+(?=\s|$)|\n[ \t]*\n", safe):
+        seg_end = m.end() if safe[m.start()] in ".!?" else m.start()
+        if seg_end >= cur:
+            boundaries.append((cur, seg_end))
+        cur = m.end()
+    if cur <= n:
+        boundaries.append((cur, n))
+
+    for s_start, s_end in boundaries:
+        # Trim leading whitespace so highlight/focus snaps cleanly onto sentence text
+        while s_start < s_end and text[s_start].isspace():
+            s_start += 1
+        if s_start <= pos <= s_end:
+            return (s_start, s_end)
+
+    # Fallback: nearest sentence span containing or preceding cursor
+    for s_start, s_end in reversed(boundaries):
+        if s_start <= pos:
+            while s_start < s_end and text[s_start].isspace():
+                s_start += 1
+            return (s_start, s_end)
+    return (0, n)
+
+
+# ==============================================================================
+# Inline Citation, Cross-Reference, LaTeX Environment/Image & Slash Autocomplete
+# ==============================================================================
+
+LATEX_ENVIRONMENTS: Tuple[str, ...] = (
+    "abstract", "alertblock", "algorithm", "algorithmic", "align", "align*",
+    "axis", "bmatrix", "block", "cases", "center", "comment", "corollary",
+    "definition", "description", "document", "enumerate", "equation",
+    "equation*", "exampleblock", "figure", "figure*", "flalign", "frame",
+    "framed", "gather", "gather*", "itemize", "lemma", "longtable",
+    "lstlisting", "matrix", "minipage", "multicols", "multline", "pmatrix",
+    "proof", "proposition", "quote", "remark", "subfigure", "subequations",
+    "table", "table*", "tabular", "tabularx", "tcolorbox", "theorem",
+    "tikzpicture", "verbatim", "vmatrix", "wrapfigure",
+)
+
+LATEX_COMMON_COMMANDS: Tuple[str, ...] = (
+    "abstract", "addbibresource", "added", "alpha", "appendix", "approx",
+    "author", "autocite", "autocites", "autoref", "begin", "beta",
+    "bibliography", "bibliographystyle", "bm", "bottomrule", "caption",
+    "centering", "chapter", "cite", "citep", "cites", "citet", "clearpage",
+    "Cref", "cref", "date", "deleted", "delta", "Delta", "documentclass",
+    "emph", "end", "epsilon", "eqref", "footnote", "frac", "gamma", "Gamma",
+    "geq", "hline", "href", "include", "includegraphics", "infty", "input",
+    "int", "item", "label", "lambda", "Lambda", "left", "leq", "lim",
+    "maketitle", "mathbb", "mathbf", "mathcal", "mathrm", "midrule", "mu",
+    "neq", "newpage", "omega", "Omega", "pageref", "paragraph", "parencite",
+    "parencites", "partial", "phi", "Phi", "pi", "pm", "printbibliography",
+    "psi", "Psi", "ref", "renewcommand", "right", "section", "section*",
+    "sigma", "Sigma", "SI", "sqrt", "subfile", "subsection", "subsection*",
+    "subsubsection", "sum", "tableofcontents", "tau", "text", "textbf",
+    "textcite", "textcites", "textit", "texttt", "theta", "Theta", "times",
+    "title", "todo", "toprule", "underline", "url", "usepackage", "vec",
+)
+
+_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps", ".webp"})
+
+
+def build_environment_snippet(env_name: str) -> str:
+    """Build auto-closing snippet inserted after `\\begin{` for `env_name`."""
+    clean = str(env_name or "").strip()
+    return f"{clean}}}\n  \n\\end{{{clean}}}"
+
+
+def discover_project_images(project_dir: Optional[str]) -> List[str]:
+    """
+    Safely discover project image paths inside `project_dir` (checking `assets/`,
+    `figures/`, `images/`, and root `project_dir`) using symlink-safe containment.
+    Returns sorted POSIX relative paths.
+    """
+    if not project_dir or not os.path.isdir(project_dir):
+        return []
+    real_base = os.path.realpath(project_dir)
+    found: List[str] = []
+    seen = set()
+
+    search_roots = [
+        real_base,
+        os.path.join(real_base, "assets"),
+        os.path.join(real_base, "figures"),
+        os.path.join(real_base, "images"),
+    ]
+    for root_dir in search_roots:
+        if not os.path.isdir(root_dir):
+            continue
+        try:
+            PathSecurity.safe_join(real_base, os.path.relpath(root_dir, real_base))
+        except (SecurityError, ValueError):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root_dir):
+            # Prune hidden/build directories
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not d.startswith(".") and d not in ("__pycache__", "node_modules", "build")
+            )
+            for fname in sorted(filenames):
+                ext = os.path.splitext(fname)[1].lower()
+                if ext not in _IMAGE_EXTENSIONS:
+                    continue
+                full = os.path.join(dirpath, fname)
+                try:
+                    rel = os.path.relpath(full, real_base)
+                    PathSecurity.safe_join(real_base, rel)
+                except (SecurityError, ValueError):
+                    continue
+                posix_rel = rel.replace("\\", "/")
+                if posix_rel not in seen:
+                    seen.add(posix_rel)
+                    found.append(posix_rel)
+    found.sort(key=lambda s: (s.lower(), s))
+    return found
+
 
 _MD_CITE_TRIGGER_RE = re.compile(
     r"\[@(?:[^\]\n]*[;,]\s*@)?([a-zA-Z0-9_:\-\.]*)$"
@@ -314,33 +721,42 @@ _SINGLE_CITE_TRIGGER_RE = re.compile(
 _REF_TRIGGER_RE = re.compile(
     r"\\(eqref|autoref|pageref|cref|Cref|ref)\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$"
 )
+_BEGIN_ENV_TRIGGER_RE = re.compile(r"\\begin\{([a-zA-Z0-9*_\-]*)$")
+_INCLUDEGRAPHICS_TRIGGER_RE = re.compile(
+    r"\\includegraphics\*?(?:\s*\[[^\]]*\])?\s*\{([^{}\n]*)$"
+)
+_LATEX_CMD_TRIGGER_RE = re.compile(r"(?<!\\)\\([a-zA-Z]{2,})$")
 
 
 def get_completion_candidates(
     text_before_cursor: str,
     references: Optional[Dict[str, str]],
     full_text: str = "",
+    *,
+    project_dir: Optional[str] = None,
+    enable_slash: bool = True,
 ) -> Tuple[str, str, List[str]]:
     """
-    Detect an active inline citation or cross-reference trigger immediately before the cursor
-    and return `(trigger, prefix, sorted_matches)`.
+    Detect an active inline citation, cross-reference, LaTeX environment, project image,
+    LaTeX command, or Notion-style slash trigger immediately before the cursor and return
+    `(trigger, prefix, sorted_matches)`.
 
-    Supported citation triggers (filtered case-insensitively against `references` keys):
-    - Markdown / Pandoc: `[@` (including multi-citations `[@key1; @pre`)
+    Supported triggers:
+    - Markdown / Pandoc citations: `[@` (including multi-citations `[@key1; @pre`)
     - Natbib & BibLaTeX singular: `\\cite{`, `\\citep{`, `\\citet{`, `\\parencite{`,
       `\\textcite{`, `\\autocite{` (with optional `[pre][post]` args & comma-separated keys)
     - BibLaTeX plural multi-cite: `\\cites{`, `\\parencites{`, `\\textcites{`, `\\autocites{`
-      (including optional `(pre)(post)`, `[pre][post]`, comma-separated keys, and chained
-      multi-brace groups such as `\\parencites{key1}{pre` or `\\textcites[see][]{key1}{pre`)
-
-    Supported cross-reference triggers (filtered case-insensitively against `\\label{...}` in `full_text`):
-    - `\\ref{`, `\\eqref{`, `\\autoref{`, `\\cref{`, `\\Cref{`, `\\pageref{`
+    - Cross-references: `\\ref{`, `\\eqref{`, `\\autoref{`, `\\cref{`, `\\Cref{`, `\\pageref{`
+    - LaTeX environments: `\\begin{` (auto-closing `\\end{...}` on apply)
+    - Project graphics paths: `\\includegraphics{` (scanning `assets/` & `figures/` in `project_dir`)
+    - Notion-style slash commands: `/` (at start of line or after whitespace)
+    - Common LaTeX commands: `\\cmd` (2+ letters)
     """
     before = text_before_cursor or ""
     if not before:
         return ("", "", [])
 
-    def _filter_sorted(items, prefix: str) -> List[str]:
+    def _filter_sorted(items, prefix: str, *, contains: bool = False) -> List[str]:
         p_low = prefix.lower()
         seen = set()
         out: List[str] = []
@@ -348,10 +764,12 @@ def get_completion_candidates(
             key = str(raw).strip()
             if not key or key in seen:
                 continue
-            if key.lower().startswith(p_low):
+            k_low = key.lower()
+            matched = (p_low in k_low) if (contains and p_low) else k_low.startswith(p_low)
+            if matched:
                 seen.add(key)
                 out.append(key)
-        out.sort(key=lambda s: (s.lower(), s))
+        out.sort(key=lambda s: (0 if s.lower().startswith(p_low) else 1, s.lower(), s))
         return out
 
     ref_keys = list(references.keys()) if isinstance(references, dict) else (list(references) if references else [])
@@ -385,6 +803,33 @@ def get_completion_candidates(
         labels = re.findall(r"\\label\{([^}]+)\}", uncommented)
         return (f"\\{cmd}{{", prefix, _filter_sorted(labels, prefix))
 
+    # 5. LaTeX \begin{...} environment trigger
+    m_env = _BEGIN_ENV_TRIGGER_RE.search(before)
+    if m_env:
+        prefix = m_env.group(1)
+        return ("\\begin{", prefix, _filter_sorted(LATEX_ENVIRONMENTS, prefix))
+
+    # 6. LaTeX \includegraphics{...} project image paths
+    m_img = _INCLUDEGRAPHICS_TRIGGER_RE.search(before)
+    if m_img:
+        prefix = m_img.group(1)
+        imgs = discover_project_images(project_dir)
+        return ("\\includegraphics{", prefix, _filter_sorted(imgs, prefix, contains=True))
+
+    # 7. Notion-style Slash / Commands
+    if enable_slash:
+        slash_prefix, slash_matches = get_slash_command_candidates(before)
+        if slash_prefix and slash_matches:
+            return ("/", slash_prefix, slash_matches)
+
+    # 8. Common LaTeX commands (\sec -> section, etc.)
+    m_cmd = _LATEX_CMD_TRIGGER_RE.search(before)
+    if m_cmd:
+        prefix = m_cmd.group(1)
+        cmd_matches = _filter_sorted(LATEX_COMMON_COMMANDS, prefix)
+        if cmd_matches:
+            return ("\\", prefix, cmd_matches)
+
     return ("", "", [])
 
 
@@ -403,6 +848,8 @@ class OverleafMarkdownEditor(QWidget):
     text_changed = pyqtSignal()
     request_citation_picker = pyqtSignal()
     send_to_latex = pyqtSignal(str)
+    comment_added = pyqtSignal(object)
+    request_add_comment = pyqtSignal(str, int)
 
     DEFAULT_FONT_SIZE = 11
     MIN_FONT_SIZE = 8
@@ -420,6 +867,17 @@ class OverleafMarkdownEditor(QWidget):
         self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
         self._completer = None
         self._completer_model = None
+        self._project_root: Optional[str] = None
+        self._active_doc_id: str = "active_document"
+        self._focus_dimming_mode: str = "off"
+        self._active_focus_span: Optional[Tuple[int, int]] = None
+        self._readability_overlay_enabled: bool = False
+        self._last_readability_report: Optional[Dict[str, Any]] = None
+        self._spellcheck_enabled: bool = False
+        self._linter = ReadabilityStyleLinter()
+        self._spellchecker = OfflineSpellChecker(load_system_dict=True)
+        self._review_manager: Optional[ReviewManager] = None
+        self._local_comments: List[ReviewComment] = []
 
         self._main_layout = QVBoxLayout(self)
         self._main_layout.setContentsMargins(0, 0, 0, 0)
@@ -476,6 +934,25 @@ class OverleafMarkdownEditor(QWidget):
         btn_find.setToolTip("Find & Replace (Ctrl+F / Ctrl+H)")
         btn_find.clicked.connect(lambda: self.open_find(False))
 
+        self.cb_focus = QComboBox()
+        self.cb_focus.setToolTip("Focus Dimming (Off / Sentence / Paragraph)")
+        self.cb_focus.addItems(["Focus: Off", "Focus: Sentence", "Focus: Paragraph"])
+        self.cb_focus.currentTextChanged.connect(self._on_focus_combo_changed)
+
+        self.btn_readability = QPushButton("📊 Readability")
+        self.btn_readability.setCheckable(True)
+        self.btn_readability.setToolTip("Toggle Hemingway / Style Readability Overlay")
+        self.btn_readability.toggled.connect(self.set_readability_overlay)
+
+        self.btn_spellcheck = QPushButton("✓ Spell")
+        self.btn_spellcheck.setCheckable(True)
+        self.btn_spellcheck.setToolTip("Toggle Live Inline Spellcheck")
+        self.btn_spellcheck.toggled.connect(self.set_spellcheck_enabled)
+
+        self.btn_comment = QPushButton("💬 Comment")
+        self.btn_comment.setToolTip("Add Margin Comment at Current Line / Selection")
+        self.btn_comment.clicked.connect(self._prompt_add_comment)
+
         btn_send_latex = QPushButton("🔬 To LaTeX")
         btn_send_latex.setToolTip("Convert this Markdown document to LaTeX and open in LaTeX Editor")
         btn_send_latex.clicked.connect(self._emit_send_to_latex)
@@ -493,6 +970,11 @@ class OverleafMarkdownEditor(QWidget):
         self.toolbar.addWidget(btn_diagram)
         self.toolbar.addWidget(btn_table)
         self.toolbar.addWidget(self._make_divider())
+        self.toolbar.addWidget(self.cb_focus)
+        self.toolbar.addWidget(self.btn_readability)
+        self.toolbar.addWidget(self.btn_spellcheck)
+        self.toolbar.addWidget(self.btn_comment)
+        self.toolbar.addWidget(self._make_divider())
         self.toolbar.addWidget(btn_find)
         self.toolbar.addWidget(btn_send_latex)
         self.toolbar.addStretch()
@@ -508,9 +990,16 @@ class OverleafMarkdownEditor(QWidget):
             self.editor.document().setDocumentMargin(12)
         except Exception:
             pass
-        self.editor.setPlaceholderText("Write your manuscript, LaTeX math, or markdown notes here...")
+        self.editor.setPlaceholderText("Write your manuscript, LaTeX math, or type / for slash commands...")
         self.editor.textChanged.connect(self._on_text_modified)
-        self.editor.cursorPositionChanged.connect(self._on_typewriter_cursor_moved)
+        self.editor.cursorPositionChanged.connect(self._on_cursor_moved)
+
+        # Live Inline Spellcheck Highlighter (off until toggled)
+        self._spell_highlighter = SpellCheckHighlighter(
+            self.editor.document(),
+            spellchecker=self._spellchecker,
+            enabled=False,
+        )
 
         # Inline Citation & Cross-Reference Completer (Ctrl+Space + typing trigger)
         self._init_completer()
@@ -529,11 +1018,9 @@ class OverleafMarkdownEditor(QWidget):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.editor)
 
-        # Live Preview: WebEngine on desktop when available; QTextBrowser in offscreen/CI or fallback
-        use_webengine = (
-            WEBENGINE_AVAILABLE
-            and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
-        )
+        # Offscreen WebEngine guard: only instantiate Chromium QWebEngineView on a real GUI
+        # display; under QT_QPA_PLATFORM=offscreen or missing Addons, use QTextBrowser safely.
+        use_webengine = can_use_webengine() and QWebEngineView is not None
         if use_webengine:
             try:
                 self.preview_view = QWebEngineView()
@@ -542,11 +1029,12 @@ class OverleafMarkdownEditor(QWidget):
                 self.preview_view.setOpenExternalLinks(True)
             else:
                 try:
-                    from PyQt6.QtWebEngineCore import QWebEngineSettings
-                    settings = self.preview_view.settings()
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+                    # Lock down embedded WebEngine against remote fetches, popups, and plugins
+                    if QWebEngineSettings is not None:
+                        settings = self.preview_view.settings()
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
                 except Exception:
                     pass
         else:
@@ -567,7 +1055,7 @@ class OverleafMarkdownEditor(QWidget):
         self.stats_bar.addStretch()
         self._main_layout.addWidget(self.stats_bar_widget)
 
-        # Debounced preview timer (250ms)
+        # Coalesce rapid keystrokes: 250ms HTML preview vs 500ms heavier readability/stats pass
         self.preview_timer = QTimer()
         self.preview_timer.setSingleShot(True)
         self.preview_timer.timeout.connect(self._update_preview)
@@ -655,7 +1143,7 @@ class OverleafMarkdownEditor(QWidget):
             except Exception:
                 pass
 
-        if WEBENGINE_AVAILABLE and isinstance(self.preview_view, QWebEngineView):
+        if QWebEngineView is not None and isinstance(self.preview_view, QWebEngineView):
             try:
                 self.preview_view.page().setBackgroundColor(QColor(preview_bg))
             except Exception:
@@ -669,6 +1157,7 @@ class OverleafMarkdownEditor(QWidget):
         self._last_rendered_hash = None
         self._web_page_loaded = False
         self._update_preview()
+        self._refresh_editor_decorations()
 
     def open_find(self, show_replace: bool = False) -> None:
         """Opens the inline Find & Replace bar attached to the Markdown editor."""
@@ -735,6 +1224,272 @@ class OverleafMarkdownEditor(QWidget):
         self._web_page_loaded = False
         self._update_preview()
         self._update_full_stats()
+        self._refresh_editor_decorations()
+
+    def set_project_root(self, project_root: Optional[str], doc_id: Optional[str] = None) -> None:
+        """Bind editor spellcheck dictionary, style_rules.json, and review_comments.json to `project_root`."""
+        self._project_root = os.path.abspath(project_root) if project_root else None
+        if doc_id is not None:
+            self._active_doc_id = str(doc_id)
+        self._linter = ReadabilityStyleLinter(project_root=self._project_root)
+        self._spellchecker = OfflineSpellChecker(project_root=self._project_root, load_system_dict=True)
+        if hasattr(self, "_spell_highlighter") and self._spell_highlighter is not None:
+            self._spell_highlighter.set_spellchecker(self._spellchecker)
+        self._review_manager = ReviewManager(self._project_root) if self._project_root else None
+        self._refresh_editor_decorations()
+
+    def set_active_doc_id(self, doc_id: str) -> None:
+        """Set active document identifier used when recording margin comments."""
+        if doc_id:
+            self._active_doc_id = str(doc_id)
+
+    def set_focus_dimming(self, mode: str) -> str:
+        """Set Sentence / Paragraph Focus Dimming mode (`'off'`, `'sentence'`, or `'paragraph'`)."""
+        norm = str(mode or "off").strip().lower()
+        if norm not in _FOCUS_VALID_MODES:
+            raise ValueError(f"Invalid focus dimming mode {mode!r}; expected one of {_FOCUS_VALID_MODES}")
+        self._focus_dimming_mode = norm
+        if hasattr(self, "cb_focus") and self.cb_focus is not None:
+            idx_map = {"off": 0, "sentence": 1, "paragraph": 2}
+            try:
+                self.cb_focus.blockSignals(True)
+                self.cb_focus.setCurrentIndex(idx_map[norm])
+                self.cb_focus.blockSignals(False)
+            except Exception:
+                pass
+        self._refresh_editor_decorations()
+        return self._focus_dimming_mode
+
+    def get_focus_dimming(self) -> str:
+        return self._focus_dimming_mode
+
+    def _on_focus_combo_changed(self, text: str) -> None:
+        low = (text or "").lower()
+        if "sentence" in low:
+            self.set_focus_dimming("sentence")
+        elif "paragraph" in low:
+            self.set_focus_dimming("paragraph")
+        else:
+            self.set_focus_dimming("off")
+
+    def set_readability_overlay(self, enabled: bool) -> bool:
+        """Enable or disable Hemingway / ProWritingAid color-coded readability highlights."""
+        self._readability_overlay_enabled = bool(enabled)
+        if hasattr(self, "btn_readability") and self.btn_readability is not None:
+            try:
+                self.btn_readability.blockSignals(True)
+                self.btn_readability.setChecked(self._readability_overlay_enabled)
+                self.btn_readability.blockSignals(False)
+            except Exception:
+                pass
+        self._refresh_editor_decorations()
+        return self._readability_overlay_enabled
+
+    def is_readability_overlay_enabled(self) -> bool:
+        return bool(self._readability_overlay_enabled)
+
+    def get_readability_report(
+        self,
+        *,
+        spelling_standard: Optional[str] = None,
+        custom_rules: Optional[Dict[str, Any]] = None,
+        full_project_text: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Run `ReadabilityStyleLinter` on the current Markdown text and return full report."""
+        report = self._linter.analyze_text(
+            self.editor.toPlainText(),
+            spelling_standard=spelling_standard,
+            custom_rules=custom_rules,
+            full_project_text=full_project_text,
+        )
+        self._last_readability_report = report
+        return report
+
+    def set_spellcheck_enabled(self, enabled: bool) -> bool:
+        """Toggle live inline spellcheck highlighting on the Markdown editor."""
+        self._spellcheck_enabled = bool(enabled)
+        if hasattr(self, "btn_spellcheck") and self.btn_spellcheck is not None:
+            try:
+                self.btn_spellcheck.blockSignals(True)
+                self.btn_spellcheck.setChecked(self._spellcheck_enabled)
+                self.btn_spellcheck.blockSignals(False)
+            except Exception:
+                pass
+        if hasattr(self, "_spell_highlighter") and self._spell_highlighter is not None:
+            self._spell_highlighter.set_enabled(self._spellcheck_enabled)
+        return self._spellcheck_enabled
+
+    def is_spellcheck_enabled(self) -> bool:
+        return bool(self._spellcheck_enabled)
+
+    def get_spellcheck_issues(self) -> List[Dict[str, Any]]:
+        """Return live spellcheck findings for the current document text."""
+        return self._spellchecker.check_text(self.editor.toPlainText())
+
+    def apply_slash_command(self, cmd: str) -> bool:
+        """Expand a Notion-style slash command (e.g., `/table`, `/callout`) at the cursor."""
+        snippet = expand_slash_command(cmd, mode="markdown")
+        if snippet is None:
+            return False
+        self.insert_text_at_cursor(snippet)
+        return True
+
+    def add_margin_comment(
+        self,
+        text: str,
+        author: str = "Author",
+        *,
+        doc_id: Optional[str] = None,
+        quote: Optional[str] = None,
+        line_no: Optional[int] = None,
+    ) -> ReviewComment:
+        """
+        Add a margin comment anchored to the active selection / line.
+        Persists automatically via `ReviewManager` when `project_root` is bound.
+        """
+        full_text = self.editor.toPlainText()
+        target_doc = str(doc_id or self._active_doc_id or "active_document")
+        resolved_quote = quote
+        resolved_line = line_no
+        try:
+            cursor = self.editor.textCursor()
+            if resolved_quote is None and hasattr(cursor, "hasSelection") and cursor.hasSelection():
+                resolved_quote = cursor.selectedText().replace("\u2029", "\n")
+            if resolved_line is None:
+                pos = cursor.position() if hasattr(cursor, "position") else len(full_text)
+                resolved_line = full_text[:pos].count("\n") + 1
+        except Exception:
+            if resolved_quote is None:
+                resolved_quote = ""
+            if resolved_line is None:
+                resolved_line = 1
+
+        resolved_quote = str(resolved_quote or "")
+        resolved_line = max(1, int(resolved_line or 1))
+
+        if self._review_manager is not None:
+            comment = self._review_manager.add_comment(
+                doc_id=target_doc,
+                author=author,
+                text=text,
+                quote=resolved_quote,
+                line_no=resolved_line,
+            )
+        else:
+            comment = ReviewComment(
+                id=f"cmt_{len(self._local_comments) + 1:04d}",
+                doc_id=target_doc,
+                author=author,
+                text=text,
+                quote=resolved_quote,
+                line_no=resolved_line,
+            )
+            self._local_comments.append(comment)
+
+        self.comment_added.emit(comment)
+        self.request_add_comment.emit(resolved_quote, resolved_line)
+        return comment
+
+    def get_margin_comments(self, doc_id: Optional[str] = None) -> List[ReviewComment]:
+        target_doc = doc_id if doc_id is not None else self._active_doc_id
+        if self._review_manager is not None:
+            return self._review_manager.list_comments(doc_id=target_doc)
+        return [c for c in self._local_comments if c.doc_id == target_doc]
+
+    def _prompt_add_comment(self) -> None:
+        full_text = self.editor.toPlainText()
+        quote = ""
+        line_no = 1
+        try:
+            cursor = self.editor.textCursor()
+            if hasattr(cursor, "hasSelection") and cursor.hasSelection():
+                quote = cursor.selectedText().replace("\u2029", "\n")
+            pos = cursor.position() if hasattr(cursor, "position") else len(full_text)
+            line_no = full_text[:pos].count("\n") + 1
+        except Exception:
+            pass
+        self.request_add_comment.emit(quote, line_no)
+        if not PYQT_AVAILABLE:
+            return
+        try:
+            note, ok = QInputDialog.getText(
+                self,
+                "Add Margin Comment",
+                f"Comment for line {line_no}:",
+            )
+            if ok and note.strip():
+                self.add_margin_comment(note.strip(), quote=quote, line_no=line_no)
+        except Exception:
+            pass
+
+    def _refresh_editor_decorations(self) -> None:
+        """Apply unified Focus Dimming + Hemingway Readability ExtraSelections safely."""
+        text = self.editor.toPlainText()
+        try:
+            cursor = self.editor.textCursor()
+            pos = cursor.position() if hasattr(cursor, "position") else len(text)
+        except Exception:
+            pos = len(text)
+
+        self._active_focus_span = compute_focus_span(text, pos, self._focus_dimming_mode)
+
+        report = None
+        if self._readability_overlay_enabled:
+            report = self.get_readability_report()
+
+        if not PYQT_AVAILABLE or not hasattr(self.editor, "setExtraSelections"):
+            return
+
+        selections = []
+        try:
+            # 1. Focus Dimming outside active sentence/paragraph
+            if self._active_focus_span is not None and text:
+                f_start, f_end = self._active_focus_span
+                dim_color = QColor("#475569" if self._is_dark_theme else "#94a3b8")
+                dim_fmt = QTextCharFormat()
+                dim_fmt.setForeground(dim_color)
+
+                if f_start > 0:
+                    sel_before = QTextEdit.ExtraSelection()
+                    c_before = self.editor.textCursor()
+                    c_before.setPosition(0)
+                    c_before.setPosition(f_start, QTextCursor.MoveMode.KeepAnchor)
+                    sel_before.cursor = c_before
+                    sel_before.format = dim_fmt
+                    selections.append(sel_before)
+
+                if f_end < len(text):
+                    sel_after = QTextEdit.ExtraSelection()
+                    c_after = self.editor.textCursor()
+                    c_after.setPosition(f_end)
+                    c_after.setPosition(len(text), QTextCursor.MoveMode.KeepAnchor)
+                    sel_after.cursor = c_after
+                    sel_after.format = dim_fmt
+                    selections.append(sel_after)
+
+            # 2. Hemingway Readability Color-Coded Highlights
+            if report is not None:
+                for h in report.get("highlights", []):
+                    h_start = max(0, min(int(h["start"]), len(text)))
+                    h_end = max(h_start, min(int(h["end"]), len(text)))
+                    if h_end <= h_start:
+                        continue
+                    sel = QTextEdit.ExtraSelection()
+                    c_hl = self.editor.textCursor()
+                    c_hl.setPosition(h_start)
+                    c_hl.setPosition(h_end, QTextCursor.MoveMode.KeepAnchor)
+                    fmt = QTextCharFormat()
+                    bg = QColor(h.get("color", HIGHLIGHT_COLORS.get(h["category"], "#f59e0b")))
+                    bg.setAlpha(60 if self._is_dark_theme else 75)
+                    fmt.setBackground(bg)
+                    fmt.setToolTip(h.get("suggestion", ""))
+                    sel.cursor = c_hl
+                    sel.format = fmt
+                    selections.append(sel)
+
+            self.editor.setExtraSelections(selections)
+        except Exception:
+            pass
 
     def get_text(self) -> str:
         return self.editor.toPlainText()
@@ -781,8 +1536,13 @@ class OverleafMarkdownEditor(QWidget):
         if self._typewriter_mode:
             center_cursor_in_viewport(self.editor)
 
+    def _on_cursor_moved(self) -> None:
+        self._on_typewriter_cursor_moved()
+        if self._focus_dimming_mode != "off":
+            self._refresh_editor_decorations()
+
     def trigger_autocomplete(self) -> List[str]:
-        """Compute citation/cross-ref completion candidates at the cursor and show popup if available."""
+        """Compute citation, cross-ref, slash-command, or LaTeX completions at cursor and show popup."""
         full_text = self.editor.toPlainText()
         try:
             cursor = self.editor.textCursor()
@@ -790,7 +1550,13 @@ class OverleafMarkdownEditor(QWidget):
         except Exception:
             pos = len(full_text)
         before = full_text[:pos]
-        trigger, prefix, matches = get_completion_candidates(before, self.references_dict, full_text)
+        trigger, prefix, matches = get_completion_candidates(
+            before,
+            self.references_dict,
+            full_text,
+            project_dir=self._project_root,
+            enable_slash=True,
+        )
         self._completion_context = (trigger, prefix, matches)
 
         if self._completer is not None and self._completer_model is not None:
@@ -810,10 +1576,37 @@ class OverleafMarkdownEditor(QWidget):
         return matches
 
     def apply_completion(self, candidate: str) -> bool:
-        """Insert selected citation/cross-reference completion cleanly at cursor."""
+        """Insert selected citation, cross-reference, slash-command, or LaTeX completion cleanly."""
         if not candidate:
             return False
         trigger, prefix, _ = self._completion_context
+
+        # Notion-style slash command expansion
+        if trigger == "/" or candidate.startswith("/"):
+            snippet = expand_slash_command(candidate, mode="markdown")
+            if snippet is None:
+                return False
+            if PYQT_AVAILABLE:
+                try:
+                    cursor = self.editor.textCursor()
+                    if prefix:
+                        cursor.movePosition(
+                            QTextCursor.MoveOperation.Left,
+                            QTextCursor.MoveMode.KeepAnchor,
+                            len(prefix),
+                        )
+                    cursor.insertText(snippet)
+                    self.editor.setTextCursor(cursor)
+                    self._completion_context = ("", "", [])
+                    return True
+                except Exception:
+                    return False
+            full_text = self.editor.toPlainText()
+            base = full_text[:-len(prefix)] if (prefix and full_text.endswith(prefix)) else full_text
+            self.set_text(f"{base}{snippet}")
+            self._completion_context = ("", "", [])
+            return True
+
         if PYQT_AVAILABLE:
             try:
                 cursor = self.editor.textCursor()
@@ -826,12 +1619,18 @@ class OverleafMarkdownEditor(QWidget):
                 full_text = self.editor.toPlainText()
                 end_pos = cursor.selectionEnd() if hasattr(cursor, "selectionEnd") else cursor.position()
                 next_ch = full_text[end_pos:end_pos + 1] if 0 <= end_pos < len(full_text) else ""
-                suffix = ""
-                if trigger == "[@" and next_ch not in ("]", ";"):
-                    suffix = "]"
-                elif trigger.startswith("\\") and next_ch not in ("}", ","):
-                    suffix = "}"
-                cursor.insertText(f"{candidate}{suffix}")
+                if trigger == "\\begin{":
+                    insertion = build_environment_snippet(candidate)
+                elif trigger == "\\":
+                    insertion = candidate
+                else:
+                    suffix = ""
+                    if trigger == "[@" and next_ch not in ("]", ";"):
+                        suffix = "]"
+                    elif trigger.startswith("\\") and next_ch not in ("}", ","):
+                        suffix = "}"
+                    insertion = f"{candidate}{suffix}"
+                cursor.insertText(insertion)
                 self.editor.setTextCursor(cursor)
                 self._completion_context = ("", "", [])
                 return True
@@ -844,8 +1643,14 @@ class OverleafMarkdownEditor(QWidget):
             base = full_text[:-len(prefix)]
         else:
             base = full_text
-        suffix = "]" if trigger == "[@" else ("}" if trigger.startswith("\\") else "")
-        self.set_text(f"{base}{candidate}{suffix}")
+        if trigger == "\\begin{":
+            insertion = build_environment_snippet(candidate)
+        elif trigger == "\\":
+            insertion = candidate
+        else:
+            suffix = "]" if trigger == "[@" else ("}" if trigger.startswith("\\") else "")
+            insertion = f"{candidate}{suffix}"
+        self.set_text(f"{base}{insertion}")
         self._completion_context = ("", "", [])
         return True
 
@@ -859,6 +1664,8 @@ class OverleafMarkdownEditor(QWidget):
         self.lbl_stats.setText(f"Words: {words:,} | Chars: {chars:,} | Updating metrics...")
         if PYQT_AVAILABLE and hasattr(self.editor, "hasFocus") and self.editor.hasFocus():
             self.trigger_autocomplete()
+        if self._focus_dimming_mode != "off" or self._readability_overlay_enabled:
+            self._refresh_editor_decorations()
         self.text_changed.emit()
 
     def _update_full_stats(self):
@@ -888,7 +1695,7 @@ class OverleafMarkdownEditor(QWidget):
             dark_mode=self._is_dark_theme,
         )
 
-        if WEBENGINE_AVAILABLE and isinstance(self.preview_view, QWebEngineView):
+        if QWebEngineView is not None and isinstance(self.preview_view, QWebEngineView):
             if not getattr(self, "_web_page_loaded", False):
                 self.preview_view.setHtml(html_content)
                 self._web_page_loaded = True

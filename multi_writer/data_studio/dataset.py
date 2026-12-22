@@ -1,7 +1,34 @@
 """
-Tabular Dataset Model and High-Performance Parsers.
-Handles CSV, TSV, and Excel (.xlsx, .xls) files with zero external dependencies.
-Provides statistical profiling, column type inference, filtering, and aggregations.
+Multi-Writer — Core Tabular Dataset Model & Zero-Dependency I/O
+======================================================================
+Module:       multi_writer.data_studio.dataset
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (csv, zipfile, xml.etree, sqlite3, ast);
+              optional pyarrow or duckdb for Parquet loading
+
+Purpose:
+    Defines the canonical in-memory ``TabularDataset`` model, column statistics
+    metadata (``ColumnMetadata``), bounded arithmetic evaluator
+    (``safe_eval_arithmetic``), and zero-dependency ``TabularDataLoader`` for
+    CSV, TSV, OpenXML ``.xlsx``, read-only SQLite, and optional Parquet files.
+    Serves as the foundational data container shared across every Data Studio
+    engine, plotter, exporter, and GUI tab.
+
+Key Invariants & Design Notes:
+    - Zero ``eval()``/``exec()``: ``safe_eval_arithmetic`` parses via
+      ``ast.parse(mode="eval")`` allowing only finite numeric constants and
+      ``+ - * /``, explicitly blocking ``**`` exponentiation DoS, deep ASTs,
+      and boolean literals.
+    - Sampled type inference inspects up to 2,000 evenly-spaced non-empty rows
+      (with sparse-column fallback) in O(min(N, 2000)) per column, checking
+      ``bool`` before ``int``/``float`` so boolean columns are never misclassified
+      as numeric.
+    - OpenXML ``.xlsx`` reading guards against Zip Slip path traversal and Zip
+      Bombs (50 MiB member cap, 200x ratio limit); ``.xlsx`` writing encodes
+      booleans with ``t="b"`` and numeric ``1``/``0`` and commits via atomic I/O.
+    - SQLite access enforces strict ``mode=ro`` URI connections and validates
+      table names against ``sqlite_master`` before quoting to prevent SQL injection.
 """
 
 import os
@@ -20,6 +47,8 @@ from dataclasses import dataclass
 from ..core.recovery import atomic_write, atomic_write_bytes
 
 
+# Whitelisted arithmetic AST operators only: ast.Pow (**) is deliberately omitted
+# to prevent CPU/memory exhaustion attacks such as 9**9**9.
 _SAFE_ARITH_BIN_OPS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -30,6 +59,15 @@ _SAFE_ARITH_UNARY_OPS = {
     ast.UAdd: operator.pos,
     ast.USub: operator.neg,
 }
+_INFER_SAMPLE_MAX = 2000
+_NULL_SENTINELS = frozenset((None, "", "NA", "NaN", "null"))
+_BOOL_STRS = frozenset(("true", "false", "yes", "no"))
+_DATE_RE = re.compile(
+    r"^(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{4}|\d{1,2}-\d{1,2}-\d{4}|\d{4}/\d{1,2}/\d{1,2})$"
+)
+_FORMULA_FUNC_RE = re.compile(r"^(SUM|AVERAGE|MEAN|MIN|MAX|COUNT)\(([A-Za-z0-9:$]+)\)$", re.IGNORECASE)
+_CELL_COORD_RE = re.compile(r"^\$?([A-Za-z]+)\$?([0-9]+)$")
+_CELL_COORD_ANY_RE = re.compile(r"\$?[A-Za-z]+\$?[0-9]+")
 
 
 def safe_eval_arithmetic(expr: str, max_depth: int = 64) -> float:
@@ -43,6 +81,8 @@ def safe_eval_arithmetic(expr: str, max_depth: int = 64) -> float:
     expr_s = expr.strip()
     if not expr_s or len(expr_s) > 4096:
         raise ValueError("Expression is empty or exceeds maximum length")
+    # Reject '**' and cap nesting depth BEFORE ast.parse so deeply nested
+    # expressions cannot trigger CPython parser recursion failures.
     if "**" in expr_s:
         raise ValueError("Exponentiation operator '**' is disallowed")
 
@@ -68,6 +108,7 @@ def safe_eval_arithmetic(expr: str, max_depth: int = 64) -> float:
         if isinstance(node, ast.Expression):
             return _eval_node(node.body, depth + 1)
         if isinstance(node, ast.Constant):
+            # Explicitly reject bool because bool subclasses int in Python.
             if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
                 raise ValueError(f"Unsupported literal type: {type(node.value).__name__}")
             val = float(node.value)
@@ -129,7 +170,47 @@ class TabularDataset:
         self.rows = [list(r) for r in rows]
         self.col_types: Dict[str, str] = {}
         self._stats_cache: Dict[str, ColumnMetadata] = {}
+        self._undo_stack: List[Tuple[List[str], List[List[Any]]]] = []
+        self._redo_stack: List[Tuple[List[str], List[List[Any]]]] = []
+        self._max_history: int = 50
         self._infer_column_types()
+
+    def _push_undo_state(self) -> None:
+        """Captures a deep snapshot of current schema and rows for undo/redo."""
+        snap = (list(self.columns), [list(r) for r in self.rows])
+        self._undo_stack.append(snap)
+        # Cap history at _max_history snapshots and invalidate redo branch on new edits.
+        if len(self._undo_stack) > self._max_history:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+
+    def can_undo(self) -> bool:
+        return len(self._undo_stack) > 0
+
+    def can_redo(self) -> bool:
+        return len(self._redo_stack) > 0
+
+    def undo(self) -> bool:
+        """Restores the previous dataset state from the undo stack."""
+        if not self._undo_stack:
+            return False
+        self._redo_stack.append((list(self.columns), [list(r) for r in self.rows]))
+        cols, rows = self._undo_stack.pop()
+        self.columns = cols
+        self.rows = rows
+        self._infer_column_types()
+        return True
+
+    def redo(self) -> bool:
+        """Re-applies an undone dataset state from the redo stack."""
+        if not self._redo_stack:
+            return False
+        self._undo_stack.append((list(self.columns), [list(r) for r in self.rows]))
+        cols, rows = self._redo_stack.pop()
+        self.columns = cols
+        self.rows = rows
+        self._infer_column_types()
+        return True
 
     _VALID_COL_TYPES = ("numeric", "text", "date", "boolean")
 
@@ -147,6 +228,7 @@ class TabularDataset:
             if v is None or isinstance(v, (bool, int, str)):
                 return v
             if isinstance(v, float):
+                # Map NaN/Inf to None for strict RFC 8259 JSON compatibility.
                 return v if math.isfinite(v) else None
             return str(v)
 
@@ -207,11 +289,48 @@ class TabularDataset:
         return ds
 
     def _infer_column_types(self):
-        """Infers data types for each column based on values."""
+        """Infers data types for each column based on up to 2,000 evenly-spaced non-empty values."""
         self.col_types.clear()
         self._stats_cache.clear()
+        rows = self.rows
+        n_rows = len(rows)
+        null_sentinels = _NULL_SENTINELS
+        bool_strs = _BOOL_STRS
+        date_match = _DATE_RE.match
+        max_sample = _INFER_SAMPLE_MAX
+
+        # Use strided sampling capped at _INFER_SAMPLE_MAX (2,000 rows) so type
+        # inference stays O(1)-bounded on 100k+ row tables instead of scanning every row.
+        if n_rows <= max_sample:
+            sample_indices = range(n_rows)
+            strided = False
+        else:
+            step = max(1, n_rows // max_sample)
+            sample_indices = range(0, n_rows, step)
+            strided = True
+
         for idx, col in enumerate(self.columns):
-            sample_vals = [r[idx] for r in self.rows if idx < len(r) and r[idx] not in (None, "", "NA", "NaN", "null")]
+            sample_vals: List[Any] = []
+            for ri in sample_indices:
+                r = rows[ri]
+                if idx < len(r):
+                    v = r[idx]
+                    if v not in null_sentinels:
+                        sample_vals.append(v)
+                        if len(sample_vals) >= max_sample:
+                            break
+
+            # Fallback for very sparse columns when strided scan finds few non-null entries
+            if strided and len(sample_vals) < 64:
+                sample_vals = []
+                for r in rows:
+                    if idx < len(r):
+                        v = r[idx]
+                        if v not in null_sentinels:
+                            sample_vals.append(v)
+                            if len(sample_vals) >= max_sample:
+                                break
+
             if not sample_vals:
                 self.col_types[col] = "text"
                 continue
@@ -220,19 +339,28 @@ class TabularDataset:
             num_bool = 0
             num_date = 0
             for v in sample_vals:
+                # Check bool BEFORE (int, float) because Python's bool subclasses int;
+                # reversing the order would misclassify boolean columns as numeric.
                 if isinstance(v, bool):
                     num_bool += 1
                 elif isinstance(v, (int, float)):
                     num_numeric += 1
                 elif isinstance(v, str):
                     clean = v.strip()
-                    if clean.lower() in ("true", "false", "yes", "no"):
+                    if not clean:
+                        continue
+                    if clean.lower() in bool_strs:
                         num_bool += 1
-                    elif self._is_numeric_str(clean):
-                        num_numeric += 1
-                    elif self._is_date_str(clean):
-                        num_date += 1
+                    else:
+                        try:
+                            float(clean if "," not in clean else clean.replace(",", ""))
+                            num_numeric += 1
+                        except ValueError:
+                            if clean[0].isdigit() and date_match(clean):
+                                num_date += 1
 
+            # 70% majority threshold tolerates occasional dirty/sentinel entries
+            # without collapsing an otherwise numeric, boolean, or date column to text.
             total = len(sample_vals)
             if num_numeric / total >= 0.7:
                 self.col_types[col] = "numeric"
@@ -246,7 +374,7 @@ class TabularDataset:
     @staticmethod
     def _is_numeric_str(s: str) -> bool:
         try:
-            float(s.replace(",", ""))
+            float(s if "," not in s else s.replace(",", ""))
             return True
         except ValueError:
             return False
@@ -254,13 +382,7 @@ class TabularDataset:
     @staticmethod
     def _is_date_str(s: str) -> bool:
         # Check standard date patterns: YYYY-MM-DD, MM/DD/YYYY, etc.
-        patterns = [
-            r'^\d{4}-\d{1,2}-\d{1,2}$',
-            r'^\d{1,2}/\d{1,2}/\d{4}$',
-            r'^\d{1,2}-\d{1,2}-\d{4}$',
-            r'^\d{4}/\d{1,2}/\d{1,2}$'
-        ]
-        return any(re.match(p, s) for p in patterns)
+        return bool(s and s[0].isdigit() and _DATE_RE.match(s))
 
     def get_column_values(self, col_name: str) -> List[Any]:
         if col_name not in self.columns:
@@ -340,6 +462,8 @@ class TabularDataset:
         idx = self.columns.index(col_name)
         is_num = self.col_types.get(col_name) == "numeric"
 
+        # Partition missing/unparseable rows separately so nulls always sink to
+        # the bottom regardless of sort direction and never cause mixed-type TypeErrors.
         non_null_rows = []
         null_rows = []
         for row in self.rows:
@@ -477,11 +601,13 @@ class TabularDataset:
     def set_cell(self, row_idx: int, col_idx: int, value: Any):
         """Sets a cell's value and invalidates cached column stats."""
         if 0 <= row_idx < len(self.rows) and 0 <= col_idx < len(self.columns):
+            self._push_undo_state()
             self.rows[row_idx][col_idx] = value
             self._stats_cache.clear()
 
     def add_row(self, row_values: Optional[List[Any]] = None, at_index: Optional[int] = None):
         """Appends or inserts a new row in the dataset."""
+        self._push_undo_state()
         if row_values is None:
             new_r = ["" for _ in range(len(self.columns))]
         else:
@@ -499,6 +625,7 @@ class TabularDataset:
     def delete_row(self, row_idx: int) -> bool:
         """Deletes a row by index."""
         if 0 <= row_idx < len(self.rows):
+            self._push_undo_state()
             self.rows.pop(row_idx)
             self._stats_cache.clear()
             return True
@@ -506,6 +633,7 @@ class TabularDataset:
 
     def add_column(self, col_name: str, default_value: Any = "", col_type: str = "text"):
         """Adds a new column to the dataset."""
+        self._push_undo_state()
         name = col_name.strip() or f"Col_{len(self.columns)+1}"
         if name in self.columns:
             name = f"{name}_{len(self.columns)+1}"
@@ -518,6 +646,7 @@ class TabularDataset:
     def delete_column(self, col_name: str) -> bool:
         """Removes a column from the dataset."""
         if col_name in self.columns and len(self.columns) > 1:
+            self._push_undo_state()
             idx = self.columns.index(col_name)
             self.columns.pop(idx)
             self.col_types.pop(col_name, None)
@@ -531,6 +660,7 @@ class TabularDataset:
     def rename_column(self, old_name: str, new_name: str) -> bool:
         """Renames an existing column."""
         if old_name in self.columns and new_name.strip() and new_name not in self.columns:
+            self._push_undo_state()
             idx = self.columns.index(old_name)
             self.columns[idx] = new_name.strip()
             if old_name in self.col_types:
@@ -539,6 +669,402 @@ class TabularDataset:
             return True
         return False
 
+    # ------------------------------------------------------------------
+    # Clean-Room Data Wrangling: Join, Pivot, Melt, GroupBy, Calc, Impute
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _is_missing_value(v: Any) -> bool:
+        if v is None or v == "":
+            return True
+        if isinstance(v, float) and not math.isfinite(v):
+            return True
+        if isinstance(v, str) and v.strip().lower() in ("na", "nan", "null", "none"):
+            return True
+        return False
+
+    @staticmethod
+    def _to_float_or_none(v: Any) -> Optional[float]:
+        if v is None or isinstance(v, bool):
+            return None
+        if isinstance(v, (int, float)):
+            fv = float(v)
+            return fv if math.isfinite(fv) else None
+        if isinstance(v, str):
+            s = v.replace(",", "").strip()
+            if not s:
+                return None
+            try:
+                fv = float(s)
+                return fv if math.isfinite(fv) else None
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _aggregate_list(vals: List[float], func: str) -> Optional[float]:
+        if not vals:
+            return 0.0 if func == "count" else None
+        fn = (func or "mean").lower()
+        if fn == "sum":
+            return sum(vals)
+        if fn in ("mean", "avg", "average"):
+            return sum(vals) / len(vals)
+        if fn == "median":
+            s = sorted(vals)
+            n = len(s)
+            return s[n // 2] if n % 2 == 1 else 0.5 * (s[n // 2 - 1] + s[n // 2])
+        if fn == "min":
+            return min(vals)
+        if fn == "max":
+            return max(vals)
+        if fn == "count":
+            return float(len(vals))
+        if fn in ("std", "stdev", "sd"):
+            if len(vals) < 2:
+                return 0.0
+            m = sum(vals) / len(vals)
+            return math.sqrt(sum((x - m) ** 2 for x in vals) / (len(vals) - 1))
+        if fn == "first":
+            return vals[0]
+        return sum(vals) / len(vals)
+
+    def join(
+        self,
+        other: "TabularDataset",
+        on: Any,
+        how: str = "inner",
+        suffixes: Tuple[str, str] = ("", "_right"),
+    ) -> "TabularDataset":
+        """Relational join (inner, left, right, full/outer) on a shared key or (left_key, right_key)."""
+        if isinstance(on, (tuple, list)) and len(on) == 2:
+            left_key, right_key = str(on[0]), str(on[1])
+        else:
+            left_key = right_key = str(on)
+
+        if left_key not in self.columns:
+            raise KeyError(f"Join key {left_key!r} not found in left dataset.")
+        if right_key not in other.columns:
+            raise KeyError(f"Join key {right_key!r} not found in right dataset.")
+
+        mode = (how or "inner").strip().lower()
+        if mode == "outer":
+            mode = "full"
+        if mode not in ("inner", "left", "right", "full"):
+            raise ValueError(f"Unsupported join type: {how!r}")
+
+        lk_idx = self.columns.index(left_key)
+        rk_idx = other.columns.index(right_key)
+
+        right_keep_indices = [i for i in range(len(other.columns)) if i != rk_idx]
+        left_cols_out = list(self.columns)
+        right_cols_out: List[str] = []
+        for idx in right_keep_indices:
+            cname = other.columns[idx]
+            if cname in left_cols_out:
+                right_cols_out.append(f"{cname}{suffixes[1]}")
+            else:
+                right_cols_out.append(cname)
+        out_cols = left_cols_out + right_cols_out
+
+        # Index right rows preserving order
+        right_index: Dict[str, List[List[Any]]] = {}
+        right_keys_order: List[str] = []
+        for r in other.rows:
+            k = "" if rk_idx >= len(r) or r[rk_idx] is None else str(r[rk_idx]).strip()
+            if k not in right_index:
+                right_index[k] = []
+                right_keys_order.append(k)
+            right_index[k].append(r)
+
+        matched_r_keys = set()
+        out_rows: List[List[Any]] = []
+        n_left = len(self.columns)
+
+        for lr in self.rows:
+            l_padded = list(lr) + [None] * max(0, n_left - len(lr))
+            lk = "" if lk_idx >= len(l_padded) or l_padded[lk_idx] is None else str(l_padded[lk_idx]).strip()
+            if lk in right_index:
+                matched_r_keys.add(lk)
+                for rr in right_index[lk]:
+                    r_part = [rr[i] if i < len(rr) else None for i in right_keep_indices]
+                    out_rows.append(l_padded[:n_left] + r_part)
+            elif mode in ("left", "full"):
+                out_rows.append(l_padded[:n_left] + [None] * len(right_keep_indices))
+
+        if mode in ("right", "full"):
+            for rk in right_keys_order:
+                if rk in matched_r_keys:
+                    continue
+                for rr in right_index[rk]:
+                    empty_left: List[Any] = [None] * n_left
+                    # Preserve the right-side join key in the unified key column
+                    # instead of leaving the key cell None on unmatched right rows.
+                    empty_left[lk_idx] = rr[rk_idx] if rk_idx < len(rr) else None
+                    r_part = [rr[i] if i < len(rr) else None for i in right_keep_indices]
+                    out_rows.append(empty_left + r_part)
+
+        return TabularDataset(f"{self.name}_{mode}_join_{other.name}", out_cols, out_rows)
+
+    def pivot(
+        self,
+        index: str,
+        columns: str,
+        values: str,
+        agg: str = "mean",
+        fill_value: Any = None,
+    ) -> "TabularDataset":
+        """Pivots long-format rows into a wide table indexed by ``index`` with columns from ``columns``."""
+        for req in (index, columns, values):
+            if req not in self.columns:
+                raise KeyError(f"Pivot column {req!r} not found in dataset.")
+
+        idx_i = self.columns.index(index)
+        col_i = self.columns.index(columns)
+        val_i = self.columns.index(values)
+
+        row_keys: List[str] = []
+        col_keys: List[str] = []
+        buckets: Dict[Tuple[str, str], List[float]] = {}
+        raw_buckets: Dict[Tuple[str, str], List[Any]] = {}
+
+        for r in self.rows:
+            rk = str(r[idx_i]) if idx_i < len(r) and r[idx_i] is not None else ""
+            ck = str(r[col_i]) if col_i < len(r) and r[col_i] is not None else ""
+            if rk not in row_keys:
+                row_keys.append(rk)
+            if ck not in col_keys:
+                col_keys.append(ck)
+            raw_v = r[val_i] if val_i < len(r) else None
+            raw_buckets.setdefault((rk, ck), []).append(raw_v)
+            fv = self._to_float_or_none(raw_v)
+            if fv is not None:
+                buckets.setdefault((rk, ck), []).append(fv)
+
+        out_cols = [index] + col_keys
+        out_rows: List[List[Any]] = []
+        for rk in row_keys:
+            row_vals: List[Any] = [rk]
+            for ck in col_keys:
+                if agg.lower() == "count":
+                    cnt = sum(1 for v in raw_buckets.get((rk, ck), []) if not self._is_missing_value(v))
+                    row_vals.append(float(cnt) if cnt > 0 else (fill_value if fill_value is not None else 0.0))
+                else:
+                    nums = buckets.get((rk, ck), [])
+                    if nums:
+                        row_vals.append(self._aggregate_list(nums, agg))
+                    elif agg.lower() == "first" and raw_buckets.get((rk, ck)):
+                        row_vals.append(raw_buckets[(rk, ck)][0])
+                    else:
+                        row_vals.append(fill_value)
+            out_rows.append(row_vals)
+
+        return TabularDataset(f"{self.name}_pivot", out_cols, out_rows)
+
+    def melt(
+        self,
+        id_vars: List[str],
+        value_vars: Optional[List[str]] = None,
+        var_name: str = "variable",
+        value_name: str = "value",
+    ) -> "TabularDataset":
+        """Unpivots wide columns into tidy long format."""
+        id_list = [id_vars] if isinstance(id_vars, str) else list(id_vars)
+        for c in id_list:
+            if c not in self.columns:
+                raise KeyError(f"id_vars column {c!r} not found in dataset.")
+
+        if value_vars is None:
+            val_list = [c for c in self.columns if c not in id_list]
+        else:
+            val_list = [value_vars] if isinstance(value_vars, str) else list(value_vars)
+            for c in val_list:
+                if c not in self.columns:
+                    raise KeyError(f"value_vars column {c!r} not found in dataset.")
+
+        id_indices = [self.columns.index(c) for c in id_list]
+        val_indices = [(c, self.columns.index(c)) for c in val_list]
+
+        out_cols = id_list + [var_name, value_name]
+        out_rows: List[List[Any]] = []
+        for r in self.rows:
+            id_vals = [r[i] if i < len(r) else None for i in id_indices]
+            for cname, v_idx in val_indices:
+                v = r[v_idx] if v_idx < len(r) else None
+                out_rows.append(id_vals + [cname, v])
+
+        return TabularDataset(f"{self.name}_melted", out_cols, out_rows)
+
+    def group_by_agg(
+        self,
+        group_col: Any,
+        agg_specs: Dict[str, Any],
+    ) -> "TabularDataset":
+        """Groups rows by one or more columns and computes multi-column aggregations."""
+        grp_cols = [group_col] if isinstance(group_col, str) else list(group_col)
+        for c in grp_cols:
+            if c not in self.columns:
+                raise KeyError(f"Group column {c!r} not found in dataset.")
+
+        flat_specs: List[Tuple[str, str, str]] = []  # (col, func, out_name)
+        for col, spec in agg_specs.items():
+            if col not in self.columns:
+                raise KeyError(f"Aggregation target column {col!r} not found in dataset.")
+            funcs = [spec] if isinstance(spec, str) else list(spec)
+            for fn in funcs:
+                flat_specs.append((col, fn.lower(), f"{col}_{fn.lower()}"))
+
+        grp_indices = [self.columns.index(c) for c in grp_cols]
+        groups: Dict[Tuple[Any, ...], List[List[Any]]] = {}
+        key_order: List[Tuple[Any, ...]] = []
+        for r in self.rows:
+            key = tuple(r[i] if i < len(r) else None for i in grp_indices)
+            if key not in groups:
+                groups[key] = []
+                key_order.append(key)
+            groups[key].append(r)
+
+        out_cols = list(grp_cols) + [out_name for _, _, out_name in flat_specs]
+        out_rows: List[List[Any]] = []
+        for key in key_order:
+            g_rows = groups[key]
+            row_out = list(key)
+            for col, fn, _ in flat_specs:
+                ci = self.columns.index(col)
+                if fn == "count":
+                    cnt = sum(1 for r in g_rows if ci < len(r) and not self._is_missing_value(r[ci]))
+                    row_out.append(float(cnt))
+                else:
+                    nums = [
+                        fv for r in g_rows
+                        if ci < len(r)
+                        for fv in (self._to_float_or_none(r[ci]),)
+                        if fv is not None
+                    ]
+                    row_out.append(self._aggregate_list(nums, fn))
+            out_rows.append(row_out)
+
+        return TabularDataset(f"{self.name}_grouped", out_cols, out_rows)
+
+    def add_calculated_column(
+        self,
+        name: str,
+        expr: str,
+        *,
+        inplace: bool = True,
+    ) -> "TabularDataset":
+        """
+        Computes a new numeric column row-by-row from ``expr`` referencing column names
+        (e.g. ``"(Sales - Cost) / Sales"`` or ``"[Unit Price] * Qty"``) strictly via
+        ``safe_eval_arithmetic`` — ZERO ``eval()`` or ``exec()``!
+        """
+        col_name = (name or "").strip()
+        if not col_name:
+            raise ValueError("Calculated column name cannot be empty.")
+        if not isinstance(expr, str) or not expr.strip():
+            raise ValueError("Calculated column expression cannot be empty.")
+
+        # Sort column names longest-first so shorter prefixes never shadow longer names
+        col_pairs = sorted(
+            [(c, i) for i, c in enumerate(self.columns)],
+            key=lambda t: len(t[0]),
+            reverse=True,
+        )
+        # Precompile safe substitution patterns
+        patterns = [
+            (
+                re.compile(r"\[" + re.escape(c) + r"\]|(?<![A-Za-z0-9_])" + re.escape(c) + r"(?![A-Za-z0-9_])"),
+                i,
+            )
+            for c, i in col_pairs
+        ]
+
+        computed_vals: List[Optional[float]] = []
+        for r in self.rows:
+            row_expr = expr
+            missing_hit = False
+            for pat, ci in patterns:
+                if pat.search(row_expr):
+                    raw_v = r[ci] if ci < len(r) else None
+                    fv = self._to_float_or_none(raw_v)
+                    if fv is None:
+                        missing_hit = True
+                        break
+                    # Parenthesize substituted numeric values to preserve unary/binary precedence.
+                    row_expr = pat.sub(f"({fv})", row_expr)
+            if missing_hit:
+                computed_vals.append(None)
+                continue
+            try:
+                computed_vals.append(float(safe_eval_arithmetic(row_expr)))
+            except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
+                computed_vals.append(None)
+
+        target = self if inplace else TabularDataset(self.name, list(self.columns), [list(r) for r in self.rows])
+        if inplace:
+            target._push_undo_state()
+        if col_name in target.columns:
+            c_idx = target.columns.index(col_name)
+            for r, val in zip(target.rows, computed_vals):
+                while len(r) <= c_idx:
+                    r.append(None)
+                r[c_idx] = val
+        else:
+            target.columns.append(col_name)
+            for r, val in zip(target.rows, computed_vals):
+                r.append(val)
+        target._infer_column_types()
+        return target
+
+    def impute_missing(
+        self,
+        col: str,
+        strategy: str = "mean",
+        constant: Any = 0.0,
+        *,
+        inplace: bool = True,
+    ) -> "TabularDataset":
+        """
+        Imputes missing values (None, '', 'NA', 'NaN', 'null') in ``col`` using
+        ``strategy`` in ``{"mean", "median", "mode", "constant"}``.
+        """
+        if col not in self.columns:
+            raise KeyError(f"Column {col!r} not found in dataset.")
+
+        strat = (strategy or "mean").strip().lower()
+        if strat not in ("mean", "median", "mode", "constant"):
+            raise ValueError(f"Unsupported imputation strategy: {strategy!r}")
+
+        ci = self.columns.index(col)
+        fill_val: Any = constant
+        if strat in ("mean", "median"):
+            nums = self.get_numeric_values(col)
+            if not nums:
+                fill_val = 0.0
+            elif strat == "mean":
+                fill_val = sum(nums) / len(nums)
+            else:
+                s = sorted(nums)
+                n = len(s)
+                fill_val = s[n // 2] if n % 2 == 1 else 0.5 * (s[n // 2 - 1] + s[n // 2])
+        elif strat == "mode":
+            freq: Dict[Any, int] = {}
+            for r in self.rows:
+                if ci < len(r) and not self._is_missing_value(r[ci]):
+                    v = r[ci]
+                    freq[v] = freq.get(v, 0) + 1
+            fill_val = max(freq.items(), key=lambda kv: kv[1])[0] if freq else ""
+
+        target = self if inplace else TabularDataset(self.name, list(self.columns), [list(r) for r in self.rows])
+        if inplace:
+            target._push_undo_state()
+        for r in target.rows:
+            while len(r) <= ci:
+                r.append(None)
+            if target._is_missing_value(r[ci]):
+                r[ci] = fill_val
+        target._infer_column_types()
+        return target
+
     def evaluate_cell_formula(self, formula: str) -> Any:
         """Evaluates spreadsheet formulas like =SUM(A1:A5) or =AVERAGE(B1:B10) safely via AST."""
         if not str(formula).startswith("="):
@@ -546,7 +1072,7 @@ class TabularDataset:
 
         f = str(formula)[1:].strip()
         # Handle functions: SUM, AVERAGE, MEAN, MIN, MAX, COUNT
-        m = re.match(r'^(SUM|AVERAGE|MEAN|MIN|MAX|COUNT)\(([A-Za-z0-9:$]+)\)$', f, re.IGNORECASE)
+        m = _FORMULA_FUNC_RE.match(f)
         if m:
             func_name = m.group(1).upper()
             range_str = m.group(2)
@@ -583,13 +1109,13 @@ class TabularDataset:
                     return f"({float(val)})"
                 except (ValueError, TypeError):
                     return "(0.0)"
-            arith_expr = re.sub(r'\$?[A-Za-z]+\$?[0-9]+', repl_ref, f)
+            arith_expr = _CELL_COORD_ANY_RE.sub(repl_ref, f)
             return safe_eval_arithmetic(arith_expr)
         except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
             return "#ERROR!"
 
     def _get_cell_by_coord(self, coord: str) -> Any:
-        m = re.match(r'^\$?([A-Za-z]+)\$?([0-9]+)$', coord.strip())
+        m = _CELL_COORD_RE.match(coord.strip())
         if not m:
             return None
         col_letters = m.group(1).upper()
@@ -602,8 +1128,8 @@ class TabularDataset:
     def _get_cell_range_values(self, range_str: str) -> List[Any]:
         if ":" in range_str:
             start_c, end_c = range_str.split(":", 1)
-            m1 = re.match(r'^\$?([A-Za-z]+)\$?([0-9]+)$', start_c.strip())
-            m2 = re.match(r'^\$?([A-Za-z]+)\$?([0-9]+)$', end_c.strip())
+            m1 = _CELL_COORD_RE.match(start_c.strip())
+            m2 = _CELL_COORD_RE.match(end_c.strip())
             if m1 and m2:
                 c1 = TabularDataLoader._col_letters_to_index(m1.group(1).upper())
                 r1 = int(m1.group(2)) - 1
@@ -714,6 +1240,8 @@ class TabularDataLoader:
     @classmethod
     def _safe_read_zip_member(cls, z: zipfile.ZipFile, member: str, max_bytes: Optional[int] = None) -> bytes:
         """Safely reads a single zip archive member with path-traversal and Zip Bomb guards."""
+        # Guard against Zip Slip (path traversal) and spoofed-header Zip Bombs by
+        # checking archive metadata AND bounding the actual decompressed byte read.
         limit = max_bytes or cls._MAX_ZIP_MEMBER_BYTES
         norm = cls._validate_zip_member_path(member)
         info = z.getinfo(norm)
@@ -762,7 +1290,7 @@ class TabularDataLoader:
 
         with zipfile.ZipFile(excel_path, 'r') as z:
             namelist = set(z.namelist())
-            # 1. Parse Shared Strings table
+            # 1. Parse Shared Strings table (wildcard {*} handles Transitional & Strict OOXML namespaces)
             shared_strings: List[str] = []
             if 'xl/sharedStrings.xml' in namelist:
                 ss_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/sharedStrings.xml'))
@@ -968,6 +1496,8 @@ class TabularDataLoader:
                     if val is None or val == "":
                         continue
                     c_ref = f"{cls._col_index_to_letters(c_i)}{row_num}"
+                    # Check bool BEFORE (int, float): Python's bool subclasses int, and
+                    # ECMA-376 SpreadsheetML requires booleans as t="b" with 1/0 (not <v>True</v>).
                     if isinstance(val, bool):
                         cells.append(f'<c r="{c_ref}" t="b"><v>{1 if val else 0}</v></c>')
                     elif isinstance(val, (int, float)) and math.isfinite(float(val)):
@@ -997,6 +1527,7 @@ class TabularDataLoader:
             )
             z.writestr('xl/sharedStrings.xml', ss_xml)
 
+        # Commit the completed in-memory ZIP buffer atomically so partial writes never corrupt .xlsx files.
         atomic_write_bytes(file_path, buf.getvalue())
 
     @classmethod
@@ -1009,3 +1540,111 @@ class TabularDataLoader:
             cls.save_tsv(dataset, file_path)
         else:
             cls.save_csv(dataset, file_path)
+
+    @staticmethod
+    def _connect_sqlite_ro(db_path: str):
+        """Opens a SQLite database strictly in read-only URI mode (never read-write)."""
+        import pathlib
+        import sqlite3
+
+        if not db_path or not os.path.isfile(db_path):
+            raise FileNotFoundError(f"SQLite database not found: {db_path}")
+        uri = pathlib.Path(os.path.abspath(db_path)).as_uri()
+        try:
+            return sqlite3.connect(uri + "?mode=ro", uri=True)
+        except sqlite3.Error:
+            # Fallback to immutable=1 when reading databases on read-only mounts
+            # where SQLite cannot create/lock -wal or -shm sidecar files.
+            return sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True)
+
+    @classmethod
+    def list_sqlite_tables(cls, db_path: str) -> List[str]:
+        """Lists user tables and views in a SQLite database in strict read-only mode."""
+        conn = cls._connect_sqlite_ro(db_path)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+            return [str(row[0]) for row in cur.fetchall()]
+        finally:
+            conn.close()
+
+    @classmethod
+    def load_sqlite_table(
+        cls,
+        db_path: str,
+        table_name: str,
+        limit: Optional[int] = None,
+    ) -> TabularDataset:
+        """
+        Loads a table/view from a SQLite database in strict read-only URI mode (``mode=ro``).
+        Validates ``table_name`` against ``sqlite_master`` to eliminate SQL injection.
+        """
+        conn = cls._connect_sqlite_ro(db_path)
+        try:
+            cur = conn.cursor()
+            # Parameterize table lookup against sqlite_master before quoting the
+            # verified name, since SQLite cannot bind table identifiers via '?'.
+            cur.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?",
+                (table_name,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise ValueError(f"Table or view {table_name!r} not found in {db_path}")
+            validated = str(row[0])
+            quoted = '"' + validated.replace('"', '""') + '"'
+            sql = f"SELECT * FROM {quoted}"
+            if limit is not None and int(limit) > 0:
+                cur.execute(sql + " LIMIT ?", (int(limit),))
+            else:
+                cur.execute(sql)
+            cols = [desc[0] for desc in (cur.description or [])]
+            rows = [list(r) for r in cur.fetchall()]
+            return TabularDataset(
+                name=f"{os.path.basename(db_path)}:{validated}",
+                columns=cols,
+                rows=rows,
+            )
+        finally:
+            conn.close()
+
+    @classmethod
+    def load_parquet(cls, path: str) -> TabularDataset:
+        """
+        Optional Parquet loader using ``pyarrow`` or ``duckdb`` when installed.
+        Raises a clear ``ImportError`` when neither backend is present.
+        """
+        if not path or not os.path.isfile(path):
+            raise FileNotFoundError(f"Parquet file not found: {path}")
+        base_name = os.path.basename(path)
+
+        try:
+            import pyarrow.parquet as pq  # type: ignore
+
+            table = pq.read_table(path)
+            cols = list(table.column_names)
+            pydict = table.to_pydict()
+            n_rows = table.num_rows
+            rows = [[pydict[c][i] for c in cols] for i in range(n_rows)]
+            return TabularDataset(name=base_name, columns=cols, rows=rows)
+        except ImportError:
+            pass
+
+        try:
+            import duckdb  # type: ignore
+
+            con = duckdb.connect(database=":memory:")
+            try:
+                rel = con.execute("SELECT * FROM read_parquet(?)", [path])
+                cols = [d[0] for d in (rel.description or [])]
+                rows = [list(r) for r in rel.fetchall()]
+                return TabularDataset(name=base_name, columns=cols, rows=rows)
+            finally:
+                con.close()
+        except ImportError:
+            pass
+
+        raise ImportError("Reading Parquet files requires optional dependency 'pyarrow' or 'duckdb'.")

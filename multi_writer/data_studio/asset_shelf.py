@@ -1,7 +1,26 @@
 """
-Figure & Table Asset Shelf (Sidebar Dock Widget).
-Provides a persistent library/tray for plots, charts, and tables generated from
-Tableau, Excel, CSV, and Plotly, enabling one-click insertion into LaTeX, Markdown, and Word (.docx).
+Multi-Writer — Figure & Table Asset Shelf Dock
+======================================================================
+Module:       multi_writer.data_studio.asset_shelf
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib; optional PySide6 / PyQt6 via ui.qt_compat
+
+Purpose:
+    Provides the persistent project-scoped sidebar tray (``FigureTableAssetShelfDock``)
+    and JSON registry manager (``ShelfAssetManager``) for plots, SVG/Plotly charts,
+    images, and formatted tables pinned from Data Studio. Enables one-click snippet
+    insertion into LaTeX, Markdown, and Word (.docx) manuscript editors.
+
+Key Invariants & Design Notes:
+    - Registry persistence writes to a unique sibling temp file with ``os.fsync``
+      and atomic ``os.replace`` so crashes mid-write never corrupt ``assets_shelf.json``.
+    - All user-supplied asset metadata (titles, captions, labels, badges) is
+      escaped via ``html.escape`` before interpolation into Qt rich-text labels.
+    - External figure imports guard against ``shutil.SameFileError`` when users
+      re-import an image already residing inside ``<project>/figures/``.
+    - Headless ``_Dummy`` Qt shims allow unit tests and CLI tooling to exercise
+      shelf state and signal emission without a live display server.
 """
 
 import os
@@ -12,17 +31,38 @@ import html
 from typing import List, Dict, Optional, Any
 from dataclasses import dataclass, asdict
 
-try:
-    from PyQt6.QtWidgets import (
-        QDockWidget, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-        QPushButton, QScrollArea, QFrame, QLineEdit, QComboBox, 
-        QFileDialog, QMessageBox, QTextEdit, QMenu
-    )
-    from PyQt6.QtCore import Qt, pyqtSignal
-    from PyQt6.QtGui import QIcon, QFont, QColor
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QDockWidget = QtWidgets.QDockWidget
+    QWidget = QtWidgets.QWidget
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QLabel = QtWidgets.QLabel
+    QPushButton = QtWidgets.QPushButton
+    QScrollArea = QtWidgets.QScrollArea
+    QFrame = QtWidgets.QFrame
+    QLineEdit = QtWidgets.QLineEdit
+    QComboBox = QtWidgets.QComboBox
+    QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
+    QTextEdit = QtWidgets.QTextEdit
+    QMenu = QtWidgets.QMenu
+    Qt = QtCore.Qt
+    QIcon = QtGui.QIcon
+    QFont = QtGui.QFont
+    QColor = QtGui.QColor
+else:
+    # Headless Qt fallback shim so asset-shelf state and signals remain testable
+    # in CI or CLI environments without an installed Qt binding or display server.
     class _Dummy:
         def __init__(self, *a, **k): 
             self._signals = {}
@@ -149,6 +189,8 @@ class ShelfAssetManager:
         file_path = cls.get_shelf_file(project_root)
         parent_dir = os.path.dirname(os.path.abspath(file_path))
         os.makedirs(parent_dir, exist_ok=True)
+        # Write to a unique sibling temp file + fsync before atomic os.replace so a
+        # crash mid-write never leaves assets_shelf.json truncated or half-written.
         tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
         try:
             payload = json.dumps([a.to_dict() for a in assets], indent=2)
@@ -158,6 +200,7 @@ class ShelfAssetManager:
                 os.fsync(f.fileno())
             os.replace(tmp_path, file_path)
         except Exception:
+            # Clean up orphaned temp file on failure without masking the root error.
             if os.path.exists(tmp_path):
                 try:
                     os.remove(tmp_path)
@@ -284,7 +327,8 @@ class FigureTableAssetShelfDock(QDockWidget):
 
     def _refresh_cards(self):
         """Re-renders asset cards in the shelf scroll container."""
-        # Clear existing cards
+        # Clear existing cards via deleteLater() so Qt destroys widgets safely
+        # after the current event-loop tick instead of leaving dangling C++ pointers.
         while self.cards_layout.count() > 0:
             item = self.cards_layout.takeAt(0)
             w = item.widget()
@@ -378,6 +422,8 @@ class FigureTableAssetShelfDock(QDockWidget):
                 "🌐 Plotly" if asset.asset_type == "figure_interactive" else "📷 Image"
             )
         )
+        # Escape all metadata because QLabel auto-enables HTML rich text when
+        # wrapped in <b>/<span> tags; unescaped '<'/'>'/'&' would break layout or inject markup.
         badge_lbl = QLabel(f"<b>{html.escape(type_badge)}</b>")
         badge_lbl.setStyleSheet(badge_style)
         hdr.addWidget(badge_lbl)
@@ -387,7 +433,7 @@ class FigureTableAssetShelfDock(QDockWidget):
         hdr.addWidget(title_lbl)
         hdr.addStretch()
 
-        # Delete button
+        # Delete button (bind a_id as a default arg to avoid Python loop late-binding)
         btn_del = QPushButton("×")
         btn_del.setToolTip("Remove asset from shelf")
         btn_del.setStyleSheet(del_style)
@@ -486,6 +532,9 @@ class FigureTableAssetShelfDock(QDockWidget):
         dest_dir = os.path.join(self.project_path, "figures")
         os.makedirs(dest_dir, exist_ok=True)
         dest_path = os.path.join(dest_dir, fname)
+        # Guard both lexical path equality and SameFileError: symlinks or
+        # case-insensitive filesystems can alias two paths to the same inode,
+        # where copyfile would otherwise raise or risk truncating the source.
         try:
             if os.path.abspath(file_path) != os.path.abspath(dest_path):
                 shutil.copyfile(file_path, dest_path)

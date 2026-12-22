@@ -1,50 +1,138 @@
 """
-Plottr Visual Timeline UI Component.
-Interactive 2D matrix of Plotlines (rows) vs Chapters/Beats (columns) with Scene Cards
-and full atomic JSON persistence to `project.plottr_file`.
+Multi-Writer — Plottr Visual Timeline Tab UI
+======================================================================
+Module:       multi_writer.plottr.ui_tab
+Layer:        Plottr
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
+              multi_writer.plottr.timeline, multi_writer.core.{project,recovery}
+
+Purpose:
+    Provides the interactive 2D Plottr matrix workspace tab (Plotlines x
+    Story Beats) with template gallery, live multi-facet filter bar, card
+    drag-and-drop reordering, color pickers, Series Bible JSON import/export,
+    standalone HTML/SVG and Markdown exports, and bidirectional Binder linking.
+
+Key Invariants & Design Notes:
+    - PySide6-first via qt_compat with zero direct PyQt6 imports and full
+      headless dummy-widget fallbacks for CI/unit testing without a display.
+    - All timeline saves write atomically to `project.plottr_file`; switching
+      projects resets in-memory state when `plottr.json` is absent so data
+      never leaks across projects.
 """
 
-import os
 import json
 import logging
-from typing import Optional, Tuple
-try:
-    from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
-                                 QTableWidgetItem, QPushButton, QComboBox, QLabel,
-                                 QInputDialog, QDialog, QFormLayout, QLineEdit,
-                                 QTextEdit, QMessageBox, QHeaderView)
-    from PyQt6.QtCore import Qt, pyqtSignal
-    from PyQt6.QtGui import QColor, QBrush
-    PYQT_AVAILABLE = True
-except ImportError:
-    PYQT_AVAILABLE = False
+import os
+from typing import Dict, List, Optional, Tuple
 
-    class _DummySignal:
-        def __init__(self): self._cbs = []
-        def connect(self, cb): self._cbs.append(cb)
+from ..ui.qt_compat import (
+    QT_AVAILABLE,
+    PYQT_AVAILABLE,
+    QtWidgets,
+    QtCore,
+    QtGui,
+    Signal,
+    pyqtSignal,
+)
+
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QAbstractItemView = QtWidgets.QAbstractItemView
+    QColorDialog = QtWidgets.QColorDialog
+    QComboBox = QtWidgets.QComboBox
+    QDialog = QtWidgets.QDialog
+    QFileDialog = QtWidgets.QFileDialog
+    QFormLayout = QtWidgets.QFormLayout
+    QFrame = QtWidgets.QFrame
+    QHBoxLayout = QtWidgets.QHBoxLayout
+    QHeaderView = QtWidgets.QHeaderView
+    QInputDialog = QtWidgets.QInputDialog
+    QLabel = QtWidgets.QLabel
+    QLineEdit = QtWidgets.QLineEdit
+    QMessageBox = QtWidgets.QMessageBox
+    QPushButton = QtWidgets.QPushButton
+    QScrollArea = QtWidgets.QScrollArea
+    QTableWidget = QtWidgets.QTableWidget
+    QTableWidgetItem = QtWidgets.QTableWidgetItem
+    QTextEdit = QtWidgets.QTextEdit
+    QVBoxLayout = QtWidgets.QVBoxLayout
+    QWidget = QtWidgets.QWidget
+    Qt = QtCore.Qt
+    QBrush = QtGui.QBrush
+    QColor = QtGui.QColor
+else:
+
+    class _BoundSignal:
+        def __init__(self):
+            self._cbs = []
+
+        def connect(self, cb):
+            self._cbs.append(cb)
+
+        def disconnect(self, cb=None):
+            if cb is None:
+                self._cbs.clear()
+            elif cb in self._cbs:
+                self._cbs.remove(cb)
+
         def emit(self, *a, **k):
-            for cb in list(self._cbs): cb(*a, **k)
+            for cb in list(self._cbs):
+                cb(*a, **k)
+
+    class _SignalDescriptor:
+        # Allocate one _BoundSignal per widget instance so headless tests never leak callbacks across tabs
+        def __init__(self):
+            self._attr = None
+            self._direct = _BoundSignal()
+
+        def __set_name__(self, owner, name):
+            self._attr = f"__sig_{name}"
+
+        def __get__(self, instance, owner=None):
+            if instance is None:
+                return self
+            sig = instance.__dict__.get(self._attr)
+            if sig is None:
+                sig = _BoundSignal()
+                instance.__dict__[self._attr] = sig
+            return sig
+
+        def connect(self, cb):
+            self._direct.connect(cb)
+
+        def emit(self, *a, **k):
+            self._direct.emit(*a, **k)
 
     def pyqtSignal(*args, **kwargs):
-        return _DummySignal()
+        return _SignalDescriptor()
 
     class _DummyHeader:
-        def setSectionResizeMode(self, *a): pass
+        def setSectionResizeMode(self, *a):
+            pass
 
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._text = str(args[0]) if args and isinstance(args[0], str) else ""
             self._stylesheet = ""
-            self._items = []
-            self._cells = {}
+            self._items: List[str] = []
+            self._cells: Dict[Tuple[int, int], "QTableWidgetItem"] = {}
             self._rows = 0
             self._cols = 0
-            self.clicked = _DummySignal()
-            self.itemDoubleClicked = _DummySignal()
+            self._current_row = -1
+            self._current_col = -1
+            self._signals_blocked = False
+            self._visible = True
+            self.clicked = _BoundSignal()
+            self.itemDoubleClicked = _BoundSignal()
+            self.currentTextChanged = _BoundSignal()
+            self.textChanged = _BoundSignal()
+
         def setWindowTitle(self, *a): pass
         def resize(self, *a): pass
         def setContentsMargins(self, *a): pass
         def setSpacing(self, *a): pass
+        def setObjectName(self, *a): pass
+        def setToolTip(self, *a): pass
         def setStyleSheet(self, css="", *a): self._stylesheet = str(css)
         def styleSheet(self): return self._stylesheet
         def setAlternatingRowColors(self, *a): pass
@@ -53,25 +141,83 @@ except ImportError:
         def addStretch(self, *a): pass
         def addRow(self, *a): pass
         def setPlaceholderText(self, *a): pass
+        def setVisible(self, v): self._visible = bool(v)
+        def isVisible(self): return self._visible
+        def setWidget(self, *a): pass
+        def setWidgetResizable(self, *a): pass
+        def setFrameShape(self, *a): pass
+        def setVerticalScrollBarPolicy(self, *a): pass
+        def setHorizontalScrollBarPolicy(self, *a): pass
+        def setFixedHeight(self, *a): pass
+        def setMinimumWidth(self, *a): pass
+        def setMaximumWidth(self, *a): pass
+        def setDragEnabled(self, *a): pass
+        def setAcceptDrops(self, *a): pass
+        def setDropIndicatorShown(self, *a): pass
+        def setDragDropMode(self, *a): pass
+        def setSelectionMode(self, *a): pass
+        def setSelectionBehavior(self, *a): pass
+        def blockSignals(self, b): self._signals_blocked = bool(b)
         def setPlainText(self, txt): self._text = str(txt)
         def toPlainText(self): return self._text
+        def setText(self, txt):
+            self._text = str(txt)
+            if not self._signals_blocked:
+                self.textChanged.emit(self._text)
         def text(self): return self._text
+        def addItem(self, item, *a):
+            self._items.append(str(item))
+            if not self._text:
+                self._text = str(item)
         def addItems(self, items):
-            self._items.extend(items)
+            self._items.extend(str(i) for i in items)
             if self._items and not self._text:
                 self._text = self._items[0]
-        def setCurrentText(self, txt): self._text = str(txt)
+        def count(self): return len(self._items)
+        def itemText(self, idx): return self._items[idx] if 0 <= idx < len(self._items) else ""
+        def findText(self, txt):
+            try:
+                return self._items.index(str(txt))
+            except ValueError:
+                return -1
+        def setCurrentIndex(self, idx):
+            if 0 <= idx < len(self._items):
+                self._text = self._items[idx]
+                if not self._signals_blocked:
+                    self.currentTextChanged.emit(self._text)
+        def currentIndex(self):
+            return self.findText(self._text)
+        def setCurrentText(self, txt):
+            self._text = str(txt)
+            if not self._signals_blocked:
+                self.currentTextChanged.emit(self._text)
         def currentText(self): return self._text
-        def clear(self): self._cells.clear()
+        def clear(self):
+            self._cells.clear()
+            self._items.clear()
+            self._text = ""
         def setRowCount(self, r): self._rows = r
         def setColumnCount(self, c): self._cols = c
         def rowCount(self): return self._rows
         def columnCount(self): return self._cols
+        def currentRow(self): return self._current_row
+        def currentColumn(self): return self._current_col
+        def setCurrentCell(self, r, c):
+            self._current_row = r
+            self._current_col = c
         def setHorizontalHeaderLabels(self, labels): self._hlabels = list(labels)
         def setVerticalHeaderLabels(self, labels): self._vlabels = list(labels)
         def horizontalHeader(self): return _DummyHeader()
-        def setItem(self, r, c, it): self._cells[(r, c)] = it
+        def setItem(self, r, c, it):
+            it._row = r
+            it._col = c
+            self._cells[(r, c)] = it
         def item(self, r, c): return self._cells.get((r, c))
+        def setVerticalHeaderItem(self, r, it):
+            self._vheaders = getattr(self, "_vheaders", {})
+            self._vheaders[r] = it
+        def verticalHeaderItem(self, r):
+            return getattr(self, "_vheaders", {}).get(r)
         def accept(self): pass
 
     class QTableWidgetItem:
@@ -80,14 +226,24 @@ except ImportError:
             self._flags = 1
             self._bg = None
             self._fg = None
+            self._tooltip = ""
+            self._row = 0
+            self._col = 0
+            self._data: Dict[int, object] = {}
+
         def text(self): return self._text
-        def setToolTip(self, *a): pass
+        def row(self): return self._row
+        def column(self): return self._col
+        def setToolTip(self, tip): self._tooltip = str(tip)
+        def toolTip(self): return self._tooltip
         def setBackground(self, brush): self._bg = brush
         def setForeground(self, brush): self._fg = brush
         def background(self): return self._bg
         def foreground(self): return self._fg
         def flags(self): return self._flags
         def setFlags(self, f): self._flags = f
+        def setData(self, role, val): self._data[role] = val
+        def data(self, role): return self._data.get(role)
 
     class QWidget(_DummyWidget): pass
     class QVBoxLayout(_DummyWidget): pass
@@ -96,53 +252,179 @@ except ImportError:
     class QPushButton(_DummyWidget): pass
     class QComboBox(_DummyWidget): pass
     class QLabel(_DummyWidget): pass
+    class QScrollArea(_DummyWidget): pass
+
+    class QFrame(_DummyWidget):
+        class Shape:
+            NoFrame = 0
+
     class QDialog(_DummyWidget):
         class DialogCode:
             Accepted = 1
+
         def exec(self): return 0
+
     class QFormLayout(_DummyWidget): pass
     class QLineEdit(_DummyWidget): pass
     class QTextEdit(_DummyWidget): pass
+
     class QHeaderView:
         class ResizeMode:
             ResizeToContents = 0
+
+    class QAbstractItemView:
+        class DragDropMode:
+            InternalMove = 4
+            DragDrop = 3
+
+        class SelectionMode:
+            SingleSelection = 1
+
+        class SelectionBehavior:
+            SelectItems = 0
+
     class QInputDialog:
         @staticmethod
         def getText(*a, **k): return ("", False)
+
+        @staticmethod
+        def getItem(*a, **k): return ("", False)
+
+    class QFileDialog:
+        @staticmethod
+        def getSaveFileName(*a, **k): return ("", "")
+
+        @staticmethod
+        def getOpenFileName(*a, **k): return ("", "")
+
     class QMessageBox:
         class StandardButton:
             Yes = 1
             No = 2
+
         @staticmethod
         def information(*a, **k): pass
+
+        @staticmethod
+        def warning(*a, **k): pass
+
+        @staticmethod
+        def critical(*a, **k): pass
+
         @staticmethod
         def question(*a, **k): return 2
+
     class QColor:
         def __init__(self, color="", *a):
             self._color = str(color)
+
         def name(self):
             return self._color
+
+        def isValid(self):
+            return bool(self._color)
+
+    class QColorDialog:
+        @staticmethod
+        def getColor(initial=None, parent=None, title=""):
+            return initial if isinstance(initial, QColor) else QColor("")
+
     class QBrush:
         def __init__(self, color=None, *a):
             self._color = color
+
         def color(self):
             return self._color
+
     class Qt:
         class ItemFlag:
             ItemIsEditable = 1
 
-from .timeline import PlotTimelineData, Plotline, StoryBeatColumn, SceneCard
+        class ItemDataRole:
+            UserRole = 256
+
+        class ScrollBarPolicy:
+            ScrollBarAsNeeded = 0
+            ScrollBarAlwaysOff = 1
+
+from .timeline import (
+    DEFAULT_CARD_COLOR,
+    DEFAULT_PLOTLINE_COLOR,
+    PLOTTR_COLOR_PALETTE,
+    PLOTTR_TEMPLATES,
+    PlotTimelineData,
+    Plotline,
+    SceneCard,
+    SeriesBible,
+    StoryBeatColumn,
+)
 from ..core.project import MultiWriterProject
 from ..core.recovery import atomic_write
 
 logger = logging.getLogger(__name__)
 
 
+def _contrasting_fg(hex_color: str, dark_theme: bool) -> str:
+    """Computes high-contrast text color (#ffffff or #0f172a) for a hex background."""
+    c = (hex_color or "").strip().lstrip("#")
+    if len(c) == 6:
+        try:
+            r = int(c[0:2], 16)
+            g = int(c[2:4], 16)
+            b = int(c[4:6], 16)
+            # ITU-R BT.601 relative luminance keeps card text legible over arbitrary custom hex backgrounds
+            lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            return "#0f172a" if lum > 0.58 else "#ffffff"
+        except ValueError:
+            pass
+    return "#f8fafc" if dark_theme else "#0f172a"
+
+
+class _PlottrMatrixTable(QTableWidget):
+    """QTableWidget supporting drag-and-drop scene card movement across plotlines & beats."""
+
+    def __init__(self, on_card_dropped=None, parent=None):
+        super().__init__(parent)
+        self._on_card_dropped = on_card_dropped
+        self._drag_origin: Optional[Tuple[int, int]] = None
+        try:
+            self.setDragEnabled(True)
+            self.setAcceptDrops(True)
+            self.setDropIndicatorShown(True)
+            self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+            self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+            self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
+        except Exception:
+            pass
+
+    def startDrag(self, supportedActions):  # pragma: no cover - real Qt6 drag path
+        # Capture source cell before Qt starts moving items so dropEvent can swap in PlotTimelineData
+        self._drag_origin = (self.currentRow(), self.currentColumn())
+        if PYQT_AVAILABLE:
+            super().startDrag(supportedActions)
+
+    def dropEvent(self, event):  # pragma: no cover - real Qt6 drop path
+        if PYQT_AVAILABLE and self._drag_origin is not None and self._on_card_dropped is not None:
+            # Qt6 uses QDropEvent.position() (QPointF); fall back to legacy pos() for compatibility
+            pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
+            dst_row = self.rowAt(pos.y())
+            dst_col = self.columnAt(pos.x())
+            src_row, src_col = self._drag_origin
+            self._drag_origin = None
+            if dst_row >= 0 and dst_col >= 0 and (src_row != dst_row or src_col != dst_col):
+                self._on_card_dropped(src_row, src_col, dst_row, dst_col)
+                event.accept()
+                return
+        # Reject Qt's built-in table item overwrite so PlotTimelineData remains the single source of truth
+        if PYQT_AVAILABLE:
+            event.ignore()
+
+
 class SceneCardDialog(QDialog):
     def __init__(self, card: Optional[SceneCard] = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Edit Plottr Scene Card")
-        self.resize(450, 350)
+        self.resize(480, 420)
         self.card = card or SceneCard()
 
         layout = QFormLayout(self)
@@ -154,11 +436,20 @@ class SceneCardDialog(QDialog):
         self.chars_in.setPlaceholderText("Comma-separated character names")
         self.places_in = QLineEdit(", ".join(self.card.places))
         self.places_in.setPlaceholderText("Comma-separated locations")
+        self.tags_in = QLineEdit(", ".join(self.card.tags))
+        self.tags_in.setPlaceholderText("Comma-separated tags (e.g., Clue, Foreshadowing)")
+        self.act_in = QLineEdit(self.card.act)
+        self.act_in.setPlaceholderText("e.g., Act 1, Act 2, Methods")
+        self.color_in = QLineEdit(self.card.color or DEFAULT_CARD_COLOR)
+        self.color_in.setPlaceholderText("#3b82f6")
 
         layout.addRow("Scene Title:", self.title_in)
         layout.addRow("Beat Description:", self.desc_in)
         layout.addRow("Characters:", self.chars_in)
         layout.addRow("Locations:", self.places_in)
+        layout.addRow("Tags:", self.tags_in)
+        layout.addRow("Act / Section:", self.act_in)
+        layout.addRow("Card Color (Hex):", self.color_in)
 
         btns = QHBoxLayout()
         btn_save = QPushButton("Save Card")
@@ -191,6 +482,11 @@ class SceneCardDialog(QDialog):
         self.card.description = self.desc_in.toPlainText().strip()
         self.card.characters = [c.strip() for c in self.chars_in.text().split(",") if c.strip()]
         self.card.places = [p.strip() for p in self.places_in.text().split(",") if p.strip()]
+        self.card.tags = [t.strip() for t in self.tags_in.text().split(",") if t.strip()]
+        self.card.act = self.act_in.text().strip() or "Act 1"
+        raw_color = self.color_in.text().strip()
+        # Reject malformed CSS color strings so QColor/SVG exports never receive invalid hex codes
+        self.card.color = raw_color if raw_color.startswith("#") and len(raw_color) in (4, 7) else DEFAULT_CARD_COLOR
         return self.card
 
 
@@ -201,59 +497,151 @@ class PlottrTimelineTab(QWidget):
 
     def __init__(self, data: Optional[PlotTimelineData] = None, parent=None):
         super().__init__(parent)
-        self.data = data or PlotTimelineData.create_template("save_the_cat")
+        self.data = data or PlotTimelineData.create_template("Save the Cat (15 Beats)")
         self.project: Optional[MultiWriterProject] = None
+        self.series_bible: Optional[SeriesBible] = None
         self._is_dark_theme: bool = True
         self._last_edited_cell: Optional[Tuple[str, str]] = None
         self._last_edited_card: Optional[SceneCard] = None
+        self._displayed_plotlines: List[Plotline] = []
+        self._visible_cards: List[SceneCard] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
 
-        # Toolbar
-        tb = QHBoxLayout()
+        # 1. Primary Action & Templates Gallery Toolbar (horizontally scrollable)
+        self.toolbar_widget = QWidget()
+        self.toolbar_widget.setObjectName("PlottrToolbar")
+        tb = QHBoxLayout(self.toolbar_widget)
+        tb.setContentsMargins(4, 2, 4, 2)
         tb.setSpacing(6)
+
         self.lbl_title = QLabel("<b>Plottr Narrative Timeline:</b>")
         tb.addWidget(self.lbl_title)
 
-        self.btn_add_line = QPushButton("➕ Add Plotline")
+        self.btn_add_line = QPushButton("➕ Plotline")
         self.btn_add_line.clicked.connect(self._add_plotline)
-        self.btn_add_col = QPushButton("➕ Add Chapter/Beat")
+        self.btn_add_col = QPushButton("➕ Beat")
         self.btn_add_col.clicked.connect(self._add_column)
 
+        self.btn_plotline_color = QPushButton("🎨 Plotline Color")
+        self.btn_plotline_color.setToolTip("Customize color for selected plotline")
+        self.btn_plotline_color.clicked.connect(self._pick_plotline_color)
+
+        self.btn_move_card = QPushButton("⇄ Move Card")
+        self.btn_move_card.setToolTip("Move selected scene card to another plotline or beat")
+        self.btn_move_card.clicked.connect(self._move_selected_card_dialog)
+
         self.cb_template = QComboBox()
-        self.cb_template.addItems([
-            "Templates: Save the Cat (15 Beats)",
-            "Templates: Hero's Journey (12 Stages)",
-            "Templates: Academic IMRaD",
-            "Templates: Blank 5 Chapters"
-        ])
+        self.cb_template.addItems(list(PLOTTR_TEMPLATES.keys()) + ["Blank 5 Chapters"])
+        self.cb_template.setCurrentText("Save the Cat (15 Beats)")
         self.btn_apply_template = QPushButton("Apply Template")
         self.btn_apply_template.clicked.connect(self._apply_template)
+
+        self.btn_series_export = QPushButton("📚 Export Series Bible")
+        self.btn_series_export.clicked.connect(self._export_series_bible_dialog)
+        self.btn_series_import = QPushButton("📥 Import Series Bible")
+        self.btn_series_import.clicked.connect(self._import_series_bible_dialog)
+
+        self.btn_export_html = QPushButton("🌐 Export HTML/SVG")
+        self.btn_export_html.clicked.connect(self._export_html_dialog)
+        self.btn_export_md = QPushButton("📝 Export Outline")
+        self.btn_export_md.clicked.connect(self._export_markdown_dialog)
 
         self.btn_sync = QPushButton("⚡ Sync Cards to Binder")
         self.btn_sync.clicked.connect(self._sync_to_binder)
 
-        tb.addWidget(self.btn_add_line)
-        tb.addWidget(self.btn_add_col)
-        tb.addWidget(self.cb_template)
-        tb.addWidget(self.btn_apply_template)
+        for w in (
+            self.btn_add_line,
+            self.btn_add_col,
+            self.btn_plotline_color,
+            self.btn_move_card,
+            self.cb_template,
+            self.btn_apply_template,
+            self.btn_series_export,
+            self.btn_series_import,
+            self.btn_export_html,
+            self.btn_export_md,
+        ):
+            tb.addWidget(w)
         tb.addStretch()
         tb.addWidget(self.btn_sync)
-        layout.addLayout(tb)
 
-        # Matrix
-        self.table = QTableWidget()
+        self.toolbar_scroll = self._wrap_hscroll(self.toolbar_widget, "PlottrToolbarScroll", 38)
+        layout.addWidget(self.toolbar_scroll)
+
+        # 2. Multi-Facet Live Filter Bar (Plotline / Character / Tag / Search)
+        self.filter_bar_widget = QWidget()
+        self.filter_bar_widget.setObjectName("PlottrFilterBar")
+        fb = QHBoxLayout(self.filter_bar_widget)
+        fb.setContentsMargins(4, 2, 4, 2)
+        fb.setSpacing(6)
+
+        self.lbl_filter = QLabel("Filter:")
+        fb.addWidget(self.lbl_filter)
+
+        self.cb_filter_plotline = QComboBox()
+        self.cb_filter_plotline.addItems(["All Plotlines"])
+        self.cb_filter_plotline.currentTextChanged.connect(self._on_filter_changed)
+        fb.addWidget(self.cb_filter_plotline)
+
+        self.cb_filter_character = QComboBox()
+        self.cb_filter_character.addItems(["All Characters"])
+        self.cb_filter_character.currentTextChanged.connect(self._on_filter_changed)
+        fb.addWidget(self.cb_filter_character)
+
+        self.cb_filter_tag = QComboBox()
+        self.cb_filter_tag.addItems(["All Tags"])
+        self.cb_filter_tag.currentTextChanged.connect(self._on_filter_changed)
+        fb.addWidget(self.cb_filter_tag)
+
+        self.ed_filter_search = QLineEdit()
+        self.ed_filter_search.setPlaceholderText("Search title, description, location, tag...")
+        self.ed_filter_search.textChanged.connect(self._on_filter_changed)
+        fb.addWidget(self.ed_filter_search)
+
+        self.btn_clear_filters = QPushButton("Clear")
+        self.btn_clear_filters.clicked.connect(self.clear_filters)
+        fb.addWidget(self.btn_clear_filters)
+
+        self.lbl_filter_summary = QLabel("")
+        fb.addWidget(self.lbl_filter_summary)
+        fb.addStretch()
+
+        self.filter_scroll = self._wrap_hscroll(self.filter_bar_widget, "PlottrFilterScroll", 36)
+        layout.addWidget(self.filter_scroll)
+
+        # 3. Matrix Table (drag-and-drop capable)
+        self.table = _PlottrMatrixTable(on_card_dropped=self._on_table_card_dropped, parent=self)
         self.table.itemDoubleClicked.connect(self._on_cell_double_click)
         layout.addWidget(self.table)
 
         self.apply_theme(self._is_dark_theme)
 
+    @staticmethod
+    def _wrap_hscroll(widget: QWidget, object_name: str, height: int) -> QScrollArea:
+        # Zero minimum width lets toolbars scroll horizontally instead of inflating the main window's min size
+        sc = QScrollArea()
+        sc.setObjectName(object_name)
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        sc.setFixedHeight(height)
+        sc.setMinimumWidth(0)
+        sc.setWidget(widget)
+        return sc
+
     def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the timeline matrix and re-renders cells."""
+        """Applies cohesive Dark or Light styling to the timeline matrix, filter bar, and toolbar."""
         self._is_dark_theme = bool(dark)
         if self._is_dark_theme:
+            bar_bg = "#111827"
+            border = "#334155"
+            fg = "#f8fafc"
+            muted = "#94a3b8"
+            ctrl_bg = "#1e293b"
             self.lbl_title.setStyleSheet("color: #f8fafc;")
             self.table.setStyleSheet("""
                 QTableWidget {
@@ -278,6 +666,11 @@ class PlottrTimelineTab(QWidget):
                 }
             """)
         else:
+            bar_bg = "#f8fafc"
+            border = "#cbd5e1"
+            fg = "#0f172a"
+            muted = "#64748b"
+            ctrl_bg = "#ffffff"
             self.lbl_title.setStyleSheet("color: #0f172a;")
             self.table.setStyleSheet("""
                 QTableWidget {
@@ -301,6 +694,15 @@ class PlottrTimelineTab(QWidget):
                     border: 1px solid #cbd5e1;
                 }
             """)
+
+        bar_qss = (
+            f"QWidget {{ background-color: {bar_bg}; color: {fg}; }}"
+            f"QPushButton, QComboBox, QLineEdit {{ background-color: {ctrl_bg}; color: {fg}; "
+            f"border: 1px solid {border}; border-radius: 4px; padding: 2px 7px; font-size: 11px; }}"
+        )
+        self.toolbar_widget.setStyleSheet(bar_qss)
+        self.filter_bar_widget.setStyleSheet(bar_qss)
+        self.lbl_filter_summary.setStyleSheet(f"color: {muted}; font-size: 11px;")
         self._refresh_matrix()
 
     def set_project(self, project: Optional[MultiWriterProject]):
@@ -319,9 +721,9 @@ class PlottrTimelineTab(QWidget):
                 logger.warning("Failed to load plottr.json from %s: %s", project.plottr_file, exc)
                 self.data = PlotTimelineData()
         else:
-            # Start fresh with zero cross-project leakage
             self.data = PlotTimelineData()
 
+        self.clear_filters(refresh=False)
         self._refresh_matrix()
 
     def save_to_project(self) -> bool:
@@ -332,40 +734,277 @@ class PlottrTimelineTab(QWidget):
         atomic_write(self.project.plottr_file, payload)
         return True
 
+    # ------------------------------------------------------------------
+    # Multi-Facet Filter Bar API
+    # ------------------------------------------------------------------
+    def _sync_filter_dropdowns(self) -> None:
+        """Refreshes filter dropdown options from current timeline data without losing selections."""
+        def _repopulate(cb: QComboBox, default_label: str, values: List[str]):
+            cur = cb.currentText() or default_label
+            # Block signals during dropdown rebuild to prevent cascading redundant matrix redraws
+            cb.blockSignals(True)
+            cb.clear()
+            items = [default_label] + list(values)
+            cb.addItems(items)
+            if cur in items:
+                cb.setCurrentText(cur)
+            else:
+                cb.setCurrentText(default_label)
+            cb.blockSignals(False)
+
+        _repopulate(self.cb_filter_plotline, "All Plotlines", [p.title for p in self.data.plotlines])
+        _repopulate(self.cb_filter_character, "All Characters", self.data.all_characters())
+        _repopulate(self.cb_filter_tag, "All Tags", self.data.all_tags())
+
+    def get_active_filters(self) -> Dict[str, Optional[str]]:
+        p_txt = (self.cb_filter_plotline.currentText() or "").strip()
+        c_txt = (self.cb_filter_character.currentText() or "").strip()
+        t_txt = (self.cb_filter_tag.currentText() or "").strip()
+        s_txt = (self.ed_filter_search.text() or "").strip()
+        return {
+            "plotline": None if (not p_txt or p_txt == "All Plotlines") else p_txt,
+            "character": None if (not c_txt or c_txt == "All Characters") else c_txt,
+            "tag": None if (not t_txt or t_txt == "All Tags") else t_txt,
+            "search": s_txt or None,
+        }
+
+    def set_filters(
+        self,
+        *,
+        plotline: Optional[str] = None,
+        character: Optional[str] = None,
+        tag: Optional[str] = None,
+        search: Optional[str] = None,
+    ) -> List[SceneCard]:
+        """Programmatically sets multi-facet filters, refreshes matrix, and returns visible SceneCards."""
+        self._sync_filter_dropdowns()
+        for cb, val, default_lbl in (
+            (self.cb_filter_plotline, plotline, "All Plotlines"),
+            (self.cb_filter_character, character, "All Characters"),
+            (self.cb_filter_tag, tag, "All Tags"),
+        ):
+            cb.blockSignals(True)
+            target = val if val else default_lbl
+            if target and cb.findText(target) < 0:
+                cb.addItem(target)
+            cb.setCurrentText(target)
+            cb.blockSignals(False)
+
+        self.ed_filter_search.blockSignals(True)
+        self.ed_filter_search.setText(search or "")
+        self.ed_filter_search.blockSignals(False)
+        self._refresh_matrix()
+        return list(self._visible_cards)
+
+    def clear_filters(self, refresh: bool = True) -> None:
+        self.cb_filter_plotline.blockSignals(True)
+        self.cb_filter_plotline.setCurrentText("All Plotlines")
+        self.cb_filter_plotline.blockSignals(False)
+
+        self.cb_filter_character.blockSignals(True)
+        self.cb_filter_character.setCurrentText("All Characters")
+        self.cb_filter_character.blockSignals(False)
+
+        self.cb_filter_tag.blockSignals(True)
+        self.cb_filter_tag.setCurrentText("All Tags")
+        self.cb_filter_tag.blockSignals(False)
+
+        self.ed_filter_search.blockSignals(True)
+        self.ed_filter_search.setText("")
+        self.ed_filter_search.blockSignals(False)
+
+        if refresh:
+            self._refresh_matrix()
+
+    def get_visible_cards(self) -> List[SceneCard]:
+        return list(self._visible_cards)
+
+    def _on_filter_changed(self, *_args):
+        self._refresh_matrix()
+
+    # ------------------------------------------------------------------
+    # Matrix Rendering
+    # ------------------------------------------------------------------
     def _refresh_matrix(self):
+        self._sync_filter_dropdowns()
+        filters = self.get_active_filters()
+        has_active_filter = any(v is not None for v in filters.values())
+
+        plotlines_to_show = list(self.data.plotlines)
+        if filters["plotline"]:
+            pq = filters["plotline"].lower()
+            plotlines_to_show = [
+                p for p in self.data.plotlines
+                if p.title.strip().lower() == pq or p.id.lower() == pq
+            ]
+
+        # Track filtered row mapping separately so double-clicks and drops map back to the true Plotline
+        self._displayed_plotlines = plotlines_to_show
+        self._visible_cards = []
+
         self.table.clear()
-        self.table.setRowCount(len(self.data.plotlines))
+        self.table.setRowCount(len(plotlines_to_show))
         self.table.setColumnCount(len(self.data.columns))
 
         self.table.setHorizontalHeaderLabels([c.title for c in self.data.columns])
-        self.table.setVerticalHeaderLabels([p.title for p in self.data.plotlines])
+        self.table.setVerticalHeaderLabels([p.title for p in plotlines_to_show])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
         is_dark = getattr(self, "_is_dark_theme", True)
-        card_bg = QColor("#1e3a5f") if is_dark else QColor("#eff6ff")
-        card_fg = QColor("#f8fafc") if is_dark else QColor("#0f172a")
+        default_card_bg = QColor("#1e3a5f") if is_dark else QColor("#eff6ff")
+        default_card_fg = QColor("#f8fafc") if is_dark else QColor("#0f172a")
         empty_bg = QColor("#0f172a") if is_dark else QColor("#ffffff")
         empty_fg = QColor("#64748b") if is_dark else QColor("#94a3b8")
 
-        for r_idx, line in enumerate(self.data.plotlines):
+        for r_idx, line in enumerate(plotlines_to_show):
+            # Tint plotline vertical header with its custom color swatch when set
+            vh_item = QTableWidgetItem(line.title)
+            if line.color and line.color.lower() != DEFAULT_PLOTLINE_COLOR:
+                vh_item.setBackground(QBrush(QColor(line.color)))
+                vh_item.setForeground(QBrush(QColor(_contrasting_fg(line.color, is_dark))))
+            self.table.setVerticalHeaderItem(r_idx, vh_item)
+
             for c_idx, col in enumerate(self.data.columns):
                 card = self.data.get_card(line.id, col.id)
-                if card:
+                matched = False
+                if card is not None:
+                    matched = self.data.card_matches_filter(
+                        card,
+                        line_id=line.id,
+                        character=filters["character"],
+                        tag=filters["tag"],
+                        plotline=filters["plotline"],
+                        search=filters["search"],
+                    )
+
+                if card and matched:
+                    self._visible_cards.append(card)
                     preview = (card.description[:40] + "...") if len(card.description) > 40 else card.description
                     linked_prefix = "🔗 " if card.binder_item_id else ""
                     title_line = f"{linked_prefix}{card.title}"
-                    item = QTableWidgetItem(f"{title_line}\n{preview}" if preview else title_line)
-                    tooltip_suffix = "\n[Linked to Binder Chapter]" if card.binder_item_id else ""
-                    item.setToolTip(f"{card.title}\n\n{card.description}{tooltip_suffix}")
-                    item.setBackground(QBrush(card_bg))
-                    item.setForeground(QBrush(card_fg))
+                    tag_line = (" [" + ", ".join(card.tags[:3]) + "]") if card.tags else ""
+                    body = f"{title_line}{tag_line}\n{preview}" if preview else f"{title_line}{tag_line}"
+                    item = QTableWidgetItem(body)
+
+                    tip_parts = [card.title]
+                    if card.description:
+                        tip_parts.append(card.description)
+                    if card.characters:
+                        tip_parts.append("Characters: " + ", ".join(card.characters))
+                    if card.places:
+                        tip_parts.append("Locations: " + ", ".join(card.places))
+                    if card.tags:
+                        tip_parts.append("Tags: " + ", ".join(card.tags))
+                    if card.binder_item_id:
+                        tip_parts.append("[Linked to Binder Chapter]")
+                    item.setToolTip("\n\n".join(tip_parts))
+
+                    # Preserve exact default theme colors when both card and plotline use defaults
+                    custom_hex = None
+                    if card.color and card.color.lower() != DEFAULT_CARD_COLOR:
+                        custom_hex = card.color
+                    elif line.color and line.color.lower() != DEFAULT_PLOTLINE_COLOR:
+                        custom_hex = line.color
+
+                    if custom_hex:
+                        item.setBackground(QBrush(QColor(custom_hex)))
+                        item.setForeground(QBrush(QColor(_contrasting_fg(custom_hex, is_dark))))
+                    else:
+                        item.setBackground(QBrush(default_card_bg))
+                        item.setForeground(QBrush(default_card_fg))
+                    item.setData(Qt.ItemDataRole.UserRole, card.id)
                 else:
-                    item = QTableWidgetItem("+ Add Scene")
+                    label = "·" if (card and has_active_filter) else "+ Add Scene"
+                    item = QTableWidgetItem(label)
                     item.setBackground(QBrush(empty_bg))
                     item.setForeground(QBrush(empty_fg))
+                # Keep cells non-editable so all card mutations go through SceneCardDialog validation
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.table.setItem(r_idx, c_idx, item)
 
+        total_cards = len(self.data.cards)
+        shown_cards = len(self._visible_cards)
+        if has_active_filter:
+            self.lbl_filter_summary.setText(f"Showing {shown_cards}/{total_cards} cards")
+        else:
+            self.lbl_filter_summary.setText(f"{total_cards} cards")
+
+    # ------------------------------------------------------------------
+    # Card Move / Drag-and-Drop & Plotline Color Picker
+    # ------------------------------------------------------------------
+    def move_card(self, card_id: str, target_plotline_id: str, target_beat_id: str, swap: bool = True) -> bool:
+        """Moves a card across plotlines/beats and refreshes + persists."""
+        ok = self.data.move_card(card_id, target_plotline_id, target_beat_id, swap=swap)
+        if ok:
+            if self.project:
+                self.project.mark_dirty()
+                self.save_to_project()
+            self._refresh_matrix()
+        return ok
+
+    def _on_table_card_dropped(self, src_row: int, src_col: int, dst_row: int, dst_col: int) -> bool:
+        if not (0 <= src_row < len(self._displayed_plotlines) and 0 <= dst_row < len(self._displayed_plotlines)):
+            return False
+        if not (0 <= src_col < len(self.data.columns) and 0 <= dst_col < len(self.data.columns)):
+            return False
+        src_line = self._displayed_plotlines[src_row]
+        dst_line = self._displayed_plotlines[dst_row]
+        src_col_obj = self.data.columns[src_col]
+        dst_col_obj = self.data.columns[dst_col]
+        card = self.data.get_card(src_line.id, src_col_obj.id)
+        if card is None:
+            return False
+        return self.move_card(card.id, dst_line.id, dst_col_obj.id, swap=True)
+
+    def _move_selected_card_dialog(self):
+        row = self.table.currentRow()
+        col = self.table.currentColumn()
+        if not (0 <= row < len(self._displayed_plotlines) and 0 <= col < len(self.data.columns)):
+            QMessageBox.information(self, "Move Card", "Select a scene card cell first to move it.")
+            return
+        src_line = self._displayed_plotlines[row]
+        src_col = self.data.columns[col]
+        card = self.data.get_card(src_line.id, src_col.id)
+        if card is None:
+            QMessageBox.information(self, "Move Card", "The selected cell has no scene card.")
+            return
+
+        line_titles = [p.title for p in self.data.plotlines]
+        col_titles = [c.title for c in self.data.columns]
+        dst_line_name, ok1 = QInputDialog.getItem(self, "Move Card — Plotline", "Target Plotline:", line_titles, 0, False)
+        if not ok1 or dst_line_name not in line_titles:
+            return
+        dst_col_name, ok2 = QInputDialog.getItem(self, "Move Card — Beat", "Target Beat / Chapter:", col_titles, 0, False)
+        if not ok2 or dst_col_name not in col_titles:
+            return
+        dst_line = self.data.plotlines[line_titles.index(dst_line_name)]
+        dst_col = self.data.columns[col_titles.index(dst_col_name)]
+        self.move_card(card.id, dst_line.id, dst_col.id, swap=True)
+
+    def set_plotline_color(self, line_id: str, color: str) -> bool:
+        """Sets a custom plotline color and refreshes the timeline UI."""
+        ok = self.data.set_plotline_color(line_id, color)
+        if ok:
+            if self.project:
+                self.project.mark_dirty()
+                self.save_to_project()
+            self._refresh_matrix()
+        return ok
+
+    def _pick_plotline_color(self):
+        if not self._displayed_plotlines:
+            return
+        row = self.table.currentRow()
+        if not (0 <= row < len(self._displayed_plotlines)):
+            row = 0
+        line = self._displayed_plotlines[row]
+        chosen = QColorDialog.getColor(QColor(line.color), self, f"Pick Color for '{line.title}'")
+        if chosen and hasattr(chosen, "isValid") and chosen.isValid():
+            self.set_plotline_color(line.id, chosen.name())
+
+    # ------------------------------------------------------------------
+    # Binder Linking
+    # ------------------------------------------------------------------
     def bind_last_card_to_item(self, item_id: str) -> bool:
         """Binds the most recently edited/requested scene card to a Binder item ID and refreshes."""
         clean_id = str(item_id or "").strip()
@@ -386,9 +1025,10 @@ class PlottrTimelineTab(QWidget):
 
     def request_open_or_create_for_cell(self, row: int, col: int) -> bool:
         """Programmatically opens the linked Binder chapter or requests creation for a cell's card."""
-        if not (0 <= row < len(self.data.plotlines) and 0 <= col < len(self.data.columns)):
+        lines = self._displayed_plotlines or self.data.plotlines
+        if not (0 <= row < len(lines) and 0 <= col < len(self.data.columns)):
             return False
-        line = self.data.plotlines[row]
+        line = lines[row]
         column = self.data.columns[col]
         card = self.data.get_card(line.id, column.id)
         if card is None:
@@ -405,8 +1045,9 @@ class PlottrTimelineTab(QWidget):
     def _on_cell_double_click(self, table_item):
         r = table_item.row()
         c = table_item.column()
-        if 0 <= r < len(self.data.plotlines) and 0 <= c < len(self.data.columns):
-            line = self.data.plotlines[r]
+        lines = self._displayed_plotlines or self.data.plotlines
+        if 0 <= r < len(lines) and 0 <= c < len(self.data.columns):
+            line = lines[r]
             col = self.data.columns[c]
             card = self.data.get_card(line.id, col.id)
             self._last_edited_cell = (line.id, col.id)
@@ -435,7 +1076,8 @@ class PlottrTimelineTab(QWidget):
     def _add_plotline(self):
         title, ok = QInputDialog.getText(self, "New Plotline", "Plotline name (e.g., Subplot B, Mystery):")
         if ok and title.strip():
-            self.data.add_plotline(title.strip())
+            color = PLOTTR_COLOR_PALETTE[len(self.data.plotlines) % len(PLOTTR_COLOR_PALETTE)]
+            self.data.add_plotline(title.strip(), color=color)
             if self.project:
                 self.project.mark_dirty()
             self._refresh_matrix()
@@ -448,33 +1090,102 @@ class PlottrTimelineTab(QWidget):
                 self.project.mark_dirty()
             self._refresh_matrix()
 
-    def _apply_template(self):
-        # Always confirm before wiping existing scene cards
-        if self.data.cards:
-            confirm = QMessageBox.question(
+    def apply_template_by_name(self, template_name: str, confirm: bool = False) -> bool:
+        """Applies a template from PLOTTR_TEMPLATES (with optional confirmation prompt if cards exist)."""
+        if confirm and self.data.cards:
+            choice = QMessageBox.question(
                 self,
                 "Replace Existing Timeline?",
                 f"Your timeline currently has {len(self.data.cards)} scene card(s). "
                 "Applying a template will replace them. Continue?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
-            if confirm != QMessageBox.StandardButton.Yes:
-                return
+            if choice != QMessageBox.StandardButton.Yes:
+                return False
 
-        txt = self.cb_template.currentText()
-        if "Save the Cat" in txt:
-            tmpl = "save_the_cat"
-        elif "Hero's Journey" in txt:
-            tmpl = "heros_journey"
-        elif "IMRaD" in txt:
-            tmpl = "academic_imrad"
-        else:
-            tmpl = "blank"
-
-        self.data = PlotTimelineData.create_template(tmpl)
+        self.data.apply_template(template_name)
+        self.clear_filters(refresh=False)
         if self.project:
             self.project.mark_dirty()
         self._refresh_matrix()
+        return True
+
+    def _apply_template(self):
+        txt = self.cb_template.currentText()
+        self.apply_template_by_name(txt, confirm=True)
+
+    # ------------------------------------------------------------------
+    # Series Bible & HTML/SVG / Markdown Exports
+    # ------------------------------------------------------------------
+    def export_series_bible(self, filepath: str, series_title: str = "Series Bible") -> SeriesBible:
+        bible = self.series_bible or SeriesBible(series_title=series_title)
+        bible.series_title = series_title or bible.series_title
+        bible.series_timeline = PlotTimelineData.from_dict(self.data.to_dict())
+        bible.import_entities_from_timeline(self.data)
+        bible.export_json(filepath)
+        self.series_bible = bible
+        return bible
+
+    def import_series_bible(self, filepath: str) -> SeriesBible:
+        bible = SeriesBible.import_json(filepath)
+        self.series_bible = bible
+        if bible.series_timeline and (bible.series_timeline.plotlines or bible.series_timeline.columns):
+            self.data = PlotTimelineData.from_dict(bible.series_timeline.to_dict())
+            if self.project:
+                self.project.mark_dirty()
+            self._refresh_matrix()
+        return bible
+
+    def _export_series_bible_dialog(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Series Bible JSON", "series_bible.json", "Series Bible JSON (*.json)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        title = getattr(self.project, "title", None) or "Series Bible"
+        self.export_series_bible(path, series_title=title)
+        QMessageBox.information(self, "Series Bible Exported", f"Series Bible saved to:\n{path}")
+
+    def _import_series_bible_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Series Bible JSON", "", "Series Bible JSON (*.json);;All Files (*)"
+        )
+        if not path:
+            return
+        try:
+            bible = self.import_series_bible(path)
+            QMessageBox.information(
+                self,
+                "Series Bible Imported",
+                f"Loaded '{bible.series_title}' ({len(bible.characters)} characters, "
+                f"{len(bible.places)} locations, {len(bible.tags)} tags).",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Import Error", f"Failed to import Series Bible:\n{exc}")
+
+    def _export_html_dialog(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Timeline HTML/SVG", "timeline.html", "HTML Document (*.html)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".html"):
+            path += ".html"
+        self.data.export_html_file(path, dark=self._is_dark_theme)
+        QMessageBox.information(self, "Exported", f"Standalone HTML/SVG timeline saved to:\n{path}")
+
+    def _export_markdown_dialog(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Markdown Outline", "plot_outline.md", "Markdown (*.md)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".md"):
+            path += ".md"
+        self.data.export_markdown_file(path)
+        QMessageBox.information(self, "Exported", f"Markdown outline saved to:\n{path}")
 
     def _sync_to_binder(self):
         if not self.project:
@@ -493,20 +1204,30 @@ class PlottrTimelineTab(QWidget):
 
         created_count = 0
         for key, card in self.data.cards.items():
+            # Idempotent sync: skip cards already linked to an existing Binder item; recreate if deleted
             if not card.binder_item_id or card.binder_item_id not in self.project.items:
-                doc = self.project.add_item(card.title, item_type="text",
-                                            parent_id=plot_folder_id,
-                                            synopsis=card.description)
+                doc = self.project.add_item(
+                    card.title,
+                    item_type="text",
+                    parent_id=plot_folder_id,
+                    synopsis=card.description,
+                )
                 card.binder_item_id = doc.id
                 content = f"# {card.title}\n\n**Synopsis**: {card.description}\n\n"
                 if card.characters:
                     content += f"**Characters**: {', '.join(card.characters)}\n\n"
                 if card.places:
                     content += f"**Setting**: {', '.join(card.places)}\n\n"
+                if card.tags:
+                    content += f"**Tags**: {', '.join(card.tags)}\n\n"
                 self.project.save_text(doc.id, content)
                 created_count += 1
 
         self.save_to_project()
         self.project.save()
         self._refresh_matrix()
-        QMessageBox.information(self, "Sync Complete", f"Successfully synced {created_count} scene cards into your Scrivener Binder!")
+        QMessageBox.information(
+            self,
+            "Sync Complete",
+            f"Successfully synced {created_count} scene cards into your Scrivener Binder!",
+        )

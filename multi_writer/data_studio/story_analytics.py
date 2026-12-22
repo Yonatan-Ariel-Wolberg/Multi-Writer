@@ -1,7 +1,26 @@
 """
-Story Analytics Engine for Data Studio.
-Extracts dramatic metrics, tension arcs, and Point-of-View distributions
-from a MultiWriterProject binder into structured TabularDatasets for Tableau visual plotting.
+Multi-Writer — Story Analytics & Dramatic Pacing Extractor
+======================================================================
+Module:       multi_writer.data_studio.story_analytics
+Layer:        Data Studio
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (typing); internal dataset (TabularDataset), core.project (MultiWriterProject, BinderItem)
+
+Purpose:
+    Extracts structured fiction-writing telemetry (sequential scene pacing arcs,
+    tension ratings, word counts, and POV character distributions) from a
+    MultiWriterProject binder into TabularDataset instances consumable by the
+    Data Studio plotter and statistical engines.
+
+Key Invariants & Design Notes:
+    - Strictly excludes Trash and Research folders (matched both by item.type
+      == "trash" and case-insensitive ancestor folder titles) with cycle-safe
+      parent/child traversal guards so deleted or background notes never skew
+      manuscript pacing or POV percentages.
+    - Respects the is_unused scene flag by default (opt-in via include_unused)
+      and normalizes missing/blank POV fields to "Unassigned" for clean
+      categorical grouping.
+    - Zero eval()/exec() and zero direct PyQt6 UI imports.
 """
 
 from typing import Dict, List, Any, Optional
@@ -15,12 +34,15 @@ class StoryAnalyticsExtractor:
     Enables automatic generation of Dramatic Pacing Arcs and POV Balance Charts in Tableau Plotter.
     """
 
+    # Case-insensitive folder names excluded from manuscript pacing/POV metrics
     _EXCLUDED_FOLDERS = frozenset({"trash", "research"})
+    # Canonical root folder names prioritized when locating the primary manuscript tree
     _MANUSCRIPT_FOLDERS = frozenset({"manuscript", "draft", "novel", "paper draft"})
 
     @classmethod
     def _is_in_excluded_folder(cls, project: MultiWriterProject, item: BinderItem) -> bool:
         """Returns True if item or any of its ancestors is a Trash or Research container."""
+        # Track visited IDs to guard against malformed cyclic parent_id chains in binder data
         visited = set()
         curr: Optional[BinderItem] = item
         while curr is not None and curr.id not in visited:
@@ -35,6 +57,7 @@ class StoryAnalyticsExtractor:
 
     @staticmethod
     def _safe_pov(item: BinderItem) -> str:
+        # Collapse None and whitespace-only POV tags to a single category so plots do not split blanks
         raw_pov = getattr(item, "pov_character", None)
         if raw_pov is None:
             return "Unassigned"
@@ -53,6 +76,7 @@ class StoryAnalyticsExtractor:
             if item.type == "folder" and (item.title or "").strip().lower() in cls._MANUSCRIPT_FOLDERS
         ]
 
+        # Track visited IDs across DFS so duplicated binder references cannot loop or double-count scenes
         visited_ids = set()
 
         def walk_container(container: BinderItem, chapter_name: str):
@@ -61,6 +85,7 @@ class StoryAnalyticsExtractor:
                     continue
                 child = project.items[child_id]
                 visited_ids.add(child_id)
+                # Double-check ancestor exclusion during descent in case a Trash/Research folder sits inside Draft
                 if cls._is_in_excluded_folder(project, child):
                     continue
                 if child.type == "folder":
@@ -71,6 +96,7 @@ class StoryAnalyticsExtractor:
                         continue
                     collected.append((chapter_name or "General", child))
 
+        # Tier 1: walk the primary Manuscript/Draft root to preserve author chapter ordering
         if manuscript_roots:
             for child_id in getattr(manuscript_roots[0], "children", []):
                 if child_id not in project.items or child_id in visited_ids:
@@ -86,6 +112,7 @@ class StoryAnalyticsExtractor:
                         continue
                     collected.append((manuscript_roots[0].title, child))
         else:
+            # Tier 2: fall back to non-excluded top-level folders when a project uses custom root titles
             root_folders = [
                 item for item in project.items.values()
                 if item.type == "folder"
@@ -95,6 +122,7 @@ class StoryAnalyticsExtractor:
             for folder in root_folders:
                 walk_container(folder, folder.title)
 
+        # Tier 3: flat fallback for minimal binders containing standalone text items outside folders
         if not collected:
             for item in project.items.values():
                 if item.type == "text" and not cls._is_in_excluded_folder(project, item):
@@ -171,11 +199,13 @@ class StoryAnalyticsExtractor:
             total_all_words += words
 
         rows: List[List[Any]] = []
+        # Deterministic alphabetical POV ordering keeps chart legends stable across exports
         for pov in sorted(pov_scenes.keys()):
             sc_count = pov_scenes[pov]
             words = pov_words[pov]
             t_list = pov_tensions[pov]
             avg_t = round(sum(t_list) / len(t_list), 1) if t_list else 5.0
+            # Guard zero-word drafts from division-by-zero when computing share of manuscript words
             pct = round((words / total_all_words * 100), 1) if total_all_words > 0 else 0.0
 
             rows.append([pov, sc_count, words, avg_t, pct])

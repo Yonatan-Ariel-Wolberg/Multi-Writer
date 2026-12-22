@@ -1,12 +1,28 @@
 """
-BibTeX / BibLaTeX Bibliography Database Resolver for Harvard Author-Year Citations.
-Supports @string macros and # concatenation, crossref inheritance, 2020a/2020b
-year disambiguation, brace-protected corporate authors, LaTeX diacritics, nobiliary
-particle sorting (useprefix=false), parenthetical/narrative/natbib citations, and
-full reference lists.
+Multi-Writer — BibTeX / BibLaTeX Harvard Citation & Disambiguation Resolver
+======================================================================
+Module:       multiwriter.parser.bib_resolver
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (collections, functools, itertools, os, re)
+
+Purpose:
+    Parses BibTeX and BibLaTeX databases (supporting `@string` macros, `#`
+    concatenation, `crossref` inheritance, LaTeX diacritics, and brace-protected
+    corporate authors) and formats parenthetical, narrative, natbib, and full
+    Harvard reference entries with deterministic `2020a`/`2020b` disambiguation.
+
+Key Invariants & Design Notes:
+    - Maintains a bounded LRU per-`bib_db` index cache (`_BIB_DB_INDEX_CACHE`)
+      keyed by `id(bib_db)` + lightweight fingerprint (holding zero strong refs
+      to `bib_db`), turning O(C x B) peer-disambiguation scans into O(1) lookups.
+    - Precompiles all ~85 accent and parser regexes at module load with bounded
+      `@functools.lru_cache` guards and fast-path backslash checks.
 """
 
 import collections
+import functools
+import itertools
 import os
 import re
 from typing import Dict, List, Optional, Tuple
@@ -88,23 +104,62 @@ _LATEX_ACCENT_PATTERNS = [
 ]
 
 
+_COMPILED_LATEX_ACCENT_PATTERNS = [
+    (re.compile(pat), rep) for pat, rep in _LATEX_ACCENT_PATTERNS
+]
+_FALLBACK_LATEX_ACCENT_RE = re.compile(r"\\[\"'^`~=.uvHck]\{([a-zA-Z])\}")
+_WHITESPACE_RE = re.compile(r"\s+")
+_AND_SPLIT_RE = re.compile(r"\s+and\s+", flags=re.IGNORECASE)
+_BIB_TOK_END_RE = re.compile(r"[#,\n\r}\)]")
+_YEAR_4_RE = re.compile(r"\d{4}")
+_BIB_HEAD_RE = re.compile(r"@([a-zA-Z]+)\s*([\{\(])", re.IGNORECASE)
+_BIB_STRING_RE = re.compile(r"\s*([a-zA-Z0-9_\-:]+)\s*=\s*")
+_BIB_FIELD_RE = re.compile(r"([a-zA-Z0-9_\-]+)\s*=\s*")
+_SUFFIX_RE = re.compile(r",\s*(Jr\.?|Sr\.?|II|III|IV)\b", flags=re.IGNORECASE)
+_INITIAL_SPLIT_RE = re.compile(r"[\s\.]+")
+_DOI_PREFIX_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/")
+_NOBILIARY_RE = re.compile(
+    r"^(?:de\s+la|de|del|van\s+der|van\s+den|van|von|la|le)\s+",
+    flags=re.IGNORECASE,
+)
+
+
+@functools.lru_cache(maxsize=8192)
+def _clean_latex_accents_cached(txt: str) -> str:
+    # Fast-path guard: skip all ~85 accent regexes when no LaTeX escape exists
+    if "\\" not in txt:
+        return txt
+    out = txt
+    for pat, rep in _COMPILED_LATEX_ACCENT_PATTERNS:
+        out = pat.sub(rep, out)
+    out = _FALLBACK_LATEX_ACCENT_RE.sub(r"\1", out)
+    return out
+
+
 def clean_latex_accents(txt: str) -> str:
     """Decode LaTeX accent sequences into crisp Unicode characters."""
     if not txt:
         return ""
-    out = txt
-    for pat, rep in _LATEX_ACCENT_PATTERNS:
-        out = re.sub(pat, rep, out)
-    out = re.sub(r"\\[\"'^`~=.uvHck]\{([a-zA-Z])\}", r"\1", out)
-    return out
+    if isinstance(txt, str):
+        return _clean_latex_accents_cached(txt)
+    return _clean_latex_accents_cached(str(txt))
+
+
+@functools.lru_cache(maxsize=8192)
+def _clean_author_text_cached(txt: str) -> str:
+    out = _clean_latex_accents_cached(txt)
+    if "{" in out or "}" in out or "\\" in out:
+        out = out.replace("{", "").replace("}", "").replace("\\", "")
+    out = out.strip()
+    return _WHITESPACE_RE.sub(" ", out)
 
 
 def _clean_author_text(txt: str) -> str:
     if not txt:
         return ""
-    out = clean_latex_accents(txt)
-    out = out.replace("{", "").replace("}", "").replace("\\", "").strip()
-    return re.sub(r"\s+", " ", out)
+    if isinstance(txt, str):
+        return _clean_author_text_cached(txt)
+    return _clean_author_text_cached(str(txt))
 
 
 def _extract_corporate_braced_author(raw_author: str) -> Optional[str]:
@@ -119,10 +174,12 @@ def _extract_corporate_braced_author(raw_author: str) -> Optional[str]:
     return None
 
 
-def _split_authors(raw_author: str) -> List[str]:
-    """Split BibTeX author list on top-level ` and ` outside braces."""
+@functools.lru_cache(maxsize=4096)
+def _split_authors_cached(raw_author: str) -> Tuple[str, ...]:
     if not raw_author:
-        return []
+        return ()
+    if "{" not in raw_author and "}" not in raw_author:
+        return tuple(p.strip() for p in _AND_SPLIT_RE.split(raw_author) if p.strip())
     parts: List[str] = []
     buf: List[str] = []
     depth = 0
@@ -138,20 +195,31 @@ def _split_authors(raw_author: str) -> List[str]:
             depth = max(0, depth - 1)
             buf.append(ch)
             i += 1
-        elif depth == 0 and re.match(r"\s+and\s+", raw_author[i:], flags=re.IGNORECASE):
-            m = re.match(r"\s+and\s+", raw_author[i:], flags=re.IGNORECASE)
-            part = "".join(buf).strip()
-            if part:
-                parts.append(part)
-            buf = []
-            i += m.end()
+        elif depth == 0 and ch.isspace():
+            m = _AND_SPLIT_RE.match(raw_author, i)
+            if m:
+                part = "".join(buf).strip()
+                if part:
+                    parts.append(part)
+                buf = []
+                i = m.end()
+                continue
+            buf.append(ch)
+            i += 1
         else:
             buf.append(ch)
             i += 1
     tail = "".join(buf).strip()
     if tail:
         parts.append(tail)
-    return parts
+    return tuple(parts)
+
+
+def _split_authors(raw_author: str) -> List[str]:
+    """Split BibTeX author list on top-level ` and ` outside braces."""
+    if not raw_author:
+        return []
+    return list(_split_authors_cached(raw_author))
 
 
 def _parse_bib_value(
@@ -194,8 +262,8 @@ def _parse_bib_value(
             parts.append(body[pos + 1 : cur])
             pos = cur + 1
         else:
-            end_m = re.search(r"[#,\n\r}\)]", body[pos:])
-            end_v = pos + end_m.start() if end_m else blen
+            end_m = _BIB_TOK_END_RE.search(body, pos)
+            end_v = end_m.start() if end_m else blen
             tok = body[pos:end_v].strip()
             if tok:
                 if tok.isdigit():
@@ -213,7 +281,7 @@ def _parse_bib_value(
             pos += 1
         break
 
-    joined = re.sub(r"\s+", " ", "".join(parts))
+    joined = _WHITESPACE_RE.sub(" ", "".join(parts))
     return (joined.strip() if strip_result else joined), pos
 
 
@@ -231,7 +299,7 @@ def _index_to_alpha_suffix(idx: int) -> str:
 
 def _extract_base_year(entry: Dict[str, str]) -> str:
     raw = (entry.get("year") or entry.get("date") or "").strip()
-    m = re.search(r"\d{4}", raw)
+    m = _YEAR_4_RE.search(raw)
     return m.group(0) if m else (raw[:4] if raw else "n.d.")
 
 
@@ -252,20 +320,24 @@ def _extract_surname(raw_author: str) -> str:
     return parts[-1].strip() if parts else clean
 
 
-def _format_citation_authors(entry: Dict[str, str], conjunction: str = "and") -> str:
-    raw_author = (entry.get("author") or entry.get("editor") or "").strip()
+@functools.lru_cache(maxsize=4096)
+def _format_citation_authors_cached(raw_author: str, title: str, conjunction: str) -> str:
     if not raw_author:
-        title = _clean_author_text(entry.get("title", ""))
-        words = title.split()[:3]
+        clean_title = _clean_author_text(title)
+        words = clean_title.split()[:3]
         return " ".join(words) if words else "Anon."
 
-    authors = _split_authors(raw_author)
+    authors = _split_authors_cached(raw_author)
     has_others = False
     if authors and authors[-1].strip().lower() in ("others", "{others}"):
         has_others = True
         authors = authors[:-1]
 
-    surnames = [_extract_surname(a) for a in authors if _extract_surname(a)]
+    surnames = []
+    for a in authors:
+        sn = _extract_surname(a)
+        if sn:
+            surnames.append(sn)
     if not surnames:
         return "Anon."
     if len(surnames) == 1 and not has_others:
@@ -275,8 +347,103 @@ def _format_citation_authors(entry: Dict[str, str], conjunction: str = "and") ->
     return f"{surnames[0]} et al."
 
 
+def _format_citation_authors(entry: Dict[str, str], conjunction: str = "and") -> str:
+    raw_author = (entry.get("author") or entry.get("editor") or "").strip()
+    title = "" if raw_author else (entry.get("title") or "")
+    return _format_citation_authors_cached(raw_author, title, conjunction)
+
+
+# Bounded per-bib_db index cache (holds ZERO strong refs to bib_db or entries).
+# Maps id(bib_db) -> (fingerprint, index_dict) with LRU eviction at _BIB_CACHE_MAX.
+_BIB_CACHE_MAX = 32
+_BIB_DB_INDEX_CACHE: "collections.OrderedDict[int, Tuple[Tuple, Dict[str, object]]]" = collections.OrderedDict()
+
+
+def _bib_db_fingerprint(bib_db: Dict[str, Dict[str, str]]) -> Tuple:
+    n = len(bib_db)
+    if n <= 32:
+        # Exact lightweight value fingerprint for small/unit-test dicts so in-place edits auto-invalidate
+        return (
+            n,
+            tuple(
+                (
+                    k,
+                    e.get("author", ""),
+                    e.get("editor", ""),
+                    e.get("year", ""),
+                    e.get("date", ""),
+                    e.get("title", ""),
+                )
+                for k, e in bib_db.items()
+            ),
+        )
+    # Large dicts use an O(1) boundary key + object-identity fingerprint to avoid O(B) hashing per lookup
+    first_keys = tuple(itertools.islice(bib_db, 4))
+    last_keys = tuple(itertools.islice(reversed(bib_db), 4))
+    first_val_id = id(bib_db[first_keys[0]]) if first_keys else 0
+    last_val_id = id(bib_db[last_keys[0]]) if last_keys else 0
+    return (n, first_keys, last_keys, first_val_id, last_val_id)
+
+
+def _get_bib_db_index(bib_db: Dict[str, Dict[str, str]]) -> Dict[str, object]:
+    """Build or retrieve cached O(1) lookup + peer-disambiguation maps for `bib_db`."""
+    db_id = id(bib_db)
+    sig = _bib_db_fingerprint(bib_db)
+    cached = _BIB_DB_INDEX_CACHE.get(db_id)
+    if cached is not None and cached[0] == sig:
+        _BIB_DB_INDEX_CACHE.move_to_end(db_id)
+        return cached[1]
+
+    lower_key_map: Dict[str, str] = {}
+    groups: Dict[Tuple[str, str], List[str]] = collections.defaultdict(list)
+    base_years_by_id: Dict[int, str] = {}
+    for key, entry in bib_db.items():
+        kl = key.lower()
+        if kl not in lower_key_map:
+            lower_key_map[kl] = key
+        base_yr = _extract_base_year(entry)
+        base_years_by_id[id(entry)] = base_yr
+        if base_yr and base_yr != "n.d.":
+            auth_sig = _format_citation_authors(entry, conjunction="and").lower()
+            groups[(auth_sig, base_yr)].append(key)
+
+    year_by_id: Dict[int, str] = dict(base_years_by_id)
+    year_by_key_lower: Dict[str, str] = {}
+    peer_groups: Dict[Tuple[str, str], List[str]] = {}
+    for (auth_sig, base_yr), keys in groups.items():
+        if len(keys) <= 1:
+            k0 = keys[0]
+            year_by_key_lower[k0.lower()] = base_yr
+            continue
+        sorted_keys = sorted(
+            keys,
+            key=lambda k: (
+                _clean_author_text(bib_db[k].get("title", "")).lower(),
+                k.lower(),
+            ),
+        )
+        peer_groups[(auth_sig, base_yr)] = sorted_keys
+        for idx, k in enumerate(sorted_keys):
+            disambig = f"{base_yr}{_index_to_alpha_suffix(idx)}"
+            year_by_id[id(bib_db[k])] = disambig
+            year_by_key_lower[k.lower()] = disambig
+
+    index: Dict[str, object] = {
+        "lower_key_map": lower_key_map,
+        "year_by_id": year_by_id,
+        "year_by_key_lower": year_by_key_lower,
+        "peer_groups": peer_groups,
+    }
+    _BIB_DB_INDEX_CACHE[db_id] = (sig, index)
+    _BIB_DB_INDEX_CACHE.move_to_end(db_id)
+    while len(_BIB_DB_INDEX_CACHE) > _BIB_CACHE_MAX:
+        _BIB_DB_INDEX_CACHE.popitem(last=False)
+    return index
+
+
 def assign_year_disambiguation(bib_db: Dict[str, Dict[str, str]]) -> Dict[str, str]:
     """Assign deterministic `2020a`/`2020b` disambiguation suffixes for same-author same-year entries."""
+    _BIB_DB_INDEX_CACHE.pop(id(bib_db), None)
     groups: Dict[Tuple[str, str], List[str]] = collections.defaultdict(list)
     for key, entry in bib_db.items():
         entry.pop("_disambig_year", None)
@@ -312,7 +479,7 @@ def parse_bib_text(text: str) -> Dict[str, Dict[str, str]]:
         return entries
 
     string_macros: Dict[str, str] = dict(_DEFAULT_STRING_MACROS)
-    head_pat = re.compile(r"@([a-zA-Z]+)\s*([\{\(])", re.IGNORECASE)
+    head_pat = _BIB_HEAD_RE
     pos = 0
     n = len(text)
 
@@ -335,7 +502,7 @@ def parse_bib_text(text: str) -> Dict[str, Dict[str, str]]:
             continue
 
         if entry_type == "string":
-            sm = re.match(r"\s*([a-zA-Z0-9_\-:]+)\s*=\s*", inner)
+            sm = _BIB_STRING_RE.match(inner)
             if sm:
                 mname = sm.group(1).lower().strip()
                 mval, _ = _parse_bib_value(inner, sm.end(), string_macros, strip_result=False)
@@ -354,11 +521,11 @@ def parse_bib_text(text: str) -> Dict[str, Dict[str, str]]:
         idx = 0
         blen = len(body)
         while idx < blen:
-            fm = re.search(r"([a-zA-Z0-9_\-]+)\s*=\s*", body[idx:])
+            fm = _BIB_FIELD_RE.search(body, idx)
             if not fm:
                 break
             fname = fm.group(1).lower().strip()
-            v_start = idx + fm.end()
+            v_start = fm.end()
             if v_start >= blen:
                 break
             val, next_idx = _parse_bib_value(body, v_start, string_macros)
@@ -390,7 +557,7 @@ def parse_bib_file(bib_path: str) -> Dict[str, Dict[str, str]]:
 
 
 def lookup_bib_entry(key: str, bib_db: Dict[str, Dict[str, str]]) -> Optional[Dict[str, str]]:
-    """Lookup a citation key with case-insensitive fallback."""
+    """Lookup a citation key with O(1) cached case-insensitive fallback."""
     if not key or not bib_db:
         return None
     if key in bib_db:
@@ -398,37 +565,42 @@ def lookup_bib_entry(key: str, bib_db: Dict[str, Dict[str, str]]) -> Optional[Di
     kl = key.lower()
     if kl in bib_db:
         return bib_db[kl]
-    for k, v in bib_db.items():
-        if k.lower() == kl:
-            return v
+    index = _get_bib_db_index(bib_db)
+    lower_key_map: Dict[str, str] = index["lower_key_map"]  # type: ignore[assignment]
+    real_key = lower_key_map.get(kl)
+    if real_key is not None:
+        return bib_db.get(real_key)
     return None
 
 
 def _extract_year(entry: Dict[str, str], bib_db: Optional[Dict[str, Dict[str, str]]] = None) -> str:
+    # Prefer explicit pre-assigned suffix; otherwise resolve peer collisions in O(1) via cached index
     if entry.get("_disambig_year"):
         return entry["_disambig_year"]
-    base_yr = _extract_base_year(entry)
-    if bib_db and base_yr and base_yr != "n.d.":
-        auth_sig = _format_citation_authors(entry, conjunction="and").lower()
-        peers = [
-            k
-            for k, e in bib_db.items()
-            if _extract_base_year(e) == base_yr
-            and _format_citation_authors(e, conjunction="and").lower() == auth_sig
-        ]
-        if len(peers) > 1:
-            sorted_peers = sorted(
-                peers,
-                key=lambda k: (
-                    _clean_author_text(bib_db[k].get("title", "")).lower(),
-                    k.lower(),
-                ),
-            )
+    if bib_db:
+        index = _get_bib_db_index(bib_db)
+        year_by_id: Dict[int, str] = index["year_by_id"]  # type: ignore[assignment]
+        cached_yr = year_by_id.get(id(entry))
+        if cached_yr is not None:
+            return cached_yr
+        base_yr = _extract_base_year(entry)
+        if base_yr and base_yr != "n.d.":
             ekey = entry.get("_key")
-            for idx, pk in enumerate(sorted_peers):
-                if bib_db[pk] is entry or (ekey and pk.lower() == ekey.lower()):
-                    return f"{base_yr}{_index_to_alpha_suffix(idx)}"
-    return base_yr
+            if ekey:
+                year_by_key_lower: Dict[str, str] = index["year_by_key_lower"]  # type: ignore[assignment]
+                by_key = year_by_key_lower.get(ekey.lower())
+                if by_key is not None:
+                    return by_key
+            auth_sig = _format_citation_authors(entry, conjunction="and").lower()
+            peer_groups: Dict[Tuple[str, str], List[str]] = index["peer_groups"]  # type: ignore[assignment]
+            sorted_peers = peer_groups.get((auth_sig, base_yr))
+            if sorted_peers and ekey:
+                ekey_l = ekey.lower()
+                for idx, pk in enumerate(sorted_peers):
+                    if pk.lower() == ekey_l:
+                        return f"{base_yr}{_index_to_alpha_suffix(idx)}"
+        return base_yr
+    return _extract_base_year(entry)
 
 
 def format_author_name(author_str: str) -> str:
@@ -444,10 +616,10 @@ def format_author_name(author_str: str) -> str:
         return ""
 
     suffix = ""
-    m_sfx = re.search(r",\s*(Jr\.?|Sr\.?|II|III|IV)\b", cleaned, flags=re.IGNORECASE)
+    m_sfx = _SUFFIX_RE.search(cleaned)
     if m_sfx:
         suffix = " " + m_sfx.group(1).strip()
-        cleaned = re.sub(r",\s*(Jr\.?|Sr\.?|II|III|IV)\b", "", cleaned, flags=re.IGNORECASE)
+        cleaned = _SUFFIX_RE.sub("", cleaned)
 
     if "," in cleaned:
         surname, given = [p.strip() for p in cleaned.split(",", 1)]
@@ -463,7 +635,7 @@ def format_author_name(author_str: str) -> str:
             given = " ".join(parts[:-1])
 
     initials = []
-    for w in re.split(r"[\s\.]+", given):
+    for w in _INITIAL_SPLIT_RE.split(given):
         w = w.strip()
         if w:
             if "-" in w:
@@ -547,7 +719,7 @@ def format_bibliography_entry(key: str, bib_db: Dict[str, Dict[str, str]], max_a
         s = s.replace("---", "—").replace("--", "–")
         s = s.replace(r"\&", "&").replace(r"\%", "%").replace(r"\_", "_").replace(r"\#", "#")
         s = s.replace("{", "").replace("}", "")
-        return re.sub(r"\s+", " ", s).strip()
+        return _WHITESPACE_RE.sub(" ", s).strip()
 
     year = _extract_year(entry, bib_db)
     title = _clean_val(entry.get("title", "Untitled")).rstrip(".")
@@ -589,21 +761,16 @@ def format_bibliography_entry(key: str, bib_db: Dict[str, Dict[str, str]], max_a
         ref += f" {publisher}."
 
     if doi:
-        clean_doi = re.sub(r"^https?://(?:dx\.)?doi\.org/", "", doi).strip().rstrip(".")
+        clean_doi = _DOI_PREFIX_RE.sub("", doi).strip().rstrip(".")
         ref += f" DOI: {clean_doi.lower()}."
     elif url and entry_type != "article":
         ref += f" URL: {url.rstrip('.')}."
 
-    return re.sub(r"\s+", " ", ref).strip()
+    return _WHITESPACE_RE.sub(" ", ref).strip()
 
 
 def bibliography_sort_key(ref_str: str) -> Tuple[str, str]:
     """Case-insensitive Harvard surname sort ignoring nobiliary particles (useprefix=false)."""
     s = (ref_str or "").strip()
-    s_norm = re.sub(
-        r"^(?:de\s+la|de|del|van\s+der|van\s+den|van|von|la|le)\s+",
-        "",
-        s,
-        flags=re.IGNORECASE,
-    )
+    s_norm = _NOBILIARY_RE.sub("", s)
     return (s_norm.lower(), s.lower())

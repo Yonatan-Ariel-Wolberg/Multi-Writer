@@ -1,0 +1,1734 @@
+r"""
+Multi-Writer — EPUB 3 Book Builder & Fountain Screenplay Engine
+======================================================================
+Module:       multi_writer.export.epub_fountain
+Layer:        Exporters
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: stdlib only (zipfile, zlib, struct, html, re, textwrap, uuid, datetime), multi_writer.utils.syntax_highlighter
+
+Purpose:
+    Implements two zero-dependency pure-Python publishing engines: a Vellum /
+    Atticus-class EPUB 3.2 book builder with ornamental chapter themes, drop
+    caps, automated frontmatter/backmatter, and multi-device trim previews,
+    plus a complete Fountain 1.1 screenplay parser with HTML preview and
+    Hollywood-standard Courier 12pt PDF-1.4 export.
+
+Key Invariants & Design Notes:
+    - OCF 3.2 / EPUB 3.2 compliance: writes the exact ASCII mimetype entry
+      first and uncompressed (ZIP_STORED), emits strictly valid XHTML5 chapter
+      documents with syntax-highlighted code blocks, and bundles both EPUB 3
+      nav.xhtml and legacy Kindle/EPUB 2 toc.ncx navigation manifests.
+    - Protects inline code pills prior to HTML escaping and Markdown emphasis
+      substitution so XML metacharacters and literal * or _ never produce
+      malformed XHTML inside strict e-reader validators.
+    - Enforces Academy/WGA US Letter Courier 12pt PDF-1.4 screenplay metrics
+      (612x792 pt, 12 pt leading, 7.2 pt fixed character advance, ~54 lines/page)
+      with WinAnsi text escaping and exact 10-digit xref byte-offset tables.
+"""
+
+import datetime
+import html
+import os
+import re
+import struct
+import textwrap
+import uuid
+import zipfile
+import zlib
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from ..utils.syntax_highlighter import format_inline_code_html, highlight_to_html
+
+
+# =============================================================================
+# 1. VELLUM / ATTICUS-CLASS EPUB 3 BOOK BUILDER
+# =============================================================================
+
+EPUB_CHAPTER_STYLES: Dict[str, Dict[str, Any]] = {
+    "classic": {
+        "label": "Classic Literary",
+        "font_body": 'Georgia, "Palatino Linotype", "Book Antiqua", serif',
+        "font_heading": 'Georgia, "Times New Roman", serif',
+        "accent": "#4a3728",
+        "ornament": "✦",
+        "text_align": "justify",
+        "heading_align": "center",
+        "chapter_border": "1px solid #d6cbb8",
+        "dropcap_color": "#4a3728",
+    },
+    "modern": {
+        "label": "Modern Editorial",
+        "font_body": '"Charter", Georgia, serif',
+        "font_heading": '"Helvetica Neue", Arial, sans-serif',
+        "accent": "#1d4ed8",
+        "ornament": "━━━",
+        "text_align": "left",
+        "heading_align": "left",
+        "chapter_border": "3px solid #1d4ed8",
+        "dropcap_color": "#1d4ed8",
+    },
+    "minimal": {
+        "label": "Minimal Swiss",
+        "font_body": 'system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif',
+        "font_heading": 'system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif',
+        "accent": "#334155",
+        "ornament": "—",
+        "text_align": "left",
+        "heading_align": "left",
+        "chapter_border": "1px solid #cbd5e1",
+        "dropcap_color": "#0f172a",
+    },
+    "academic": {
+        "label": "Academic Monograph",
+        "font_body": '"Times New Roman", Georgia, serif',
+        "font_heading": 'Georgia, "Times New Roman", serif',
+        "accent": "#1e3a8a",
+        "ornament": "§",
+        "text_align": "justify",
+        "heading_align": "left",
+        "chapter_border": "1px solid #94a3b8",
+        "dropcap_color": "#1e3a8a",
+    },
+}
+
+SCENE_BREAK_GLYPHS: Tuple[str, ...] = ("* * *", "❦", "— ◆ —", "✦ ✦ ✦", "§")
+
+BOOK_DEVICE_PROFILES: Dict[str, Dict[str, Any]] = {
+    "paperback_6x9": {
+        "label": "6×9 Trade Paperback",
+        "width_px": 576,
+        "min_height_px": 864,
+        "padding": "64px 58px 68px 66px",
+        "paper_bg": "#fdfbf7",
+        "ink": "#1f2937",
+        "bezel_bg": "#cbd5e1",
+        "bezel_radius": "4px",
+        "bezel_pad": "18px",
+        "font_size": "11.5pt",
+        "line_height": "1.55",
+        "footer_hint": "6×9 in Trim · Page 1",
+    },
+    "kindle": {
+        "label": "Kindle E-Reader",
+        "width_px": 460,
+        "min_height_px": 640,
+        "padding": "34px 30px 42px 30px",
+        "paper_bg": "#f3f2ec",
+        "ink": "#18181b",
+        "bezel_bg": "#1f2937",
+        "bezel_radius": "22px",
+        "bezel_pad": "26px 22px 46px 22px",
+        "font_size": "12pt",
+        "line_height": "1.6",
+        "footer_hint": "Loc 1 of 412 · 1%",
+    },
+    "tablet": {
+        "label": "Tablet (iPad / 10-inch)",
+        "width_px": 680,
+        "min_height_px": 880,
+        "padding": "48px 56px 52px 56px",
+        "paper_bg": "#ffffff",
+        "ink": "#0f172a",
+        "bezel_bg": "#0f172a",
+        "bezel_radius": "26px",
+        "bezel_pad": "22px",
+        "font_size": "12pt",
+        "line_height": "1.62",
+        "footer_hint": "Tablet Reader · Chapter 1",
+    },
+    "phone": {
+        "label": "Smartphone (Mobile Reader)",
+        "width_px": 375,
+        "min_height_px": 667,
+        "padding": "26px 20px 36px 20px",
+        "paper_bg": "#ffffff",
+        "ink": "#0f172a",
+        "bezel_bg": "#111827",
+        "bezel_radius": "34px",
+        "bezel_pad": "32px 14px 32px 14px",
+        "font_size": "11pt",
+        "line_height": "1.58",
+        "footer_hint": "Mobile · 1 min left in chapter",
+    },
+}
+
+
+def _generate_minimal_cover_png(width: int = 320, height: int = 480, rgb: Tuple[int, int, int] = (30, 58, 138)) -> bytes:
+    """Generates a valid pure-Python RGB PNG cover image with zero external dependencies."""
+    r, g, b = [max(0, min(255, int(c))) for c in rgb]
+    border_rgb = (min(255, r + 40), min(255, g + 45), min(255, b + 55))
+    # Build uncompressed RGB scanlines (leading 0x00 filter byte per row) for zlib IDAT framing
+    raw_rows = bytearray()
+    for y in range(height):
+        raw_rows.append(0)  # filter type 0 (None)
+        is_border_y = (y < 18 or y >= height - 18 or 24 <= y <= 27 or height - 28 <= y <= height - 25)
+        for x in range(width):
+            is_border_x = (x < 18 or x >= width - 18 or 24 <= x <= 27 or width - 28 <= x <= width - 25)
+            if is_border_y or is_border_x:
+                raw_rows.extend(border_rgb)
+            else:
+                raw_rows.extend((r, g, b))
+
+    # Emit big-endian PNG chunk: [4-byte length][4-byte ASCII type][payload][4-byte CRC-32]
+    def _chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), level=6)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", idat)
+        + _chunk(b"IEND", b"")
+    )
+
+
+def _normalize_chapters(
+    chapters: Union[str, Sequence[Union[Dict[str, Any], Tuple[str, str]]]]
+) -> List[Dict[str, Any]]:
+    """Normalizes string, (title, body) tuples, or dicts into structured chapter dicts."""
+    if isinstance(chapters, str):
+        # Split on top-level Markdown `# ` headings
+        parts = re.split(r"(?m)^#\s+", chapters.strip())
+        normalized: List[Dict[str, Any]] = []
+        for idx, chunk in enumerate(parts):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            lines = chunk.split("\n", 1)
+            ch_title = lines[0].strip() if idx > 0 or chapters.lstrip().startswith("# ") else f"Chapter {len(normalized) + 1}"
+            ch_body = lines[1].strip() if len(lines) > 1 else ("" if idx > 0 or chapters.lstrip().startswith("# ") else chunk)
+            normalized.append({"title": ch_title, "content": ch_body})
+        return normalized or [{"title": "Chapter 1", "content": chapters.strip()}]
+
+    out: List[Dict[str, Any]] = []
+    for idx, ch in enumerate(chapters or [], 1):
+        if isinstance(ch, dict):
+            out.append({
+                "title": str(ch.get("title") or f"Chapter {idx}"),
+                "subtitle": str(ch.get("subtitle") or ""),
+                "epigraph": str(ch.get("epigraph") or ""),
+                "content": str(ch.get("content") or ch.get("body") or ch.get("text") or ""),
+            })
+        elif isinstance(ch, (tuple, list)) and len(ch) >= 2:
+            out.append({
+                "title": str(ch[0] or f"Chapter {idx}"),
+                "subtitle": "",
+                "epigraph": "",
+                "content": str(ch[1] or ""),
+            })
+        else:
+            out.append({"title": f"Chapter {idx}", "subtitle": "", "epigraph": "", "content": str(ch)})
+    return out
+
+
+def _inline_md_to_xhtml(text: str) -> str:
+    """Escapes text strictly for XHTML5 and renders inline bold, italic, code pills, and links."""
+    # Protect inline `code` BEFORE escaping/formatting so *, _, and brackets inside code stay verbatim
+    code_slots: List[str] = []
+
+    def _hold_code(match: re.Match) -> str:
+        idx = len(code_slots)
+        code_slots.append(format_inline_code_html(match.group(1), dark=False))
+        return f"@@MWEPUBCODE{idx}@@"
+
+    staged = re.sub(r"`([^`]+?)`", _hold_code, text)
+    s = html.escape(staged, quote=True)
+    # Links [label](url)
+    s = re.sub(
+        r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+        r'<a href="\2">\1</a>',
+        s,
+    )
+    # Bold + Italic ***text***
+    s = re.sub(r"\*\*\*([^*]+?)\*\*\*", r"<strong><em>\1</em></strong>", s)
+    # Bold **text**
+    s = re.sub(r"\*\*([^*]+?)\*\*", r"<strong>\1</strong>", s)
+    # Italic *text*
+    s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"<em>\1</em>", s)
+    # Underline __text__
+    s = re.sub(r"__([^_]+?)__", r"<u>\1</u>", s)
+    for idx, code_html in enumerate(code_slots):
+        s = s.replace(f"@@MWEPUBCODE{idx}@@", code_html)
+    return s
+
+
+def _markdown_chapter_to_xhtml(
+    markdown_text: str,
+    *,
+    drop_caps: bool = True,
+    scene_break: str = "* * *",
+) -> str:
+    """Converts chapter Markdown prose into strictly valid XHTML5 paragraphs, headings, lists, quotes, code blocks, and scene breaks."""
+    lines = (markdown_text or "").replace("\r\n", "\n").split("\n")
+    blocks: List[str] = []
+    para_buf: List[str] = []
+    in_ul = False
+    in_ol = False
+    in_code = False
+    code_lang = ""
+    code_lines: List[str] = []
+    first_para_emitted = False
+
+    def _flush_para():
+        nonlocal first_para_emitted
+        if not para_buf:
+            return
+        raw_text = " ".join(l.strip() for l in para_buf if l.strip()).strip()
+        para_buf.clear()
+        if not raw_text:
+            return
+        if drop_caps and not first_para_emitted:
+            first_para_emitted = True
+            # Find first alphanumeric character for crisp ornamental drop cap
+            m = re.match(r'^([\s"\'“‘(\[]*)([A-Za-z0-9])(.*)$', raw_text, flags=re.DOTALL)
+            if m:
+                lead_punct, first_ch, rest = m.group(1), m.group(2), m.group(3)
+                rest_xhtml = _inline_md_to_xhtml(rest)
+                blocks.append(
+                    f'<p class="first-paragraph"><span class="dropcap">{html.escape(lead_punct + first_ch)}</span>'
+                    f"{rest_xhtml}</p>"
+                )
+                return
+        blocks.append(f"<p>{_inline_md_to_xhtml(raw_text)}</p>")
+
+    def _close_lists():
+        nonlocal in_ul, in_ol
+        if in_ul:
+            blocks.append("</ul>")
+            in_ul = False
+        if in_ol:
+            blocks.append("</ol>")
+            in_ol = False
+
+    for line in lines:
+        s = line.strip()
+
+        # Fenced code blocks (```lang ... ```) rendered via offline XHTML5 syntax highlighter
+        if s.startswith("```"):
+            _flush_para()
+            _close_lists()
+            if in_code:
+                in_code = False
+                blocks.append(
+                    highlight_to_html(
+                        "\n".join(code_lines),
+                        code_lang,
+                        dark=False,
+                        include_language_badge=bool(code_lang),
+                    )
+                )
+                code_lines = []
+                code_lang = ""
+            else:
+                in_code = True
+                code_lang = s[3:].strip()
+                code_lines = []
+            continue
+
+        if in_code:
+            code_lines.append(line)
+            continue
+
+        if not s:
+            _flush_para()
+            _close_lists()
+            continue
+
+        # Scene break markers
+        if s in ("***", "---", "* * *", "###", "❦", "— ◆ —") or re.fullmatch(r"(\*\s*){3,}|(-\s*){3,}", s):
+            _flush_para()
+            _close_lists()
+            blocks.append(f'<div class="scene-break" aria-hidden="true">{html.escape(scene_break)}</div>')
+            continue
+
+        if s.startswith("### "):
+            _flush_para()
+            _close_lists()
+            blocks.append(f"<h4>{_inline_md_to_xhtml(s[4:])}</h4>")
+        elif s.startswith("## "):
+            _flush_para()
+            _close_lists()
+            blocks.append(f"<h3>{_inline_md_to_xhtml(s[3:])}</h3>")
+        elif s.startswith("# "):
+            _flush_para()
+            _close_lists()
+            blocks.append(f"<h2>{_inline_md_to_xhtml(s[2:])}</h2>")
+        elif s.startswith("> "):
+            _flush_para()
+            _close_lists()
+            blocks.append(f"<blockquote><p>{_inline_md_to_xhtml(s[2:])}</p></blockquote>")
+        elif s.startswith("- ") or s.startswith("* "):
+            _flush_para()
+            if in_ol:
+                blocks.append("</ol>")
+                in_ol = False
+            if not in_ul:
+                blocks.append("<ul>")
+                in_ul = True
+            blocks.append(f"  <li>{_inline_md_to_xhtml(s[2:])}</li>")
+        elif re.match(r"^\d+\.\s+", s):
+            _flush_para()
+            if in_ul:
+                blocks.append("</ul>")
+                in_ul = False
+            if not in_ol:
+                blocks.append("<ol>")
+                in_ol = True
+            item_txt = re.sub(r"^\d+\.\s+", "", s)
+            blocks.append(f"  <li>{_inline_md_to_xhtml(item_txt)}</li>")
+        else:
+            _close_lists()
+            para_buf.append(s)
+
+    if in_code and code_lines:
+        blocks.append(
+            highlight_to_html(
+                "\n".join(code_lines),
+                code_lang,
+                dark=False,
+                include_language_badge=bool(code_lang),
+            )
+        )
+    _flush_para()
+    _close_lists()
+    return "\n".join(blocks)
+
+
+class Epub3Exporter:
+    """
+    Pure-Python clean-room EPUB 3 exporter & multi-device book preview engine.
+    Produces 100% OCF 3.2 / EPUB 3.2 compliant `.epub` ZIP archives.
+    """
+
+    STYLES = EPUB_CHAPTER_STYLES
+    DEVICES = BOOK_DEVICE_PROFILES
+
+    @classmethod
+    def build_stylesheet(cls, style: str = "classic", drop_caps: bool = True) -> str:
+        st_key = (style or "classic").strip().lower()
+        spec = cls.STYLES.get(st_key, cls.STYLES["classic"])
+        dropcap_css = (
+            ".dropcap {\n"
+            "  float: left;\n"
+            f"  font-family: {spec['font_heading']};\n"
+            "  font-size: 3.35em;\n"
+            "  line-height: 0.82;\n"
+            "  padding: 0.08em 0.14em 0 0;\n"
+            f"  color: {spec['dropcap_color']};\n"
+            "  font-weight: 700;\n"
+            "}\n"
+            "p.first-paragraph { text-indent: 0; }\n"
+        ) if drop_caps else ".dropcap { font-weight: inherit; }\n"
+
+        return (
+            "@charset \"UTF-8\";\n"
+            "body {\n"
+            f"  font-family: {spec['font_body']};\n"
+            "  line-height: 1.6;\n"
+            "  color: #1f2937;\n"
+            "  margin: 1.2em 1.4em;\n"
+            "}\n"
+            "header.chapter-header {\n"
+            f"  text-align: {spec['heading_align']};\n"
+            "  margin: 2.2em 0 1.8em 0;\n"
+            "  padding-bottom: 0.9em;\n"
+            f"  border-bottom: {spec['chapter_border']};\n"
+            "}\n"
+            ".chapter-number {\n"
+            f"  font-family: {spec['font_heading']};\n"
+            "  font-size: 0.85em;\n"
+            "  letter-spacing: 0.18em;\n"
+            "  text-transform: uppercase;\n"
+            f"  color: {spec['accent']};\n"
+            "  margin-bottom: 0.35em;\n"
+            "}\n"
+            ".chapter-ornament {\n"
+            "  font-size: 1.1em;\n"
+            f"  color: {spec['accent']};\n"
+            "  margin: 0.35em 0;\n"
+            "}\n"
+            "h1, h2, h3, h4 {\n"
+            f"  font-family: {spec['font_heading']};\n"
+            f"  color: {spec['accent']};\n"
+            "  page-break-after: avoid;\n"
+            "}\n"
+            "header.chapter-header h1 {\n"
+            "  font-size: 1.85em;\n"
+            "  margin: 0.2em 0;\n"
+            "}\n"
+            ".chapter-subtitle {\n"
+            "  font-style: italic;\n"
+            "  color: #4b5563;\n"
+            "  margin-top: 0.35em;\n"
+            "}\n"
+            "blockquote.epigraph {\n"
+            "  font-style: italic;\n"
+            "  margin: 0 2em 1.5em 2em;\n"
+            "  color: #4b5563;\n"
+            "  border-left: none;\n"
+            "  text-align: center;\n"
+            "}\n"
+            "p {\n"
+            f"  text-align: {spec['text_align']};\n"
+            "  margin: 0 0 0.75em 0;\n"
+            "  text-indent: 1.2em;\n"
+            "}\n"
+            "h1 + p, h2 + p, h3 + p, .scene-break + p, blockquote + p {\n"
+            "  text-indent: 0;\n"
+            "}\n"
+            + dropcap_css
+            + ".scene-break {\n"
+            "  text-align: center;\n"
+            "  margin: 1.6em 0;\n"
+            "  letter-spacing: 0.25em;\n"
+            f"  color: {spec['accent']};\n"
+            "  font-size: 1.05em;\n"
+            "}\n"
+            "blockquote {\n"
+            "  margin: 1.1em 1.6em;\n"
+            "  padding-left: 1em;\n"
+            f"  border-left: 3px solid {spec['accent']};\n"
+            "  font-style: italic;\n"
+            "  color: #374151;\n"
+            "}\n"
+            "code, code.mw-inline-code {\n"
+            "  font-family: ui-monospace, 'Consolas', 'Courier New', monospace;\n"
+            "  font-size: 0.9em;\n"
+            "  background: #f1f5f9;\n"
+            "  color: #1e293b;\n"
+            "  border: 1px solid #cbd5e1;\n"
+            "  border-radius: 4px;\n"
+            "  padding: 0.1em 0.35em;\n"
+            "}\n"
+            ".mw-code-block pre, .mw-code-block code {\n"
+            "  border: none;\n"
+            "  background: transparent;\n"
+            "  padding: 0;\n"
+            "}\n"
+            ".frontmatter-page, .backmatter-page {\n"
+            "  margin-top: 3em;\n"
+            "}\n"
+            ".title-page {\n"
+            "  text-align: center;\n"
+            "  margin-top: 22%;\n"
+            "}\n"
+            ".title-page h1 { font-size: 2.3em; margin-bottom: 0.4em; }\n"
+            ".title-page .book-subtitle { font-size: 1.2em; font-style: italic; color: #4b5563; }\n"
+            ".title-page .book-author { font-size: 1.25em; margin-top: 2em; letter-spacing: 0.08em; }\n"
+            ".title-page .book-publisher { font-size: 0.9em; margin-top: 4em; color: #6b7280; }\n"
+            ".dedication-page { text-align: center; font-style: italic; margin-top: 30%; }\n"
+            ".copyright-page p { text-indent: 0; font-size: 0.88em; color: #4b5563; text-align: left; }\n"
+        )
+
+    @classmethod
+    def _wrap_xhtml5(cls, doc_title: str, body_html: str, language: str = "en", epub_type: str = "") -> str:
+        et_attr = f' epub:type="{html.escape(epub_type)}"' if epub_type else ""
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<!DOCTYPE html>\n"
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops" '
+            f'xml:lang="{html.escape(language)}" lang="{html.escape(language)}">\n'
+            "<head>\n"
+            '  <meta charset="UTF-8"/>\n'
+            f"  <title>{html.escape(doc_title)}</title>\n"
+            '  <link rel="stylesheet" type="text/css" href="styles.css"/>\n'
+            "</head>\n"
+            f"<body{et_attr}>\n"
+            f"{body_html}\n"
+            "</body>\n"
+            "</html>\n"
+        )
+
+    @classmethod
+    def export_epub(
+        cls,
+        chapters: Union[str, Sequence[Union[Dict[str, Any], Tuple[str, str]]]],
+        output_path: str,
+        *,
+        title: str = "Untitled Book",
+        subtitle: str = "",
+        author: str = "Author",
+        language: str = "en",
+        identifier: Optional[str] = None,
+        publisher: str = "Multi-Writer Press",
+        description: str = "",
+        style: str = "classic",
+        drop_caps: bool = True,
+        scene_break: str = "* * *",
+        frontmatter: Optional[Dict[str, Any]] = None,
+        backmatter: Optional[Dict[str, Any]] = None,
+        cover_png: Optional[Union[str, bytes]] = None,
+    ) -> str:
+        """
+        Generates a 100% standards-compliant EPUB 3 `.epub` archive on disk.
+        `mimetype` is guaranteed uncompressed (`ZIP_STORED`) as the very first archive member.
+        """
+        if not output_path.lower().endswith(".epub"):
+            output_path += ".epub"
+
+        st_key = (style or "classic").strip().lower()
+        if st_key not in cls.STYLES:
+            raise ValueError(f"Unsupported EPUB style {style!r}; expected one of {sorted(cls.STYLES)}")
+        style_spec = cls.STYLES[st_key]
+
+        book_uid = identifier or f"urn:uuid:{uuid.uuid4()}"
+        modified_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        year_now = datetime.date.today().year
+
+        norm_chapters = _normalize_chapters(chapters)
+        fm = dict(frontmatter) if frontmatter is not None else {"title_page": True, "copyright": True}
+        bm = dict(backmatter) if backmatter is not None else {}
+
+        # Optional cover image bytes
+        cover_bytes: Optional[bytes] = None
+        if isinstance(cover_png, (bytes, bytearray)):
+            cover_bytes = bytes(cover_png)
+        elif isinstance(cover_png, str) and cover_png.strip():
+            if cover_png.strip().lower() == "auto":
+                cover_bytes = _generate_minimal_cover_png()
+            elif os.path.isfile(cover_png):
+                with open(cover_png, "rb") as fh:
+                    cover_bytes = fh.read()
+
+        # Collect ordered spine items: (id, href, nav_label, xhtml_content, epub_type)
+        spine_docs: List[Tuple[str, str, str, str, str]] = []
+
+        if cover_bytes is not None:
+            cover_body = (
+                '<section class="cover-page" style="text-align:center; margin:0; padding:0;">'
+                '<img src="images/cover.png" alt="Book Cover" style="max-width:100%; height:auto;"/>'
+                "</section>"
+            )
+            spine_docs.append((
+                "cover", "cover.xhtml", "Cover",
+                cls._wrap_xhtml5("Cover", cover_body, language=language, epub_type="cover"),
+                "cover",
+            ))
+
+        # Automated Frontmatter
+        if fm.get("title_page", True):
+            sub_html = f'<p class="book-subtitle">{html.escape(subtitle)}</p>' if subtitle else ""
+            tp_body = (
+                '<section class="frontmatter-page title-page">'
+                f"<h1>{html.escape(title)}</h1>"
+                f"{sub_html}"
+                f'<div class="chapter-ornament">{html.escape(style_spec["ornament"])}</div>'
+                f'<p class="book-author">{html.escape(author)}</p>'
+                f'<p class="book-publisher">{html.escape(publisher)}</p>'
+                "</section>"
+            )
+            spine_docs.append((
+                "front_title", "front_title.xhtml", "Title Page",
+                cls._wrap_xhtml5("Title Page", tp_body, language=language, epub_type="titlepage"),
+                "titlepage",
+            ))
+
+        cp_val = fm.get("copyright", True)
+        if cp_val:
+            cp_text = (
+                str(cp_val)
+                if isinstance(cp_val, str) and cp_val.strip()
+                else f"Copyright © {year_now} {author}. All rights reserved. Published by {publisher}."
+            )
+            cp_body = (
+                '<section class="frontmatter-page copyright-page">'
+                "<h2>Copyright</h2>"
+                f"<p>{html.escape(cp_text)}</p>"
+                f"<p>Identifier: {html.escape(book_uid)}</p>"
+                "</section>"
+            )
+            spine_docs.append((
+                "front_copyright", "front_copyright.xhtml", "Copyright",
+                cls._wrap_xhtml5("Copyright", cp_body, language=language, epub_type="copyright-page"),
+                "copyright-page",
+            ))
+
+        ded_val = fm.get("dedication")
+        if ded_val and str(ded_val).strip():
+            ded_body = (
+                '<section class="frontmatter-page dedication-page">'
+                f"<p>{html.escape(str(ded_val).strip())}</p>"
+                "</section>"
+            )
+            spine_docs.append((
+                "front_dedication", "front_dedication.xhtml", "Dedication",
+                cls._wrap_xhtml5("Dedication", ded_body, language=language, epub_type="dedication"),
+                "dedication",
+            ))
+
+        # Main Chapters
+        for idx, ch in enumerate(norm_chapters, 1):
+            ch_id = f"chapter_{idx:03d}"
+            ch_href = f"{ch_id}.xhtml"
+            ch_title = ch["title"]
+            ch_sub = ch.get("subtitle", "")
+            ch_epi = ch.get("epigraph", "")
+
+            header_parts = [
+                '<header class="chapter-header">',
+                f'  <div class="chapter-number">Chapter {idx}</div>',
+                f'  <div class="chapter-ornament" aria-hidden="true">{html.escape(style_spec["ornament"])}</div>',
+                f"  <h1>{html.escape(ch_title)}</h1>",
+            ]
+            if ch_sub:
+                header_parts.append(f'  <div class="chapter-subtitle">{html.escape(ch_sub)}</div>')
+            header_parts.append("</header>")
+            if ch_epi:
+                header_parts.append(f'<blockquote class="epigraph"><p>{html.escape(ch_epi)}</p></blockquote>')
+
+            prose_xhtml = _markdown_chapter_to_xhtml(
+                ch["content"],
+                drop_caps=drop_caps,
+                scene_break=scene_break,
+            )
+            ch_body = f'<section class="chapter" id="{ch_id}">\n' + "\n".join(header_parts) + "\n" + prose_xhtml + "\n</section>"
+            spine_docs.append((
+                ch_id, ch_href, ch_title,
+                cls._wrap_xhtml5(ch_title, ch_body, language=language, epub_type="bodymatter chapter"),
+                "chapter",
+            ))
+
+        # Automated Backmatter
+        ack_val = bm.get("acknowledgments") or bm.get("acknowledgements")
+        if ack_val and str(ack_val).strip():
+            ack_body = (
+                '<section class="backmatter-page acknowledgments">'
+                "<h1>Acknowledgments</h1>"
+                + _markdown_chapter_to_xhtml(str(ack_val), drop_caps=False, scene_break=scene_break)
+                + "</section>"
+            )
+            spine_docs.append((
+                "back_acknowledgments", "back_acknowledgments.xhtml", "Acknowledgments",
+                cls._wrap_xhtml5("Acknowledgments", ack_body, language=language, epub_type="acknowledgments"),
+                "acknowledgments",
+            ))
+
+        about_val = bm.get("about_author") or bm.get("about_the_author")
+        if about_val and str(about_val).strip():
+            about_body = (
+                '<section class="backmatter-page about-author">'
+                "<h1>About the Author</h1>"
+                + _markdown_chapter_to_xhtml(str(about_val), drop_caps=False, scene_break=scene_break)
+                + "</section>"
+            )
+            spine_docs.append((
+                "back_about_author", "back_about_author.xhtml", "About the Author",
+                cls._wrap_xhtml5("About the Author", about_body, language=language, epub_type="afterword"),
+                "afterword",
+            ))
+
+        # Container XML
+        container_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">\n'
+            "  <rootfiles>\n"
+            '    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>\n'
+            "  </rootfiles>\n"
+            "</container>\n"
+        )
+
+        # EPUB 3 nav.xhtml
+        nav_items = "\n".join(
+            f'      <li><a href="{href}">{html.escape(label)}</a></li>'
+            for _id, href, label, _xhtml, _et in spine_docs
+        )
+        first_chapter_href = next((href for _id, href, _lbl, _x, et in spine_docs if et == "chapter"), spine_docs[0][1])
+        nav_xhtml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<!DOCTYPE html>\n"
+            '<html xmlns="http://www.w3.org/1999/xhtml" '
+            'xmlns:epub="http://www.idpf.org/2007/ops" '
+            f'xml:lang="{html.escape(language)}" lang="{html.escape(language)}">\n'
+            "<head>\n"
+            '  <meta charset="UTF-8"/>\n'
+            "  <title>Table of Contents</title>\n"
+            '  <link rel="stylesheet" type="text/css" href="styles.css"/>\n'
+            "</head>\n"
+            "<body>\n"
+            '  <nav epub:type="toc" id="toc">\n'
+            "    <h1>Table of Contents</h1>\n"
+            "    <ol>\n"
+            f"{nav_items}\n"
+            "    </ol>\n"
+            "  </nav>\n"
+            '  <nav epub:type="landmarks" hidden="hidden">\n'
+            "    <ol>\n"
+            f'      <li><a epub:type="bodymatter" href="{first_chapter_href}">Start of Content</a></li>\n'
+            "    </ol>\n"
+            "  </nav>\n"
+            "</body>\n"
+            "</html>\n"
+        )
+
+        # Legacy EPUB 2 / Kindle toc.ncx retained alongside EPUB 3 nav.xhtml for older e-readers
+        ncx_points = "\n".join(
+            f'    <navPoint id="navPoint-{order}" playOrder="{order}">\n'
+            f"      <navLabel><text>{html.escape(label)}</text></navLabel>\n"
+            f'      <content src="{href}"/>\n'
+            "    </navPoint>"
+            for order, (_id, href, label, _x, _et) in enumerate(spine_docs, 1)
+        )
+        toc_ncx = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
+            "  <head>\n"
+            f'    <meta name="dtb:uid" content="{html.escape(book_uid)}"/>\n'
+            '    <meta name="dtb:depth" content="1"/>\n'
+            '    <meta name="dtb:totalPageCount" content="0"/>\n'
+            '    <meta name="dtb:maxPageNumber" content="0"/>\n'
+            "  </head>\n"
+            f"  <docTitle><text>{html.escape(title)}</text></docTitle>\n"
+            "  <navMap>\n"
+            f"{ncx_points}\n"
+            "  </navMap>\n"
+            "</ncx>\n"
+        )
+
+        # Package OPF 3.0
+        manifest_items = [
+            '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+            '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
+            '    <item id="css" href="styles.css" media-type="text/css"/>',
+        ]
+        if cover_bytes is not None:
+            manifest_items.append(
+                '    <item id="cover-image" href="images/cover.png" media-type="image/png" properties="cover-image"/>'
+            )
+        for doc_id, href, _lbl, _x, _et in spine_docs:
+            manifest_items.append(
+                f'    <item id="{doc_id}" href="{href}" media-type="application/xhtml+xml"/>'
+            )
+
+        spine_items = "\n".join(
+            f'    <itemref idref="{doc_id}"/>' for doc_id, _href, _lbl, _x, _et in spine_docs
+        )
+
+        desc_meta = f"    <dc:description>{html.escape(description)}</dc:description>\n" if description else ""
+        cover_meta = '    <meta name="cover" content="cover-image"/>\n' if cover_bytes is not None else ""
+        content_opf = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">\n'
+            '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
+            f'    <dc:identifier id="pub-id">{html.escape(book_uid)}</dc:identifier>\n'
+            f"    <dc:title>{html.escape(title)}</dc:title>\n"
+            f"    <dc:creator>{html.escape(author)}</dc:creator>\n"
+            f"    <dc:language>{html.escape(language)}</dc:language>\n"
+            f"    <dc:publisher>{html.escape(publisher)}</dc:publisher>\n"
+            f"{desc_meta}"
+            f'    <meta property="dcterms:modified">{modified_iso}</meta>\n'
+            f"{cover_meta}"
+            "  </metadata>\n"
+            "  <manifest>\n"
+            + "\n".join(manifest_items) + "\n"
+            "  </manifest>\n"
+            '  <spine toc="ncx">\n'
+            f"{spine_items}\n"
+            "  </spine>\n"
+            "</package>\n"
+        )
+
+        styles_css = cls.build_stylesheet(style=st_key, drop_caps=drop_caps)
+
+        out_dir = os.path.dirname(os.path.abspath(output_path))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+
+        with zipfile.ZipFile(output_path, "w") as zf:
+            # OCF 3.2 Requirement: mimetype MUST be first entry, stored uncompressed, exact ASCII bytes
+            mime_info = zipfile.ZipInfo("mimetype")
+            mime_info.compress_type = zipfile.ZIP_STORED
+            zf.writestr(mime_info, b"application/epub+zip")
+
+            zf.writestr("META-INF/container.xml", container_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/content.opf", content_opf.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/nav.xhtml", nav_xhtml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/toc.ncx", toc_ncx.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("OEBPS/styles.css", styles_css.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+
+            if cover_bytes is not None:
+                # PNG is already zlib-compressed; store uncompressed to avoid wasteful double compression
+                zf.writestr("OEBPS/images/cover.png", cover_bytes, compress_type=zipfile.ZIP_STORED)
+
+            for _doc_id, href, _lbl, xhtml_str, _et in spine_docs:
+                zf.writestr(f"OEBPS/{href}", xhtml_str.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+
+        return output_path
+
+    @classmethod
+    def render_book_device_preview_html(
+        cls,
+        chapters: Union[str, Sequence[Union[Dict[str, Any], Tuple[str, str]]]],
+        *,
+        device: str = "paperback_6x9",
+        style: str = "classic",
+        title: str = "Untitled Book",
+        author: str = "Author",
+        drop_caps: bool = True,
+        scene_break: str = "* * *",
+        dark: bool = False,
+    ) -> str:
+        """
+        Renders a standalone HTML5 book trim previewer for 'paperback_6x9', 'kindle',
+        'tablet', or 'phone' devices with ornamental chapter headers and drop caps.
+        """
+        dev_key = (device or "paperback_6x9").strip().lower()
+        if dev_key not in cls.DEVICES:
+            raise ValueError(f"Unsupported book preview device {device!r}; expected one of {sorted(cls.DEVICES)}")
+        st_key = (style or "classic").strip().lower()
+        if st_key not in cls.STYLES:
+            raise ValueError(f"Unsupported EPUB style {style!r}; expected one of {sorted(cls.STYLES)}")
+
+        dev = cls.DEVICES[dev_key]
+        st = cls.STYLES[st_key]
+        norm_chapters = _normalize_chapters(chapters)
+        book_css = cls.build_stylesheet(style=st_key, drop_caps=drop_caps)
+
+        desk_bg = "#0f172a" if dark else "#e2e8f0"
+        badge_fg = "#e2e8f0" if dark else "#334155"
+
+        chapter_sections: List[str] = []
+        for idx, ch in enumerate(norm_chapters, 1):
+            prose = _markdown_chapter_to_xhtml(ch["content"], drop_caps=drop_caps, scene_break=scene_break)
+            chapter_sections.append(
+                f'<article class="preview-chapter" data-chapter="{idx}">'
+                '<header class="chapter-header">'
+                f'<div class="chapter-number">Chapter {idx}</div>'
+                f'<div class="chapter-ornament">{html.escape(st["ornament"])}</div>'
+                f'<h1>{html.escape(ch["title"])}</h1>'
+                "</header>"
+                f"{prose}"
+                "</article>"
+            )
+
+        return (
+            "<!DOCTYPE html>\n"
+            '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            f"<title>{html.escape(title)} — {html.escape(dev['label'])} Preview</title>\n"
+            "<style>\n"
+            f"{book_css}\n"
+            f"html, body {{ background: {desk_bg}; margin: 0; padding: 24px 12px; display: flex; flex-direction: column; align-items: center; }}\n"
+            f".device-caption {{ font-family: system-ui, sans-serif; font-size: 12px; font-weight: 600; color: {badge_fg}; margin-bottom: 12px; }}\n"
+            f".device-frame {{ background: {dev['bezel_bg']}; padding: {dev['bezel_pad']}; border-radius: {dev['bezel_radius']}; box-shadow: 0 18px 40px rgba(0,0,0,0.32); }}\n"
+            f".book-viewport {{ width: {dev['width_px']}px; min-height: {dev['min_height_px']}px; background: {dev['paper_bg']}; color: {dev['ink']}; "
+            f"padding: {dev['padding']}; box-sizing: border-box; font-size: {dev['font_size']}; line-height: {dev['line_height']}; border-radius: 3px; }}\n"
+            ".running-header { display: flex; justify-content: space-between; font-size: 0.78em; color: #6b7280; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 1.4em; }\n"
+            ".device-footer { text-align: center; font-size: 0.78em; color: #6b7280; margin-top: 2em; padding-top: 0.8em; border-top: 1px solid #e5e7eb; }\n"
+            "</style>\n</head>\n<body>\n"
+            f'<div class="device-caption" data-device="{dev_key}" data-style="{st_key}">'
+            f'{html.escape(dev["label"])} · {html.escape(st["label"])}</div>\n'
+            f'<div class="device-frame device-{dev_key}">\n'
+            '  <div class="book-viewport">\n'
+            f'    <div class="running-header"><span>{html.escape(author)}</span><span>{html.escape(title)}</span></div>\n'
+            + "\n".join(chapter_sections) + "\n"
+            f'    <div class="device-footer">{html.escape(dev["footer_hint"])}</div>\n'
+            "  </div>\n"
+            "</div>\n"
+            "</body>\n</html>\n"
+        )
+
+
+def render_book_device_preview_html(
+    chapters: Union[str, Sequence[Union[Dict[str, Any], Tuple[str, str]]]],
+    *,
+    device: str = "paperback_6x9",
+    style: str = "classic",
+    title: str = "Untitled Book",
+    author: str = "Author",
+    drop_caps: bool = True,
+    scene_break: str = "* * *",
+    dark: bool = False,
+) -> str:
+    """Module-level convenience wrapper for Epub3Exporter.render_book_device_preview_html."""
+    return Epub3Exporter.render_book_device_preview_html(
+        chapters,
+        device=device,
+        style=style,
+        title=title,
+        author=author,
+        drop_caps=drop_caps,
+        scene_break=scene_break,
+        dark=dark,
+    )
+
+
+# =============================================================================
+# 2. FOUNTAIN SCREENPLAY PARSER & COURIER 12PT PDF-1.4 EXPORTER
+# =============================================================================
+
+@dataclass
+class FountainElement:
+    """Single parsed element in a Fountain screenplay."""
+    type: str  # scene_heading, action, character, dialogue, parenthetical, dual_dialogue, transition, centered, note, section, synopsis, page_break, lyric
+    text: str = ""
+    scene_number: str = ""
+    depth: int = 0
+    dual: bool = False
+    left: List["FountainElement"] = field(default_factory=list)
+    right: List["FountainElement"] = field(default_factory=list)
+
+
+@dataclass
+class FountainDocument:
+    """Complete parsed Fountain screenplay AST."""
+    title_page: Dict[str, str] = field(default_factory=dict)
+    elements: List[FountainElement] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+    sections: List[FountainElement] = field(default_factory=list)
+    synopses: List[FountainElement] = field(default_factory=list)
+
+
+class FountainParser:
+    """
+    Pure-Python clean-room parser for the open Fountain 1.1 screenplay markup format.
+    Supports Title Page metadata, Scene Headings, Action, Character cues, Dialogue,
+    Parentheticals, Dual Dialogue (^), Transitions, Centered (>...<), Notes ([[...]]),
+    Sections (#), Synopses (=), Page Breaks (===), and Lyrics (~).
+    """
+
+    SCENE_HEADING_RE = re.compile(
+        r"^(?:INT\.?/EXT\.?|EXT\.?/INT\.?|I/E\.?|INT\.?|EXT\.?|EST\.?)(?:\s|$)",
+        re.IGNORECASE,
+    )
+    SCENE_NUMBER_RE = re.compile(r"\s*#([A-Za-z0-9.\-]+)#\s*$")
+    TITLE_KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9 _\-]{0,30}):\s*(.*)$")
+    NOTE_RE = re.compile(r"\[\[(.*?)\]\]", re.DOTALL)
+
+    @classmethod
+    def _is_character_cue(cls, line: str, prev_blank: bool, next_line: Optional[str]) -> bool:
+        # Fountain 1.1 spec: a character cue must follow a blank line, precede dialogue/parenthetical,
+        # and either start with '@' (forced) or be all-uppercase outside parenthetical extensions.
+        s = line.strip()
+        if not prev_blank or not s or not (next_line and next_line.strip()):
+            return False
+        if s.startswith("@"):
+            return True
+        if s.startswith((".", "!", ">", "#", "=", "~")):
+            return False
+        if cls.SCENE_HEADING_RE.match(s):
+            return False
+        if s.endswith("TO:") or s in ("FADE IN:", "FADE OUT.", "CUT TO BLACK."):
+            return False
+        # Strip trailing dual-dialogue caret and parenthetical extensions like (V.O.)
+        core = s[:-1].strip() if s.endswith("^") else s
+        core_no_ext = re.sub(r"\s*\([^)]*\)\s*", " ", core).strip()
+        if not core_no_ext:
+            return False
+        has_alpha = any(ch.isalpha() for ch in core_no_ext)
+        return has_alpha and core_no_ext == core_no_ext.upper()
+
+    @classmethod
+    def parse(cls, text: str) -> FountainDocument:
+        doc = FountainDocument()
+        raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+        # 1. Extract Title Page metadata if document begins with key: value block
+        lines = raw.split("\n")
+        body_start_idx = 0
+        if lines and cls.TITLE_KEY_RE.match(lines[0]):
+            cur_key: Optional[str] = None
+            idx = 0
+            while idx < len(lines):
+                ln = lines[idx]
+                if not ln.strip():
+                    body_start_idx = idx + 1
+                    break
+                m_kv = cls.TITLE_KEY_RE.match(ln)
+                if m_kv and not ln.startswith((" ", "\t")):
+                    cur_key = m_kv.group(1).strip().lower()
+                    val = m_kv.group(2).strip()
+                    doc.title_page[cur_key] = val
+                elif cur_key is not None and (ln.startswith(("   ", "\t")) or ln.startswith("  ")):
+                    extra = ln.strip()
+                    if doc.title_page[cur_key]:
+                        doc.title_page[cur_key] += "\n" + extra
+                    else:
+                        doc.title_page[cur_key] = extra
+                else:
+                    # Not actually a title page block; treat whole text as script body
+                    doc.title_page.clear()
+                    body_start_idx = 0
+                    break
+                idx += 1
+            else:
+                body_start_idx = len(lines)
+
+        body_lines = lines[body_start_idx:]
+
+        # 2. Extract block / inline [[notes]] while recording them in doc.notes & elements
+        cleaned_lines: List[str] = []
+        body_str = "\n".join(body_lines)
+        # Strip boneyard /* ... */
+        body_str = re.sub(r"/\*.*?\*/", "", body_str, flags=re.DOTALL)
+
+        # Replace standalone note lines with sentinel tokens so notes appear in elements too
+        note_tokens: Dict[str, str] = {}
+        def _capture_note(match):
+            note_txt = match.group(1).strip()
+            doc.notes.append(note_txt)
+            tok = f"%%FOUNTAIN_NOTE_{len(note_tokens)}%%"
+            note_tokens[tok] = note_txt
+            return tok
+
+        body_str = cls.NOTE_RE.sub(_capture_note, body_str)
+        cleaned_lines = body_str.split("\n")
+
+        # 3. Line-by-line screenplay AST parsing
+        elements: List[FountainElement] = []
+        i = 0
+        n = len(cleaned_lines)
+        while i < n:
+            raw_ln = cleaned_lines[i]
+            s = raw_ln.strip()
+            prev_blank = (i == 0) or (not cleaned_lines[i - 1].strip())
+            next_ln = cleaned_lines[i + 1] if (i + 1) < n else None
+            next_blank = (next_ln is None) or (not next_ln.strip())
+
+            if not s:
+                i += 1
+                continue
+
+            # Standalone note element
+            if s in note_tokens:
+                elements.append(FountainElement(type="note", text=note_tokens[s]))
+                i += 1
+                continue
+
+            # Inline note stripping (notes already captured in doc.notes)
+            if "%%FOUNTAIN_NOTE_" in s:
+                for tok, ntxt in note_tokens.items():
+                    if tok in s:
+                        s = s.replace(tok, "").strip()
+                        elements.append(FountainElement(type="note", text=ntxt))
+                if not s:
+                    i += 1
+                    continue
+
+            # Page break ===
+            if re.fullmatch(r"={3,}", s):
+                elements.append(FountainElement(type="page_break", text=""))
+                i += 1
+                continue
+
+            # Section # ...
+            m_sec = re.match(r"^(#{1,6})\s*(.+)$", s)
+            if m_sec:
+                sec_el = FountainElement(type="section", text=m_sec.group(2).strip(), depth=len(m_sec.group(1)))
+                elements.append(sec_el)
+                doc.sections.append(sec_el)
+                i += 1
+                continue
+
+            # Synopsis = ...
+            if s.startswith("=") and not s.startswith("==="):
+                syn_el = FountainElement(type="synopsis", text=s[1:].strip())
+                elements.append(syn_el)
+                doc.synopses.append(syn_el)
+                i += 1
+                continue
+
+            # Centered > ... <
+            if s.startswith(">") and s.endswith("<") and len(s) >= 2:
+                elements.append(FountainElement(type="centered", text=s[1:-1].strip()))
+                i += 1
+                continue
+
+            # Forced Transition > ...
+            if s.startswith(">") and not s.endswith("<"):
+                elements.append(FountainElement(type="transition", text=s[1:].strip()))
+                i += 1
+                continue
+
+            # Lyric ~ ...
+            if s.startswith("~"):
+                elements.append(FountainElement(type="lyric", text=s[1:].strip()))
+                i += 1
+                continue
+
+            # Forced Action ! ...
+            if s.startswith("!"):
+                elements.append(FountainElement(type="action", text=s[1:].strip()))
+                i += 1
+                continue
+
+            # Scene Heading (forced .HEADING or INT./EXT.)
+            if (s.startswith(".") and len(s) > 1 and not s.startswith("..")) or (prev_blank and cls.SCENE_HEADING_RE.match(s)):
+                heading = s[1:].strip() if s.startswith(".") else s
+                scene_num = ""
+                m_sn = cls.SCENE_NUMBER_RE.search(heading)
+                if m_sn:
+                    scene_num = m_sn.group(1)
+                    heading = heading[:m_sn.start()].strip()
+                elements.append(FountainElement(type="scene_heading", text=heading.upper(), scene_number=scene_num))
+                i += 1
+                continue
+
+            # Standard Transition (UPPERCASE ending in TO: surrounded by blank lines, or FADE OUT.)
+            if prev_blank and next_blank and (
+                (s.endswith("TO:") and s == s.upper() and any(c.isalpha() for c in s))
+                or s in ("FADE IN:", "FADE OUT.", "CUT TO BLACK.")
+            ):
+                elements.append(FountainElement(type="transition", text=s))
+                i += 1
+                continue
+
+            # Character + Dialogue / Parenthetical block
+            if cls._is_character_cue(s, prev_blank, next_ln):
+                raw_char = s[1:].strip() if s.startswith("@") else s
+                is_dual = raw_char.endswith("^")
+                char_name = raw_char[:-1].strip() if is_dual else raw_char
+
+                block: List[FountainElement] = [FountainElement(type="character", text=char_name, dual=is_dual)]
+                i += 1
+                while i < n:
+                    d_raw = cleaned_lines[i]
+                    d_s = d_raw.strip()
+                    if not d_s:
+                        break
+                    # Strip any inline notes captured
+                    if "%%FOUNTAIN_NOTE_" in d_s:
+                        for tok, ntxt in note_tokens.items():
+                            if tok in d_s:
+                                d_s = d_s.replace(tok, "").strip()
+                        if not d_s:
+                            i += 1
+                            continue
+                    if d_s.startswith("(") and d_s.endswith(")"):
+                        block.append(FountainElement(type="parenthetical", text=d_s))
+                    else:
+                        if block and block[-1].type == "dialogue":
+                            block[-1].text += "\n" + d_s
+                        else:
+                            block.append(FountainElement(type="dialogue", text=d_s))
+                    i += 1
+
+                if is_dual:
+                    # Dual dialogue ('^') retroactively pairs this speaker block side-by-side with the
+                    # immediately preceding character/parenthetical/dialogue block on the element stack.
+                    left_block: List[FountainElement] = []
+                    while elements and elements[-1].type in ("dialogue", "parenthetical", "character"):
+                        popped = elements.pop()
+                        left_block.insert(0, popped)
+                        if popped.type == "character":
+                            break
+                    if left_block:
+                        elements.append(FountainElement(
+                            type="dual_dialogue",
+                            text=f"{left_block[0].text} / {char_name}",
+                            dual=True,
+                            left=left_block,
+                            right=block,
+                        ))
+                    else:
+                        elements.extend(block)
+                else:
+                    elements.extend(block)
+                continue
+
+            # Default: Action paragraph (coalesce consecutive non-blank lines)
+            action_lines = [s]
+            i += 1
+            while i < n and cleaned_lines[i].strip():
+                nxt = cleaned_lines[i].strip()
+                if nxt in note_tokens or nxt.startswith(("#", "=", ">", ".")):
+                    break
+                if "%%FOUNTAIN_NOTE_" in nxt:
+                    for tok in note_tokens:
+                        nxt = nxt.replace(tok, "").strip()
+                if nxt:
+                    action_lines.append(nxt)
+                i += 1
+            elements.append(FountainElement(type="action", text="\n".join(action_lines)))
+
+        doc.elements = elements
+        return doc
+
+
+def _strip_fountain_emphasis(text: str) -> str:
+    s = re.sub(r"\*\*\*([^*]+?)\*\*\*", r"\1", text)
+    s = re.sub(r"\*\*([^*]+?)\*\*", r"\1", s)
+    s = re.sub(r"\*([^*]+?)\*", r"\1", s)
+    s = re.sub(r"_([^_]+?)_", r"\1", s)
+    return s
+
+
+def _fountain_inline_html(text: str) -> str:
+    s = html.escape(text, quote=True)
+    s = re.sub(r"\*\*\*([^*]+?)\*\*\*", r"<strong><em>\1</em></strong>", s)
+    s = re.sub(r"\*\*([^*]+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"\*([^*]+?)\*", r"<em>\1</em>", s)
+    s = re.sub(r"_([^_]+?)_", r"<u>\1</u>", s)
+    return s.replace("\n", "<br/>")
+
+
+def _pdf_safe_text(text: str) -> bytes:
+    """Encodes text safely into WinAnsi/cp1252 PDF string literal bytes with escaped parens/backslashes."""
+    # Transliterate Unicode smart punctuation to WinAnsi/cp1252 and backslash-escape PDF literal delimiters
+    repl = (
+        text.replace("\u2014", "--")
+        .replace("\u2013", "-")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2026", "...")
+        .replace("\u00a0", " ")
+    )
+    raw = repl.encode("cp1252", errors="replace")
+    out = bytearray()
+    for b in raw:
+        if b in (ord("\\"), ord("("), ord(")")):
+            out.append(ord("\\"))
+        out.append(b)
+    return bytes(out)
+
+
+class FountainExporter:
+    """
+    Exports parsed Fountain screenplays to:
+    1. Formatted Courier 12pt Hollywood screenplay HTML preview.
+    2. Valid pure-Python PDF-1.4 standard 1-page-per-minute Courier 12pt screenplay PDF.
+    """
+
+    # Industry US Letter Courier 12pt metrics (72 pt = 1 inch, char width = 7.2 pt)
+    PAGE_W = 612.0
+    PAGE_H = 792.0
+    TOP_Y = 720.0        # 1.0 in top margin
+    BOTTOM_Y = 72.0      # 1.0 in bottom margin
+    LINE_H = 12.0        # 12 pt leading -> 54 lines/page (~1 min/page)
+    CHAR_W = 7.2         # Courier 12pt fixed advance
+
+    X_ACTION = 108.0     # 1.5 in left margin
+    X_DIALOGUE = 180.0   # 2.5 in left margin
+    X_PAREN = 223.0      # 3.1 in left margin
+    X_CHAR = 266.0       # 3.7 in left margin
+    X_RIGHT_EDGE = 540.0 # 7.5 in (1.0 in right margin)
+
+    @classmethod
+    def _ensure_doc(cls, doc_or_text: Union[FountainDocument, str]) -> FountainDocument:
+        if isinstance(doc_or_text, FountainDocument):
+            return doc_or_text
+        return FountainParser.parse(str(doc_or_text or ""))
+
+    @classmethod
+    def export_html(
+        cls,
+        doc_or_text: Union[FountainDocument, str],
+        *,
+        dark: bool = False,
+        include_notes: bool = False,
+    ) -> str:
+        """Exports a Fountain screenplay to a clean Courier 12pt industry-formatted HTML preview."""
+        doc = cls._ensure_doc(doc_or_text)
+        desk_bg = "#0f172a" if dark else "#e2e8f0"
+        title_str = doc.title_page.get("title", "Screenplay")
+
+        parts: List[str] = []
+        if doc.title_page:
+            tp_lines = ['<section class="title-page">']
+            if doc.title_page.get("title"):
+                tp_lines.append(f'<div class="tp-title">{_fountain_inline_html(doc.title_page["title"].upper())}</div>')
+            if doc.title_page.get("credit"):
+                tp_lines.append(f'<div class="tp-credit">{_fountain_inline_html(doc.title_page["credit"])}</div>')
+            if doc.title_page.get("author") or doc.title_page.get("authors"):
+                auth = doc.title_page.get("author") or doc.title_page.get("authors") or ""
+                tp_lines.append(f'<div class="tp-author">{_fountain_inline_html(auth)}</div>')
+            if doc.title_page.get("source"):
+                tp_lines.append(f'<div class="tp-source">{_fountain_inline_html(doc.title_page["source"])}</div>')
+            footer_meta = []
+            for k in ("draft date", "contact", "copyright"):
+                if doc.title_page.get(k):
+                    footer_meta.append(f'<div>{_fountain_inline_html(doc.title_page[k])}</div>')
+            if footer_meta:
+                tp_lines.append(f'<div class="tp-footer">{"".join(footer_meta)}</div>')
+            tp_lines.append("</section><hr class=\"page-break\"/>")
+            parts.append("\n".join(tp_lines))
+
+        def _render_sub_block(items: List[FountainElement]) -> str:
+            out_s = []
+            for sub in items:
+                if sub.type == "character":
+                    out_s.append(f'<div class="dual-character">{_fountain_inline_html(sub.text)}</div>')
+                elif sub.type == "parenthetical":
+                    out_s.append(f'<div class="dual-paren">{_fountain_inline_html(sub.text)}</div>')
+                elif sub.type == "dialogue":
+                    out_s.append(f'<div class="dual-dialogue-text">{_fountain_inline_html(sub.text)}</div>')
+            return "".join(out_s)
+
+        for el in doc.elements:
+            if el.type == "scene_heading":
+                num_span = f'<span class="scene-num">{html.escape(el.scene_number)}</span> ' if el.scene_number else ""
+                parts.append(f'<div class="scene-heading">{num_span}{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "action":
+                parts.append(f'<div class="action">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "character":
+                parts.append(f'<div class="character">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "parenthetical":
+                parts.append(f'<div class="parenthetical">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "dialogue":
+                parts.append(f'<div class="dialogue">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "dual_dialogue":
+                parts.append(
+                    '<div class="dual-dialogue">'
+                    f'<div class="dual-col">{_render_sub_block(el.left)}</div>'
+                    f'<div class="dual-col">{_render_sub_block(el.right)}</div>'
+                    "</div>"
+                )
+            elif el.type == "transition":
+                parts.append(f'<div class="transition">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "centered":
+                parts.append(f'<div class="centered">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "lyric":
+                parts.append(f'<div class="lyric">{_fountain_inline_html(el.text)}</div>')
+            elif el.type == "page_break":
+                parts.append('<hr class="page-break"/>')
+            elif el.type == "note" and include_notes:
+                parts.append(f'<div class="note">[[{_fountain_inline_html(el.text)}]]</div>')
+            elif el.type == "section" and include_notes:
+                parts.append(f'<div class="section">{"#" * max(1, el.depth)} {_fountain_inline_html(el.text)}</div>')
+            elif el.type == "synopsis" and include_notes:
+                parts.append(f'<div class="synopsis">= {_fountain_inline_html(el.text)}</div>')
+
+        return (
+            "<!DOCTYPE html>\n"
+            '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            f"<title>{html.escape(title_str)} — Fountain Screenplay</title>\n"
+            "<style>\n"
+            f"body {{ background: {desk_bg}; margin: 0; padding: 24px 12px; display: flex; justify-content: center; }}\n"
+            ".screenplay-page { width: 8.5in; min-height: 11in; background: #ffffff; color: #111827; "
+            "font-family: 'Courier Prime', 'Courier New', Courier, monospace; font-size: 12pt; line-height: 1.05; "
+            "padding: 1in 1in 1in 1.5in; box-sizing: border-box; box-shadow: 0 10px 30px rgba(0,0,0,0.22); }\n"
+            ".title-page { text-align: center; padding: 2.2in 0 1.4in 0; }\n"
+            ".tp-title { font-weight: bold; text-decoration: underline; margin-bottom: 18pt; }\n"
+            ".tp-credit, .tp-author, .tp-source { margin-bottom: 12pt; }\n"
+            ".tp-footer { text-align: left; margin-top: 2in; font-size: 11pt; }\n"
+            ".scene-heading { font-weight: bold; text-transform: uppercase; margin: 18pt 0 10pt 0; }\n"
+            ".action { margin: 0 0 12pt 0; }\n"
+            ".character { margin: 12pt 0 0 2.2in; text-transform: uppercase; }\n"
+            ".parenthetical { margin: 0 0 0 1.6in; width: 2.2in; }\n"
+            ".dialogue { margin: 0 0 10pt 1.0in; width: 3.5in; }\n"
+            ".dual-dialogue { display: flex; gap: 0.4in; margin: 12pt 0; }\n"
+            ".dual-col { flex: 1; }\n"
+            ".dual-character { text-align: center; text-transform: uppercase; margin-bottom: 2pt; }\n"
+            ".dual-paren { text-align: center; font-style: italic; }\n"
+            ".transition { text-align: right; text-transform: uppercase; margin: 12pt 0; }\n"
+            ".centered { text-align: center; margin: 12pt 0; }\n"
+            ".lyric { font-style: italic; margin: 6pt 0 6pt 1.0in; }\n"
+            ".note { background: #fef3c7; color: #92400e; padding: 4px 8px; margin: 8pt 0; font-size: 10pt; }\n"
+            ".page-break { border: none; border-top: 1px dashed #94a3b8; margin: 24pt 0; }\n"
+            "</style>\n</head>\n<body>\n"
+            '<div class="screenplay-page">\n'
+            + "\n".join(parts) + "\n"
+            "</div>\n</body>\n</html>\n"
+        )
+
+    @classmethod
+    def _layout_pages(
+        cls,
+        doc: FountainDocument,
+        *,
+        include_title_page: bool = True,
+    ) -> List[List[Tuple[float, float, str, str]]]:
+        """
+        Lays out screenplay elements into exact Courier 12pt PDF pages.
+        Each page is a list of `(x, y, font_key, text)` drawing instructions.
+        Font keys: 'F1'=Courier, 'F2'=Courier-Bold, 'F3'=Courier-Oblique.
+        """
+        pages: List[List[Tuple[float, float, str, str]]] = []
+
+        # Optional Title Page (unnumbered, standard WGA layout)
+        if include_title_page and doc.title_page:
+            tp_ops: List[Tuple[float, float, str, str]] = []
+            y_center = 504.0  # ~4 inches from top
+            for key, font_k, uppercase in (
+                ("title", "F2", True),
+                ("credit", "F1", False),
+                ("author", "F1", False),
+                ("authors", "F1", False),
+                ("source", "F1", False),
+            ):
+                val = doc.title_page.get(key)
+                if not val:
+                    continue
+                for line in str(val).split("\n"):
+                    txt = _strip_fountain_emphasis(line.strip())
+                    if uppercase:
+                        txt = txt.upper()
+                    x_pos = max(cls.X_ACTION, (cls.PAGE_W - len(txt) * cls.CHAR_W) / 2.0)
+                    tp_ops.append((x_pos, y_center, font_k, txt))
+                    y_center -= cls.LINE_H
+                y_center -= cls.LINE_H
+
+            y_bot = 144.0
+            for key in ("draft date", "contact", "copyright"):
+                val = doc.title_page.get(key)
+                if not val:
+                    continue
+                for line in str(val).split("\n"):
+                    txt = _strip_fountain_emphasis(line.strip())
+                    tp_ops.append((cls.X_ACTION, y_bot, "F1", txt))
+                    y_bot -= cls.LINE_H
+                y_bot -= cls.LINE_H * 0.5
+
+            pages.append(tp_ops)
+
+        # Script body pages
+        cur_page: List[Tuple[float, float, str, str]] = []
+        y = cls.TOP_Y
+        script_page_num = 1
+
+        def _new_script_page():
+            nonlocal cur_page, y, script_page_num
+            if cur_page:
+                pages.append(cur_page)
+            cur_page = []
+            script_page_num += 1
+            y = cls.TOP_Y
+            # Academy/WGA convention: page numbers top-right starting on page 2
+            num_txt = f"{script_page_num}."
+            cur_page.append((cls.X_RIGHT_EDGE - len(num_txt) * cls.CHAR_W, cls.PAGE_H - 36.0, "F1", num_txt))
+
+        def _ensure_space(lines_needed: int):
+            if y - (lines_needed * cls.LINE_H) < cls.BOTTOM_Y and cur_page:
+                _new_script_page()
+
+        def _draw_wrapped(text: str, x: float, width_chars: int, font_k: str = "F1", blank_after: int = 0):
+            nonlocal y
+            clean = _strip_fountain_emphasis(text)
+            wrapped_lines: List[str] = []
+            for raw_l in clean.split("\n"):
+                wl = textwrap.wrap(raw_l, width=width_chars, break_long_words=True) or [""]
+                wrapped_lines.extend(wl)
+            for wl in wrapped_lines:
+                if y < cls.BOTTOM_Y:
+                    _new_script_page()
+                cur_page.append((x, y, font_k, wl))
+                y -= cls.LINE_H
+            y -= blank_after * cls.LINE_H
+
+        for el in doc.elements:
+            if el.type in ("note", "section", "synopsis"):
+                continue  # Non-printing screenplay markup
+
+            if el.type == "page_break":
+                if cur_page:
+                    _new_script_page()
+                continue
+
+            if el.type == "scene_heading":
+                _ensure_space(3)
+                if cur_page and y < cls.TOP_Y:
+                    y -= cls.LINE_H
+                label = f"{el.scene_number}  {el.text}" if el.scene_number else el.text
+                _draw_wrapped(label.upper(), cls.X_ACTION, 60, font_k="F2", blank_after=1)
+
+            elif el.type == "action":
+                _draw_wrapped(el.text, cls.X_ACTION, 60, font_k="F1", blank_after=1)
+
+            elif el.type == "character":
+                _ensure_space(3)
+                _draw_wrapped(el.text.upper(), cls.X_CHAR, 38, font_k="F1", blank_after=0)
+
+            elif el.type == "parenthetical":
+                _draw_wrapped(el.text, cls.X_PAREN, 25, font_k="F1", blank_after=0)
+
+            elif el.type == "dialogue":
+                _draw_wrapped(el.text, cls.X_DIALOGUE, 35, font_k="F1", blank_after=1)
+
+            elif el.type == "dual_dialogue":
+                def _flatten_dual_col(items: List[FountainElement]) -> List[Tuple[str, str, int]]:
+                    # (text, font, extra_indent_pt)
+                    col_rows: List[Tuple[str, str, int]] = []
+                    for sub in items:
+                        clean = _strip_fountain_emphasis(sub.text)
+                        if sub.type == "character":
+                            col_rows.append((clean.upper(), "F1", 36))
+                        elif sub.type == "parenthetical":
+                            for wl in (textwrap.wrap(clean, width=20) or [clean]):
+                                col_rows.append((wl, "F1", 18))
+                        elif sub.type == "dialogue":
+                            for raw_l in clean.split("\n"):
+                                for wl in (textwrap.wrap(raw_l, width=24) or [""]):
+                                    col_rows.append((wl, "F1", 0))
+                    return col_rows
+
+                # Side-by-side dual dialogue columns: left block starts at 118 pt, right block at 338 pt
+                left_rows = _flatten_dual_col(el.left)
+                right_rows = _flatten_dual_col(el.right)
+                max_rows = max(len(left_rows), len(right_rows))
+                _ensure_space(max_rows + 1)
+                for r_i in range(max_rows):
+                    if y < cls.BOTTOM_Y:
+                        _new_script_page()
+                    if r_i < len(left_rows):
+                        txt_l, fk_l, ind_l = left_rows[r_i]
+                        cur_page.append((118.0 + ind_l, y, fk_l, txt_l))
+                    if r_i < len(right_rows):
+                        txt_r, fk_r, ind_r = right_rows[r_i]
+                        cur_page.append((338.0 + ind_r, y, fk_r, txt_r))
+                    y -= cls.LINE_H
+                y -= cls.LINE_H
+
+            elif el.type == "transition":
+                _ensure_space(2)
+                txt = _strip_fountain_emphasis(el.text).upper()
+                x_tr = max(396.0, cls.X_RIGHT_EDGE - len(txt) * cls.CHAR_W)
+                if y < cls.BOTTOM_Y:
+                    _new_script_page()
+                cur_page.append((x_tr, y, "F1", txt))
+                y -= 2 * cls.LINE_H
+
+            elif el.type == "centered":
+                for raw_l in _strip_fountain_emphasis(el.text).split("\n"):
+                    for wl in (textwrap.wrap(raw_l, width=56) or [""]):
+                        if y < cls.BOTTOM_Y:
+                            _new_script_page()
+                        x_c = max(cls.X_ACTION, cls.X_ACTION + (432.0 - len(wl) * cls.CHAR_W) / 2.0)
+                        cur_page.append((x_c, y, "F1", wl))
+                        y -= cls.LINE_H
+                y -= cls.LINE_H
+
+            elif el.type == "lyric":
+                _draw_wrapped(el.text, cls.X_DIALOGUE, 38, font_k="F3", blank_after=1)
+
+        if cur_page or not pages:
+            pages.append(cur_page)
+
+        return pages
+
+    @classmethod
+    def estimate_page_count(
+        cls,
+        doc_or_text: Union[FountainDocument, str],
+        *,
+        include_title_page: bool = False,
+    ) -> int:
+        """Estimates screenplay length in standard 1-page-per-minute Courier 12pt pages."""
+        doc = cls._ensure_doc(doc_or_text)
+        return len(cls._layout_pages(doc, include_title_page=include_title_page))
+
+    @classmethod
+    def build_screenplay_pdf_bytes(
+        cls,
+        doc_or_text: Union[FountainDocument, str],
+        *,
+        include_title_page: bool = True,
+    ) -> Tuple[bytes, int]:
+        """Builds a valid pure-Python PDF-1.4 document with Courier 12pt standard screenplay layout."""
+        doc = cls._ensure_doc(doc_or_text)
+        pages = cls._layout_pages(doc, include_title_page=include_title_page)
+
+        # PDF object ID allocation:
+        # 1: Catalog
+        # 2: Pages
+        # 3: Font F1 (Courier)
+        # 4: Font F2 (Courier-Bold)
+        # 5: Font F3 (Courier-Oblique)
+        # 6: Info dict
+        # 7..(6+2*N): alternating Content stream & Page dict per page
+        objects: List[Tuple[int, bytes]] = []
+
+        font_f1 = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"
+        font_f2 = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>"
+        font_f3 = b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Oblique /Encoding /WinAnsiEncoding >>"
+
+        title_meta = _pdf_safe_text(doc.title_page.get("title", "Screenplay"))
+        author_meta = _pdf_safe_text(doc.title_page.get("author", doc.title_page.get("authors", "")))
+        info_obj = (
+            b"<< /Title (" + title_meta + b") /Author (" + author_meta
+            + b") /Creator (Multi-Writer Fountain Screenplay Engine) >>"
+        )
+
+        page_obj_ids: List[int] = []
+        page_pairs: List[Tuple[int, bytes, int, bytes]] = []
+        next_id = 7
+        for ops in pages:
+            content_id = next_id
+            page_id = next_id + 1
+            next_id += 2
+            page_obj_ids.append(page_id)
+
+            stream_lines = [b"BT"]
+            cur_font = None
+            for x_pt, y_pt, fk, txt in ops:
+                if fk != cur_font:
+                    stream_lines.append(f"/{fk} 12 Tf".encode("ascii"))
+                    cur_font = fk
+                safe_bytes = _pdf_safe_text(txt)
+                stream_lines.append(
+                    f"1 0 0 1 {x_pt:.2f} {y_pt:.2f} Tm (".encode("ascii") + safe_bytes + b") Tj"
+                )
+            stream_lines.append(b"ET\n")
+            stream_data = b"\n".join(stream_lines)
+            content_obj = (
+                f"<< /Length {len(stream_data)} >>\nstream\n".encode("ascii")
+                + stream_data
+                + b"endstream"
+            )
+            page_obj = (
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {int(cls.PAGE_W)} {int(cls.PAGE_H)}] "
+                f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> "
+                f"/Contents {content_id} 0 R >>"
+            ).encode("ascii")
+            page_pairs.append((content_id, content_obj, page_id, page_obj))
+
+        kids_ref = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+        catalog_obj = b"<< /Type /Catalog /Pages 2 0 R >>"
+        pages_obj = f"<< /Type /Pages /Kids [ {kids_ref} ] /Count {len(page_obj_ids)} >>".encode("ascii")
+
+        objects.append((1, catalog_obj))
+        objects.append((2, pages_obj))
+        objects.append((3, font_f1))
+        objects.append((4, font_f2))
+        objects.append((5, font_f3))
+        objects.append((6, info_obj))
+        for c_id, c_obj, p_id, p_obj in page_pairs:
+            objects.append((c_id, c_obj))
+            objects.append((p_id, p_obj))
+
+        # Assemble PDF-1.4 byte stream: binary comment line flags 8-bit content; xref uses exact 10-digit offsets
+        buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+        offsets: Dict[int, int] = {}
+        for obj_id, obj_body in objects:
+            offsets[obj_id] = len(buf)
+            buf.extend(f"{obj_id} 0 obj\n".encode("ascii"))
+            buf.extend(obj_body)
+            buf.extend(b"\nendobj\n")
+
+        xref_offset = len(buf)
+        total_objs = len(objects) + 1
+        buf.extend(f"xref\n0 {total_objs}\n".encode("ascii"))
+        buf.extend(b"0000000000 65535 f \n")
+        for obj_id in range(1, total_objs):
+            buf.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
+
+        buf.extend(
+            f"trailer\n<< /Size {total_objs} /Root 1 0 R /Info 6 0 R >>\n"
+            f"startxref\n{xref_offset}\n%%EOF\n".encode("ascii")
+        )
+        return bytes(buf), len(pages)
+
+    @classmethod
+    def export_screenplay_pdf(
+        cls,
+        doc_or_text: Union[FountainDocument, str],
+        output_path: str,
+        *,
+        include_title_page: bool = True,
+    ) -> str:
+        """Writes a standard 1-page-per-minute Courier 12pt screenplay PDF to `output_path`."""
+        if not output_path.lower().endswith(".pdf"):
+            output_path += ".pdf"
+        pdf_bytes, _page_count = cls.build_screenplay_pdf_bytes(
+            doc_or_text,
+            include_title_page=include_title_page,
+        )
+        out_dir = os.path.dirname(os.path.abspath(output_path))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(output_path, "wb") as fh:
+            fh.write(pdf_bytes)
+        return output_path

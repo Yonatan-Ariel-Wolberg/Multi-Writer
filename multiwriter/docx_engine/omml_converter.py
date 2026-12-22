@@ -1,8 +1,22 @@
-"""
-Native OOXML Math (OMML <m:oMathPara> / <m:oMath>) Converter for Multi-Writer.
-Converts LaTeX display math environments (equation, align, aligned, gather, gathered,
-split, cases, subequations, matrices, arrays, \\[...\\]) into editable, infinite-zoom
-ISO/IEC 29500 Word OMML XML.
+r"""
+Multi-Writer — Native OOXML Math (OMML) LaTeX Equation Converter
+======================================================================
+Module:       multiwriter.docx_engine.omml_converter
+Layer:        Dual-Engine Compiler
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (re); lxml.etree; multiwriter.parser.bib_resolver
+
+Purpose:
+    Translates LaTeX display math environments (`equation`, `align`, `aligned`,
+    `gather`, `split`, `cases`, `subequations`, matrices/arrays, and `\[...\]`)
+    into native, editable ISO/IEC 29500 Word OMML (`<m:oMathPara>`/`<m:oMath>`)
+    XML trees styled in Cambria Math.
+
+Key Invariants & Design Notes:
+    - Emits unified `<m:eqArr>` arrays with `<m:aln/>` alignment anchors for
+      multi-line `align`/`split` blocks and native `<m:m>` grids for matrices.
+    - Tracks per-line `\label{}` and `\nonumber`/`\notag` inside `subequations`
+      so sub-numbered rows (`1.1a`, `1.1b`) align with LaTeX `.aux` numbering.
 """
 
 import re
@@ -30,6 +44,7 @@ def _omval(tag: str, val: str):
 
 
 def _om_w_rpr(size_pt: float = 10.5, bold: bool = False):
+    # Word OMML runs require Cambria Math across all 4 font slots for native vector rendering
     rpr = etree.Element(f"{{{W_NS}}}rPr")
     rf = etree.SubElement(rpr, f"{{{W_NS}}}rFonts")
     for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
@@ -342,6 +357,7 @@ def _find_matching_env_end(s: str, env_name: str, search_start: int) -> int:
 
 
 def _split_top_level(s: str, sep: str) -> List[str]:
+    # Split on `\\` or `&` strictly outside nested braces and inner \begin{...}...\end{...} blocks
     parts: List[str] = []
     buf: List[str] = []
     i = 0
