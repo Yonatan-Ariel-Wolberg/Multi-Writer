@@ -25,6 +25,7 @@ Key Invariants & Design Notes:
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from multi_writer.ui.theme import get_theme_tokens, normalize_theme_mode
 from multi_writer.ui.qt_compat import (
     QtWidgets,
     QtCore,
@@ -699,23 +700,17 @@ class LocalContextDock(QDockWidget):
                 self._emit_entity_clicked(entity_type, curr)
                 return
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the entity tracker lists and labels."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
-            header_style = "color: #e2e8f0;"
-            hint_style = "color: #94a3b8; font-size: 11px;"
-            list_style = (
-                "QListWidget { background-color: #0f172a; color: #f8fafc; "
-                "border: 1px solid #334155; border-radius: 4px; padding: 2px; }"
-            )
-        else:
-            header_style = "color: #0f172a;"
-            hint_style = "color: #64748b; font-size: 11px;"
-            list_style = (
-                "QListWidget { background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px; }"
-            )
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Sepia styling to the entity tracker lists and labels."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        header_style = f"color: {t['text']}; font-weight: 600;"
+        hint_style = f"color: {t['text_muted']}; font-size: 11px;"
+        list_style = (
+            f"QListWidget {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 3px; }}"
+        )
         self.lbl_hint.setStyleSheet(hint_style)
         for lbl in (self.lbl_chars, self.lbl_locs, self.lbl_orgs):
             lbl.setStyleSheet(header_style)
@@ -1965,63 +1960,55 @@ class AntigravityDock(QDockWidget):
     # ------------------------------------------------------------------
 
     def _style_status_label(self) -> None:
+        theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+        t = get_theme_tokens(self._is_dark_theme, mode=theme_mode)
         if self._is_dark_theme:
             palette = {
-                "ready": ("#064e3b", "#a7f3d0", "#10b981"),
-                "standby": ("#451a03", "#fde68a", "#f59e0b"),
-                "heuristic": ("#172554", "#bfdbfe", "#3b82f6"),
+                "ready": ("#122b23", "#8de4c1", t["success"]),
+                "standby": ("#2e2313", "#f0c97a", t["warning"]),
+                "heuristic": (t["accent_subtle"], t["selection_text"], t["accent"]),
+            }
+        elif theme_mode == "sepia":
+            palette = {
+                "ready": ("#e4efe5", "#20593c", t["success"]),
+                "standby": ("#f2e5cb", "#7d4d0e", t["warning"]),
+                "heuristic": (t["accent_subtle"], t["selection_text"], t["accent"]),
             }
         else:
             palette = {
-                "ready": ("#ecfdf5", "#065f46", "#10b981"),
-                "standby": ("#fffbeb", "#92400e", "#f59e0b"),
-                "heuristic": ("#eff6ff", "#1e40af", "#3b82f6"),
+                "ready": ("#e8f5ee", "#186444", t["success"]),
+                "standby": ("#fbf1df", "#8a560f", t["warning"]),
+                "heuristic": (t["accent_subtle"], t["selection_text"], t["accent"]),
             }
         bg, fg, border = palette.get(self._status_kind, palette["heuristic"])
         self.lbl_ai_status.setStyleSheet(
             f"background-color: {bg}; color: {fg}; border: 1px solid {border}; "
-            "border-radius: 6px; padding: 5px 8px; font-size: 11px; font-weight: 600;"
+            "border-radius: 6px; padding: 5px 9px; font-size: 11px; font-weight: 600;"
         )
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to every control in the Offline AI dock."""
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Sepia styling to every control in the Offline AI dock."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
         self._style_status_label()
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
 
-        if self._is_dark_theme:
-            index_style = (
-                "background-color: #1e293b; color: #cbd5e1; border: 1px solid #334155; "
-                "border-radius: 5px; padding: 4px 7px; font-size: 11px;"
-            )
-            label_style = "color: #cbd5e1; font-size: 11px; font-weight: 600;"
-            hint_style = "color: #94a3b8; font-size: 11px;"
-            warn_style = "color: #fbbf24; font-size: 11px;"
-            input_style = (
-                "background-color: #0f172a; color: #f8fafc; "
-                "border: 1px solid #334155; border-radius: 5px; padding: 4px 6px;"
-            )
-            check_style = "color: #e2e8f0; font-size: 11px;"
-            browser_style = (
-                "QTextBrowser { background-color: #0f172a; color: #e2e8f0; "
-                "border: 1px solid #334155; border-radius: 6px; padding: 6px; }"
-            )
-        else:
-            index_style = (
-                "background-color: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; "
-                "border-radius: 5px; padding: 4px 7px; font-size: 11px;"
-            )
-            label_style = "color: #334155; font-size: 11px; font-weight: 600;"
-            hint_style = "color: #64748b; font-size: 11px;"
-            warn_style = "color: #b45309; font-size: 11px;"
-            input_style = (
-                "background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px;"
-            )
-            check_style = "color: #0f172a; font-size: 11px;"
-            browser_style = (
-                "QTextBrowser { background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; }"
-            )
+        index_style = (
+            f"background-color: {t['surface_alt']}; color: {t['text_muted']}; border: 1px solid {t['border']}; "
+            f"border-radius: 5px; padding: 5px 8px; font-size: 11px;"
+        )
+        label_style = f"color: {t['text_muted']}; font-size: 11px; font-weight: 600;"
+        hint_style = f"color: {t['text_muted']}; font-size: 11px;"
+        warn_style = f"color: {t['warning']}; font-size: 11px;"
+        input_style = (
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 7px;"
+        )
+        check_style = f"color: {t['text']}; font-size: 11px;"
+        browser_style = (
+            f"QTextBrowser {{ background-color: {t['editor_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 6px; padding: 8px 10px; }}"
+        )
 
         self.lbl_project_index.setStyleSheet(index_style)
         for lbl in (self.lbl_scope, self.lbl_model, self.lbl_threads, self.lbl_skill, self.lbl_preset):

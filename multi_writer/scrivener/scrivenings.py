@@ -26,22 +26,28 @@ import html
 import re
 from typing import List, Tuple, Dict, Any, Optional
 
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
     QtWidgets,
+    QtCore,
     QtGui,
     Signal,
     pyqtSignal,
 )
 
-if QT_AVAILABLE and QtWidgets is not None and QtGui is not None:
+if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
     QWidget = QtWidgets.QWidget
     QVBoxLayout = QtWidgets.QVBoxLayout
     QHBoxLayout = QtWidgets.QHBoxLayout
     QLabel = QtWidgets.QLabel
     QPushButton = QtWidgets.QPushButton
     QPlainTextEdit = QtWidgets.QPlainTextEdit
+    QTextBrowser = QtWidgets.QTextBrowser
+    QSplitter = QtWidgets.QSplitter
+    QComboBox = QtWidgets.QComboBox
+    Qt = QtCore.Qt
     QFont = QtGui.QFont
 else:
 
@@ -97,6 +103,43 @@ else:
     class QLabel(_DummyWidget): pass
     class QPushButton(_DummyWidget): pass
     class QPlainTextEdit(_DummyWidget): pass
+
+    class _DummyScrollBar:
+        def __init__(self):
+            self._val = 0
+        def value(self): return self._val
+        def setValue(self, v): self._val = int(v)
+
+    class QTextBrowser(_DummyWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._html = ""
+            self._vbar = _DummyScrollBar()
+        def setOpenExternalLinks(self, *a): pass
+        def setHtml(self, h): self._html = str(h)
+        def toHtml(self): return self._html
+        def verticalScrollBar(self): return self._vbar
+
+    class QSplitter(_DummyWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._sizes = [550, 550]
+        def setSizes(self, s): self._sizes = list(s)
+
+    class QComboBox(_DummyWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._items = []
+            self._idx = 0
+            self.currentTextChanged = _DummySignal()
+        def addItems(self, items): self._items.extend(list(items))
+        def currentText(self):
+            return self._items[self._idx] if 0 <= self._idx < len(self._items) else ""
+
+    class Qt:
+        class Orientation:
+            Horizontal = 1
+            Vertical = 2
 
     class QFont:
         def __init__(self, *a, **k): pass
@@ -211,8 +254,11 @@ class ScriveningsEditor(QWidget):
         self.current_folder_id: Optional[str] = None
         self.loaded_item_ids: List[str] = []
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._is_loading: bool = False
         self._is_dirty: bool = False
+        self._last_preview_html: str = ""
+        self.references_dict: Dict[str, str] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -227,12 +273,18 @@ class ScriveningsEditor(QWidget):
         tb.addWidget(self.lbl_count)
         tb.addStretch()
 
-        self.btn_reload = QPushButton("↻ Reload")
+        self.cb_view = QComboBox()
+        self.cb_view.addItems(["Split View", "Editor Only", "Preview Only"])
+        self.cb_view.setToolTip("Toggle side-by-side Scrivenings editor and synchronized document viewer")
+        self.cb_view.currentTextChanged.connect(self._on_view_mode_changed)
+        tb.addWidget(self.cb_view)
+
+        self.btn_reload = QPushButton("Reload")
         self.btn_reload.setToolTip("Reload scenes from the active folder")
         self.btn_reload.clicked.connect(self.reload)
         tb.addWidget(self.btn_reload)
 
-        self.btn_save = QPushButton("💾 Save All Scenes")
+        self.btn_save = QPushButton("Save All Scenes")
         self.btn_save.setToolTip("Decompose and save edits back to each Binder scene")
         self.btn_save.clicked.connect(self.save_changes)
         tb.addWidget(self.btn_save)
@@ -244,11 +296,19 @@ class ScriveningsEditor(QWidget):
         self.lbl_hint.setWordWrap(True)
         layout.addWidget(self.lbl_hint)
 
+        # Synchronized Split View: Composite Editor | Live Document Viewer
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.editor = QPlainTextEdit()
         self.editor.setFont(QFont("Consolas", 11))
         self.editor.setPlaceholderText("Select a folder in the Binder or open a project to edit scenes together...")
         self.editor.textChanged.connect(self._on_text_changed)
-        layout.addWidget(self.editor)
+        self.splitter.addWidget(self.editor)
+
+        self.preview_view = QTextBrowser()
+        self.preview_view.setOpenExternalLinks(False)
+        self.splitter.addWidget(self.preview_view)
+        self.splitter.setSizes([560, 440])
+        layout.addWidget(self.splitter)
 
         self.lbl_status = QLabel("No folder loaded.")
         layout.addWidget(self.lbl_status)
@@ -355,6 +415,107 @@ class ScriveningsEditor(QWidget):
             self.editor.blockSignals(False)
         finally:
             self._is_loading = False
+        self._update_preview()
+
+    def set_references(self, refs: Dict[str, str]) -> None:
+        self.references_dict = dict(refs or {})
+        self._update_preview()
+
+    def _on_view_mode_changed(self, mode_str: str) -> None:
+        low = str(mode_str or "").lower()
+        if "split" in low:
+            self.editor.setVisible(True)
+            self.preview_view.setVisible(True)
+            self.splitter.setSizes([560, 440])
+        elif "editor" in low:
+            self.editor.setVisible(True)
+            self.preview_view.setVisible(False)
+        elif "preview" in low:
+            self.editor.setVisible(False)
+            self.preview_view.setVisible(True)
+            self._update_preview()
+
+    def _composite_to_preview_markdown(self, composite_text: str) -> str:
+        """Convert composite scene markers into clean reader dividers for live preview."""
+        if not composite_text or not composite_text.strip():
+            return ""
+        parsed = ScriveningsEngine.decompose(composite_text)
+        if not parsed.get("success") or not parsed.get("scenes"):
+            return composite_text
+        # Preserve exact scene order in the composite buffer
+        blocks: List[str] = []
+        starts = list(re.finditer(ScriveningsEngine.START_MARKER_PAT, composite_text))
+        seen = set()
+        for m in starts:
+            iid = m.group(1)
+            if iid in seen:
+                continue
+            seen.add(iid)
+            body = parsed["scenes"].get(iid, "").strip()
+            if body:
+                blocks.append(body)
+        return "\n\n---\n\n".join(blocks)
+
+    def _update_preview(self) -> None:
+        """Render the current Scrivenings composite buffer in the synchronized side viewer."""
+        if not hasattr(self, "preview_view") or self.preview_view is None:
+            return
+        from ..editors.live_preview import PreviewRenderer
+
+        preview_md = self._composite_to_preview_markdown(self.editor.toPlainText())
+        theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+        rendered = PreviewRenderer.render(
+            preview_md or "*No scenes loaded yet.*",
+            title="Scrivenings Preview",
+            references=self.references_dict,
+            dark_mode=self._is_dark_theme,
+            theme_mode=theme_mode,
+        )
+        self._last_preview_html = rendered
+        vbar = self.preview_view.verticalScrollBar() if hasattr(self.preview_view, "verticalScrollBar") else None
+        old_scroll = vbar.value() if vbar is not None else 0
+        self.preview_view.setHtml(rendered)
+        if vbar is not None:
+            vbar.setValue(old_scroll)
+
+    def get_scene_content(self, item_id: str) -> Optional[str]:
+        """Extract the live text of a single scene by Binder UUID from the composite buffer."""
+        if not item_id:
+            return None
+        parsed = ScriveningsEngine.decompose(self.editor.toPlainText())
+        if not parsed.get("success"):
+            return None
+        scenes = parsed.get("scenes") or {}
+        return scenes.get(item_id)
+
+    def update_scene_content(self, item_id: str, new_text: str) -> bool:
+        """
+        Silently update a single scene inside the loaded Scrivenings composite buffer
+        (without tripping `_is_dirty` or emitting `content_modified`) and refresh the viewer.
+        Returns True if the scene was present and updated in-place.
+        """
+        if not item_id:
+            return False
+        composite = self.editor.toPlainText()
+        start_re = re.compile(
+            rf'(<!--\s*MW_SCENE_START\s+id="{re.escape(item_id)}"(?:\s+title="[^"]*")?\s*-->)'
+        )
+        end_re = re.compile(rf'(<!--\s*MW_SCENE_END\s+id="{re.escape(item_id)}"\s*-->)')
+        m_start = start_re.search(composite)
+        if not m_start:
+            return False
+        m_end = end_re.search(composite, m_start.end())
+        if not m_end:
+            return False
+
+        clean_body = (new_text or "").strip()
+        replacement = f"{m_start.group(1)}\n\n{clean_body}\n\n{m_end.group(1)}"
+        updated_composite = composite[: m_start.start()] + replacement + composite[m_end.end() :]
+        if updated_composite != composite:
+            self._set_editor_text_silently(updated_composite)
+        else:
+            self._update_preview()
+        return True
 
     def get_text(self) -> str:
         return self.editor.toPlainText()
@@ -367,6 +528,7 @@ class ScriveningsEditor(QWidget):
             return
         self._is_dirty = True
         self.lbl_status.setText("Unsaved Scrivenings changes — click 'Save All Scenes' or press Ctrl+S.")
+        self._update_preview()
         self.content_modified.emit()
 
     def save_changes(self) -> Dict[str, Any]:
@@ -399,30 +561,28 @@ class ScriveningsEditor(QWidget):
             self.lbl_status.setText("No scene markers matched — no files overwritten.")
         return res
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light styling to the Scrivenings composite editor."""
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
-            self.lbl_header.setStyleSheet("color: #f8fafc; font-size: 13px;")
-            self.lbl_count.setStyleSheet("color: #94a3b8; font-size: 12px;")
-            self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
-            self.lbl_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
-            self.btn_save.setStyleSheet(
-                "background-color: #4f46e5; color: #ffffff; font-weight: bold; padding: 4px 10px; border-radius: 4px;"
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Sepia editorial styling to Scrivenings and its live viewer."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.lbl_header.setStyleSheet(f"color: {t['text']}; font-size: 13px;")
+        self.lbl_count.setStyleSheet(f"color: {t['text_muted']}; font-size: 12px;")
+        self.lbl_hint.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px;")
+        self.lbl_status.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px;")
+        self.btn_save.setStyleSheet(
+            f"background-color: {t['accent']}; color: #ffffff; font-weight: 600; "
+            f"border: none; padding: 4px 12px; border-radius: 5px;"
+        )
+        canvas_bg = "#faf4e6" if self._theme_mode == "sepia" else ("#0f172a" if self._is_dark_theme else "#ffffff")
+        self.editor.setStyleSheet(
+            f"QPlainTextEdit {{ background-color: {canvas_bg}; color: {t['text']}; "
+            f"border: 1px solid {t['divider']}; border-radius: 6px; padding: 18px 24px; "
+            f"selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']}; }}"
+        )
+        if hasattr(self, "preview_view") and self.preview_view is not None:
+            self.preview_view.setStyleSheet(
+                f"QTextBrowser {{ background-color: {canvas_bg}; color: {t['text']}; "
+                f"border: 1px solid {t['divider']}; border-radius: 6px; }}"
             )
-            self.editor.setStyleSheet(
-                "QPlainTextEdit { background-color: #0f172a; color: #e2e8f0; "
-                "border: 1px solid #334155; border-radius: 6px; padding: 10px; }"
-            )
-        else:
-            self.lbl_header.setStyleSheet("color: #0f172a; font-size: 13px;")
-            self.lbl_count.setStyleSheet("color: #64748b; font-size: 12px;")
-            self.lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
-            self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
-            self.btn_save.setStyleSheet(
-                "background-color: #4f46e5; color: #ffffff; font-weight: bold; padding: 4px 10px; border-radius: 4px;"
-            )
-            self.editor.setStyleSheet(
-                "QPlainTextEdit { background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; }"
-            )
+        self._update_preview()

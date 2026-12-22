@@ -25,6 +25,7 @@ import os
 import re
 from typing import Optional, Dict, List, Tuple, Any
 
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -1080,34 +1081,21 @@ class OverleafMarkdownEditor(QWidget):
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.editor.setFont(font)
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light theme to toolbar, editor, find bar, stats bar, and live preview."""
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Sepia editorial theme across toolbar, editor, find bar, stats bar, and preview."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
 
-        if self._is_dark_theme:
-            bar_bg = "#111827"
-            bar_border = "#1f2937"
-            btn_bg = "#1f2937"
-            btn_hover = "#374151"
-            btn_border = "#334155"
-            text_fg = "#e2e8f0"
-            muted_fg = "#94a3b8"
-            editor_bg = "#0f172a"
-            editor_fg = "#f1f5f9"
-            preview_bg = "#0f172a"
-            scroll_handle = "#334155"
-        else:
-            bar_bg = "#f8fafc"
-            bar_border = "#e2e8f0"
-            btn_bg = "#ffffff"
-            btn_hover = "#e2e8f0"
-            btn_border = "#cbd5e1"
-            text_fg = "#0f172a"
-            muted_fg = "#64748b"
-            editor_bg = "#ffffff"
-            editor_fg = "#0f172a"
-            preview_bg = "#ffffff"
-            scroll_handle = "#cbd5e1"
+        bar_bg = t["surface"]
+        bar_border = t["divider"]
+        btn_hover = t["hover_bg"]
+        btn_border = t["border"]
+        text_fg = t["text"]
+        muted_fg = t["text_muted"]
+        editor_bg = t["editor_bg"]
+        preview_bg = "#faf4e6" if self._theme_mode == "sepia" else ("#0f172a" if self._is_dark_theme else "#ffffff")
+        scroll_handle = t["scroll_handle"]
 
         self.toolbar_scroll.setStyleSheet(
             f"QScrollArea#MarkdownToolbarScroll {{ background-color: {bar_bg}; border: none; border-bottom: 1px solid {bar_border}; }}"
@@ -1121,16 +1109,17 @@ class OverleafMarkdownEditor(QWidget):
                 pass
         self.toolbar_container.setStyleSheet(
             f"QWidget#MarkdownToolbar {{ background-color: {bar_bg}; color: {text_fg}; }}"
-            f"QWidget#MarkdownToolbar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
-            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 7px; font-size: 11px; max-height: 24px; }}"
-            f"QWidget#MarkdownToolbar QPushButton:hover {{ background-color: {btn_hover}; }}"
-            f"QWidget#MarkdownToolbar QComboBox {{ background-color: {btn_bg}; color: {text_fg}; "
-            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 7px; font-size: 11px; max-height: 24px; }}"
+            f"QWidget#MarkdownToolbar QPushButton {{ background-color: transparent; color: {muted_fg}; "
+            f"border: 1px solid transparent; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 500; max-height: 24px; }}"
+            f"QWidget#MarkdownToolbar QPushButton:hover {{ background-color: {btn_hover}; color: {text_fg}; border-color: {btn_border}; }}"
+            f"QWidget#MarkdownToolbar QPushButton:checked {{ background-color: {t['accent_subtle']}; color: {t['selection_text']}; border-color: {btn_border}; }}"
+            f"QWidget#MarkdownToolbar QComboBox {{ background-color: {t['input_bg']}; color: {text_fg}; "
+            f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 8px; font-size: 11px; max-height: 24px; }}"
             f"QWidget#MarkdownToolbar QFrame {{ background-color: {bar_border}; border: none; }}"
         )
         self.editor.setStyleSheet(
-            f"QPlainTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; "
-            f"border: none; padding: 6px; selection-background-color: #4f46e5; selection-color: #ffffff; }}"
+            f"QPlainTextEdit {{ background-color: {editor_bg}; color: {text_fg}; "
+            f"border: none; padding: 20px 28px; selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']}; }}"
         )
         self.stats_bar_widget.setStyleSheet(
             f"QWidget#MarkdownStatsBar {{ background-color: {bar_bg}; border-top: 1px solid {bar_border}; }}"
@@ -1139,6 +1128,8 @@ class OverleafMarkdownEditor(QWidget):
 
         if self.find_bar is not None and hasattr(self.find_bar, "apply_theme"):
             try:
+                self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+            except TypeError:
                 self.find_bar.apply_theme(self._is_dark_theme)
             except Exception:
                 pass
@@ -1681,8 +1672,9 @@ class OverleafMarkdownEditor(QWidget):
 
     def _update_preview(self):
         md = self.editor.toPlainText()
+        theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
         content_hash = hashlib.sha256(
-            f"{md}|{len(self.references_dict)}|{self._is_dark_theme}".encode("utf-8")
+            f"{md}|{len(self.references_dict)}|{self._is_dark_theme}|{theme_mode}".encode("utf-8")
         ).hexdigest()
         if content_hash == getattr(self, "_last_rendered_hash", None):
             return
@@ -1693,6 +1685,7 @@ class OverleafMarkdownEditor(QWidget):
             title="Manuscript Preview",
             references=self.references_dict,
             dark_mode=self._is_dark_theme,
+            theme_mode=theme_mode,
         )
 
         if QWebEngineView is not None and isinstance(self.preview_view, QWebEngineView):

@@ -397,12 +397,34 @@ class ManuscriptExporter:
         # Abstract
         body = re.sub(r'\\begin\{abstract\}(.*?)\\end\{abstract\}', r'> **Abstract:** \1\n\n', body, flags=re.DOTALL)
 
-        # Citations: \cite{key1, key2} -> [@key1] [@key2]
+        # Citations: \cite, Natbib \citep/\citet, and BibLaTeX \parencite(s)/\textcite(s)/\autocite(s) -> [@key]
+        def _plural_cite_to_md(match):
+            groups = match.group(1)
+            keys = []
+            for gm in re.finditer(r'\{([^}]+)\}', groups):
+                for k in gm.group(1).split(','):
+                    k_clean = k.strip()
+                    if k_clean:
+                        keys.append(k_clean)
+            return ' '.join(f'[@{k}]' for k in keys)
+
+        body = re.sub(
+            r'\\(?:parencites|textcites|autocites|cites)\*?(?:\s*\([^)]*\)){0,2}((?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]+\})+)',
+            _plural_cite_to_md,
+            body,
+            flags=re.IGNORECASE,
+        )
+
         def cite_to_markdown(match):
             keys = [k.strip() for k in match.group(1).split(',') if k.strip()]
             return ' '.join(f'[@{k}]' for k in keys)
 
-        body = re.sub(r'\\cite\{([^}]+)\}', cite_to_markdown, body)
+        body = re.sub(
+            r'\\(?:parencite|textcite|autocite|citep|citet|cite)\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]+)\}',
+            cite_to_markdown,
+            body,
+            flags=re.IGNORECASE,
+        )
 
         # Figures: \begin{figure}...\includegraphics...\caption...\end{figure}
         def fig_to_markdown(m):
@@ -439,7 +461,8 @@ class ManuscriptExporter:
 
         body = re.sub(r'\\begin\{table\}(.*?)\\end\{table\}', table_to_markdown, body, flags=re.DOTALL)
 
-        # Sections
+        # Sections & chapters
+        body = re.sub(r'\\chapter\*?\{([^}]+)\}', r'# \1', body)
         body = re.sub(r'\\section\*?\{([^}]+)\}', r'# \1', body)
         body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'## \1', body)
         body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'### \1', body)

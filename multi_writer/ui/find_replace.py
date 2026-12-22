@@ -670,10 +670,10 @@ class FindReplaceBar(QFrame):
         self.count_matches()
         return count
 
-    def apply_theme(self, dark: bool) -> None:
-        """Synchronize Find & Replace bar styling with the active Dark or Light theme."""
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Synchronize Find & Replace bar styling with the active Dark, Light, or Sepia theme."""
         self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme)
+        t = get_theme_tokens(self._is_dark_theme, mode=mode)
         self.setStyleSheet(
             f"QFrame#FindReplaceBar {{"
             f"  background-color: {t['surface_alt']};"

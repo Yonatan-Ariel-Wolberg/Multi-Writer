@@ -26,6 +26,7 @@ Key Invariants & Design Notes:
       journals, and shuts down managed Ollama runtimes cleanly in `closeEvent`.
 """
 
+import hashlib
 import os
 import re
 import sys
@@ -1003,7 +1004,16 @@ from ..core.security import VaultEncryption, SecurityError
 from ..core.recovery import CrashRecoveryJournal
 from ..core.snowflake_wizard import SnowflakeWizard
 from ..scrivener.binder import BinderTreeWidget
-from .theme import LIGHT_THEME, DARK_THEME, get_theme_tokens
+from .theme import (
+    LIGHT_THEME,
+    DARK_THEME,
+    SEPIA_THEME,
+    THEME_MODES,
+    THEME_LABELS,
+    get_theme_tokens,
+    get_theme_stylesheet,
+    normalize_theme_mode,
+)
 from .project_search import ProjectSearchDialog
 from .compile_dialog import CompileDialog
 from .assistant_pane import AntigravityDock
@@ -1141,8 +1151,9 @@ else:
         def insert_text_at_cursor(self, text: str):
             self._text += str(text)
 
-        def apply_theme(self, dark: bool):
+        def apply_theme(self, dark: bool, mode: Optional[str] = None):
             self.last_theme_dark = bool(dark)
+            self.last_theme_mode = mode
 
         def toggleViewAction(self) -> QAction:
             return self._view_action
@@ -1209,6 +1220,8 @@ class _FallbackScriveningsWidget(QWidget):
         super().__init__(*a, **k)
         self._project = None
         self._folder_id = None
+        self.loaded_item_ids: List[str] = []
+        self._scenes: Dict[str, str] = {}
         self._is_dirty = False
         self.last_theme_dark: Optional[bool] = None
 
@@ -1219,11 +1232,27 @@ class _FallbackScriveningsWidget(QWidget):
     def load_folder(self, project: Any, folder_id: Optional[str] = None):
         self._project = project
         self._folder_id = folder_id
+        self.loaded_item_ids = []
+        self._scenes.clear()
+        if project is not None:
+            for iid, it in project.items.items():
+                if it.type == "text":
+                    self.loaded_item_ids.append(iid)
+                    self._scenes[iid] = project.get_text(iid)
+
+    def get_scene_content(self, item_id: str) -> Optional[str]:
+        return self._scenes.get(item_id)
+
+    def update_scene_content(self, item_id: str, new_text: str) -> bool:
+        if item_id in self._scenes or item_id in self.loaded_item_ids:
+            self._scenes[item_id] = str(new_text or "")
+            return True
+        return False
 
     def save_changes(self):
         self._is_dirty = False
 
-    def apply_theme(self, dark: bool):
+    def apply_theme(self, dark: bool, mode: Optional[str] = None):
         self.last_theme_dark = bool(dark)
 
 
@@ -1489,7 +1518,7 @@ class DualSplitEditorPane(QFrame):
         self.cb_doc.blockSignals(True)
         try:
             self.cb_doc.clear()
-            self.cb_doc.addItem("🔗 Sync Active Document", self.SYNC_ACTIVE_SENTINEL)
+            self.cb_doc.addItem("Sync Active Document", self.SYNC_ACTIVE_SENTINEL)
             if project and getattr(project, "items", None):
                 trash_id = project.get_trash_folder_id() if hasattr(project, "get_trash_folder_id") else None
                 for iid, item in project.items.items():
@@ -1497,7 +1526,7 @@ class DualSplitEditorPane(QFrame):
                         continue
                     if trash_id and hasattr(project, "is_descendant") and project.is_descendant(trash_id, iid):
                         continue
-                    self.cb_doc.addItem(f"📄 {item.title}", iid)
+                    self.cb_doc.addItem(f"{item.title}", iid)
             idx = self.cb_doc.findData(target)
             self.cb_doc.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
@@ -1517,18 +1546,19 @@ class DualSplitEditorPane(QFrame):
     def get_text(self) -> str:
         return self.editor.toPlainText()
 
-    def apply_theme(self, dark: bool) -> None:
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
         self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme)
+        t = get_theme_tokens(self._is_dark_theme, mode=mode)
         self.setStyleSheet(
-            f"QFrame#DualSplitEditorPane {{ background-color: {t['surface']}; border-left: 1px solid {t['border']}; }}"
+            f"QFrame#DualSplitEditorPane {{ background-color: {t['surface']}; border-left: 1px solid {t['divider']}; }}"
         )
         self.lbl_title.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-weight: 600;")
         self.cb_doc.setStyleSheet(
-            f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+            f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px;"
         )
         self.editor.setStyleSheet(
-            f"background-color: {t['input_bg']}; color: {t['text']}; border: none; padding: 8px;"
+            f"background-color: {t['editor_bg']}; color: {t['text']}; border: none; padding: 16px 22px; "
+            f"selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']};"
         )
 
 
@@ -2262,6 +2292,8 @@ class MultiWriterApp(QMainWindow):
         self.setWindowTitle("Multi-Writer — Offline Academic & Creative Studio")
         self.resize(1400, 900)
         self.is_dark_theme: bool = True
+        self.theme_mode: str = "dark"
+        self._theme_actions: Dict[str, Any] = {}
         self.is_focus_mode: bool = False
         self.is_typewriter_mode: bool = False
         self.is_split_editor_enabled: bool = False
@@ -2289,6 +2321,8 @@ class MultiWriterApp(QMainWindow):
         self._scrivenings_folder_id: Optional[str] = None
         self._docx_dirty_doc_id: Optional[str] = None
         self._docx_latest_text: Dict[str, str] = {}
+        self._syncing_document_views: bool = False
+        self._doc_sync_hashes: Dict[str, str] = {}
         self._settings = self._create_settings()
 
         # Core project & data managers
@@ -2341,7 +2375,10 @@ class MultiWriterApp(QMainWindow):
                 )
 
         self.project_loaded = project_loaded
-        self.apply_theme(dark=self.is_dark_theme)
+        if self.theme_mode == "sepia":
+            self.set_theme_mode("sepia", persist=False)
+        else:
+            self.apply_theme(dark=self.is_dark_theme)
 
     # ------------------------------------------------------------------
     # Preferences & Recent Projects Persistence (Rootless QSettings)
@@ -2410,7 +2447,13 @@ class MultiWriterApp(QMainWindow):
         if settings is None:
             return
         try:
-            self.is_dark_theme = _coerce_bool(settings.value("ui/is_dark_theme", True), default=True)
+            legacy_dark = _coerce_bool(settings.value("ui/is_dark_theme", True), default=True)
+            saved_mode = settings.value("ui/theme_mode", None)
+            if saved_mode is not None and str(saved_mode).strip().lower() in THEME_MODES:
+                self.theme_mode = normalize_theme_mode(mode=str(saved_mode))
+            else:
+                self.theme_mode = "dark" if legacy_dark else "light"
+            self.is_dark_theme = (self.theme_mode == "dark")
             saved_binder = _coerce_bool(settings.value("ui/binder_visible", True), default=True)
             saved_inspector = _coerce_bool(settings.value("ui/inspector_visible", False), default=False)
             saved_typewriter = _coerce_bool(settings.value("ui/typewriter_mode", False), default=False)
@@ -2463,6 +2506,7 @@ class MultiWriterApp(QMainWindow):
         if settings is None:
             return
         try:
+            settings.setValue("ui/theme_mode", str(self.theme_mode))
             settings.setValue("ui/is_dark_theme", bool(self.is_dark_theme))
             settings.setValue("ui/binder_visible", bool(self.binder_visible))
             settings.setValue("ui/inspector_visible", bool(self.inspector_visible))
@@ -2712,10 +2756,10 @@ class MultiWriterApp(QMainWindow):
     def _build_activity_rail(self) -> QFrame:
         rail = QFrame()
         rail.setObjectName("ActivityRail")
-        rail.setFixedWidth(56)
+        rail.setFixedWidth(60)
 
         layout = QVBoxLayout(rail)
-        layout.setContentsMargins(0, 6, 0, 8)
+        layout.setContentsMargins(0, 8, 0, 10)
         layout.setSpacing(2)
 
         self.activity_buttons: Dict[str, QToolButton] = {}
@@ -2725,7 +2769,7 @@ class MultiWriterApp(QMainWindow):
             btn.setCheckable(True)
             btn.setText(f"{glyph}\n{label}")
             btn.setToolTip(tooltip)
-            btn.setFixedHeight(48)
+            btn.setFixedHeight(50)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.clicked.connect(lambda _checked=False, ws=key: self.set_workspace(ws))
             layout.addWidget(btn)
@@ -2733,7 +2777,7 @@ class MultiWriterApp(QMainWindow):
 
         layout.addStretch(1)
 
-        # Bottom Utility Controls
+        # Bottom Utility Controls (clean monochrome symbols)
         self.btn_rail_binder = QToolButton(rail)
         self.btn_rail_binder.setObjectName("ActivityUtilButton")
         self.btn_rail_binder.setCheckable(True)
@@ -2756,8 +2800,8 @@ class MultiWriterApp(QMainWindow):
 
         self.btn_rail_theme = QToolButton(rail)
         self.btn_rail_theme.setObjectName("ActivityUtilButton")
-        self.btn_rail_theme.setText("🌓")
-        self.btn_rail_theme.setToolTip("Toggle Dark / Light Theme (Ctrl+Shift+T)")
+        self.btn_rail_theme.setText("◐")
+        self.btn_rail_theme.setToolTip("Switch Theme — Midnight Slate / Warm Paper (Ctrl+Shift+T; Book Sepia in View → Appearance)")
         self.btn_rail_theme.setFixedHeight(36)
         self.btn_rail_theme.clicked.connect(self.toggle_theme)
         layout.addWidget(self.btn_rail_theme)
@@ -2776,7 +2820,7 @@ class MultiWriterApp(QMainWindow):
     def _build_binder_panel(self) -> QFrame:
         panel = QFrame()
         panel.setObjectName("BinderContainer")
-        panel.setMinimumWidth(190)
+        panel.setMinimumWidth(200)
 
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -2786,23 +2830,23 @@ class MultiWriterApp(QMainWindow):
         self.binder_header = QFrame(panel)
         self.binder_header.setObjectName("BinderHeader")
         hdr_layout = QVBoxLayout(self.binder_header)
-        hdr_layout.setContentsMargins(8, 8, 8, 6)
-        hdr_layout.setSpacing(5)
+        hdr_layout.setContentsMargins(10, 10, 10, 8)
+        hdr_layout.setSpacing(6)
 
         self.binder_title_lbl = QLabel("PROJECT BINDER")
-        self.binder_title_lbl.setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.5px;")
+        self.binder_title_lbl.setStyleSheet("font-size: 10px; font-weight: 700; letter-spacing: 0.8px;")
         hdr_layout.addWidget(self.binder_title_lbl)
 
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(0, 0, 0, 0)
-        btn_row.setSpacing(2)
+        btn_row.setSpacing(3)
 
-        self.btn_binder_add_doc = QPushButton("+Doc")
+        self.btn_binder_add_doc = QPushButton("+ Doc")
         self.btn_binder_add_doc.setProperty("variant", "subtle")
         self.btn_binder_add_doc.setToolTip("New Document in Binder")
         btn_row.addWidget(self.btn_binder_add_doc)
 
-        self.btn_binder_add_folder = QPushButton("+Folder")
+        self.btn_binder_add_folder = QPushButton("+ Folder")
         self.btn_binder_add_folder.setProperty("variant", "subtle")
         self.btn_binder_add_folder.setToolTip("New Folder in Binder")
         btn_row.addWidget(self.btn_binder_add_folder)
@@ -2812,7 +2856,7 @@ class MultiWriterApp(QMainWindow):
         self.btn_binder_rename.setToolTip("Rename Selected Item")
         btn_row.addWidget(self.btn_binder_rename)
 
-        self.btn_binder_delete = QPushButton("Delete")
+        self.btn_binder_delete = QPushButton("Trash")
         self.btn_binder_delete.setProperty("variant", "subtle")
         self.btn_binder_delete.setToolTip("Move Selected Item to Trash")
         btn_row.addWidget(self.btn_binder_delete)
@@ -2824,11 +2868,11 @@ class MultiWriterApp(QMainWindow):
         # Inline Binder Search Filter
         search_wrap = QWidget(panel)
         search_layout = QHBoxLayout(search_wrap)
-        search_layout.setContentsMargins(6, 6, 6, 4)
+        search_layout.setContentsMargins(8, 8, 8, 4)
         search_layout.setSpacing(0)
 
         self.binder_search = QLineEdit()
-        self.binder_search.setPlaceholderText("🔍 Filter binder...")
+        self.binder_search.setPlaceholderText("Filter binder...")
         if hasattr(self.binder_search, "setClearButtonEnabled"):
             self.binder_search.setClearButtonEnabled(True)
         self.binder_search.textChanged.connect(self._on_binder_filter_changed)
@@ -2838,7 +2882,7 @@ class MultiWriterApp(QMainWindow):
         # Binder Smart & Static Collections Selector
         col_wrap = QWidget(panel)
         col_layout = QHBoxLayout(col_wrap)
-        col_layout.setContentsMargins(6, 2, 6, 4)
+        col_layout.setContentsMargins(8, 2, 8, 6)
         col_layout.setSpacing(4)
         self.binder_collection_combo = QComboBox()
         self.binder_collection_combo.setToolTip("Filter Binder by Smart or Static Collection")
@@ -2867,8 +2911,8 @@ class MultiWriterApp(QMainWindow):
         bar = QFrame()
         bar.setObjectName("DocBreadcrumb")
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(12, 5, 10, 5)
-        layout.setSpacing(8)
+        layout.setContentsMargins(14, 6, 12, 6)
+        layout.setSpacing(10)
 
         self.breadcrumb_path_lbl = QLabel("My Manuscript")
         self.breadcrumb_path_lbl.setStyleSheet("font-size: 12px; font-weight: 500;")
@@ -2880,7 +2924,7 @@ class MultiWriterApp(QMainWindow):
         self.breadcrumb_mode_pill.setObjectName("BreadcrumbModePill")
         layout.addWidget(self.breadcrumb_mode_pill)
 
-        self.btn_open_folder = QPushButton("📂 Open Folder")
+        self.btn_open_folder = QPushButton("Open Folder")
         self.btn_open_folder.setProperty("variant", "subtle")
         self.btn_open_folder.setToolTip("Reveal project directory in system file explorer")
         self.btn_open_folder.clicked.connect(self.open_project_folder)
@@ -2892,38 +2936,45 @@ class MultiWriterApp(QMainWindow):
         self.main_toolbar = self.addToolBar("Quick Actions")
         self.main_toolbar.setMovable(False)
 
-        act_save = QAction("💾 Save", self)
+        act_save = QAction("Save", self)
         act_save.setToolTip("Save all manuscripts, datasets, references, and plots (Ctrl+S)")
         act_save.triggered.connect(lambda: self.save_project())
         self.main_toolbar.addAction(act_save)
 
-        act_add_doc = QAction("➕ Section", self)
+        act_add_doc = QAction("+ Section", self)
         act_add_doc.setToolTip("Add new draft document to Binder")
         act_add_doc.triggered.connect(self._prompt_add_document)
         self.main_toolbar.addAction(act_add_doc)
 
-        act_find = QAction("🔎 Find", self)
+        act_find = QAction("Find", self)
         act_find.setToolTip("Find in active editor (Ctrl+F)")
         act_find.triggered.connect(lambda: self.open_find_in_active_editor(show_replace=False))
         self.main_toolbar.addAction(act_find)
 
         self.main_toolbar.addSeparator()
 
-        act_snap = QAction("📷 Snapshot", self)
+        act_snap = QAction("Snapshot", self)
         act_snap.setToolTip("Capture immutable manuscript snapshot (Ctrl+Shift+S)")
         act_snap.triggered.connect(self._take_quick_snapshot)
         self.main_toolbar.addAction(act_snap)
 
-        act_cite = QAction("📚 Citation", self)
+        act_cite = QAction("Cite", self)
         act_cite.setToolTip("Insert BibTeX reference citation (Ctrl+Shift+C)")
         act_cite.triggered.connect(self.show_citation_picker)
         self.main_toolbar.addAction(act_cite)
+
+        self.act_tb_split = QAction("Split", self)
+        self.act_tb_split.setCheckable(True)
+        self.act_tb_split.setChecked(self.is_split_editor_enabled)
+        self.act_tb_split.setToolTip("Toggle side-by-side Split Editor (Ctrl+\\)")
+        self.act_tb_split.triggered.connect(lambda checked=False: self.toggle_split_editor(checked))
+        self.main_toolbar.addAction(self.act_tb_split)
 
         self.main_toolbar.addSeparator()
 
         # Compact Export Dropdown Menu
         self.btn_export_menu = QToolButton(self)
-        self.btn_export_menu.setText("📤 Export ▾")
+        self.btn_export_menu.setText("Export ▾")
         self.btn_export_menu.setToolTip("Export manuscript or encrypted vault")
         if hasattr(self.btn_export_menu, "setPopupMode"):
             self.btn_export_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -2951,38 +3002,43 @@ class MultiWriterApp(QMainWindow):
 
         export_menu.addSeparator()
 
-        act_exp_vault = QAction("🔐 Encrypted Vault (.mwvault)...", self)
+        act_exp_vault = QAction("Encrypted Vault (.mwvault)...", self)
         act_exp_vault.triggered.connect(self._export_encrypted_vault)
         export_menu.addAction(act_exp_vault)
 
         self.btn_export_menu.setMenu(export_menu)
         self.main_toolbar.addWidget(self.btn_export_menu)
 
+    @staticmethod
+    def _zoom_button_stylesheet(t: Dict[str, str]) -> str:
+        return (
+            f"QPushButton {{ background: transparent; border: none; color: {t['text_muted']}; "
+            f"font-weight: 600; font-size: 11px; padding: 1px 6px; border-radius: 4px; }}"
+            f"QPushButton:hover {{ background: {t['hover_bg']}; color: {t['text']}; }}"
+        )
+
     def _create_statusbar(self):
         sb = self.statusBar()
-        t = get_theme_tokens(self.is_dark_theme)
+        t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
 
         self.status_lbl = QLabel("● Ready")
         self.status_lbl.setStyleSheet(f"color: {t['success']}; font-weight: 600; padding: 0 10px;")
 
-        self.stats_chip = QLabel("0 words • 0 chars")
+        self.stats_chip = QLabel("0 words · 0 chars")
         self.stats_chip.setStyleSheet(f"color: {t['text_muted']}; padding: 0 10px;")
 
-        self.goal_chip = QLabel(f"🎯 +0 / {self.session_goal_words:,} session")
+        self.goal_chip = QLabel(f"Goal: +0 / {self.session_goal_words:,}")
         self.goal_chip.setStyleSheet(f"color: {t['text_muted']}; font-weight: 500; padding: 0 10px;")
 
-        self.pace_chip = QLabel("📅 Pace: 0 w/day • 0d streak")
+        self.pace_chip = QLabel("Pace: 0 w/day · 0d streak")
         self.pace_chip.setStyleSheet(f"color: {t['text_muted']}; font-weight: 500; padding: 0 10px;")
 
-        self.vault_chip = QLabel("🛡️ 100% Offline Vault")
-        self.vault_chip.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 500; padding: 0 10px;")
+        self.vault_chip = QLabel("Offline Vault")
+        self.vault_chip.setToolTip("100% Air-Gapped Offline Vault — zero cloud telemetry")
+        self.vault_chip.setStyleSheet(f"color: {t['text_muted']}; font-weight: 500; padding: 0 10px;")
 
         # Always-visible Microsoft-Word-style zoom controls (Zoom Out / Reset % / Zoom In)
-        zoom_btn_css = (
-            f"QPushButton {{ background: transparent; border: none; color: {t['text_muted']}; "
-            f"font-weight: 600; padding: 0 5px; }}"
-            f"QPushButton:hover {{ color: {t['text']}; }}"
-        )
+        zoom_btn_css = self._zoom_button_stylesheet(t)
         self.btn_zoom_out = QPushButton("−")
         self.btn_zoom_out.setToolTip("Zoom Out (Ctrl+-)")
         self.btn_zoom_out.setStyleSheet(zoom_btn_css)
@@ -3030,6 +3086,7 @@ class MultiWriterApp(QMainWindow):
                 last = self._workspace_last_tab.get(workspace_key)
                 dest = last if (last is not None and id(last) in allowed_ids) else allowed[0]
 
+        prev_widget = self.tabs.currentWidget() if hasattr(self.tabs, "currentWidget") else None
         self._switching_workspace = True
         try:
             # Show destination workspace tabs BEFORE hiding previous ones to prevent Qt index drift
@@ -3057,13 +3114,8 @@ class MultiWriterApp(QMainWindow):
 
         if workspace_key == "plan" and self.project and not self._planning_folder_id:
             self._populate_planning_views()
-        if dest is getattr(self, "docx_tab", None):
-            self._sync_active_doc_to_docx()
-        elif dest is getattr(self, "scrivenings_tab", None):
-            self._flush_pending_doc_write()
-            self._refresh_scrivenings()
-        elif dest in (getattr(self, "editor_tab", None), getattr(self, "latex_editor_tab", None)):
-            self._refresh_active_editor_from_disk_if_synced(dest)
+        if dest is not prev_widget:
+            self._sync_view_on_tab_activated(dest)
         self._update_breadcrumb()
 
     def _on_tab_changed(self, index: int) -> None:
@@ -3082,14 +3134,55 @@ class MultiWriterApp(QMainWindow):
 
         if ws_key:
             self._workspace_last_tab[ws_key] = widget
-        if widget is getattr(self, "docx_tab", None):
-            self._sync_active_doc_to_docx()
-        elif widget is getattr(self, "scrivenings_tab", None):
-            self._flush_pending_doc_write()
-            self._refresh_scrivenings()
-        elif widget in (getattr(self, "editor_tab", None), getattr(self, "latex_editor_tab", None)):
-            self._refresh_active_editor_from_disk_if_synced(widget)
+        self._sync_view_on_tab_activated(widget)
         self._update_breadcrumb()
+
+    def _sync_view_on_tab_activated(self, dest: Any) -> None:
+        """Ensure Markdown, LaTeX, Word, Scrivenings, and their Viewers stay 100% synced on tab switch."""
+        if not self.project:
+            return
+        scriv = getattr(self, "scrivenings_tab", None)
+        if (
+            scriv is not None
+            and dest is not scriv
+            and getattr(scriv, "_is_dirty", False)
+            and hasattr(scriv, "save_changes")
+        ):
+            scriv.save_changes()
+            if self.active_doc_id and self.active_doc_id in self.project.items:
+                fresh = self.project.get_text(self.active_doc_id)
+                self._doc_editor_modes[self.active_doc_id] = (
+                    "latex" if self._is_latex_document(fresh) else "markdown"
+                )
+                self.sync_all_document_views(
+                    source="disk",
+                    text=fresh,
+                    doc_id=self.active_doc_id,
+                    sync_scrivenings=False,
+                    force=True,
+                )
+
+        if dest is getattr(self, "docx_tab", None):
+            self._sync_active_doc_to_docx()
+        elif dest is scriv:
+            self._flush_pending_doc_write()
+            target_folder = self._get_folder_for_document(self.active_doc_id)
+            if (
+                target_folder
+                and target_folder != self._scrivenings_folder_id
+            ) or (
+                self.active_doc_id
+                and self.active_doc_id not in getattr(scriv, "loaded_item_ids", [])
+            ):
+                self._refresh_scrivenings(folder_id=target_folder)
+            else:
+                self._refresh_scrivenings()
+            if self.active_doc_id and self.active_doc_id in self.project.items:
+                live_md = self._document_to_markdown(self._get_active_document_text(self.active_doc_id))
+                if hasattr(scriv, "update_scene_content"):
+                    scriv.update_scene_content(self.active_doc_id, live_md)
+        elif dest in (getattr(self, "editor_tab", None), getattr(self, "latex_editor_tab", None)):
+            self._refresh_active_editor_from_disk_if_synced(dest)
 
     def _get_default_manuscript_folder_id(self) -> Optional[str]:
         """Return the root Manuscript/Paper Draft/Draft folder ID, or the first non-trash folder."""
@@ -3139,6 +3232,145 @@ class MultiWriterApp(QMainWindow):
         self._planning_folder_id = target_folder
         return target_folder
 
+    @staticmethod
+    def _is_latex_document(text: str) -> bool:
+        s = (text or "").strip()
+        return s.startswith("\\documentclass") or "\\begin{document}" in s
+
+    @classmethod
+    def _document_to_markdown(cls, raw_text: str) -> str:
+        if not raw_text:
+            return ""
+        if cls._is_latex_document(raw_text):
+            try:
+                return ManuscriptExporter.import_latex(raw_text).get("content", raw_text)
+            except Exception:
+                return raw_text
+        return raw_text
+
+    def _document_to_latex(self, raw_text: str, title: Optional[str] = None) -> str:
+        if not raw_text:
+            return ""
+        if self._is_latex_document(raw_text):
+            return raw_text
+        doc_title = (
+            title
+            or (self.project.title if self.project else "Manuscript")
+            or "Manuscript"
+        ).strip()
+        doc_author = (
+            self.get_active_author()
+            if hasattr(self, "get_active_author")
+            else (self.project.author if self.project else "Author")
+        )
+        try:
+            return ManuscriptExporter.export_latex(
+                content=raw_text,
+                title=doc_title,
+                author=doc_author or "Author",
+                ref_manager=self.ref_manager,
+            )
+        except Exception:
+            return raw_text
+
+    def _get_folder_for_document(self, doc_id: Optional[str]) -> Optional[str]:
+        """Return the Binder folder containing `doc_id`, or the default Manuscript folder."""
+        if self.project and doc_id and doc_id in self.project.items:
+            item = self.project.items[doc_id]
+            parent_id = getattr(item, "parent_id", None)
+            if parent_id and parent_id in self.project.items:
+                parent = self.project.items[parent_id]
+                if parent.type == "folder":
+                    if not (hasattr(self.project, "is_in_trash") and self.project.is_in_trash(parent_id)):
+                        return parent_id
+        return self._get_default_manuscript_folder_id()
+
+    def sync_all_document_views(
+        self,
+        source: str,
+        text: str,
+        doc_id: Optional[str] = None,
+        *,
+        sync_scrivenings: bool = True,
+        force: bool = False,
+    ) -> None:
+        """
+        Unified 5-Way Real-Time Document Synchronization Hub.
+        Keeps Markdown Editor + Viewer, LaTeX Editor + Viewer, Word (DOCX) Editor + Viewer,
+        Scrivener (Scrivenings) Editor + Viewer, and Dual Split Viewer continuously aligned
+        for the active document with strict re-entrancy protection.
+        """
+        if self._syncing_document_views:
+            return
+        target_id = doc_id or self.active_doc_id
+        if not target_id:
+            return
+        if self.project and target_id not in self.project.items:
+            return
+
+        sig = hashlib.sha256(f"{target_id}|{source}|{text}".encode("utf-8", errors="replace")).hexdigest()
+        if not force and self._doc_sync_hashes.get(target_id) == sig:
+            return
+
+        doc_title = (
+            self.project.items[target_id].title
+            if (self.project and target_id in self.project.items)
+            else "Active Document"
+        )
+        md_text = self._document_to_markdown(text)
+        tex_text = self._document_to_latex(text, title=doc_title)
+
+        self._syncing_document_views = True
+        try:
+            # 1. Markdown Editor + Live Preview Viewer
+            editor_tab = getattr(self, "editor_tab", None)
+            if source != "markdown" and editor_tab is not None and hasattr(editor_tab, "set_text"):
+                editor_tab.set_text(md_text)
+
+            # 2. LaTeX Editor + Live Preview Viewer
+            latex_tab = getattr(self, "latex_editor_tab", None)
+            if source != "latex" and latex_tab is not None and hasattr(latex_tab, "set_text"):
+                latex_tab.set_text(tex_text)
+
+            # 3. Word (DOCX) Editor + Paginated Paper Viewer (preserve external standalone .docx files)
+            docx_tab = getattr(self, "docx_tab", None)
+            if (
+                source != "docx"
+                and docx_tab is not None
+                and not getattr(docx_tab, "current_filepath", None)
+            ):
+                if hasattr(docx_tab, "set_document_text"):
+                    try:
+                        docx_tab.set_document_text(md_text, title=doc_title, binder_item_id=target_id)
+                    except TypeError:
+                        docx_tab.set_document_text(md_text, title=doc_title)
+                elif hasattr(docx_tab, "load_markdown_content"):
+                    try:
+                        docx_tab.load_markdown_content(md_text, title=doc_title, binder_item_id=target_id)
+                    except TypeError:
+                        docx_tab.load_markdown_content(md_text, title=doc_title)
+
+            # 4. Scrivener (Scrivenings) Composite Editor + Live Viewer
+            scriv = getattr(self, "scrivenings_tab", None)
+            if sync_scrivenings and source != "scrivenings" and scriv is not None:
+                updated_in_place = False
+                if hasattr(scriv, "update_scene_content"):
+                    updated_in_place = bool(scriv.update_scene_content(target_id, md_text))
+                if not updated_in_place and self.project and force:
+                    target_folder = self._get_folder_for_document(target_id)
+                    self._refresh_scrivenings(folder_id=target_folder)
+                    if hasattr(scriv, "update_scene_content"):
+                        scriv.update_scene_content(target_id, md_text)
+
+            # 5. Dual Split Viewer / Secondary Pane
+            if source != "split" and self.is_split_editor_enabled:
+                split_text = tex_text if self._get_doc_editor_mode(target_id) == "latex" else md_text
+                self._sync_primary_to_split(split_text)
+
+            self._doc_sync_hashes[target_id] = sig
+        finally:
+            self._syncing_document_views = False
+
     def _refresh_scrivenings(self, folder_id: Optional[str] = None) -> None:
         """Load the active/default manuscript folder into the Scrivenings composite editor."""
         scriv = getattr(self, "scrivenings_tab", None)
@@ -3152,6 +3384,30 @@ class MultiWriterApp(QMainWindow):
             scriv.set_project(self.project, folder_id=target)
 
     def _on_scrivenings_modified(self) -> None:
+        if self._syncing_document_views:
+            return
+        scriv = getattr(self, "scrivenings_tab", None)
+        if self.project and self.active_doc_id and scriv is not None and hasattr(scriv, "get_scene_content"):
+            scene_txt = scriv.get_scene_content(self.active_doc_id)
+            if scene_txt is not None:
+                self._doc_editor_modes[self.active_doc_id] = "markdown"
+                if self._docx_dirty_doc_id == self.active_doc_id:
+                    self._docx_dirty_doc_id = None
+                self._docx_latest_text.pop(self.active_doc_id, None)
+                self._pending_save_doc_id = self.active_doc_id
+                self._pending_save_text = scene_txt
+                if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
+                    self.save_debounce_timer.start(800)
+                self.sync_all_document_views(
+                    source="scrivenings",
+                    text=scene_txt,
+                    doc_id=self.active_doc_id,
+                    sync_scrivenings=False,
+                )
+                words = len(scene_txt.split()) if scene_txt else 0
+                chars = len(scene_txt)
+                if hasattr(self, "stats_chip") and self.stats_chip is not None:
+                    self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
         self._mark_modified()
         self.update_session_goal_chip()
 
@@ -3167,12 +3423,7 @@ class MultiWriterApp(QMainWindow):
             return
 
         item = self.project.items[self.active_doc_id]
-        text = self._get_active_document_text(self.active_doc_id)
-        if self._get_doc_editor_mode(self.active_doc_id) == "latex" and text.strip():
-            try:
-                text = ManuscriptExporter.import_latex(text).get("content", text)
-            except Exception:
-                pass
+        text = self._document_to_markdown(self._get_active_document_text(self.active_doc_id))
 
         if hasattr(docx_tab, "set_document_text"):
             try:
@@ -3186,42 +3437,50 @@ class MultiWriterApp(QMainWindow):
                 docx_tab.load_markdown_content(text, title=item.title)
 
     def _on_docx_document_edited(self, item_id: str, text: str) -> None:
-        """Receive live edits from Word (DOCX) Studio and persist back to the bound Binder item."""
+        """Receive live edits from Word (DOCX) Studio and sync across Binder, Markdown, LaTeX, Scrivenings & Viewers."""
+        if self._syncing_document_views:
+            return
         if not self.project or not item_id or item_id not in self.project.items:
             return
+        self._doc_editor_modes[item_id] = "markdown"
         self._docx_dirty_doc_id = item_id
         self._docx_latest_text[item_id] = text
         self._pending_save_doc_id = item_id
         self._pending_save_text = text
         if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
             self.save_debounce_timer.start(800)
+        self.sync_all_document_views(source="docx", text=text, doc_id=item_id)
         self._mark_modified()
 
         words = len(text.split()) if text else 0
         chars = len(text)
         if hasattr(self, "stats_chip") and self.stats_chip is not None:
-            self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
+            self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
         self.update_session_goal_chip()
 
     def _refresh_active_editor_from_disk_if_synced(self, target_widget: Any) -> None:
-        """Refresh Markdown/LaTeX editor when returning from Word or Scrivenings after edits."""
-        if not self.project or not self.active_doc_id:
+        """Refresh Markdown or LaTeX editor + its Viewer cleanly when switching tabs."""
+        if not self.project or not self.active_doc_id or self.active_doc_id not in self.project.items:
             return
-        scriv = getattr(self, "scrivenings_tab", None)
-        scriv_synced = False
-        if scriv is not None and getattr(scriv, "_is_dirty", False) and hasattr(scriv, "save_changes"):
-            scriv.save_changes()
-            scriv_synced = True
         if self._pending_save_doc_id == self.active_doc_id:
             self._flush_pending_doc_write()
-        if scriv_synced or self._docx_dirty_doc_id == self.active_doc_id:
-            fresh_text = self.project.get_text(self.active_doc_id)
+
+        canonical = self._get_active_document_text(self.active_doc_id)
+        doc_title = self.project.items[self.active_doc_id].title
+        self._syncing_document_views = True
+        try:
             if target_widget is getattr(self, "editor_tab", None):
-                self.editor_tab.set_text(fresh_text)
+                desired_md = self._document_to_markdown(canonical)
+                if self.editor_tab.get_text() != desired_md:
+                    self.editor_tab.set_text(desired_md)
             elif target_widget is getattr(self, "latex_editor_tab", None):
-                self.latex_editor_tab.set_text(fresh_text)
+                desired_tex = self._document_to_latex(canonical, title=doc_title)
+                if self.latex_editor_tab.get_text() != desired_tex:
+                    self.latex_editor_tab.set_text(desired_tex)
             self._docx_dirty_doc_id = None
             self._docx_latest_text.pop(self.active_doc_id, None)
+        finally:
+            self._syncing_document_views = False
 
     def _on_plottr_create_linked_scene(self, title: str, synopsis: str = "") -> Optional[str]:
         """Create a Binder document from a Plottr card, refresh views, and bind back to Plottr."""
@@ -3371,6 +3630,8 @@ class MultiWriterApp(QMainWindow):
                     splitter.setSizes([600, 500])
         if hasattr(self, "act_split_editor") and self.act_split_editor is not None:
             self.act_split_editor.setChecked(self.is_split_editor_enabled)
+        if hasattr(self, "act_tb_split") and self.act_tb_split is not None:
+            self.act_tb_split.setChecked(self.is_split_editor_enabled)
         if persist:
             self._save_preferences()
         return self.is_split_editor_enabled
@@ -3431,7 +3692,7 @@ class MultiWriterApp(QMainWindow):
                 self._split_syncing = False
 
     def _on_split_editor_text_changed(self) -> None:
-        if self._split_syncing or not self.project:
+        if self._split_syncing or self._syncing_document_views or not self.project:
             return
         pane = getattr(self, "split_editor_pane", None)
         if pane is None:
@@ -3442,10 +3703,10 @@ class MultiWriterApp(QMainWindow):
         try:
             if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
                 if self.active_doc_id:
-                    if self._get_doc_editor_mode(self.active_doc_id) == "latex":
-                        self.latex_editor_tab.set_text(new_text)
-                    else:
-                        self.editor_tab.set_text(new_text)
+                    self._doc_editor_modes[self.active_doc_id] = (
+                        "latex" if self._is_latex_document(new_text) else "markdown"
+                    )
+                    self.sync_all_document_views(source="split", text=new_text, doc_id=self.active_doc_id)
                     self._pending_save_doc_id = self.active_doc_id
                     self._pending_save_text = new_text
                     if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
@@ -3453,6 +3714,9 @@ class MultiWriterApp(QMainWindow):
                     self._mark_modified()
             elif sel in self.project.items:
                 self.project.save_text(sel, new_text, author=self.get_active_author())
+                scriv = getattr(self, "scrivenings_tab", None)
+                if scriv is not None and hasattr(scriv, "update_scene_content"):
+                    scriv.update_scene_content(sel, self._document_to_markdown(new_text))
                 self._mark_modified()
         finally:
             self._split_syncing = False
@@ -3658,9 +3922,9 @@ class MultiWriterApp(QMainWindow):
 
         chip = getattr(self, "pace_chip", None)
         if chip is not None:
-            chip.setText(f"📅 Pace: {avg_pace:,.0f} w/day • {streak}d streak{quota_str}")
+            chip.setText(f"Pace: {avg_pace:,.0f} w/day · {streak}d streak{quota_str}")
             if hasattr(chip, "setStyleSheet"):
-                t = get_theme_tokens(self.is_dark_theme)
+                t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
                 color = t["success"] if (isinstance(plan, dict) and plan.get("on_track")) else t["text_muted"]
                 chip.setStyleSheet(f"color: {color}; font-weight: 500; padding: 0 10px;")
 
@@ -3816,7 +4080,7 @@ class MultiWriterApp(QMainWindow):
             self.binder_title_lbl.setText((self.project.title or "PROJECT BINDER").upper())
 
         if hasattr(self, "breadcrumb_path_lbl") and self.breadcrumb_path_lbl is not None:
-            self.breadcrumb_path_lbl.setText("  ▸  ".join(self._build_doc_breadcrumb_segments()))
+            self.breadcrumb_path_lbl.setText("  ›  ".join(self._build_doc_breadcrumb_segments()))
 
         if hasattr(self, "breadcrumb_mode_pill") and self.breadcrumb_mode_pill is not None:
             mode_label = "Markdown"
@@ -4093,6 +4357,16 @@ class MultiWriterApp(QMainWindow):
         self.act_typewriter_mode.triggered.connect(self.toggle_typewriter_mode)
         menu_view.addAction(self.act_typewriter_mode)
 
+        menu_appearance = menu_view.addMenu("Appearance")
+        self._theme_actions = {}
+        for mode_key in THEME_MODES:
+            act_mode = QAction(THEME_LABELS[mode_key], self)
+            act_mode.setCheckable(True)
+            act_mode.setChecked(self.theme_mode == mode_key)
+            act_mode.triggered.connect(lambda _c=False, m=mode_key: self.set_theme_mode(m))
+            menu_appearance.addAction(act_mode)
+            self._theme_actions[mode_key] = act_mode
+
         act_toggle_theme = QAction("Toggle Dark / Light Theme", self)
         act_toggle_theme.setShortcut(QKeySequence("Ctrl+Shift+T"))
         act_toggle_theme.triggered.connect(self.toggle_theme)
@@ -4364,10 +4638,10 @@ class MultiWriterApp(QMainWindow):
             return
         if self.active_doc_id and self.active_doc_id in self.project.items:
             fresh = self.project.get_text(self.active_doc_id)
-            if self._get_doc_editor_mode(self.active_doc_id) == "latex":
-                self.latex_editor_tab.set_text(fresh)
-            else:
-                self.editor_tab.set_text(fresh)
+            self._doc_editor_modes[self.active_doc_id] = (
+                "latex" if self._is_latex_document(fresh) else "markdown"
+            )
+            self.sync_all_document_views(source="disk", text=fresh, doc_id=self.active_doc_id, force=True)
             self._docx_dirty_doc_id = None
             self._docx_latest_text.pop(self.active_doc_id, None)
         self.binder.load_project(self.project)
@@ -4474,9 +4748,9 @@ class MultiWriterApp(QMainWindow):
         delta = max(0, total - int(self.session_start_words))
         goal = max(1, int(self.session_goal_words))
         if hasattr(self, "goal_chip") and self.goal_chip is not None:
-            self.goal_chip.setText(f"🎯 +{delta:,} / {goal:,} session")
+            self.goal_chip.setText(f"Goal: +{delta:,} / {goal:,}")
             if hasattr(self.goal_chip, "setStyleSheet"):
-                t = get_theme_tokens(self.is_dark_theme)
+                t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
                 color = t["success"] if delta >= goal else t["text_muted"]
                 self.goal_chip.setStyleSheet(f"color: {color}; font-weight: 500; padding: 0 10px;")
         return delta
@@ -4647,6 +4921,8 @@ class MultiWriterApp(QMainWindow):
         }
         self.editor_tab.set_references(refs_dict)
         self.latex_editor_tab.set_references(refs_dict)
+        if hasattr(self, "scrivenings_tab") and hasattr(self.scrivenings_tab, "set_references"):
+            self.scrivenings_tab.set_references(refs_dict)
         self.data_studio_tab.set_project(self.project)
         self.asset_shelf.load_project(self.project)
         if hasattr(self, "diff_tab") and hasattr(self.diff_tab, "set_project"):
@@ -4712,7 +4988,7 @@ class MultiWriterApp(QMainWindow):
             return
         if self.project and getattr(self.project, "_dirty", False):
             return
-        t = get_theme_tokens(self.is_dark_theme)
+        t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
         self.status_lbl.setText("● Ready")
         if hasattr(self.status_lbl, "setStyleSheet"):
             self.status_lbl.setStyleSheet(f"color: {t['success']}; font-weight: 600; padding: 0 10px;")
@@ -4730,10 +5006,16 @@ class MultiWriterApp(QMainWindow):
         self._flush_pending_doc_write()
         if scriv_saved and self.active_doc_id and self.active_doc_id in self.project.items:
             fresh_text = self.project.get_text(self.active_doc_id)
-            if self._get_doc_editor_mode(self.active_doc_id) == "latex":
-                self.latex_editor_tab.set_text(fresh_text)
-            else:
-                self.editor_tab.set_text(fresh_text)
+            self._doc_editor_modes[self.active_doc_id] = (
+                "latex" if self._is_latex_document(fresh_text) else "markdown"
+            )
+            self.sync_all_document_views(
+                source="disk",
+                text=fresh_text,
+                doc_id=self.active_doc_id,
+                sync_scrivenings=False,
+                force=True,
+            )
             self._docx_dirty_doc_id = None
             self._docx_latest_text.pop(self.active_doc_id, None)
         elif self.active_doc_id:
@@ -4763,7 +5045,7 @@ class MultiWriterApp(QMainWindow):
         self.last_save_message = "Saved — manuscripts, datasets, references, and plots."
         timestamp = time.strftime("%H:%M:%S")
         if hasattr(self, "status_lbl") and self.status_lbl is not None:
-            t = get_theme_tokens(self.is_dark_theme)
+            t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
             self.status_lbl.setText(
                 f"✓ Saved {timestamp} — Manuscripts, datasets, references & plots"
             )
@@ -4782,6 +5064,9 @@ class MultiWriterApp(QMainWindow):
     def _open_document_by_id(self, item_id: str):
         if not self.project or item_id not in self.project.items:
             return
+        scriv = getattr(self, "scrivenings_tab", None)
+        if scriv is not None and getattr(scriv, "_is_dirty", False) and hasattr(scriv, "save_changes"):
+            scriv.save_changes()
         self._flush_pending_doc_write()
         if self.active_doc_id and self.active_doc_id != item_id:
             prev_text = self._get_active_document_text(self.active_doc_id)
@@ -4789,20 +5074,17 @@ class MultiWriterApp(QMainWindow):
 
         self.active_doc_id = item_id
         text = self.project.get_text(item_id)
-        if text.strip().startswith("\\documentclass") or "\\begin{document}" in text:
-            self._doc_editor_modes[item_id] = "latex"
-            self.latex_editor_tab.set_text(text)
-            if hasattr(self, "_workspace_tabs"):
-                self.set_workspace("write", target_widget=self.latex_editor_tab)
-            else:
-                self.tabs.setCurrentWidget(self.latex_editor_tab)
+        is_latex = self._is_latex_document(text)
+        self._doc_editor_modes[item_id] = "latex" if is_latex else "markdown"
+
+        # Synchronize ALL 5 document surfaces (Markdown, LaTeX, Word, Scrivenings, and Viewers)
+        self.sync_all_document_views(source="disk", text=text, doc_id=item_id, force=True)
+
+        target_tab = self.latex_editor_tab if is_latex else self.editor_tab
+        if hasattr(self, "_workspace_tabs"):
+            self.set_workspace("write", target_widget=target_tab)
         else:
-            self._doc_editor_modes[item_id] = "markdown"
-            self.editor_tab.set_text(text)
-            if hasattr(self, "_workspace_tabs"):
-                self.set_workspace("write", target_widget=self.editor_tab)
-            else:
-                self.tabs.setCurrentWidget(self.editor_tab)
+            self.tabs.setCurrentWidget(target_tab)
 
         self.inspector.load_item(self.project, item_id)
         self.context_dock.analyze_text(text)
@@ -4813,13 +5095,11 @@ class MultiWriterApp(QMainWindow):
                 pass
         if hasattr(self, "diff_tab") and hasattr(self.diff_tab, "set_active_document"):
             self.diff_tab.set_active_document(item_id)
-        if self.is_split_editor_enabled:
-            self._sync_primary_to_split(text)
 
         words = len(text.split()) if text else 0
         chars = len(text)
         if hasattr(self, "stats_chip") and self.stats_chip is not None:
-            self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
+            self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
 
         self.update_session_goal_chip()
         self._update_breadcrumb()
@@ -4853,6 +5133,8 @@ class MultiWriterApp(QMainWindow):
             self._update_breadcrumb()
 
     def _on_editor_text_changed(self):
+        if self._syncing_document_views:
+            return
         if self.project and self.active_doc_id:
             txt = self.editor_tab.get_text()
             self._doc_editor_modes[self.active_doc_id] = "markdown"
@@ -4863,13 +5145,13 @@ class MultiWriterApp(QMainWindow):
             self._pending_save_text = txt
             self.save_debounce_timer.start(800)
             self.nlp_timer.start(1500)
-            self._sync_primary_to_split(txt)
+            self.sync_all_document_views(source="markdown", text=txt, doc_id=self.active_doc_id)
             self._mark_modified()
 
             words = len(txt.split()) if txt else 0
             chars = len(txt)
             if hasattr(self, "stats_chip") and self.stats_chip is not None:
-                self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
+                self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
             self.update_session_goal_chip()
 
     def _mark_modified(self):
@@ -4880,7 +5162,7 @@ class MultiWriterApp(QMainWindow):
             if hasattr(self, "_save_status_timer") and self._save_status_timer is not None:
                 self._save_status_timer.stop()
             if hasattr(self, "status_lbl") and self.status_lbl is not None:
-                t = get_theme_tokens(self.is_dark_theme)
+                t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
                 self.status_lbl.setText("● Modified")
                 if hasattr(self.status_lbl, "setStyleSheet"):
                     self.status_lbl.setStyleSheet(f"color: {t['warning']}; font-weight: 600; padding: 0 10px;")
@@ -4892,10 +5174,8 @@ class MultiWriterApp(QMainWindow):
     def _on_snapshot_restored(self, item_id: str):
         if item_id == self.active_doc_id and self.project:
             restored = self.project.get_text(item_id)
-            if self._get_doc_editor_mode(item_id) == "latex":
-                self.latex_editor_tab.set_text(restored)
-            else:
-                self.editor_tab.set_text(restored)
+            self._doc_editor_modes[item_id] = "latex" if self._is_latex_document(restored) else "markdown"
+            self.sync_all_document_views(source="disk", text=restored, doc_id=item_id, force=True)
 
     def _compare_snapshot_with_current(self, item_id: str, snap_text: str, current_text: str):
         self.diff_tab.set_diff(
@@ -4935,12 +5215,16 @@ class MultiWriterApp(QMainWindow):
             else:
                 cite_cmd = f"\\cite{{{', '.join(keys)}}}"
             self.latex_editor_tab.insert_text_at_cursor(cite_cmd)
+            self._on_latex_text_changed()
             self.set_workspace("write", target_widget=self.latex_editor_tab)
         else:
             self.editor_tab.insert_text_at_cursor(citation_str)
+            self._on_editor_text_changed()
             self.set_workspace("write", target_widget=self.editor_tab)
 
     def _on_latex_text_changed(self):
+        if self._syncing_document_views:
+            return
         if self.project and self.active_doc_id:
             txt = self.latex_editor_tab.get_text()
             self._doc_editor_modes[self.active_doc_id] = "latex"
@@ -4950,17 +5234,17 @@ class MultiWriterApp(QMainWindow):
             self._pending_save_doc_id = self.active_doc_id
             self._pending_save_text = txt
             self.save_debounce_timer.start(800)
-            self._sync_primary_to_split(txt)
+            self.sync_all_document_views(source="latex", text=txt, doc_id=self.active_doc_id)
             self._mark_modified()
 
             words = len(txt.split()) if txt else 0
             chars = len(txt)
             if hasattr(self, "stats_chip") and self.stats_chip is not None:
-                self.stats_chip.setText(f"{words:,} words • {chars:,} chars")
+                self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
             self.update_session_goal_chip()
 
     def _transfer_to_latex(self, md_text: str):
-        """Converts Markdown manuscript into Overleaf LaTeX and opens LaTeX Editor tab."""
+        """Converts Markdown manuscript into Overleaf LaTeX and syncs all editors & viewers."""
         title = self.project.title if self.project else "Manuscript"
         author = self.project.author if self.project else "Author"
         tex_content = ManuscriptExporter.export_latex(
@@ -4972,39 +5256,51 @@ class MultiWriterApp(QMainWindow):
         if self.active_doc_id:
             self._doc_editor_modes[self.active_doc_id] = "latex"
         self.latex_editor_tab.set_text(tex_content)
+        if self.active_doc_id:
+            self.sync_all_document_views(source="latex", text=tex_content, doc_id=self.active_doc_id, force=True)
         self.set_workspace("write", target_widget=self.latex_editor_tab)
         if hasattr(self, "status_lbl") and self.status_lbl is not None:
-            self.status_lbl.setText("● Converted to Overleaf LaTeX")
+            t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
+            self.status_lbl.setText("● Synced to Overleaf LaTeX")
             if hasattr(self.status_lbl, "setStyleSheet"):
-                self.status_lbl.setStyleSheet("color: #38bdf8; font-weight: 600; padding: 0 10px;")
+                self.status_lbl.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 600; padding: 0 10px;")
 
     def _transfer_to_markdown(self, latex_text: str):
-        """Converts Overleaf LaTeX manuscript into Markdown and opens Markdown Editor tab."""
+        """Converts Overleaf LaTeX manuscript into Markdown and syncs all editors & viewers."""
         parsed = ManuscriptExporter.import_latex(latex_text)
         md_content = parsed.get("content", "")
         if self.active_doc_id:
             self._doc_editor_modes[self.active_doc_id] = "markdown"
         self.editor_tab.set_text(md_content)
+        if self.active_doc_id:
+            self.sync_all_document_views(source="markdown", text=md_content, doc_id=self.active_doc_id, force=True)
         self.set_workspace("write", target_widget=self.editor_tab)
         if hasattr(self, "status_lbl") and self.status_lbl is not None:
-            self.status_lbl.setText("● Converted to Markdown")
+            t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
+            self.status_lbl.setText("● Synced to Markdown")
             if hasattr(self.status_lbl, "setStyleSheet"):
-                self.status_lbl.setStyleSheet("color: #38bdf8; font-weight: 600; padding: 0 10px;")
+                self.status_lbl.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 600; padding: 0 10px;")
 
     def _insert_data_to_markdown_editor(self, text: str):
         if hasattr(self, "editor_tab") and self.editor_tab:
             self.editor_tab.insert_text_at_cursor(text)
+            self._on_editor_text_changed()
             self.set_workspace("write", target_widget=self.editor_tab)
 
     def _insert_data_to_latex_editor(self, text: str):
         if hasattr(self, "latex_editor_tab") and self.latex_editor_tab:
             self.latex_editor_tab.insert_text_at_cursor(text)
+            self._on_latex_text_changed()
             self.set_workspace("write", target_widget=self.latex_editor_tab)
 
     def _insert_data_to_docx_editor(self, text: str):
         if hasattr(self, "docx_tab") and self.docx_tab:
             if hasattr(self.docx_tab, "editor") and hasattr(self.docx_tab.editor, "textCursor"):
                 self.docx_tab.editor.textCursor().insertText(text)
+            elif hasattr(self.docx_tab, "insert_text_at_cursor"):
+                self.docx_tab.insert_text_at_cursor(text)
+            if self.active_doc_id:
+                self._on_docx_document_edited(self.active_doc_id, self.docx_tab.get_text())
             self.set_workspace("write", target_widget=self.docx_tab)
 
     def _open_dataset_file(self):
@@ -5198,6 +5494,9 @@ class MultiWriterApp(QMainWindow):
                         self.project.save_text(self.active_doc_id, res["content"], author=self.get_active_author())
                     self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
+                if self.active_doc_id:
+                    self._doc_editor_modes[self.active_doc_id] = "markdown"
+                    self.sync_all_document_views(source="markdown", text=res["content"], doc_id=self.active_doc_id, force=True)
                 self.ref_tab._refresh_table()
                 self._mark_modified()
                 self._update_breadcrumb()
@@ -5229,6 +5528,9 @@ class MultiWriterApp(QMainWindow):
                         self.project.save_text(self.active_doc_id, res["content"], author=self.get_active_author())
                     self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
+                if self.active_doc_id:
+                    self._doc_editor_modes[self.active_doc_id] = "markdown"
+                    self.sync_all_document_views(source="markdown", text=res["content"], doc_id=self.active_doc_id, force=True)
                 self._mark_modified()
                 self._update_breadcrumb()
                 QMessageBox.information(
@@ -5416,17 +5718,30 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "btn_rail_focus") and self.btn_rail_focus is not None:
             self.btn_rail_focus.setChecked(self.is_focus_mode)
 
-    def toggle_theme(self):
-        self.apply_theme(not self.is_dark_theme)
-        self._save_preferences()
+    def set_theme_mode(self, mode: str, *, persist: bool = True) -> str:
+        """Apply a named editorial theme (`'dark'`, `'light'`, or `'sepia'`) and persist."""
+        canonical = normalize_theme_mode(mode=mode)
+        self.apply_theme(dark=(canonical == "dark"), mode=canonical)
+        if persist:
+            self._save_preferences()
+        return canonical
 
-    def apply_theme(self, dark: bool):
-        self.is_dark_theme = bool(dark)
+    def toggle_theme(self):
+        next_mode = "light" if self.theme_mode == "dark" else "dark"
+        self.set_theme_mode(next_mode, persist=True)
+
+    def apply_theme(self, dark: bool = True, mode: Optional[str] = None):
+        self.theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self.is_dark_theme = (self.theme_mode == "dark")
         app = QApplication.instance()
         if app is not None:
-            app.setStyleSheet(DARK_THEME if self.is_dark_theme else LIGHT_THEME)
+            app.setStyleSheet(get_theme_stylesheet(self.theme_mode))
 
-        t = get_theme_tokens(self.is_dark_theme)
+        for m_key, act in getattr(self, "_theme_actions", {}).items():
+            if act is not None and hasattr(act, "setChecked"):
+                act.setChecked(m_key == self.theme_mode)
+
+        t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
         if hasattr(self, "status_lbl") and self.status_lbl is not None and hasattr(self.status_lbl, "setStyleSheet"):
             is_dirty = bool(self.project and getattr(self.project, "_dirty", False))
             color = t["warning"] if is_dirty else t["success"]
@@ -5438,10 +5753,25 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "pace_chip") and self.pace_chip is not None:
             self.update_deadline_pace_chip()
         if hasattr(self, "vault_chip") and self.vault_chip is not None and hasattr(self.vault_chip, "setStyleSheet"):
-            self.vault_chip.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 500; padding: 0 10px;")
+            self.vault_chip.setStyleSheet(f"color: {t['text_muted']}; font-weight: 500; padding: 0 10px;")
+
+        zoom_css = self._zoom_button_stylesheet(t)
+        for z_attr in ("btn_zoom_out", "btn_zoom_reset", "btn_zoom_in"):
+            z_btn = getattr(self, z_attr, None)
+            if z_btn is not None and hasattr(z_btn, "setStyleSheet"):
+                z_btn.setStyleSheet(zoom_css)
+
+        if hasattr(self, "binder_title_lbl") and self.binder_title_lbl is not None and hasattr(self.binder_title_lbl, "setStyleSheet"):
+            self.binder_title_lbl.setStyleSheet(
+                f"color: {t['text_muted']}; font-size: 10px; font-weight: 700; letter-spacing: 0.8px;"
+            )
+        if hasattr(self, "breadcrumb_path_lbl") and self.breadcrumb_path_lbl is not None and hasattr(self.breadcrumb_path_lbl, "setStyleSheet"):
+            self.breadcrumb_path_lbl.setStyleSheet(
+                f"color: {t['text_muted']}; font-size: 12px; font-weight: 500;"
+            )
         if hasattr(self, "binder_collection_combo") and self.binder_collection_combo is not None:
             self.binder_collection_combo.setStyleSheet(
-                f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+                f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 8px;"
             )
 
         # Propagate theme to every tab, editor, binder, and dock panel
@@ -5467,7 +5797,10 @@ class MultiWriterApp(QMainWindow):
         for attr in theme_targets:
             widget = getattr(self, attr, None)
             if widget is not None and hasattr(widget, "apply_theme"):
-                widget.apply_theme(self.is_dark_theme)
+                try:
+                    widget.apply_theme(self.is_dark_theme, mode=self.theme_mode)
+                except TypeError:
+                    widget.apply_theme(self.is_dark_theme)
 
     # ------------------------------------------------------------------
     # Auto-Save Recovery, Encrypted Vault & Clean Shutdown

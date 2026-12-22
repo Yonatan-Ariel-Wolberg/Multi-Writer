@@ -48,6 +48,7 @@ from .typewriter_mode import center_cursor_in_viewport
 from ..analysis.readability_linter import ReadabilityStyleLinter, HIGHLIGHT_COLORS
 from ..core.review_comments import ReviewManager, ReviewComment
 from ..core.security import PathSecurity, SecurityError
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 
 
 # BibLaTeX & Natbib citation parsing / normalization patterns (including plural multi-brace commands)
@@ -3055,32 +3056,17 @@ if PYQT_AVAILABLE:
             layout.addWidget(self.table)
             self._is_dark_theme = True
 
-        def apply_theme(self, dark: bool) -> None:
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
             self._is_dark_theme = bool(dark)
-            if self._is_dark_theme:
-                bg = "#111827"
-                tbl_bg = "#0f172a"
-                border = "#1f2937"
-                fg = "#e2e8f0"
-                hdr_bg = "#1e293b"
-                hdr_fg = "#94a3b8"
-                btn_bg = "#1f2937"
-            else:
-                bg = "#f8fafc"
-                tbl_bg = "#ffffff"
-                border = "#e2e8f0"
-                fg = "#0f172a"
-                hdr_bg = "#f1f5f9"
-                hdr_fg = "#475569"
-                btn_bg = "#ffffff"
+            t = get_theme_tokens(self._is_dark_theme, mode=mode)
             self.setStyleSheet(
-                f"QWidget {{ background-color: {bg}; color: {fg}; }}"
-                f"QToolButton {{ background-color: {btn_bg}; color: {fg}; border: 1px solid {border}; "
-                f"border-radius: 4px; padding: 2px 8px; font-size: 11px; }}"
+                f"QWidget {{ background-color: {t['surface']}; color: {t['text']}; }}"
+                f"QToolButton {{ background-color: {t['surface_alt']}; color: {t['text']}; border: 1px solid {t['border']}; "
+                f"border-radius: 5px; padding: 2px 8px; font-size: 11px; }}"
             )
             self.table.setStyleSheet(
-                f"QTableWidget {{ background-color: {tbl_bg}; color: {fg}; border: 1px solid {border}; gridline-color: {border}; }}"
-                f"QHeaderView::section {{ background-color: {hdr_bg}; color: {hdr_fg}; border: none; border-bottom: 1px solid {border}; padding: 4px; }}"
+                f"QTableWidget {{ background-color: {t['editor_bg']}; color: {t['text']}; border: 1px solid {t['divider']}; gridline-color: {t['divider']}; }}"
+                f"QHeaderView::section {{ background-color: {t['surface_alt']}; color: {t['text_muted']}; border: none; border-bottom: 1px solid {t['border']}; padding: 4px 6px; }}"
             )
 
         def set_issues(self, issues: List[DiagnosticIssue]):
@@ -3958,98 +3944,71 @@ if PYQT_AVAILABLE:
             self.editor.setFont(font)
 
         def _style_autocompile_button(self) -> None:
+            t = get_theme_tokens(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
             if self.auto_compile_enabled:
                 self.btn_autocompile.setStyleSheet(
-                    "QPushButton { background-color: #0d9488; color: #ffffff; border: none; "
-                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: bold; } "
-                    "QPushButton:hover { background-color: #0f766e; }"
-                )
-            elif self._is_dark_theme:
-                self.btn_autocompile.setStyleSheet(
-                    "QPushButton { background-color: #1f2937; color: #94a3b8; border: 1px solid #374151; "
-                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; } "
-                    "QPushButton:hover { background-color: #374151; }"
+                    f"QPushButton {{ background-color: {t['success']}; color: #ffffff; border: none; "
+                    f"border-radius: 5px; padding: 3px 9px; font-size: 11px; font-weight: 600; }} "
+                    f"QPushButton:hover {{ opacity: 0.9; }}"
                 )
             else:
                 self.btn_autocompile.setStyleSheet(
-                    "QPushButton { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; "
-                    "border-radius: 4px; padding: 3px 8px; font-size: 11px; } "
-                    "QPushButton:hover { background-color: #e2e8f0; }"
+                    f"QPushButton {{ background-color: transparent; color: {t['text_muted']}; border: 1px solid {t['border']}; "
+                    f"border-radius: 5px; padding: 3px 9px; font-size: 11px; }} "
+                    f"QPushButton:hover {{ background-color: {t['hover_bg']}; color: {t['text']}; }}"
                 )
 
         def _style_diagnostic_pills(self) -> None:
-            idle_bg = "#1f2937" if self._is_dark_theme else "#ffffff"
-            idle_fg = "#94a3b8" if self._is_dark_theme else "#475569"
-            idle_border = "#374151" if self._is_dark_theme else "#cbd5e1"
+            t = get_theme_tokens(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
+            idle_bg = t["surface_alt"]
+            idle_fg = t["text_muted"]
+            idle_border = t["border"]
             if hasattr(self, "btn_err_pill"):
-                self.btn_err_pill.setText(f"❌ {self._last_err_count} Errors")
+                self.btn_err_pill.setText(f"● {self._last_err_count} Errors")
                 if self._last_err_count > 0:
                     self.btn_err_pill.setStyleSheet(
-                        "background-color: #ef4444; color: #ffffff; font-weight: bold; "
-                        "border: none; border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                        f"background-color: {t['danger']}; color: #ffffff; font-weight: 600; "
+                        f"border: none; border-radius: 10px; padding: 2px 9px; font-size: 11px;"
                     )
                 else:
                     self.btn_err_pill.setStyleSheet(
                         f"background-color: {idle_bg}; color: {idle_fg}; border: 1px solid {idle_border}; "
-                        f"border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                        f"border-radius: 10px; padding: 2px 9px; font-size: 11px;"
                     )
             if hasattr(self, "btn_warn_pill"):
-                self.btn_warn_pill.setText(f"⚠️ {self._last_warn_count} Warnings")
+                self.btn_warn_pill.setText(f"● {self._last_warn_count} Warnings")
                 if self._last_warn_count > 0:
                     self.btn_warn_pill.setStyleSheet(
-                        "background-color: #f59e0b; color: #0f172a; font-weight: bold; "
-                        "border: none; border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                        f"background-color: {t['warning']}; color: #14171d; font-weight: 600; "
+                        f"border: none; border-radius: 10px; padding: 2px 9px; font-size: 11px;"
                     )
                 else:
                     self.btn_warn_pill.setStyleSheet(
                         f"background-color: {idle_bg}; color: {idle_fg}; border: 1px solid {idle_border}; "
-                        f"border-radius: 11px; padding: 2px 9px; font-size: 11px;"
+                        f"border-radius: 10px; padding: 2px 9px; font-size: 11px;"
                     )
 
-        def apply_theme(self, dark: bool) -> None:
-            """Applies cohesive Dark or Light theme across header bar, editing ribbon, editor, highlighter, find bar, drawer, and preview."""
-            self._is_dark_theme = bool(dark)
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            """Applies cohesive Dark, Light, or Sepia editorial theme across LaTeX header, ribbon, editor, drawer, and preview."""
+            self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            self._is_dark_theme = (self._theme_mode == "dark")
+            t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
 
-            if self._is_dark_theme:
-                hdr_bg = "#111827"
-                hdr_border = "#1f2937"
-                hdr_fg = "#f8fafc"
-                title_fg = "#38bdf8"
-                muted_fg = "#94a3b8"
-                ctrl_bg = "#1f2937"
-                ctrl_hover = "#374151"
-                ctrl_border = "#374151"
-                pdf_fg = "#38bdf8"
-                rib_bg = "#1e293b"
-                rib_border = "#334155"
-                rib_btn_bg = "#0f172a"
-                rib_btn_hover = "#334155"
-                rib_btn_border = "#334155"
-                rib_fg = "#e2e8f0"
-                editor_bg = "#0f172a"
-                editor_fg = "#f1f5f9"
-                preview_bg = "#0f172a"
-                scroll_handle = "#334155"
-            else:
-                hdr_bg = "#e2e8f0"
-                hdr_border = "#cbd5e1"
-                hdr_fg = "#0f172a"
-                title_fg = "#0369a1"
-                muted_fg = "#475569"
-                ctrl_bg = "#ffffff"
-                ctrl_hover = "#f1f5f9"
-                ctrl_border = "#cbd5e1"
-                pdf_fg = "#0284c7"
-                rib_bg = "#f8fafc"
-                rib_border = "#e2e8f0"
-                rib_btn_bg = "#ffffff"
-                rib_btn_hover = "#e2e8f0"
-                rib_btn_border = "#cbd5e1"
-                rib_fg = "#1e293b"
-                editor_bg = "#ffffff"
-                editor_fg = "#0f172a"
-                preview_bg = "#ffffff"
-                scroll_handle = "#cbd5e1"
+            hdr_bg = t["surface"]
+            hdr_border = t["divider"]
+            hdr_fg = t["text"]
+            title_fg = t["accent_hover"] if self._is_dark_theme else t["accent"]
+            muted_fg = t["text_muted"]
+            ctrl_bg = t["input_bg"]
+            ctrl_hover = t["hover_bg"]
+            ctrl_border = t["border"]
+            pdf_fg = title_fg
+            rib_bg = t["surface"]
+            rib_border = t["divider"]
+            rib_fg = t["text"]
+            editor_bg = t["editor_bg"]
+            preview_bg = "#faf4e6" if self._theme_mode == "sepia" else ("#0f172a" if self._is_dark_theme else "#ffffff")
+            scroll_handle = t["scroll_handle"]
 
             self.header_scroll.setStyleSheet(
                 f"QScrollArea#LatexHeaderScroll {{ background-color: {hdr_bg}; border: none; border-bottom: 1px solid {hdr_border}; }}"
@@ -4065,35 +4024,35 @@ if PYQT_AVAILABLE:
                 f"QWidget#LatexHeaderBar {{ background-color: {hdr_bg}; color: {hdr_fg}; }}"
             )
             self.lbl_title.setStyleSheet(
-                f"font-weight: bold; color: {title_fg}; font-size: 12px; margin-left: 2px; background: transparent;"
+                f"font-weight: 600; color: {title_fg}; font-size: 12px; margin-left: 2px; background: transparent;"
             )
             self.lbl_eng.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
             self.btn_menu.setStyleSheet(
-                f"QToolButton {{ background-color: {ctrl_bg}; color: {hdr_fg}; font-weight: bold; "
-                f"border: 1px solid {ctrl_border}; border-radius: 4px; padding: 3px 9px; font-size: 11px; }} "
+                f"QToolButton {{ background-color: transparent; color: {hdr_fg}; font-weight: 600; "
+                f"border: 1px solid {ctrl_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; }} "
                 f"QToolButton:hover {{ background-color: {ctrl_hover}; }}"
             )
             if hasattr(self, "btn_toggle_files"):
                 self.btn_toggle_files.setStyleSheet(
-                    f"QPushButton {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
-                    f"border-radius: 4px; padding: 3px 8px; font-size: 11px; }} "
+                    f"QPushButton {{ background-color: transparent; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
+                    f"border-radius: 5px; padding: 3px 8px; font-size: 11px; }} "
                     f"QPushButton:hover {{ background-color: {ctrl_hover}; }} "
-                    f"QPushButton:checked {{ background-color: #4f46e5; color: #ffffff; border-color: #4f46e5; }}"
+                    f"QPushButton:checked {{ background-color: {t['accent']}; color: #ffffff; border-color: {t['accent']}; }}"
                 )
             combo_qss = (
                 f"QComboBox {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
-                f"border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 25px; }}"
+                f"border-radius: 5px; padding: 2px 7px; font-size: 11px; max-height: 25px; }}"
             )
             self.cb_engine.setStyleSheet(combo_qss)
             self.cb_view.setStyleSheet(combo_qss)
             self.btn_sync.setStyleSheet(
-                f"QPushButton {{ background-color: {ctrl_bg}; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
-                f"border-radius: 4px; padding: 3px 8px; font-size: 11px; }} "
+                f"QPushButton {{ background-color: transparent; color: {hdr_fg}; border: 1px solid {ctrl_border}; "
+                f"border-radius: 5px; padding: 3px 8px; font-size: 11px; }} "
                 f"QPushButton:hover {{ background-color: {ctrl_hover}; }}"
             )
             self.btn_download_pdf.setStyleSheet(
-                f"QPushButton {{ background-color: {ctrl_bg}; color: {pdf_fg}; border: 1px solid {ctrl_border}; "
-                f"font-weight: bold; border-radius: 4px; padding: 3px 8px; font-size: 11px; }} "
+                f"QPushButton {{ background-color: transparent; color: {pdf_fg}; border: 1px solid {ctrl_border}; "
+                f"font-weight: 600; border-radius: 5px; padding: 3px 9px; font-size: 11px; }} "
                 f"QPushButton:hover {{ background-color: {ctrl_hover}; }}"
             )
             self._style_autocompile_button()
@@ -4111,15 +4070,15 @@ if PYQT_AVAILABLE:
                     pass
             self.ribbon_bar.setStyleSheet(
                 f"QWidget#LatexRibbonBar {{ background-color: {rib_bg}; color: {rib_fg}; }}"
-                f"QWidget#LatexRibbonBar QPushButton {{ background-color: {rib_btn_bg}; color: {rib_fg}; "
-                f"border: 1px solid {rib_btn_border}; border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 24px; }}"
-                f"QWidget#LatexRibbonBar QPushButton:hover {{ background-color: {rib_btn_hover}; }}"
-                f"QWidget#LatexRibbonBar QComboBox {{ background-color: {rib_btn_bg}; color: {rib_fg}; "
-                f"border: 1px solid {rib_btn_border}; border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 24px; }}"
+                f"QWidget#LatexRibbonBar QPushButton {{ background-color: transparent; color: {muted_fg}; "
+                f"border: 1px solid transparent; border-radius: 5px; padding: 3px 7px; font-size: 11px; font-weight: 500; max-height: 24px; }}"
+                f"QWidget#LatexRibbonBar QPushButton:hover {{ background-color: {ctrl_hover}; color: {rib_fg}; border-color: {ctrl_border}; }}"
+                f"QWidget#LatexRibbonBar QComboBox {{ background-color: {ctrl_bg}; color: {rib_fg}; "
+                f"border: 1px solid {ctrl_border}; border-radius: 5px; padding: 2px 7px; font-size: 11px; max-height: 24px; }}"
             )
             self.editor.setStyleSheet(
-                f"QPlainTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 6px; "
-                f"selection-background-color: #4f46e5; selection-color: #ffffff; }}"
+                f"QPlainTextEdit {{ background-color: {editor_bg}; color: {rib_fg}; border: none; padding: 14px 20px; "
+                f"selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']}; }}"
             )
             self.preview_view.setStyleSheet(
                 f"QTextBrowser {{ background-color: {preview_bg}; color: {rib_fg}; border: none; }}"
@@ -4127,18 +4086,19 @@ if PYQT_AVAILABLE:
             if hasattr(self, "file_explorer_panel"):
                 self.file_explorer_panel.setStyleSheet(
                     f"QWidget#LatexFileExplorer {{ background-color: {rib_bg}; color: {rib_fg}; border-right: 1px solid {rib_border}; }}"
-                    f"QListWidget {{ background-color: {editor_bg}; color: {editor_fg}; border: 1px solid {rib_border}; }}"
+                    f"QListWidget {{ background-color: {editor_bg}; color: {rib_fg}; border: 1px solid {rib_border}; }}"
                 )
             if hasattr(self, "preview_mode_bar"):
                 self.preview_mode_bar.setStyleSheet(
                     f"QWidget#LatexPreviewModeBar {{ background-color: {rib_bg}; border-bottom: 1px solid {rib_border}; }}"
-                    f"QWidget#LatexPreviewModeBar QPushButton {{ background-color: {rib_btn_bg}; color: {rib_fg}; "
-                    f"border: 1px solid {rib_btn_border}; border-radius: 4px; padding: 2px 7px; font-size: 11px; }}"
-                    f"QWidget#LatexPreviewModeBar QPushButton:checked {{ background-color: #4f46e5; color: #ffffff; border-color: #4f46e5; }}"
+                    f"QWidget#LatexPreviewModeBar QPushButton {{ background-color: transparent; color: {muted_fg}; "
+                    f"border: 1px solid transparent; border-radius: 5px; padding: 2px 8px; font-size: 11px; }}"
+                    f"QWidget#LatexPreviewModeBar QPushButton:hover {{ background-color: {ctrl_hover}; color: {rib_fg}; }}"
+                    f"QWidget#LatexPreviewModeBar QPushButton:checked {{ background-color: {t['accent_subtle']}; color: {t['selection_text']}; border-color: {ctrl_border}; }}"
                 )
             if hasattr(self, "log_viewer"):
                 self.log_viewer.setStyleSheet(
-                    f"QPlainTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 6px; }}"
+                    f"QPlainTextEdit {{ background-color: {editor_bg}; color: {rib_fg}; border: none; padding: 12px 16px; }}"
                 )
             self.status_bar_widget.setStyleSheet(
                 f"QWidget#LatexStatsBar {{ background-color: {hdr_bg}; border-top: 1px solid {hdr_border}; }}"
@@ -4148,9 +4108,14 @@ if PYQT_AVAILABLE:
             if hasattr(self, "highlighter") and hasattr(self.highlighter, "set_dark_mode"):
                 self.highlighter.set_dark_mode(self._is_dark_theme)
             if hasattr(self, "diagnostics_drawer") and hasattr(self.diagnostics_drawer, "apply_theme"):
-                self.diagnostics_drawer.apply_theme(self._is_dark_theme)
+                try:
+                    self.diagnostics_drawer.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+                except TypeError:
+                    self.diagnostics_drawer.apply_theme(self._is_dark_theme)
             if self.find_bar is not None and hasattr(self.find_bar, "apply_theme"):
                 try:
+                    self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+                except TypeError:
                     self.find_bar.apply_theme(self._is_dark_theme)
                 except Exception:
                     pass
@@ -5053,13 +5018,15 @@ if PYQT_AVAILABLE:
             from ..export.exporter import ManuscriptExporter
             from .live_preview import PreviewRenderer
 
+            theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+            t = get_theme_tokens(self._is_dark_theme, mode=theme_mode)
             latex_text = self.editor.toPlainText()
             if not latex_text.strip():
-                bg = "#0f172a" if self._is_dark_theme else "#ffffff"
-                fg = "#94a3b8" if self._is_dark_theme else "#64748b"
+                bg = t["editor_bg"]
+                fg = t["text_muted"]
                 self.preview_view.setHtml(
                     f"<html><body style='background-color:{bg}; color:{fg}; "
-                    f"font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; padding:24px;'>"
+                    f"font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; padding:28px 36px;'>"
                     f"<p>No LaTeX content to preview yet. Start typing or pick a template from <b>Templates</b>.</p>"
                     f"</body></html>"
                 )
@@ -5073,6 +5040,7 @@ if PYQT_AVAILABLE:
                     title=parsed.get("title", "Manuscript Preview"),
                     references=self.references_dict,
                     dark_mode=self._is_dark_theme,
+                    theme_mode=theme_mode,
                 )
                 vbar = self.preview_view.verticalScrollBar()
                 old_scroll = vbar.value()
@@ -5399,10 +5367,13 @@ else:
             self._completion_context = ("", "", [])
             return True
 
-        def apply_theme(self, dark: bool) -> None:
-            self._is_dark_theme = bool(dark)
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            self._is_dark_theme = (self._theme_mode == "dark")
             if self.find_bar is not None and hasattr(self.find_bar, "apply_theme"):
                 try:
+                    self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+                except TypeError:
                     self.find_bar.apply_theme(self._is_dark_theme)
                 except Exception:
                     pass

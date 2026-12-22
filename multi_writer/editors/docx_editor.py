@@ -27,6 +27,7 @@ from typing import Optional, Dict, Any, List
 
 from ..export.docx_export import DocxEngine
 from ..core.entity_bible import LocalSystemLanguageManager
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 
 from ..ui.qt_compat import (
     QT_AVAILABLE,
@@ -1513,52 +1514,29 @@ class DocxEditorTab(QWidget):
         except Exception:
             pass
 
-    def apply_theme(self, dark: bool) -> None:
-        """Applies cohesive Dark or Light theme to Word ribbon, title, editor, find bar, and paper preview desk."""
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Sepia editorial theme across Word ribbon, editor, find bar, and paper desk."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
 
-        if self._is_dark_theme:
-            bar_bg = "#111827"
-            bar_border = "#1f2937"
-            pane_bg = "#1e293b"
-            pane_border = "#334155"
-            tab_bg = "#111827"
-            tab_fg = "#94a3b8"
-            tab_hover = "#1f2937"
-            tab_sel_bg = "#2563eb"
-            tab_sel_fg = "#ffffff"
-            accent_border = "#3b82f6"
-            title_fg = "#93c5fd"
-            btn_bg = "#0f172a"
-            btn_hover = "#334155"
-            btn_border = "#334155"
-            text_fg = "#f1f5f9"
-            muted_fg = "#94a3b8"
-            editor_bg = "#0f172a"
-            editor_fg = "#f1f5f9"
-            desk_bg = "#0f172a"
-            scroll_handle = "#334155"
-        else:
-            bar_bg = "#f8fafc"
-            bar_border = "#e2e8f0"
-            pane_bg = "#f8fafc"
-            pane_border = "#cbd5e1"
-            tab_bg = "#e2e8f0"
-            tab_fg = "#1e293b"
-            tab_hover = "#cbd5e1"
-            tab_sel_bg = "#2b579a"
-            tab_sel_fg = "#ffffff"
-            accent_border = "#2b579a"
-            title_fg = "#1e3a8a"
-            btn_bg = "#ffffff"
-            btn_hover = "#e2e8f0"
-            btn_border = "#cbd5e1"
-            text_fg = "#0f172a"
-            muted_fg = "#64748b"
-            editor_bg = "#ffffff"
-            editor_fg = "#0f172a"
-            desk_bg = "#e2e8f0"
-            scroll_handle = "#cbd5e1"
+        bar_bg = t["surface"]
+        bar_border = t["divider"]
+        pane_bg = t["surface"]
+        pane_border = t["divider"]
+        tab_fg = t["text_muted"]
+        tab_hover = t["hover_bg"]
+        accent_border = t["accent"]
+        title_fg = t["accent_hover"] if self._is_dark_theme else t["accent"]
+        btn_bg = t["input_bg"]
+        btn_hover = t["hover_bg"]
+        btn_border = t["border"]
+        text_fg = t["text"]
+        muted_fg = t["text_muted"]
+        editor_bg = t["editor_bg"]
+        editor_fg = t["text"]
+        desk_bg = t["bg"]
+        scroll_handle = t["scroll_handle"]
 
         scroll_qss = (
             f"QScrollArea {{ background-color: transparent; border: none; }}"
@@ -1577,68 +1555,72 @@ class DocxEditorTab(QWidget):
                 pass
         self.file_ribbon_widget.setStyleSheet(
             f"QWidget#DocxFileRibbon {{ background-color: {bar_bg}; color: {text_fg}; }}"
-            f"QWidget#DocxFileRibbon QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
+            f"QWidget#DocxFileRibbon QPushButton {{ background-color: transparent; color: {text_fg}; "
             f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; max-height: 26px; }}"
             f"QWidget#DocxFileRibbon QPushButton:hover {{ background-color: {btn_hover}; }}"
-            f"QWidget#DocxFileRibbon QPushButton#DocxPrimarySaveBtn {{ background-color: #2563eb; color: #ffffff; "
-            f"border: 1px solid #1d4ed8; font-weight: 600; }}"
-            f"QWidget#DocxFileRibbon QPushButton#DocxPrimarySaveBtn:hover {{ background-color: #1d4ed8; }}"
+            f"QWidget#DocxFileRibbon QPushButton#DocxPrimarySaveBtn {{ background-color: {t['accent']}; color: #ffffff; "
+            f"border: 1px solid {t['accent']}; font-weight: 600; }}"
+            f"QWidget#DocxFileRibbon QPushButton#DocxPrimarySaveBtn:hover {{ background-color: {t['accent_hover']}; }}"
             f"QWidget#DocxFileRibbon QComboBox {{ background-color: {btn_bg}; color: {text_fg}; "
             f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 8px; font-size: 11px; max-height: 26px; }}"
         )
-        self.lbl_title.setStyleSheet(f"font-size: 13px; font-weight: 700; color: {title_fg}; background: transparent;")
+        self.lbl_title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {title_fg}; background: transparent;")
 
         self.ribbon_tabs.setStyleSheet(f"""
             QTabWidget#DocxRibbonTabs::pane {{
-                border-top: 2px solid {accent_border};
+                border: none;
+                border-top: 1px solid {bar_border};
                 background-color: {pane_bg};
                 border-bottom: 1px solid {pane_border};
             }}
             QTabWidget#DocxRibbonTabs > QTabBar::tab {{
-                background-color: {tab_bg};
+                background-color: transparent;
                 color: {tab_fg};
-                padding: 4px 12px;
+                padding: 5px 14px;
                 margin-right: 2px;
-                font-weight: 600;
+                font-weight: 500;
                 font-size: 11px;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
+                border: none;
+                border-bottom: 2px solid transparent;
             }}
             QTabWidget#DocxRibbonTabs > QTabBar::tab:hover {{
                 background-color: {tab_hover};
                 color: {text_fg};
             }}
             QTabWidget#DocxRibbonTabs > QTabBar::tab:selected {{
-                background-color: {tab_sel_bg};
-                color: {tab_sel_fg};
+                background-color: transparent;
+                color: {title_fg};
+                font-weight: 600;
+                border-bottom: 2px solid {accent_border};
             }}
             QWidget#DocxRibbonTabContent {{
                 background-color: {pane_bg};
                 color: {text_fg};
             }}
             QWidget#DocxRibbonTabContent QLabel {{
-                color: {text_fg};
+                color: {muted_fg};
                 background: transparent;
                 font-size: 11px;
             }}
             QWidget#DocxRibbonTabContent QPushButton {{
-                background-color: {btn_bg};
+                background-color: transparent;
                 color: {text_fg};
-                border: 1px solid {btn_border};
-                border-radius: 4px;
-                padding: 2px 7px;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                padding: 3px 8px;
                 font-size: 11px;
                 max-height: 25px;
             }}
             QWidget#DocxRibbonTabContent QPushButton:hover {{
                 background-color: {btn_hover};
+                border-color: {btn_border};
             }}
             QWidget#DocxRibbonTabContent QComboBox {{
                 background-color: {btn_bg};
                 color: {text_fg};
                 border: 1px solid {btn_border};
-                border-radius: 4px;
-                padding: 2px 6px;
+                border-radius: 5px;
+                padding: 2px 7px;
                 font-size: 11px;
                 max-height: 25px;
             }}
@@ -1653,6 +1635,8 @@ class DocxEditorTab(QWidget):
 
         if self._uses_shared_find_bar and hasattr(self.find_bar, "apply_theme"):
             try:
+                self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+            except TypeError:
                 self.find_bar.apply_theme(self._is_dark_theme)
             except Exception:
                 pass
@@ -1662,9 +1646,9 @@ class DocxEditorTab(QWidget):
                 f"border-bottom: 1px solid {bar_border}; }}"
                 f"QWidget#DocxFallbackFindBar QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
                 f"QWidget#DocxFallbackFindBar QLineEdit {{ background-color: {btn_bg}; color: {text_fg}; "
-                f"border: 1px solid {btn_border}; border-radius: 4px; padding: 2px 6px; }}"
+                f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 6px; }}"
                 f"QWidget#DocxFallbackFindBar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
-                f"border: 1px solid {btn_border}; border-radius: 4px; padding: 2px 8px; font-size: 11px; }}"
+                f"border: 1px solid {btn_border}; border-radius: 5px; padding: 2px 8px; font-size: 11px; }}"
             )
             if hasattr(self, "lbl_find_status"):
                 self.lbl_find_status.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
@@ -1686,11 +1670,11 @@ class DocxEditorTab(QWidget):
                 f"QWidget#DocxPageSetupBar QLabel {{ color: {muted_fg}; background: transparent; font-size: 11px; }}"
                 f"QWidget#DocxPageSetupBar QPushButton, QWidget#DocxPageSetupBar QComboBox, QWidget#DocxPageSetupBar QLineEdit {{"
                 f" background-color: {btn_bg}; color: {text_fg}; border: 1px solid {btn_border};"
-                f" border-radius: 4px; padding: 2px 6px; font-size: 11px; max-height: 24px; }}"
+                f" border-radius: 5px; padding: 2px 7px; font-size: 11px; max-height: 24px; }}"
             )
 
         self._apply_editor_canvas_style(editor_bg, editor_fg, pane_border)
-        # Desk surround around crisp white Word page
+        # Desk surround around crisp Word paper sheet
         self.preview.setStyleSheet(f"QTextEdit {{ background-color: {desk_bg}; border: none; }}")
         self.status_bar_widget.setStyleSheet(
             f"QWidget#DocxStatsBar {{ background-color: {bar_bg}; border-top: 1px solid {bar_border}; }}"
@@ -1700,15 +1684,18 @@ class DocxEditorTab(QWidget):
         self._update_preview()
 
     def _apply_editor_canvas_style(self, editor_bg: str, editor_fg: str, border_col: str) -> None:
+        t = get_theme_tokens(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
+            paper_bg = "#faf4e6" if getattr(self, "_theme_mode", None) == "sepia" else "#ffffff"
+            paper_fg = "#2f251b" if getattr(self, "_theme_mode", None) == "sepia" else "#23262c"
             self.editor.setStyleSheet(
-                f"QTextEdit {{ background-color: #ffffff; color: #1e293b; border: 1px solid {border_col}; "
-                f"padding: 28px 36px; selection-background-color: #bfdbfe; selection-color: #0f172a; }}"
+                f"QTextEdit {{ background-color: {paper_bg}; color: {paper_fg}; border: 1px solid {border_col}; "
+                f"padding: 28px 36px; selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']}; }}"
             )
         else:
             self.editor.setStyleSheet(
-                f"QTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 8px; "
-                f"selection-background-color: #4f46e5; selection-color: #ffffff; }}"
+                f"QTextEdit {{ background-color: {editor_bg}; color: {editor_fg}; border: none; padding: 18px 28px; "
+                f"selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']}; }}"
             )
 
     def get_edit_mode(self) -> str:
@@ -1743,10 +1730,8 @@ class DocxEditorTab(QWidget):
         finally:
             self._loading_document = False
 
-        if self._is_dark_theme:
-            self._apply_editor_canvas_style("#0f172a", "#f1f5f9", "#334155")
-        else:
-            self._apply_editor_canvas_style("#ffffff", "#0f172a", "#cbd5e1")
+        t = get_theme_tokens(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
+        self._apply_editor_canvas_style(t["editor_bg"], t["text"], t["divider"])
         self._update_preview()
         self._update_stats()
         return self._edit_mode

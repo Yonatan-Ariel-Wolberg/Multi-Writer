@@ -37,7 +37,14 @@ from multi_writer.scrivener.outliner import OutlinerView
 from multi_writer.ui import main_window as main_window_mod
 from multi_writer.ui.assistant_pane import AntigravityDock, LocalContextDock
 from multi_writer.ui.find_replace import FindReplaceBar, QPlainTextEdit as FRPlainTextEdit
-from multi_writer.ui.theme import DARK_THEME, LIGHT_THEME, get_theme_tokens
+from multi_writer.ui.theme import (
+    DARK_THEME,
+    LIGHT_THEME,
+    SEPIA_THEME,
+    THEME_MODES,
+    get_theme_stylesheet,
+    get_theme_tokens,
+)
 
 
 _QT_APP = None
@@ -88,15 +95,23 @@ class TestThemeSystemContract(unittest.TestCase):
         for selector in required_selectors:
             self.assertIn(selector, DARK_THEME, f"Missing {selector!r} in DARK_THEME")
             self.assertIn(selector, LIGHT_THEME, f"Missing {selector!r} in LIGHT_THEME")
+            self.assertIn(selector, SEPIA_THEME, f"Missing {selector!r} in SEPIA_THEME")
+
+        self.assertEqual(THEME_MODES, ("dark", "light", "sepia"))
+        self.assertEqual(get_theme_stylesheet("dark"), DARK_THEME)
+        self.assertEqual(get_theme_stylesheet("light"), LIGHT_THEME)
+        self.assertEqual(get_theme_stylesheet("sepia"), SEPIA_THEME)
 
     def test_get_theme_tokens_dark_and_light(self):
         dark_tokens = get_theme_tokens(True)
         light_tokens = get_theme_tokens(False)
+        sepia_tokens = get_theme_tokens(mode="sepia")
 
         required_keys = (
             "bg",
             "surface",
             "surface_alt",
+            "editor_bg",
             "border",
             "text",
             "text_muted",
@@ -111,10 +126,13 @@ class TestThemeSystemContract(unittest.TestCase):
         for key in required_keys:
             self.assertIn(key, dark_tokens)
             self.assertIn(key, light_tokens)
+            self.assertIn(key, sepia_tokens)
             self.assertTrue(dark_tokens[key].startswith("#"), f"Non-hex dark token {key}")
             self.assertTrue(light_tokens[key].startswith("#"), f"Non-hex light token {key}")
+            self.assertTrue(sepia_tokens[key].startswith("#"), f"Non-hex sepia token {key}")
 
         self.assertNotEqual(dark_tokens["bg"], light_tokens["bg"])
+        self.assertNotEqual(light_tokens["bg"], sepia_tokens["bg"])
         self.assertNotEqual(dark_tokens["text"], light_tokens["text"])
 
         # Returned dict must be a defensive copy
@@ -412,6 +430,7 @@ class TestMainWindowShellWorkspacesAndPersistence(unittest.TestCase):
 
                 app.apply_theme(True)
                 self.assertTrue(app.is_dark_theme)
+                self.assertEqual(app.theme_mode, "dark")
                 for attr in theme_targets:
                     w = getattr(app, attr, None)
                     w_vars = vars(w)
@@ -419,8 +438,29 @@ class TestMainWindowShellWorkspacesAndPersistence(unittest.TestCase):
                         self.assertIs(w.last_theme_dark, True, f"{attr} did not receive apply_theme(True)")
                     elif "_is_dark_theme" in w_vars:
                         self.assertIs(w._is_dark_theme, True, f"{attr} did not update to Dark Mode")
+
+                # 7. Book Sepia 3rd editorial theme persists cleanly & updates View -> Appearance actions + zoom buttons
+                self.assertEqual(app.set_theme_mode("sepia"), "sepia")
+                self.assertEqual(app.theme_mode, "sepia")
+                self.assertFalse(app.is_dark_theme)
+                self.assertEqual(_settings.value("ui/theme_mode"), "sepia")
+                self.assertTrue(app._theme_actions["sepia"].isChecked())
+                self.assertFalse(app._theme_actions["dark"].isChecked())
+                self.assertIn(get_theme_tokens(mode="sepia")["text_muted"], app.btn_zoom_reset.styleSheet())
             finally:
                 self._cleanup_app(app)
+
+            # Verify Book Sepia restores cleanly across restarts from QSettings
+            app2, _settings2 = self._make_isolated_app(
+                proj_dir,
+                settings_store={"ui/theme_mode": "sepia", "ui/is_dark_theme": False},
+            )
+            try:
+                self.assertEqual(app2.theme_mode, "sepia")
+                self.assertFalse(app2.is_dark_theme)
+                self.assertTrue(app2._theme_actions["sepia"].isChecked())
+            finally:
+                self._cleanup_app(app2)
 
     def test_qsettings_recent_projects_filters_program_files_and_missing_dirs(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -486,6 +526,11 @@ class TestLivePreviewAndPanelsEditorsThemes(unittest.TestCase):
 
         auto_html = PreviewRenderer.render(sample_md, dark_mode=None)
         self.assertIn("@media (prefers-color-scheme: dark)", auto_html)
+
+        sepia_html = PreviewRenderer.render(sample_md, dark_mode=False, theme_mode="sepia")
+        self.assertIn("--bg-color: #faf4e6", sepia_html)
+        self.assertIn("--text-color: #2f251b", sepia_html)
+        self.assertIn("--link-color: #994c24", sepia_html)
 
     def test_corkboard_and_index_card_themes_and_empty_state(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -664,6 +709,163 @@ class TestLivePreviewAndPanelsEditorsThemes(unittest.TestCase):
         self.assertIn("#ffffff", diff._last_html)
         diff.apply_theme(True)
         self.assertIn("#0f172a", diff._last_html)
+
+
+class TestUnifiedFiveWayDocumentSync(unittest.TestCase):
+    """
+    Verify real-time 5-way synchronization across:
+      1. Live Document Viewer / Preview panes
+      2. Markdown Editor
+      3. LaTeX Editor
+      4. Word (DOCX) Editor
+      5. Scrivener (Scrivenings) Editor (+ Dual Split Viewer)
+    """
+
+    def setUp(self):
+        _ensure_qt_app_if_available()
+
+    def _make_isolated_app(self, proj_dir):
+        mem_settings = _InMemorySettings()
+        with mock.patch.object(
+            main_window_mod.MultiWriterApp,
+            "_create_settings",
+            staticmethod(lambda: mem_settings),
+        ):
+            app = main_window_mod.MultiWriterApp(project_path=proj_dir)
+        return app
+
+    def _cleanup_app(self, app):
+        for timer_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer", "auto_version_timer"):
+            tmr = getattr(app, timer_attr, None)
+            if tmr is not None and hasattr(tmr, "stop"):
+                tmr.stop()
+        if getattr(app, "project", None) is not None:
+            app.project._dirty = False
+        ds_tab = getattr(app, "data_studio_tab", None)
+        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
+            ds_tab._is_dirty = False
+        if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
+            app.close()
+            app.deleteLater()
+
+    def test_five_way_live_sync_markdown_latex_word_scrivenings_and_viewers(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proj_dir = os.path.join(tmpdir, "FiveWaySyncProj")
+            proj = MultiWriterProject(proj_dir)
+            proj.initialize_new(title="Sync Thesis", template="novel")
+            proj.save()
+
+            app = self._make_isolated_app(proj_dir)
+            try:
+                doc_id = app.active_doc_id
+                self.assertIsNotNone(doc_id)
+
+                # Enable Dual Split Viewer synced to active document
+                app.toggle_split_editor(True, persist=False)
+
+                # --- 1. Edit in MARKDOWN -> syncs to LaTeX, Word, Scrivenings, Split & Viewers ---
+                md_draft = "# Genomic Methods\n\nWe evaluated **505 trios** using [@wolberg2026]."
+                app.editor_tab.set_text(md_draft)
+                app._on_editor_text_changed()
+
+                self.assertIn(r"\section{Genomic Methods}", app.latex_editor_tab.get_text())
+                self.assertIn(r"\textbf{505 trios}", app.latex_editor_tab.get_text())
+                self.assertIn(r"\cite{wolberg2026}", app.latex_editor_tab.get_text())
+                self.assertEqual(app.docx_tab.get_text(), md_draft)
+                self.assertEqual(app.scrivenings_tab.get_scene_content(doc_id), md_draft)
+                self.assertEqual(app.split_editor_pane.get_text(), md_draft)
+                if hasattr(app.scrivenings_tab, "_last_preview_html"):
+                    self.assertIn("Genomic Methods", app.scrivenings_tab._last_preview_html)
+                    self.assertIn("505 trios", app.scrivenings_tab._last_preview_html)
+
+                # --- 2. Edit in LATEX (with BibLaTeX \parencite) -> syncs to Markdown, Word, Scrivenings & Split ---
+                latex_draft = (
+                    "\\documentclass[11pt]{article}\n"
+                    "\\begin{document}\n"
+                    "\\section{Empirical Results}\n\n"
+                    "Observed \\textbf{99.4\\% recall} \\parencite{wolberg2026}.\n"
+                    "\\end{document}\n"
+                )
+                app.latex_editor_tab.set_text(latex_draft)
+                app._on_latex_text_changed()
+
+                self.assertIn("# Empirical Results", app.editor_tab.get_text())
+                self.assertIn("**99.4\\% recall**", app.editor_tab.get_text())
+                self.assertIn("[@wolberg2026]", app.editor_tab.get_text())
+                self.assertIn("# Empirical Results", app.docx_tab.get_text())
+                self.assertIn("[@wolberg2026]", app.docx_tab.get_text())
+                scriv_scene = app.scrivenings_tab.get_scene_content(doc_id)
+                self.assertIsNotNone(scriv_scene)
+                self.assertIn("# Empirical Results", scriv_scene)
+                self.assertIn("Empirical Results", app.split_editor_pane.get_text())
+
+                # --- 3. Edit in WORD (DOCX) -> syncs to Markdown, LaTeX, Scrivenings & Split ---
+                word_draft = "# Clinical Discussion\n\nAuthored directly in Word Studio."
+                app.docx_tab.set_document_text(word_draft, title="Chapter 1", binder_item_id=doc_id)
+                app._on_docx_document_edited(doc_id, word_draft)
+
+                self.assertEqual(app.editor_tab.get_text(), word_draft)
+                self.assertIn(r"\section{Clinical Discussion}", app.latex_editor_tab.get_text())
+                self.assertIn("Authored directly in Word Studio.", app.latex_editor_tab.get_text())
+                self.assertEqual(app.scrivenings_tab.get_scene_content(doc_id), word_draft)
+                self.assertEqual(app.split_editor_pane.get_text(), word_draft)
+
+                # --- 4. Edit in SCRIVENER (Scrivenings) -> syncs to Markdown, LaTeX, Word, Split & Viewer ---
+                scriv_draft = "# Final Synthesis\n\nWritten inside Scrivenings composite view."
+                if hasattr(app.scrivenings_tab, "editor"):
+                    composite = app.scrivenings_tab.get_text()
+                    updated_comp = composite.replace(word_draft, scriv_draft)
+                    app.scrivenings_tab.set_text(updated_comp)
+                else:
+                    app.scrivenings_tab.update_scene_content(doc_id, scriv_draft)
+                    app._on_scrivenings_modified()
+
+                self.assertEqual(app.editor_tab.get_text(), scriv_draft)
+                self.assertIn(r"\section{Final Synthesis}", app.latex_editor_tab.get_text())
+                self.assertEqual(app.docx_tab.get_text(), scriv_draft)
+                self.assertEqual(app.split_editor_pane.get_text(), scriv_draft)
+                if hasattr(app.scrivenings_tab, "_last_preview_html"):
+                    self.assertIn("Final Synthesis", app.scrivenings_tab._last_preview_html)
+
+                # --- 5. Edit in DUAL SPLIT VIEWER -> syncs back to all 4 editors & viewers ---
+                split_draft = "# Split Revision\n\nUpdated from the side-by-side split pane."
+                app.split_editor_pane.editor.setPlainText(split_draft)
+                self.assertEqual(app.editor_tab.get_text(), split_draft)
+                self.assertIn(r"\section{Split Revision}", app.latex_editor_tab.get_text())
+                self.assertEqual(app.docx_tab.get_text(), split_draft)
+                self.assertEqual(app.scrivenings_tab.get_scene_content(doc_id), split_draft)
+
+                # --- 6. Save & reload persists canonical text cleanly ---
+                with mock.patch.object(main_window_mod.QMessageBox, "information"):
+                    app.save_project()
+                reloaded = MultiWriterProject(proj_dir)
+                reloaded.load()
+                self.assertEqual(reloaded.get_text(doc_id).strip(), split_draft.strip())
+            finally:
+                self._cleanup_app(app)
+
+    def test_scrivenings_live_preview_and_external_docx_guard(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proj_dir = os.path.join(tmpdir, "GuardSyncProj")
+            proj = MultiWriterProject(proj_dir)
+            proj.initialize_new(title="Guard Check", template="novel")
+            proj.save()
+
+            app = self._make_isolated_app(proj_dir)
+            try:
+                # Simulate an externally opened standalone .docx file -> Binder edits must NOT clobber it
+                app.docx_tab.current_filepath = os.path.join(tmpdir, "external_contract.docx")
+                app.docx_tab.set_text("External standalone Word content.")
+
+                md_update = "# Binder Chapter\n\nUpdated Binder prose."
+                app.editor_tab.set_text(md_update)
+                app._on_editor_text_changed()
+
+                self.assertEqual(app.docx_tab.get_text(), "External standalone Word content.")
+                self.assertIn(r"\section{Binder Chapter}", app.latex_editor_tab.get_text())
+                self.assertEqual(app.scrivenings_tab.get_scene_content(app.active_doc_id), md_update)
+            finally:
+                self._cleanup_app(app)
 
 
 if __name__ == "__main__":
