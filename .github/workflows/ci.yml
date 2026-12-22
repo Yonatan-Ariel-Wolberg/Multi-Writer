@@ -224,7 +224,8 @@ jobs:
             tests/test_phase0_gui_data_hardening.py \
             tests/test_installer_and_startup.py \
             tests/test_wave1_safety_and_integrity.py \
-            tests/test_wave2_architecture_and_theming.py -v
+            tests/test_wave2_architecture_and_theming.py \
+            tests/test_wave3_streaming_pdf_and_lockfile.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -310,6 +311,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[security]" pypdf lxml pybtex markdown pyyaml bandit pip-audit
+
+      - name: Verify Reproducible Lockfile Parity (requirements.lock)
+        run: |
+          python scripts/verify_lockfile.py
 
       - name: Run Bandit High-Severity SAST Check
         run: |

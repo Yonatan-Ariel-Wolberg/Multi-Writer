@@ -54,6 +54,7 @@ The following core application modules, bundled runtimes, and Python dependencie
 
 ## 4. Apache-2.0 & Dual Permissive Dependencies
 
+- **Typst** (optional sub-second offline PDF typesetting engine) — Copyright (c) The Typst Project (**Apache-2.0**, <https://typst.app/>)
 - **cryptography** (PyCA — AES-256-GCM / PBKDF2-HMAC-SHA256 vault encryption) — Dual-licensed under **Apache-2.0** OR **BSD-3-Clause**
 - **SmolLM2 (`smollm2:1.7b`, `smollm2:360m`)** — Hugging Face (**Apache-2.0**)
 - **Granite 3.1 Dense (`granite3.1-dense:2b`)** — IBM (**Apache-2.0**)

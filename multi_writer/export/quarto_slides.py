@@ -1351,20 +1351,37 @@ class TypstExporter:
         return "\n".join(typ_lines) + "\n"
 
     @classmethod
+    def find_typst_binary(cls) -> Optional[str]:
+        """Locate Typst CLI from rootless bundled `tex_bundle/` (`MULTIWRITER_TEX_BUNDLE`) or PATH."""
+        try:
+            from .dual_engine import discover_tex_engines
+
+            discovered = discover_tex_engines()
+            bundled_or_path = discovered.get("typst")
+            if bundled_or_path and os.path.isfile(str(bundled_or_path)):
+                return str(bundled_or_path)
+        except Exception:
+            pass
+        return shutil.which("typst")
+
+    @classmethod
     def compile_typst(
         cls,
         typ_path: str,
         pdf_path: Optional[str] = None,
         timeout: int = 30,
     ) -> Dict[str, Any]:
-        """Invokes local ``typst compile`` if installed on PATH."""
-        typst_bin = shutil.which("typst")
+        """Invokes bundled or PATH ``typst compile`` for sub-second offline PDF typesetting."""
+        typst_bin = cls.find_typst_binary()
         if not typst_bin:
             return {
                 "compiled": False,
                 "typ_path": typ_path,
                 "pdf_path": None,
-                "message": "typst CLI binary not found on PATH.",
+                "message": (
+                    "typst CLI binary not found in tex_bundle/ or on PATH. "
+                    "Stage a rootless binary via `python scripts/bundle_tex_engines.py --engines typst`."
+                ),
             }
         target_pdf = pdf_path or (os.path.splitext(typ_path)[0] + ".pdf")
         try:

@@ -1237,10 +1237,27 @@ class OfflinePDFCompiler:
     SUPPORTED_ENGINES = ["tectonic", "pdflatex", "xelatex", "lualatex"]
 
     @classmethod
+    def resolve_engine_path(cls, engine: str) -> Optional[str]:
+        """Resolve an offline TeX binary from bundled `tex_bundle/`, MiKTeX/TeX Live, or PATH."""
+        eng = str(engine or "").strip().lower()
+        if not eng or eng == "none":
+            return None
+        try:
+            from ..export.dual_engine import discover_tex_engines
+
+            discovered = discover_tex_engines()
+            resolved = discovered.get(eng)
+            if resolved and os.path.isfile(str(resolved)):
+                return str(resolved)
+        except Exception:
+            pass
+        return shutil.which(eng)
+
+    @classmethod
     def detect_available_engines(cls) -> List[str]:
         available = []
         for eng in cls.SUPPORTED_ENGINES:
-            if shutil.which(eng) is not None:
+            if cls.resolve_engine_path(eng) is not None:
                 available.append(eng)
         return available
 
@@ -1327,11 +1344,18 @@ class OfflinePDFCompiler:
         env["openout_any"] = "p"
 
         tex_filename = f"{safe_job}.tex"
+        resolved_bin = cls.resolve_engine_path(target_engine)
+        # Preserve bare executable name when on PATH (backward-compatible CLI invocation),
+        # and use the absolute path for rootless bundled `tex_bundle/` or non-PATH MiKTeX/TeX Live binaries.
+        if resolved_bin and (shutil.which(target_engine) != resolved_bin):
+            engine_bin = resolved_bin
+        else:
+            engine_bin = target_engine
         if target_engine == "tectonic":
-            cmd = ["tectonic", "--synctex", "--outdir", ".", "--", tex_filename]
+            cmd = [engine_bin, "--synctex", "--outdir", ".", "--", tex_filename]
         else:
             cmd = [
-                target_engine,
+                engine_bin,
                 "-no-shell-escape",
                 "-synctex=1",
                 "-interaction=nonstopmode",

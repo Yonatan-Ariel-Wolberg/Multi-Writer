@@ -155,25 +155,40 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
         app_roots.insert(0, os.path.dirname(os.path.abspath(sys.executable)))
 
     tectonic_candidates: List[str] = []
+    typst_candidates: List[str] = []
     env_bundle = os.environ.get("MULTIWRITER_TEX_BUNDLE", "").strip()
     if env_bundle:
         tectonic_candidates.append(env_bundle)
         tectonic_candidates.append(os.path.join(env_bundle, "tectonic"))
         tectonic_candidates.append(os.path.join(env_bundle, "tectonic.exe"))
+        typst_candidates.append(os.path.join(env_bundle, "typst"))
+        typst_candidates.append(os.path.join(env_bundle, "typst.exe"))
     for root in app_roots:
         tectonic_candidates.append(os.path.join(root, "tex_bundle", "tectonic"))
         tectonic_candidates.append(os.path.join(root, "tex_bundle", "tectonic.exe"))
+        typst_candidates.append(os.path.join(root, "tex_bundle", "typst"))
+        typst_candidates.append(os.path.join(root, "tex_bundle", "typst.exe"))
     if local_app:
         tectonic_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "tectonic.exe"))
         tectonic_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "tectonic"))
+        typst_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "typst.exe"))
+        typst_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "typst"))
     user_share_bundle = os.path.expanduser("~/.local/share/multi-writer/tex_bundle")
     tectonic_candidates.append(os.path.join(user_share_bundle, "tectonic"))
     tectonic_candidates.append(os.path.join(user_share_bundle, "tectonic.exe"))
+    typst_candidates.append(os.path.join(user_share_bundle, "typst"))
+    typst_candidates.append(os.path.join(user_share_bundle, "typst.exe"))
 
     bundled_tectonic: Optional[str] = None
     for cand in tectonic_candidates:
         if cand and os.path.isfile(cand):
             bundled_tectonic = os.path.abspath(cand)
+            break
+
+    bundled_typst: Optional[str] = None
+    for cand in typst_candidates:
+        if cand and os.path.isfile(cand):
+            bundled_typst = os.path.abspath(cand)
             break
 
     latexmk_bin = _which("latexmk")
@@ -182,6 +197,8 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
     lualatex_bin = _which("lualatex")
     path_tectonic = _which("tectonic")
     tectonic_bin = bundled_tectonic or path_tectonic
+    path_typst = _which("typst")
+    typst_bin = bundled_typst or path_typst
     biber_bin = _which("biber")
     makeindex_bin = _which("makeindex")
     libreoffice_bin = _which("soffice") or _which("libreoffice")
@@ -215,6 +232,9 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
     return {
         "bundled_tectonic": bundled_tectonic,
         "tectonic": tectonic_bin,
+        "bundled_typst": bundled_typst,
+        "typst": typst_bin,
+        "has_typst": bool(typst_bin),
         "latexmk": latexmk_bin,
         "pdflatex": pdflatex_bin,
         "xelatex": xelatex_bin,

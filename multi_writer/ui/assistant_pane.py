@@ -756,12 +756,13 @@ class LocalContextDock(QDockWidget):
 class LocalOfflineReviewWorker(QThread):
     """
     Runs 100% air-gapped offline AI review (local Ollama on 127.0.0.1 or pure-Python heuristic)
-    off the GUI thread with strict cooperative cancellation.
+    off the GUI thread with live token streaming and strict cooperative cancellation.
     """
 
     finished = pyqtSignal(str)
     error = pyqtSignal(str)
     status_update = pyqtSignal(str)
+    token_received = pyqtSignal(str)
 
     def __init__(
         self,
@@ -822,6 +823,10 @@ class LocalOfflineReviewWorker(QThread):
                 and (self.scope == "entire_project" or bool(self.project_snapshot.get("active_doc_id")))
             )
 
+            def _emit_token(delta: str) -> None:
+                if delta and not self._is_cancelled():
+                    self.token_received.emit(str(delta))
+
             if use_project_wide:
                 res = engine.ask_project(
                     project,
@@ -832,16 +837,25 @@ class LocalOfflineReviewWorker(QThread):
                     plottr_data=self.project_snapshot.get("plottr_data"),
                     asset_shelf_assets=self.project_snapshot.get("asset_shelf_assets"),
                     scope=self.scope,
+                    on_token=_emit_token,
+                    cancel_event=self._cancel_event,
                 )
             else:
-                res = engine.review_manuscript(self.text, self.prompt)
+                res = engine.review_manuscript(
+                    self.text,
+                    self.prompt,
+                    on_token=_emit_token,
+                    cancel_event=self._cancel_event,
+                )
 
             if self._is_cancelled():
                 return
 
             feedback = ""
+            rag_sources: List[Dict[str, Any]] = []
             if res is not None and isinstance(getattr(res, "data", None), dict):
                 feedback = str(res.data.get("feedback", "")).strip()
+                rag_sources = list(res.data.get("rag_sources") or [])
             if not feedback:
                 feedback = getattr(res, "error_message", None) or "No feedback returned."
 
@@ -857,7 +871,16 @@ class LocalOfflineReviewWorker(QThread):
             else:
                 header = f"**🔵 Offline Heuristic Mode (0% extra RAM • No internet • {scope_label})**\n\n"
 
-            self.finished.emit(header + feedback)
+            sources_footer = ""
+            if rag_sources:
+                cited = ", ".join(
+                    f"`{src.get('title', 'Untitled')}`"
+                    + (f" (BM25 {src['score']:.2f})" if src.get("type") != "active" and src.get("score", 0) > 0 else "")
+                    for src in rag_sources[:5]
+                )
+                sources_footer = f"\n\n---\n**Grounded Sources (BM25 RAG):** {cited}"
+
+            self.finished.emit(header + feedback + sources_footer)
         except Exception as exc:
             if not self._is_cancelled():
                 self.error.emit(str(exc))
@@ -914,12 +937,13 @@ class OllamaActionWorker(QThread):
 class OfflineSkillWorker(QThread):
     """
     Runs a built-in or custom per-project Offline AI Skill off the GUI thread with
-    strict cooperative cancellation (zero unsafe thread termination).
+    live token streaming and strict cooperative cancellation (zero unsafe thread termination).
     """
 
     finished = pyqtSignal(object)
     error = pyqtSignal(str)
     status_update = pyqtSignal(str)
+    token_received = pyqtSignal(str)
 
     def __init__(
         self,
@@ -969,6 +993,10 @@ class OfflineSkillWorker(QThread):
             if self._is_cancelled():
                 return
 
+            def _emit_token(delta: str) -> None:
+                if delta and not self._is_cancelled():
+                    self.token_received.emit(str(delta))
+
             engine = OfflineAIEngine(self.config)
             res = engine.run_skill(
                 self.skill_id,
@@ -979,6 +1007,8 @@ class OfflineSkillWorker(QThread):
                 data_studio_state=self.project_snapshot.get("data_studio_state"),
                 plottr_data=self.project_snapshot.get("plottr_data"),
                 asset_shelf_assets=self.project_snapshot.get("asset_shelf_assets"),
+                on_token=_emit_token,
+                cancel_event=self._cancel_event,
             )
             if not self._is_cancelled():
                 self.finished.emit(res)
@@ -1379,11 +1409,22 @@ class AntigravityDock(QDockWidget):
         layout.addWidget(self.txt_prompt)
 
         # 6. Primary Offline Controls
+        primary_row = QHBoxLayout()
+        primary_row.setSpacing(4)
         self.btn_analyze = QPushButton(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setProperty("variant", "primary")
         self.btn_analyze.setToolTip("Run 100% air-gapped offline AI review (zero outbound internet)")
         self.btn_analyze.clicked.connect(self._on_analyze_clicked)
-        layout.addWidget(self.btn_analyze)
+        primary_row.addWidget(self.btn_analyze, 1)
+
+        self.btn_stop_ai = QPushButton("⏹ Stop")
+        self.btn_stop_ai.setToolTip("Cooperatively stop active offline AI token generation immediately")
+        self.btn_stop_ai.setEnabled(False)
+        self.btn_stop_ai.clicked.connect(self._on_stop_ai_clicked)
+        primary_row.addWidget(self.btn_stop_ai)
+        layout.addLayout(primary_row)
+        self._stream_buffer: List[str] = []
+        self._stream_header: str = ""
 
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(4)
@@ -1761,17 +1802,23 @@ class AntigravityDock(QDockWidget):
 
     def _on_skill_finished(self, res: Any) -> None:
         self.last_skill_result = res
+        self._stream_buffer.clear()
         self.chat_display.setMarkdown(self._format_skill_result_markdown(res))
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
             self.btn_run_skill.setEnabled(True)
+        if hasattr(self, "btn_stop_ai"):
+            self.btn_stop_ai.setEnabled(False)
         self.refresh_status()
 
     def _on_skill_error(self, err: str) -> None:
+        self._stream_buffer.clear()
         self.chat_display.setText(f"Offline Skill Error: {err}")
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
             self.btn_run_skill.setEnabled(True)
+        if hasattr(self, "btn_stop_ai"):
+            self.btn_stop_ai.setEnabled(False)
 
     def _on_run_skill_clicked(self, *_args) -> None:
         self.run_selected_skill(async_exec=bool(PYQT_AVAILABLE))
@@ -1824,6 +1871,10 @@ class AntigravityDock(QDockWidget):
             if hasattr(self, "btn_run_skill"):
                 self.btn_run_skill.setText("⏳ Running Skill...")
                 self.btn_run_skill.setEnabled(False)
+            if hasattr(self, "btn_stop_ai"):
+                self.btn_stop_ai.setEnabled(True)
+            self._stream_buffer = []
+            self._stream_header = f"**🟢 Streaming Offline Skill: {target_skill} (`{config.model}`)**\n\n"
             worker = OfflineSkillWorker(
                 config=config,
                 skill_id=target_skill,
@@ -1840,6 +1891,7 @@ class AntigravityDock(QDockWidget):
                 auto_start_bundled=True,
             )
             worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
+            worker.token_received.connect(self._on_stream_token)
             worker.finished.connect(self._on_skill_finished)
             worker.error.connect(self._on_skill_error)
             self.worker = worker
@@ -2263,6 +2315,10 @@ class AntigravityDock(QDockWidget):
         self.ollama_runtime.active_model = config.model
         self.btn_analyze.setText("⏳ Analyzing Offline...")
         self.btn_analyze.setEnabled(False)
+        if hasattr(self, "btn_stop_ai"):
+            self.btn_stop_ai.setEnabled(True)
+        self._stream_buffer = []
+        self._stream_header = f"**🟢 Streaming Offline AI (`{config.model}` • Air-Gapped)**\n\n"
 
         worker = LocalOfflineReviewWorker(
             config=config,
@@ -2274,25 +2330,56 @@ class AntigravityDock(QDockWidget):
             scope=scope,
         )
         worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
+        worker.token_received.connect(self._on_stream_token)
         worker.finished.connect(self._on_finished)
         worker.error.connect(self._on_error)
         self.worker = worker
         worker.start()
+
+    def _on_stream_token(self, delta: str) -> None:
+        """Render streamed offline AI tokens incrementally into the chat display."""
+        if not delta:
+            return
+        self._stream_buffer.append(str(delta))
+        self.chat_display.setMarkdown(self._stream_header + "".join(self._stream_buffer))
+
+    def _on_stop_ai_clicked(self, *_args) -> None:
+        """Cooperatively halt active offline generation while preserving streamed output."""
+        self._cancel_active_workers()
+        partial = "".join(self._stream_buffer).strip()
+        if partial:
+            self.chat_display.setMarkdown(self._stream_header + partial + "\n\n*(Generation stopped by author.)*")
+        else:
+            self.chat_display.setMarkdown("*(Offline AI generation stopped by author.)*")
+        self._stream_buffer.clear()
+        self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
+        self.btn_analyze.setEnabled(True)
+        if hasattr(self, "btn_run_skill"):
+            self.btn_run_skill.setText("⚡ Run Skill")
+            self.btn_run_skill.setEnabled(True)
+        if hasattr(self, "btn_stop_ai"):
+            self.btn_stop_ai.setEnabled(False)
 
     def request_review(self, text: str, prompt: Optional[str] = None) -> None:
         """Backward-compatible entry point delegating to Offline-by-default run_review()."""
         self.run_review(text, prompt=prompt)
 
     def _on_finished(self, result: str):
+        self._stream_buffer.clear()
         self.chat_display.setMarkdown(result)
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
+        if hasattr(self, "btn_stop_ai"):
+            self.btn_stop_ai.setEnabled(False)
         self.refresh_status()
 
     def _on_error(self, err: str):
+        self._stream_buffer.clear()
         self.chat_display.setText(f"AI Assistant Error: {err}")
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
+        if hasattr(self, "btn_stop_ai"):
+            self.btn_stop_ai.setEnabled(False)
 
     def shutdown_runtime(self) -> None:
         """Cooperatively cancels all active workers and stops any managed local Ollama process."""

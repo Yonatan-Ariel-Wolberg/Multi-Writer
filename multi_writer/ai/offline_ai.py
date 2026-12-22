@@ -1441,6 +1441,7 @@ class ProjectContextBuilder:
                 other_docs.append(d)
 
         prose_lines: List[str] = []
+        rag_sources: List[Dict[str, Any]] = []
         if active_doc is not None:
             prose_lines.append(f"## Active Chapter: {active_doc['title']} ({active_doc['word_count']}w)")
             if active_doc["synopsis"]:
@@ -1448,7 +1449,16 @@ class ProjectContextBuilder:
             if active_doc["notes"]:
                 prose_lines.append(f"Notes: {active_doc['notes']}")
             active_cap = max(280, min(900, int(budget * 0.22)))
-            prose_lines.append(cls._extract_best_excerpt(active_doc["text"], query, max_chars=active_cap))
+            active_excerpt = cls._extract_best_excerpt(active_doc["text"], query, max_chars=active_cap)
+            prose_lines.append(active_excerpt)
+            rag_sources.append({
+                "item_id": active_doc.get("id", ""),
+                "title": active_doc["title"],
+                "type": "active",
+                "score": 1.0,
+                "word_count": active_doc["word_count"],
+                "excerpt": cls._truncate_text(active_excerpt.replace("\n", " "), 140),
+            })
 
         ranked_others = cls._bm25_rank_documents(other_docs, query)
         if ranked_others:
@@ -1467,6 +1477,14 @@ class ProjectContextBuilder:
                 prose_lines.append(header)
                 if excerpt:
                     prose_lines.append(f"  > {excerpt.replace(chr(10), ' ')}")
+                rag_sources.append({
+                    "item_id": doc.get("id", ""),
+                    "title": doc["title"],
+                    "type": tag.lower(),
+                    "score": round(float(score), 3),
+                    "word_count": doc["word_count"],
+                    "excerpt": cls._truncate_text(excerpt.replace("\n", " "), 140) if excerpt else "",
+                })
         sec_prose = "\n".join(prose_lines)
 
         # Compact mode trims per-item metadata under small budgets (<=2,600 chars) for fast CPU-Eco prefill.
@@ -1691,6 +1709,7 @@ class ProjectContextBuilder:
         return {
             "context_text": context_text,
             "summary": summary,
+            "rag_sources": rag_sources,
         }
 
     def build(
@@ -1907,8 +1926,147 @@ class OfflineAIEngine:
             return False
         return ManagedOllamaRuntime.unload_model(self.config.model, endpoint=self.config.endpoint)
 
-    def _query_local_llm(self, prompt: str, system_prompt: str = "", json_mode: bool = False) -> Optional[str]:
+    def _query_local_llm_stream(
+        self,
+        prompt: str,
+        system_prompt: str = "",
+        json_mode: bool = False,
+        on_token: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Optional[str]:
+        """
+        Streams token deltas from validated localhost Ollama (NDJSON `/api/generate` with
+        `stream=True`) or OpenAI-compatible SSE (`/v1/chat/completions`), invoking `on_token(delta)`
+        incrementally and aborting cooperatively whenever `cancel_event.is_set()`.
+        """
+        if self.config.backend == "heuristic_only":
+            return None
+        if cancel_event is not None and cancel_event.is_set():
+            return None
+
+        base_url = self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
+
+        if self.config.backend == "ollama":
+            url = f"{base_url}/api/generate"
+            payload: Dict[str, Any] = {
+                "model": self.config.model,
+                "prompt": prompt,
+                "system": system_prompt,
+                "stream": True,
+                "keep_alive": self.config.keep_alive,
+                "options": self.config.build_safe_ollama_options(),
+            }
+            if json_mode:
+                payload["format"] = "json"
+            try:
+                data_bytes = json.dumps(payload).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=data_bytes,
+                    headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
+                )
+                pieces: List[str] = []
+                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                    if getattr(resp, "status", 200) != 200:
+                        return None
+                    for raw_line in resp:
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, (bytes, bytearray)) else str(raw_line).strip()
+                        if not line:
+                            continue
+                        try:
+                            chunk_obj = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = str(chunk_obj.get("response", "") or "")
+                        if delta:
+                            pieces.append(delta)
+                            if callable(on_token):
+                                try:
+                                    on_token(delta)
+                                except Exception:
+                                    pass
+                        if chunk_obj.get("done"):
+                            break
+                full = "".join(pieces).strip()
+                return full if full else None
+            except Exception:
+                return None
+
+        elif self.config.backend == "openai_compatible":
+            url = f"{base_url}/v1/chat/completions"
+            payload = {
+                "model": self.config.model,
+                "messages": [
+                    {"role": "system", "content": system_prompt or "You are a concise fiction editor assistant."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": self.config.effective_temperature(),
+                "max_tokens": self.config.effective_num_predict(),
+                "stream": True,
+            }
+            try:
+                data_bytes = json.dumps(payload).encode("utf-8")
+                req = urllib.request.Request(
+                    url,
+                    data=data_bytes,
+                    headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
+                )
+                pieces = []
+                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                    if getattr(resp, "status", 200) != 200:
+                        return None
+                    for raw_line in resp:
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, (bytes, bytearray)) else str(raw_line).strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk_obj = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = chunk_obj.get("choices") or []
+                        if not choices:
+                            continue
+                        delta_obj = choices[0].get("delta") or choices[0].get("message") or {}
+                        delta = str(delta_obj.get("content", "") or "")
+                        if delta:
+                            pieces.append(delta)
+                            if callable(on_token):
+                                try:
+                                    on_token(delta)
+                                except Exception:
+                                    pass
+                full = "".join(pieces).strip()
+                return full if full else None
+            except Exception:
+                return None
+
+        return None
+
+    def _query_local_llm(
+        self,
+        prompt: str,
+        system_prompt: str = "",
+        json_mode: bool = False,
+        on_token: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Optional[str]:
         """Queries validated localhost Ollama (with thermal/RAM caps) or OpenAI-compatible server."""
+        if on_token is not None or cancel_event is not None:
+            return self._query_local_llm_stream(
+                prompt,
+                system_prompt=system_prompt,
+                json_mode=json_mode,
+                on_token=on_token,
+                cancel_event=cancel_event,
+            )
+
         if self.config.backend == "heuristic_only":
             return None
 
@@ -2119,6 +2277,9 @@ class OfflineAIEngine:
         self,
         text: str,
         instruction: str = "Provide concise editorial feedback on clarity, structure, and flow.",
+        *,
+        on_token: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> AIAnalysisResult:
         """
         Reviews manuscript prose using strictly air-gapped local Ollama (with Eco CPU/RAM caps
@@ -2151,11 +2312,21 @@ class OfflineAIEngine:
             )
             total = len(chunks)
             for idx, chunk in enumerate(chunks, start=1):
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                if total > 1 and callable(on_token):
+                    on_token(f"\n\n### Section {idx}/{total}\n" if idx > 1 else f"### Section {idx}/{total}\n")
                 prompt = (
                     f"Editorial focus: {instruction}\n"
                     f"Section {idx} of {total}:\n\n{chunk}"
                 )
-                reply = self._query_local_llm(prompt, system_prompt=system_prompt, json_mode=False)
+                reply = self._query_local_llm(
+                    prompt,
+                    system_prompt=system_prompt,
+                    json_mode=False,
+                    on_token=on_token,
+                    cancel_event=cancel_event,
+                )
                 if not reply:
                     # Bail out immediately if chunk 1 fails (daemon offline) to trigger instant heuristic fallback.
                     if not chunk_feedbacks:
@@ -2384,6 +2555,8 @@ class OfflineAIEngine:
         plottr_data: Any = None,
         asset_shelf_assets: Any = None,
         scope: str = "entire_project",
+        on_token: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> AIAnalysisResult:
         """
         Answers questions or performs editorial audits across the entire Multi-Writer project
@@ -2428,7 +2601,12 @@ class OfflineAIEngine:
                     error_message="Active chapter text is empty.",
                 )
 
-            res = self.review_manuscript(active_text, instruction=f"[{active_title}] {clean_question}")
+            res = self.review_manuscript(
+                active_text,
+                instruction=f"[{active_title}] {clean_question}",
+                on_token=on_token,
+                cancel_event=cancel_event,
+            )
             res.data["scope"] = norm_scope
             res.data["summary"] = summary
             return res
@@ -2446,6 +2624,7 @@ class OfflineAIEngine:
         )
         context_text = ctx_pack["context_text"]
         summary = ctx_pack["summary"]
+        rag_sources = list(ctx_pack.get("rag_sources") or [])
 
         if self.config.backend != "heuristic_only":
             self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
@@ -2461,7 +2640,13 @@ class OfflineAIEngine:
                 f"FULL PROJECT CONTEXT:\n{context_text}\n\n"
                 "Provide a concise, well-structured Markdown response referencing exact project items."
             )
-            reply = self._query_local_llm(prompt, system_prompt=system_prompt, json_mode=False)
+            reply = self._query_local_llm(
+                prompt,
+                system_prompt=system_prompt,
+                json_mode=False,
+                on_token=on_token,
+                cancel_event=cancel_event,
+            )
             if reply:
                 return AIAnalysisResult(
                     success=True,
@@ -2473,6 +2658,7 @@ class OfflineAIEngine:
                         "threads": self.config.effective_num_threads(),
                         "scope": norm_scope,
                         "summary": summary,
+                        "rag_sources": rag_sources,
                         "context_chars": len(context_text),
                     },
                 )
@@ -2486,6 +2672,7 @@ class OfflineAIEngine:
                 "feedback": report_md,
                 "scope": norm_scope,
                 "summary": summary,
+                "rag_sources": rag_sources,
                 "metrics": metrics,
             },
         )
@@ -2504,6 +2691,8 @@ class OfflineAIEngine:
         data_studio_state: Any = None,
         plottr_data: Any = None,
         asset_shelf_assets: Any = None,
+        on_token: Optional[Callable[[str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> AIAnalysisResult:
         """
         Executes a built-in or custom per-project Offline AI Skill (`<project>/ai_skills/*.md`).
@@ -2605,7 +2794,13 @@ class OfflineAIEngine:
                 f"{context_text}\n\n"
                 "Provide concise, actionable Markdown recommendations without fabricating numbers or citations."
             )
-            reply = skill_engine._query_local_llm(prompt, system_prompt=skill.system_prompt, json_mode=False)
+            reply = skill_engine._query_local_llm(
+                prompt,
+                system_prompt=skill.system_prompt,
+                json_mode=False,
+                on_token=on_token,
+                cancel_event=cancel_event,
+            )
             if reply:
                 combined_md = (
                     f"## Skill: {skill.name}\n\n"
@@ -2628,6 +2823,7 @@ class OfflineAIEngine:
                         "findings": precheck_res["findings"],
                         "metrics": precheck_res["metrics"],
                         "summary": summary,
+                        "rag_sources": list(ctx_pack.get("rag_sources") or []),
                         "model": skill_cfg.model,
                         "temperature": skill_cfg.effective_temperature(),
                         "max_predict": skill_cfg.effective_num_predict(),

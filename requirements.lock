@@ -1,0 +1,31 @@
+# Multi-Writer — Reproducible Exact-Pinned Runtime Lockfile
+# ======================================================================
+# Generated against verified CI resolution (Python 3.10–3.12, Linux/macOS/Windows)
+# Commercial License Policy: Strictly MIT / Apache-2.0 / BSD / PSF-2.0 + LGPLv3 PySide6
+# Verification: `python scripts/verify_lockfile.py`
+#
+# Usage for reproducible installations:
+#   pip install -r requirements.lock
+#   pip install --no-deps -e .
+
+# Core Dual-Engine & Document Processing (MIT / BSD / HPND)
+python-docx==1.2.0
+pypdf==7.4.2
+Pillow==13.0.0
+lxml==6.2.1
+markdown==3.11.4
+
+# Bibliographic & Citations (MIT)
+pybtex==0.26.1
+
+# Security — AES-256-GCM Vault & Hardened XML (Apache-2.0/BSD + PSF-2.0)
+cryptography==51.0.1
+defusedxml==0.7.1
+
+# Official Commercial-Safe Desktop GUI (Qt for Python — LGPLv3 dynamic linking)
+# PySide6 and PySide6-Addons MUST share an identical exact pin to prevent Qt ABI drift.
+PySide6==6.10.2
+PySide6-Addons==6.10.2
+
+# Optional Interactive Analytics & Plotting (MIT)
+plotly==7.2.0
