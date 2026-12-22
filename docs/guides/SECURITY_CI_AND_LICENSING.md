@@ -45,7 +45,7 @@ flowchart LR
     BUILD --> CLAM["ClamAV Antivirus Gate (freshclam + clamscan --infected)"]
     CLAM --> SBOM["SPDX 2.3 SBOM (Multi-Writer-sbom.spdx.json)"]
     SBOM --> SUMS["Combined SHA256SUMS.txt (Fail-Closed Installers)"]
-    SUMS --> SLSA["SLSA Build Provenance (actions/attest-build-provenance@v2)"]
+    SUMS --> SLSA["SLSA Build Provenance (actions/attest-build-provenance@v4)"]
     SLSA --> IMM["Immutable GitHub Release (0 B Actions Artifact Storage)"]
 ```
 
@@ -53,7 +53,7 @@ flowchart LR
 | Security Control | Implementation | Verification Command / Policy |
 |---|---|---|
 | **ClamAV Malware Scan Gate** | Runs `freshclam` + `clamscan --recursive --infected --max-filesize=500M --max-scansize=500M` on Linux lean/Offline-AI archives AND on all downloaded cross-platform assets in `publish-checksums` before publishing `SHA256SUMS.txt` | Release job fails immediately if any signature matches |
-| **SLSA Build Provenance** | `actions/attest-build-provenance@v2` (`id-token: write`, `attestations: write`) attests all platform Lean + Offline-AI archives, `Multi-Writer-Setup.exe`, `Multi-Writer-sbom.spdx.json`, and `SHA256SUMS.txt` | `gh attestation verify <asset> -R Yonatan-Ariel-Wolberg/Multi-Writer` |
+| **SLSA Build Provenance** | `actions/attest-build-provenance@v4` (`id-token: write`, `attestations: write`) attests all platform Lean + Offline-AI archives, `Multi-Writer-Setup.exe`, `Multi-Writer-sbom.spdx.json`, and `SHA256SUMS.txt` | `gh attestation verify <asset> -R Yonatan-Ariel-Wolberg/Multi-Writer` |
 | **SPDX 2.3 SBOM** | Pure-Python CI generator emits `Multi-Writer-sbom.spdx.json` enumerating Multi-Writer, `PySide6` (`LGPL-3.0-only`), portable Ollama (`MIT`), `smollm2:1.7b` (`Apache-2.0`), all PyPI packages, and SHA-256 digests of every release binary | Download `Multi-Writer-sbom.spdx.json` from GitHub Releases |
 | **Fail-Closed Checksum Installers** | `install.ps1` and `install.sh` (mirrored byte-for-byte in `docs/`) verify downloaded installers against `SHA256SUMS.txt` and **abort on missing/mismatched checksums** unless `-SkipChecksum` / `--skip-checksum` is explicitly passed | `sha256sum --ignore-missing -c SHA256SUMS.txt` or PowerShell `Get-FileHash` |
 | **Immutable GitHub Releases & Signed Commits** | Repository rulesets protect `main` and `v*` tags, require signed commits/tags, and lock published releases against silent post-release replacement | See [SECURITY.md](../../SECURITY.md) Section 6 |
@@ -94,7 +94,7 @@ Triggered on `push` (`main` & `v*` tags), `pull_request`, and `workflow_dispatch
    - On Windows, compiles `dist/Multi-Writer-Setup.exe` with Inno Setup (`installer/setup.iss`).
    - Bundles `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, and platform `uninstall.{ps1,sh}` into each archive, runs Linux ClamAV scan, uploads Lean archives directly via `gh release upload`.
    - Runs `scripts/bundle_offline_ollama.py --model smollm2:1.7b --cpu-only-eco` (unsetting repo-scoped `GH_TOKEN`/`GITHUB_TOKEN` when calling `ollama/ollama` API), verifies archive size `< 2,000,000,000` bytes, scans with ClamAV, and uploads `*-OfflineAI.{zip,tar.gz}`.
-   - Generates **SLSA Build Provenance** attestations for all platform binaries via `actions/attest-build-provenance@v2`.
+   - Generates **SLSA Build Provenance** attestations for all platform binaries via `actions/attest-build-provenance@v4`.
 4. **`publish-checksums` (`ubuntu-latest`):**
    - Downloads all built Windows/macOS/Linux assets and runs a **full cross-platform ClamAV scan gate**.
    - Generates and uploads `Multi-Writer-sbom.spdx.json` (SPDX 2.3), merges per-platform hashes into combined `SHA256SUMS.txt`, deletes temporary `SHA256SUMS-<platform>.txt` fragments, and generates final SLSA attestations for `Multi-Writer-sbom.spdx.json` and `SHA256SUMS.txt`.

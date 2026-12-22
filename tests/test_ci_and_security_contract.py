@@ -7,7 +7,7 @@ Verifies:
 2. CI matrix coverage (Linux/Windows/macOS x Python 3.10/3.12), LGPLv3 `PySide6` GUI smoke,
    computational performance telemetry summary, Bandit SAST, `pip-audit`, and secret scan.
 3. Hardened release controls: `zstd`, ClamAV (`clamscan`) malware gate, SLSA Build Provenance
-   (`actions/attest-build-provenance@v2`), SPDX 2.3 SBOM (`Multi-Writer-sbom.spdx.json`),
+   (`actions/attest-build-provenance@v4`), SPDX 2.3 SBOM (`Multi-Writer-sbom.spdx.json`),
    and bundled `THIRD_PARTY_NOTICES.md` + `SECURITY.md`.
 4. `SECURITY.md` & `.github/CODEOWNERS` completeness.
 5. Fail-closed `SHA256SUMS.txt` verification in `install.ps1` and `install.sh` (including
@@ -62,6 +62,17 @@ class TestWorkflowSecurityAndCIContract(unittest.TestCase):
                 text,
                 f"Forbidden actions/upload-artifact found in {rel} (quota exhaustion risk)",
             )
+            for deprecated_action in (
+                "actions/checkout@v4",
+                "actions/setup-python@v5",
+                "actions/setup-node@v4",
+                "actions/attest-build-provenance@v2",
+            ):
+                self.assertNotIn(
+                    deprecated_action,
+                    text,
+                    f"Deprecated Node 20 action {deprecated_action} found in {rel}; use Node 24 major version",
+                )
             if yaml is not None:
                 parsed = yaml.safe_load(text)
                 self.assertIsInstance(parsed, dict, f"Invalid YAML root in {rel}")
@@ -159,7 +170,7 @@ class TestWorkflowSecurityAndCIContract(unittest.TestCase):
             "clamav",
             "freshclam",
             "clamscan",
-            "actions/attest-build-provenance@v2",
+            "actions/attest-build-provenance@v4",
             "subject-path:",
             "Multi-Writer-sbom.spdx.json",
             "SPDX-2.3",
