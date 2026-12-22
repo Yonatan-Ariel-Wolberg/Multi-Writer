@@ -487,7 +487,8 @@ class TestCaveat3EngineDiscoveryAndZeroDeadEndPdf(unittest.TestCase):
             # 3. Standard Windows MiKTeX path under %LOCALAPPDATA%\Programs\MiKTeX\miktex\bin\x64
             miktex_bin = os.path.join(tmp, "win_la", "Programs", "MiKTeX", "miktex", "bin", "x64")
             os.makedirs(miktex_bin, exist_ok=True)
-            fake_pdflatex = os.path.join(miktex_bin, "pdflatex")
+            exe_suffix = ".exe" if os.name == "nt" else ""
+            fake_pdflatex = os.path.join(miktex_bin, f"pdflatex{exe_suffix}")
             with open(fake_pdflatex, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/sh\nexit 0\n")
             os.chmod(fake_pdflatex, 0o755)
@@ -500,7 +501,8 @@ class TestCaveat3EngineDiscoveryAndZeroDeadEndPdf(unittest.TestCase):
             }
             with mock.patch.dict(os.environ, miktex_env, clear=False):
                 info_mk = discover_tex_engines(search_path="")
-            self.assertEqual(info_mk["pdflatex"], fake_pdflatex)
+            self.assertIsNotNone(info_mk["pdflatex"])
+            self.assertEqual(os.path.normcase(os.path.abspath(info_mk["pdflatex"])), os.path.normcase(os.path.abspath(fake_pdflatex)))
             self.assertEqual(info_mk["recommended_mode"], "latex")
 
     def test_docx_exact_mode_and_parity_tikz_leak_detection(self):
