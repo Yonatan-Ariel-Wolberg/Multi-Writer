@@ -16,6 +16,7 @@ jobs:
     name: Unit Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: [ '3.10', '3.12' ]
     steps:
@@ -44,6 +45,7 @@ jobs:
     needs: [ test ]
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -106,7 +108,7 @@ jobs:
           if not exist "multi_writer\ui\assets" exit /b 1
           if not exist "icon.png" exit /b 1
           if not exist "icon.ico" exit /b 1
-          pyinstaller --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer\ui\assets;multi_writer\ui\assets" --add-data "icon.png;." --collect-all PyQt6 --collect-all PyQt6.QtWebEngineCore --collect-all PyQt6.QtWebEngineWidgets --collect-all PyQt6.QtWebChannel --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --exclude-module PyQt6.QtBluetooth --exclude-module PyQt6.QtSensors --exclude-module PyQt6.QtNfc --exclude-module PyQt6.QtTest run.py || exit /b 1
+          pyinstaller --clean --noconfirm --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer\ui\assets;multi_writer\ui\assets" --add-data "icon.png;." --hidden-import PyQt6.QtCore --hidden-import PyQt6.QtGui --hidden-import PyQt6.QtWidgets --hidden-import PyQt6.QtNetwork --hidden-import PyQt6.QtPrintSupport --hidden-import PyQt6.QtSvg --hidden-import PyQt6.QtSvgWidgets --hidden-import PyQt6.QtWebChannel --hidden-import PyQt6.QtWebEngineCore --hidden-import PyQt6.QtWebEngineWidgets --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --exclude-module PyQt6.QtBluetooth --exclude-module PyQt6.QtSensors --exclude-module PyQt6.QtNfc --exclude-module PyQt6.QtTest run.py || exit /b 1
 
       - name: Build Standalone App Bundle (macOS)
         if: matrix.os == 'macos-latest'
@@ -210,8 +212,8 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.1.1' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'Multi-Writer v1.1.1' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.1.2' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'Multi-Writer v1.1.2' }}
           files: |
             release-assets/*
           generate_release_notes: true

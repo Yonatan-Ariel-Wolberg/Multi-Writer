@@ -28,17 +28,27 @@ EXCLUDES=(
     --exclude-module PyQt6.QtTest
 )
 
+rm -rf build dist
+
 pyinstaller \
+    --clean \
+    --noconfirm \
     --windowed \
     --noconsole \
     --name "Multi-Writer" \
     --icon "$ICON_FILE" \
     --add-data "multi_writer/ui/assets:multi_writer/ui/assets" \
     --add-data "icon.png:." \
-    --collect-all PyQt6 \
-    --collect-all PyQt6.QtWebEngineCore \
-    --collect-all PyQt6.QtWebEngineWidgets \
-    --collect-all PyQt6.QtWebChannel \
+    --hidden-import PyQt6.QtCore \
+    --hidden-import PyQt6.QtGui \
+    --hidden-import PyQt6.QtWidgets \
+    --hidden-import PyQt6.QtNetwork \
+    --hidden-import PyQt6.QtPrintSupport \
+    --hidden-import PyQt6.QtSvg \
+    --hidden-import PyQt6.QtSvgWidgets \
+    --hidden-import PyQt6.QtWebChannel \
+    --hidden-import PyQt6.QtWebEngineCore \
+    --hidden-import PyQt6.QtWebEngineWidgets \
     --hidden-import multi_writer \
     --hidden-import multiwriter \
     --hidden-import lxml \
