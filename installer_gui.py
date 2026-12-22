@@ -513,7 +513,7 @@ def _create_macos_app_launcher(apps_dir: str, target_dir: str) -> str:
         "    <key>CFBundleIdentifier</key>\n"
         "    <string>com.yonatanwolberg.multiwriter</string>\n"
         "    <key>CFBundleVersion</key>\n"
-        "    <string>1.1.2</string>\n"
+        "    <string>1.1.3</string>\n"
         "    <key>CFBundlePackageType</key>\n"
         "    <string>APPL</string>\n"
         "    <key>CFBundleExecutable</key>\n"
@@ -949,7 +949,7 @@ class WelcomePage(QWizardPage):
             icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(icon_label)
 
-        title = QLabel("<h2>Install Multi-Writer v1.1.2</h2>")
+        title = QLabel("<h2>Install Multi-Writer v1.1.3</h2>")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
@@ -1204,7 +1204,7 @@ class MultiWriterSetupWizard(QWizard):
 def cli_installer(setup_venv: bool = True) -> int:
     """Text-based interactive setup wizard fallback when GUI is unavailable."""
     print("=" * 60)
-    print("Multi-Writer v1.1.2 Setup Wizard")
+    print("Multi-Writer v1.1.3 Setup Wizard")
     print("=" * 60)
 
     src_dir = os.path.abspath(os.path.dirname(__file__))
@@ -1262,7 +1262,7 @@ def cli_uninstaller(
     """Command-line clean uninstaller wrapper around `perform_clean_uninstall`."""
     install_dir = target_dir or get_default_install_dir()
     print("=" * 60)
-    print("Multi-Writer v1.1.2 Clean Uninstaller")
+    print("Multi-Writer v1.1.3 Clean Uninstaller")
     print("=" * 60)
     print(f"\nTarget install directory: {install_dir}")
     print(f"Purge user manuscripts: {'YES' if purge_user_data else 'NO (preserved safely)'}")

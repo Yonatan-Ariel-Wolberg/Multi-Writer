@@ -722,7 +722,9 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn('PYTHONUTF8: "1"', wf_text)
         self.assertIn("libegl1", wf_text)
         self.assertIn("choco install innosetup", wf_text)
-        self.assertIn("v1.1.2", wf_text)
+        self.assertIn("gh release upload", wf_text)
+        self.assertNotIn("actions/upload-artifact", wf_text)
+        self.assertIn("v1.1.3", wf_text)
         self.assertNotIn("v1.1.0", wf_text)
 
         for script_rel in ("build_windows.bat", "build_macos.sh", "build_unix.sh"):

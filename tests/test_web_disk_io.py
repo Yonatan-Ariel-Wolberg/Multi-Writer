@@ -91,9 +91,9 @@ class TestWebDiskIO(unittest.TestCase):
     def test_version_badges_bumped_to_v1_1_1(self):
         self.assertNotIn("v1.1.0", self.html, "Stale v1.1.0 version badge found in docs/index.html")
         self.assertEqual(
-            self.html.count("v1.1.2"),
+            self.html.count("v1.1.3"),
             4,
-            "Expected all 4 version strings in docs/index.html to be updated to v1.1.2",
+            "Expected all 4 version strings in docs/index.html to be updated to v1.1.3",
         )
 
     def test_service_worker_v3_and_network_first_html(self):

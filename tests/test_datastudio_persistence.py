@@ -572,16 +572,16 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
 
 
 class TestVersionBumpParity(unittest.TestCase):
-    """Task 4: Verify 1.1.2 version bump across all desktop/installer metadata files."""
+    """Task 4: Verify 1.1.3 version bump across all desktop/installer metadata files."""
 
-    def test_version_1_1_2_across_packaging_and_installers(self):
+    def test_version_1_1_3_across_packaging_and_installers(self):
         expected_snippets = {
-            "pyproject.toml": 'version = "1.1.2"',
-            "setup.py": 'version="1.1.2"',
-            "installer/setup.iss": '#define MyAppVersion "1.1.2"',
-            "install.ps1": '$appVersion = "1.1.2"',
-            "docs/install.ps1": '$appVersion = "1.1.2"',
-            "installer_gui.py": "Multi-Writer v1.1.2",
+            "pyproject.toml": 'version = "1.1.3"',
+            "setup.py": 'version="1.1.3"',
+            "installer/setup.iss": '#define MyAppVersion "1.1.3"',
+            "install.ps1": '$appVersion = "1.1.3"',
+            "docs/install.ps1": '$appVersion = "1.1.3"',
+            "installer_gui.py": "Multi-Writer v1.1.3",
         }
         for rel_path, snippet in expected_snippets.items():
             full_path = os.path.join(REPO_ROOT, rel_path)
