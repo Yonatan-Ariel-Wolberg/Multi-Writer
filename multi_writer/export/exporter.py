@@ -26,6 +26,7 @@ Key Invariants & Design Notes:
       strict output-format allowlist to prevent arbitrary code execution.
 """
 
+import json
 import os
 import re
 import shutil
@@ -52,19 +53,48 @@ class ManuscriptExporter:
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(content)
 
+    @staticmethod
+    def extract_latex_envelope(latex_content: str) -> Dict[str, Any]:
+        """Extract lossless LaTeX preamble, chapter-mode flag, and bibliography tail."""
+        src = (latex_content or "").replace("\r\n", "\n")
+        m_doc = re.search(r'\\begin\{document\}(.*?)\\end\{document\}', src, flags=re.DOTALL)
+        if not m_doc:
+            return {}
+        preamble = src[:m_doc.start()].rstrip()
+        raw_body = m_doc.group(1)
+        has_maketitle = bool(re.search(r'\\maketitle\b', raw_body))
+        uses_chapters = bool(re.search(r'\\chapter\*?\{', raw_body))
+        bib_lines = re.findall(
+            r'^[ \t]*\\(?:bibliographystyle|bibliography|printbibliography|addbibresource)(?:\[[^\]]*\])?(?:\{[^}]*\})?[ \t]*$',
+            raw_body,
+            flags=re.MULTILINE,
+        )
+        return {
+            "preamble": preamble,
+            "has_maketitle": has_maketitle,
+            "uses_chapters": uses_chapters,
+            "bib_block": "\n".join(bib_lines).strip(),
+        }
+
     @classmethod
     def export_latex(cls, content: str, output_path: Optional[str] = None,
                      title: str = "Manuscript", author: str = "Author",
-                     ref_manager=None, bib_filename: str = "references.bib") -> str:
+                     ref_manager=None, bib_filename: str = "references.bib",
+                     latex_envelope: Optional[Dict[str, Any]] = None) -> str:
         """
         Generates clean Overleaf-compatible LaTeX document.
-        Converts Markdown headings, bold/italics, lists, and citations [@key] -> \\cite{key}.
-        Preserves language-tagged fenced code blocks as syntax-highlighted
-        \\begin{lstlisting}[language=...] with xcolor/listings preamble, untagged fences as
-        \\begin{verbatim}...\\end{verbatim}, properly escapes inline code in \\texttt{...},
-        and preserves LaTeX math environments (equation, align, matrices, brackets).
-        Integrates BibTeX bibliography if references or citation keys are present.
+        Converts Markdown headings, pipe tables (booktabs), figures with {#label opts},
+        bold/italics, lists, and citations ([@key] -> \\cite{key}; [pre @k1, post; @k2]
+        -> \\parencites[pre][post]{k1}{k2}). Preserves language-tagged fenced code blocks
+        as syntax-highlighted \\begin{lstlisting}[language=...] with xcolor/listings
+        preamble, untagged fences as \\begin{verbatim}...\\end{verbatim}, properly escapes
+        inline code in \\texttt{...}, preserves LaTeX math environments, and reattaches
+        an optional `latex_envelope` (original preamble, chapter hierarchy, bibliography)
+        for lossless LaTeX <-> Markdown <-> Word round-tripping.
         """
+        envelope = dict(latex_envelope or {})
+        uses_chapters = bool(envelope.get("uses_chapters", False))
+
         # 1. Protect fenced code blocks FIRST (before math or inline Markdown regexes!)
         # Ordered placeholder shielding (fenced code -> inline code -> math) prevents
         # Markdown bold/italic/citation/image regexes from corrupting literal syntax.
@@ -123,31 +153,97 @@ class ManuscriptExporter:
         content_safe = re.sub(r'\\\(.*?\\\)', save_math, content_safe, flags=re.DOTALL)
         content_safe = re.sub(r'(?<![\\\$])\$[^\$\n]+?(?<!\\)\$(?!\$)', save_math, content_safe)
 
-        # Convert citations: [@key1; @key2] or [@key] -> \cite{key}
-        def convert_citations(match):
-            raw = match.group(1)
-            keys = [k.strip().lstrip('@') for k in re.split(r'[;,]', raw) if k.strip()]
-            return f"\\cite{{{', '.join(keys)}}}"
+        # 4. Protect lossless table metadata comments (<!-- mw-table: {...} -->)
+        table_meta_placeholders: List[Dict[str, str]] = []
 
-        content_safe = re.sub(r'\[@([a-zA-Z0-9_\-;: ]+)\]', convert_citations, content_safe)
+        def _save_table_meta(match):
+            idx = len(table_meta_placeholders)
+            raw_json = match.group(1).strip()
+            try:
+                parsed_meta = json.loads(raw_json)
+                if not isinstance(parsed_meta, dict):
+                    parsed_meta = {}
+            except Exception:
+                parsed_meta = {}
+            table_meta_placeholders.append(parsed_meta)
+            return f"%%MW_TABMETA_{idx}%%"
 
-        # Convert markdown images BEFORE hyperlinks
+        content_safe = re.sub(
+            r'<!--\s*mw-table:\s*(\{.*?\})\s*-->',
+            _save_table_meta,
+            content_safe,
+            flags=re.DOTALL,
+        )
+
+        # 5. Convert rich Pandoc/BibLaTeX citations with optional pre/post notes first,
+        # then plain [@key1; @key2] -> \cite{key1, key2}
+        def _convert_rich_citations(match):
+            inner = match.group(1).strip()
+            # Plain [@key] or [@key1; @key2] handled by simple converter for 100% backward compatibility
+            if re.fullmatch(r'@[a-zA-Z0-9_\-]+(?:\s*[;,]\s*@?[a-zA-Z0-9_\-]+)*', inner):
+                keys = [k.strip().lstrip('@') for k in re.split(r'[;,]', inner) if k.strip()]
+                return f"\\cite{{{', '.join(keys)}}}"
+            segments = [s.strip() for s in inner.split(';') if s.strip()]
+            parsed_segs: List[Tuple[str, str, str]] = []
+            for seg in segments:
+                m_seg = re.match(r'^(.*?)@([a-zA-Z0-9_\-]+)(?:\s*,\s*(.*))?$', seg)
+                if not m_seg:
+                    return match.group(0)
+                pre = m_seg.group(1).strip()
+                key = m_seg.group(2).strip()
+                post = (m_seg.group(3) or "").strip()
+                parsed_segs.append((pre, key, post))
+            if not parsed_segs:
+                return match.group(0)
+            if len(parsed_segs) == 1:
+                pre, key, post = parsed_segs[0]
+                if pre and post:
+                    return f"\\parencite[{pre}][{post}]{{{key}}}"
+                if post:
+                    return f"\\parencite[{post}]{{{key}}}"
+                if pre:
+                    return f"\\parencite[{pre}][]{{{key}}}"
+                return f"\\cite{{{key}}}"
+            parts = []
+            for pre, key, post in parsed_segs:
+                if pre and post:
+                    parts.append(f"[{pre}][{post}]{{{key}}}")
+                elif post:
+                    parts.append(f"[{post}]{{{key}}}")
+                elif pre:
+                    parts.append(f"[{pre}][]{{{key}}}")
+                else:
+                    parts.append(f"{{{key}}}")
+            return "\\parencites" + "".join(parts)
+
+        content_safe = re.sub(r'\[([^\[\]]*@[a-zA-Z0-9_\-]+[^\[\]]*)\]', _convert_rich_citations, content_safe)
+
+        # Convert markdown images BEFORE hyperlinks (preserving optional {#fig:label width=...} attributes)
         def md_img_to_latex(match):
             alt = match.group(1).strip()
             path = match.group(2).strip()
+            attrs = (match.group(3) or "").strip()
             cap = alt if alt else "Figure"
             stem = os.path.splitext(os.path.basename(path))[0]
-            clean_lbl = re.sub(r'[^a-zA-Z0-9_]', '', stem.lower()) or "fig"
+            clean_lbl = f"fig:{re.sub(r'[^a-zA-Z0-9_]', '', stem.lower()) or 'fig'}"
+            img_opts = "width=0.8\\linewidth"
+            if attrs:
+                m_id = re.search(r'#([a-zA-Z0-9_:\-]+)', attrs)
+                if m_id:
+                    clean_lbl = m_id.group(1)
+                    attrs = (attrs[:m_id.start()] + " " + attrs[m_id.end():]).strip()
+                if attrs:
+                    img_opts = attrs
             return (
                 f"\n\\begin{{figure}}[htbp]\n"
                 f"  \\centering\n"
-                f"  \\includegraphics[width=0.8\\linewidth]{{{path}}}\n"
+                f"  \\includegraphics[{img_opts}]{{{path}}}\n"
                 f"  \\caption{{{cap}}}\n"
-                f"  \\label{{fig:{clean_lbl}}}\n"
+                f"  \\label{{{clean_lbl}}}\n"
                 f"\\end{{figure}}\n"
             )
 
-        content_safe = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', md_img_to_latex, content_safe)
+        content_safe = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]+)\})?', md_img_to_latex, content_safe)
 
         # Convert markdown inline styling
         content_safe = re.sub(r'\*\*(.+?)\*\*', r'\\textbf{\1}', content_safe)
@@ -162,9 +258,87 @@ class ManuscriptExporter:
         in_code_env = "verbatim"
         in_itemize = False
         in_enumerate = False
+        pending_table_meta: Optional[Dict[str, str]] = None
 
-        for line in content_safe.split("\n"):
+        raw_lines = content_safe.split("\n")
+        line_idx = 0
+        while line_idx < len(raw_lines):
+            line = raw_lines[line_idx]
             stripped = line.strip()
+            line_idx += 1
+
+            m_tmeta = re.fullmatch(r'%%MW_TABMETA_(\d+)%%', stripped)
+            if m_tmeta:
+                pending_table_meta = table_meta_placeholders[int(m_tmeta.group(1))]
+                continue
+
+            # Detect Markdown pipe tables (header row + separator row + optional data rows)
+            if (
+                not in_code
+                and stripped.startswith("|")
+                and stripped.endswith("|")
+                and line_idx < len(raw_lines)
+                and re.fullmatch(r'\|[\s:\-|]+\|', raw_lines[line_idx].strip())
+                and "-" in raw_lines[line_idx]
+            ):
+                if in_itemize:
+                    body_lines.append("\\end{itemize}")
+                    in_itemize = False
+                if in_enumerate:
+                    body_lines.append("\\end{enumerate}")
+                    in_enumerate = False
+
+                def _split_md_row(row_s: str) -> List[str]:
+                    return [c.strip() for c in row_s.strip().strip("|").split("|")]
+
+                header_cells = _split_md_row(stripped)
+                sep_cells = _split_md_row(raw_lines[line_idx].strip())
+                line_idx += 1  # consume separator line
+                data_rows: List[List[str]] = []
+                while line_idx < len(raw_lines):
+                    nxt = raw_lines[line_idx].strip()
+                    if nxt.startswith("|") and nxt.endswith("|") and len(nxt) > 2:
+                        data_rows.append(_split_md_row(nxt))
+                        line_idx += 1
+                    else:
+                        break
+
+                ncols = max(len(header_cells), max((len(r) for r in data_rows), default=0), 1)
+                meta = pending_table_meta or {}
+                pending_table_meta = None
+                col_spec = str(meta.get("cols") or "").strip()
+                if not col_spec:
+                    inferred = []
+                    for ci in range(ncols):
+                        sc = sep_cells[ci] if ci < len(sep_cells) else "---"
+                        if sc.startswith(":") and sc.endswith(":"):
+                            inferred.append("c")
+                        elif sc.endswith(":"):
+                            inferred.append("r")
+                        else:
+                            inferred.append("l")
+                    col_spec = "".join(inferred)
+
+                def _pad_row(cells: List[str]) -> str:
+                    padded = list(cells) + [""] * max(0, ncols - len(cells))
+                    return " & ".join(padded[:ncols]) + " \\\\"
+
+                body_lines.append("\\begin{table}[htbp]")
+                body_lines.append("  \\centering")
+                if meta.get("caption"):
+                    body_lines.append(f"  \\caption{{{meta['caption']}}}")
+                if meta.get("label"):
+                    body_lines.append(f"  \\label{{{meta['label']}}}")
+                body_lines.append(f"  \\begin{{tabular}}{{{col_spec}}}")
+                body_lines.append("    \\toprule")
+                body_lines.append(f"    {_pad_row(header_cells)}")
+                body_lines.append("    \\midrule")
+                for dr in data_rows:
+                    body_lines.append(f"    {_pad_row(dr)}")
+                body_lines.append("    \\bottomrule")
+                body_lines.append("  \\end{tabular}")
+                body_lines.append("\\end{table}")
+                continue
 
             m_code = re.fullmatch(r'%%MW_CODE_EXP_(\d+)%%', stripped)
             if m_code:
@@ -244,18 +418,34 @@ class ManuscriptExporter:
                 body_lines.append("\\end{enumerate}")
                 in_enumerate = False
 
-            if stripped.startswith("#### "):
-                body_lines.append(f"\\paragraph{{{stripped[5:]}}}")
-            elif stripped.startswith("### "):
-                body_lines.append(f"\\subsubsection{{{stripped[4:]}}}")
-            elif stripped.startswith("## "):
-                body_lines.append(f"\\subsection{{{stripped[3:]}}}")
-            elif stripped.startswith("# "):
-                body_lines.append(f"\\section{{{stripped[2:]}}}")
-            elif stripped.startswith("> "):
-                body_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
+            if uses_chapters:
+                if stripped.startswith("##### "):
+                    body_lines.append(f"\\paragraph{{{stripped[6:]}}}")
+                elif stripped.startswith("#### "):
+                    body_lines.append(f"\\subsubsection{{{stripped[5:]}}}")
+                elif stripped.startswith("### "):
+                    body_lines.append(f"\\subsection{{{stripped[4:]}}}")
+                elif stripped.startswith("## "):
+                    body_lines.append(f"\\section{{{stripped[3:]}}}")
+                elif stripped.startswith("# "):
+                    body_lines.append(f"\\chapter{{{stripped[2:]}}}")
+                elif stripped.startswith("> "):
+                    body_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
+                else:
+                    body_lines.append(stripped)
             else:
-                body_lines.append(stripped)
+                if stripped.startswith("#### "):
+                    body_lines.append(f"\\paragraph{{{stripped[5:]}}}")
+                elif stripped.startswith("### "):
+                    body_lines.append(f"\\subsubsection{{{stripped[4:]}}}")
+                elif stripped.startswith("## "):
+                    body_lines.append(f"\\subsection{{{stripped[3:]}}}")
+                elif stripped.startswith("# "):
+                    body_lines.append(f"\\section{{{stripped[2:]}}}")
+                elif stripped.startswith("> "):
+                    body_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
+                else:
+                    body_lines.append(stripped)
 
         if in_itemize:
             body_lines.append("\\end{itemize}")
@@ -264,32 +454,50 @@ class ManuscriptExporter:
         if in_code:
             body_lines.append(f"\\end{{{in_code_env}}}")
 
-        tex_lines = [
-            "\\documentclass[11pt,a4paper]{article}",
-            "\\usepackage[utf8]{inputenc}",
-            "\\usepackage{amsmath,amsfonts,amssymb}",
-            "\\usepackage{graphicx}",
-            "\\usepackage{hyperref}",
-            "\\usepackage{booktabs}",
-            "\\usepackage{cite}",
-        ]
-        if has_code_blocks:
-            tex_lines.append("\\usepackage{listings}")
-            tex_lines.append("\\usepackage{xcolor}")
-            tex_lines.append(build_latex_lstset_preamble())
-        tex_lines.extend([
-            f"\\title{{{title}}}",
-            f"\\author{{{author}}}",
-            "\\date{\\today}",
-            "\\begin{document}",
-            "\\maketitle",
-            "",
-        ])
+        preserved_preamble = str(envelope.get("preamble") or "").strip()
+        if preserved_preamble:
+            tex_lines = [preserved_preamble]
+            if has_code_blocks and "\\usepackage{listings}" not in preserved_preamble:
+                tex_lines.append("\\usepackage{listings}")
+                if "\\usepackage{xcolor}" not in preserved_preamble:
+                    tex_lines.append("\\usepackage{xcolor}")
+                tex_lines.append(build_latex_lstset_preamble())
+            tex_lines.append("\\begin{document}")
+            if envelope.get("has_maketitle", False):
+                tex_lines.append("\\maketitle")
+            tex_lines.append("")
+        else:
+            tex_lines = [
+                "\\documentclass[11pt,a4paper]{article}",
+                "\\usepackage[utf8]{inputenc}",
+                "\\usepackage{amsmath,amsfonts,amssymb}",
+                "\\usepackage{graphicx}",
+                "\\usepackage{hyperref}",
+                "\\usepackage{booktabs}",
+                "\\usepackage{cite}",
+            ]
+            if has_code_blocks:
+                tex_lines.append("\\usepackage{listings}")
+                tex_lines.append("\\usepackage{xcolor}")
+                tex_lines.append(build_latex_lstset_preamble())
+            tex_lines.extend([
+                f"\\title{{{title}}}",
+                f"\\author{{{author}}}",
+                "\\date{\\today}",
+                "\\begin{document}",
+                "\\maketitle",
+                "",
+            ])
         tex_lines.extend(body_lines)
 
         # Bibliography support
-        has_citations = "\\cite{" in "\n".join(body_lines)
-        if has_citations or ref_manager is not None:
+        body_joined = "\n".join(body_lines)
+        has_citations = bool(re.search(r'\\(?:paren|text|auto)?cites?\b', body_joined))
+        preserved_bib = str(envelope.get("bib_block") or "").strip()
+        if preserved_bib:
+            tex_lines.append("")
+            tex_lines.append(preserved_bib)
+        elif has_citations or ref_manager is not None:
             bib_basename = os.path.splitext(os.path.basename(bib_filename))[0]
             tex_lines.append("")
             tex_lines.append("\\bibliographystyle{plain}")
@@ -373,6 +581,10 @@ class ManuscriptExporter:
         m_author = re.search(r'\\author\{([^}]+)\}', latex_content)
         author = m_author.group(1).strip() if m_author else ""
 
+        # Extract lossless envelope (preamble, chapter hierarchy, bibliography block)
+        envelope = cls.extract_latex_envelope(latex_content)
+        uses_chapters = bool(envelope.get("uses_chapters", False))
+
         # Extract document body
         m_doc = re.search(r'\\begin\{document\}(.*?)\\end\{document\}', latex_content, flags=re.DOTALL)
         body = m_doc.group(1) if m_doc else latex_content
@@ -397,16 +609,44 @@ class ManuscriptExporter:
         # Abstract
         body = re.sub(r'\\begin\{abstract\}(.*?)\\end\{abstract\}', r'> **Abstract:** \1\n\n', body, flags=re.DOTALL)
 
-        # Citations: \cite, Natbib \citep/\citet, and BibLaTeX \parencite(s)/\textcite(s)/\autocite(s) -> [@key]
+        # Citations: \cite, Natbib \citep/\citet, and BibLaTeX \parencite(s)/\textcite(s)/\autocite(s)
+        # Preserve optional [pre][post] arguments via Pandoc citation syntax while keeping plain keys as [@key]
+        def _format_cite_segment(pre: str, keys_raw: str, post: str) -> List[str]:
+            keys = [k.strip() for k in keys_raw.split(',') if k.strip()]
+            out = []
+            for idx_k, k in enumerate(keys):
+                if idx_k == 0 and (pre or post):
+                    seg = ""
+                    if pre:
+                        seg += f"{pre} "
+                    seg += f"@{k}"
+                    if post:
+                        seg += f", {post}"
+                    out.append(seg)
+                else:
+                    out.append(f"@{k}")
+            return out
+
         def _plural_cite_to_md(match):
             groups = match.group(1)
-            keys = []
-            for gm in re.finditer(r'\{([^}]+)\}', groups):
-                for k in gm.group(1).split(','):
-                    k_clean = k.strip()
-                    if k_clean:
-                        keys.append(k_clean)
-            return ' '.join(f'[@{k}]' for k in keys)
+            segs: List[str] = []
+            has_notes = False
+            for gm in re.finditer(r'(?:\[([^\]]*)\])?(?:\[([^\]]*)\])?\s*\{([^}]+)\}', groups):
+                opt1, opt2, keys_raw = gm.group(1), gm.group(2), gm.group(3)
+                if opt1 is not None and opt2 is not None:
+                    pre, post = opt1.strip(), opt2.strip()
+                elif opt1 is not None:
+                    pre, post = "", opt1.strip()
+                else:
+                    pre, post = "", ""
+                if pre or post:
+                    has_notes = True
+                segs.extend(_format_cite_segment(pre, keys_raw, post))
+            if not segs:
+                return ""
+            if has_notes:
+                return "[" + "; ".join(segs) + "]"
+            return ' '.join(f'[{s}]' for s in segs)
 
         body = re.sub(
             r'\\(?:parencites|textcites|autocites|cites)\*?(?:\s*\([^)]*\)){0,2}((?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]+\})+)',
@@ -416,35 +656,58 @@ class ManuscriptExporter:
         )
 
         def cite_to_markdown(match):
-            keys = [k.strip() for k in match.group(1).split(',') if k.strip()]
-            return ' '.join(f'[@{k}]' for k in keys)
+            opt1, opt2, keys_raw = match.group(1), match.group(2), match.group(3)
+            if opt1 is not None and opt2 is not None:
+                pre, post = opt1.strip(), opt2.strip()
+            elif opt1 is not None:
+                pre, post = "", opt1.strip()
+            else:
+                pre, post = "", ""
+            segs = _format_cite_segment(pre, keys_raw, post)
+            if not segs:
+                return ""
+            if pre or post:
+                return "[" + "; ".join(segs) + "]"
+            return ' '.join(f'[{s}]' for s in segs)
 
         body = re.sub(
-            r'\\(?:parencite|textcite|autocite|citep|citet|cite)\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]+)\}',
+            r'\\(?:parencite|textcite|autocite|citep|citet|cite)\*?(?:\s*\[([^\]]*)\])?(?:\s*\[([^\]]*)\])?\s*\{([^}]+)\}',
             cite_to_markdown,
             body,
             flags=re.IGNORECASE,
         )
 
-        # Figures: \begin{figure}...\includegraphics...\caption...\end{figure}
+        # Figures: \begin{figure}...\includegraphics[opts]{fn}...\caption{cap}...\label{lbl}...\end{figure}
         def fig_to_markdown(m):
             fig_text = m.group(1)
-            m_img = re.search(r'\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}', fig_text)
+            m_img = re.search(r'\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}', fig_text)
             m_cap = re.search(r'\\caption\{([^}]+)\}', fig_text)
-            fn = m_img.group(1).strip() if m_img else "image.png"
+            m_lbl = re.search(r'\\label\{([^}]+)\}', fig_text)
+            opts = m_img.group(1).strip() if (m_img and m_img.group(1)) else ""
+            fn = m_img.group(2).strip() if m_img else "image.png"
             cap = m_cap.group(1).strip() if m_cap else ""
-            return f"\n![{cap}]({fn})\n"
+            lbl = m_lbl.group(1).strip() if m_lbl else ""
+            attr_parts = []
+            if lbl:
+                attr_parts.append(f"#{lbl}")
+            if opts:
+                attr_parts.append(opts)
+            attr_str = f"{{{ ' '.join(attr_parts) }}}" if attr_parts else ""
+            return f"\n![{cap}]({fn}){attr_str}\n"
 
-        body = re.sub(r'\\begin\{figure\}(.*?)\\end\{figure\}', fig_to_markdown, body, flags=re.DOTALL)
+        body = re.sub(r'\\begin\{figure\}(?:\[[^\]]*\])?(.*?)\\end\{figure\}', fig_to_markdown, body, flags=re.DOTALL)
         body = re.sub(r'\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}', r'![](\1)', body)
 
-        # Tables: \begin{table}...\begin{tabular}...\end{table}
+        # Tables: \begin{table}...\caption{...}...\label{...}...\begin{tabular}{cols}...\end{table}
         def table_to_markdown(m):
             tab_block = m.group(1)
-            m_tab = re.search(r'\\begin\{tabular\}\s*\{[^}]+\}(.*?)\\end\{tabular\}', tab_block, flags=re.DOTALL)
+            m_tab = re.search(r'\\begin\{tabular\}\s*\{([^}]+)\}(.*?)\\end\{tabular\}', tab_block, flags=re.DOTALL)
             if not m_tab:
                 return ""
-            cleaned = re.sub(r'\\(toprule|midrule|bottomrule|hline)\s*', '', m_tab.group(1))
+            col_spec = m_tab.group(1).strip()
+            m_cap = re.search(r'\\caption\{([^}]+)\}', tab_block)
+            m_lbl = re.search(r'\\label\{([^}]+)\}', tab_block)
+            cleaned = re.sub(r'\\(toprule|midrule|bottomrule|hline)\s*', '', m_tab.group(2))
             rows = [r.strip() for r in re.split(r'\\\\', cleaned) if r.strip()]
             if not rows:
                 return ""
@@ -453,20 +716,37 @@ class ManuscriptExporter:
             for r in parsed_rows:
                 while len(r) < max_c:
                     r.append("")
-            res = ["| " + " | ".join(parsed_rows[0]) + " |"]
+            meta: Dict[str, str] = {}
+            if m_cap:
+                meta["caption"] = m_cap.group(1).strip()
+            if m_lbl:
+                meta["label"] = m_lbl.group(1).strip()
+            if col_spec:
+                meta["cols"] = col_spec
+            res: List[str] = []
+            if meta:
+                res.append(f"<!-- mw-table: {json.dumps(meta, ensure_ascii=False)} -->")
+            res.append("| " + " | ".join(parsed_rows[0]) + " |")
             res.append("| " + " | ".join(["---"] * max_c) + " |")
             for r in parsed_rows[1:]:
                 res.append("| " + " | ".join(r) + " |")
             return "\n" + "\n".join(res) + "\n"
 
-        body = re.sub(r'\\begin\{table\}(.*?)\\end\{table\}', table_to_markdown, body, flags=re.DOTALL)
+        body = re.sub(r'\\begin\{table\}(?:\[[^\]]*\])?(.*?)\\end\{table\}', table_to_markdown, body, flags=re.DOTALL)
 
-        # Sections & chapters
-        body = re.sub(r'\\chapter\*?\{([^}]+)\}', r'# \1', body)
-        body = re.sub(r'\\section\*?\{([^}]+)\}', r'# \1', body)
-        body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'## \1', body)
-        body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'### \1', body)
-        body = re.sub(r'\\paragraph\*?\{([^}]+)\}', r'#### \1', body)
+        # Sections & chapters (preserve hierarchy when \chapter is present)
+        if uses_chapters:
+            body = re.sub(r'\\paragraph\*?\{([^}]+)\}', r'##### \1', body)
+            body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'#### \1', body)
+            body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'### \1', body)
+            body = re.sub(r'\\section\*?\{([^}]+)\}', r'## \1', body)
+            body = re.sub(r'\\chapter\*?\{([^}]+)\}', r'# \1', body)
+        else:
+            body = re.sub(r'\\chapter\*?\{([^}]+)\}', r'# \1', body)
+            body = re.sub(r'\\section\*?\{([^}]+)\}', r'# \1', body)
+            body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'## \1', body)
+            body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'### \1', body)
+            body = re.sub(r'\\paragraph\*?\{([^}]+)\}', r'#### \1', body)
 
         # Text formatting
         body = re.sub(r'\\textbf\{([^}]+)\}', r'**\1**', body)
@@ -523,7 +803,8 @@ class ManuscriptExporter:
         return {
             "title": title,
             "author": author,
-            "content": body
+            "content": body,
+            "envelope": envelope,
         }
 
     @classmethod

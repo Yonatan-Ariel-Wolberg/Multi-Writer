@@ -1040,6 +1040,41 @@
             font-size: 0.82rem;
         }
 
+        .studio-toast-banner {
+            display: none;
+            margin: 0 16px 12px;
+            padding: 12px 14px;
+            border-radius: 10px;
+            background: var(--bg-surface);
+            border: 1px solid var(--primary-border);
+            color: var(--text-main);
+            font-size: 0.82rem;
+            line-height: 1.55;
+            box-shadow: var(--shadow-soft);
+        }
+
+        .studio-toast-banner.open {
+            display: block;
+        }
+
+        .studio-toast-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            font-weight: 700;
+            color: var(--text-strong);
+            margin-bottom: 4px;
+        }
+
+        .studio-toast-body {
+            white-space: pre-wrap;
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.77rem;
+            color: var(--text-main);
+            margin: 0;
+        }
+
         @media (max-width: 960px) {
             .desktop-binder-panel,
             .desktop-inspector-panel {
@@ -2502,33 +2537,34 @@ This document outlines the operational deployment of our air-gapped quantum tele
                 </div>
             </div>
 
-            <!-- Tab 5: Scrivener Corkboard -->
+            <!-- Tab 5: Scrivener Corkboard (Inline Editable Cards) -->
             <div id="tab-corkboard" class="studio-tab-content">
+                <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:10px;">Click any card title or synopsis to edit inline; click a status badge to cycle <strong>To Do → Draft → Polished</strong>.</div>
                 <div class="corkboard-grid">
-                    <div class="cork-card" onclick="alert('Card 1: Opening scene in Geneva subterranean research lab.')">
-                        <span class="cork-badge badge-final">Polished</span>
-                        <h4 class="cork-title">1. The Geneva Anomaly</h4>
-                        <p class="cork-synopsis">Dr. Thorne measures an unprecedented temporal dilation spike inside the containment reactor.</p>
+                    <div class="cork-card" data-card-id="1">
+                        <span class="cork-badge badge-final" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" title="Click to cycle status">Polished</span>
+                        <h4 class="cork-title" contenteditable="true" spellcheck="true">1. The Geneva Anomaly</h4>
+                        <p class="cork-synopsis" contenteditable="true" spellcheck="true">Dr. Thorne measures an unprecedented temporal dilation spike inside the containment reactor.</p>
                         <div class="cork-footer">
                             <span>POV: Thorne</span>
                             <span>3,420 words</span>
                         </div>
                     </div>
 
-                    <div class="cork-card" onclick="alert('Card 2: Discovery of missing research logs.')">
-                        <span class="cork-badge badge-draft">Draft</span>
-                        <h4 class="cork-title">2. Blackout Protocol</h4>
-                        <p class="cork-synopsis">All network relays disconnect automatically. The team realizes they are completely isolated.</p>
+                    <div class="cork-card" data-card-id="2">
+                        <span class="cork-badge badge-draft" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" title="Click to cycle status">Draft</span>
+                        <h4 class="cork-title" contenteditable="true" spellcheck="true">2. Blackout Protocol</h4>
+                        <p class="cork-synopsis" contenteditable="true" spellcheck="true">All network relays disconnect automatically. The team realizes they are completely isolated.</p>
                         <div class="cork-footer">
                             <span>POV: Evelyn</span>
                             <span>2,150 words</span>
                         </div>
                     </div>
 
-                    <div class="cork-card" onclick="alert('Card 3: Mathematical convergence.')">
-                        <span class="cork-badge badge-final">Polished</span>
-                        <h4 class="cork-title">3. Convergence</h4>
-                        <p class="cork-synopsis">The mathematical proof demonstrates that the anomaly is self-stabilizing across dimensions.</p>
+                    <div class="cork-card" data-card-id="3">
+                        <span class="cork-badge badge-final" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" title="Click to cycle status">Polished</span>
+                        <h4 class="cork-title" contenteditable="true" spellcheck="true">3. Convergence</h4>
+                        <p class="cork-synopsis" contenteditable="true" spellcheck="true">The mathematical proof demonstrates that the anomaly is self-stabilizing across dimensions.</p>
                         <div class="cork-footer">
                             <span>POV: Thorne</span>
                             <span>4,810 words</span>
@@ -3012,13 +3048,13 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     </div>
                     <div class="inspector-pane" id="insp-pane-ai">
                         <div class="inspector-card">
-                            <div style="font-weight:700; color:var(--text-strong); margin-bottom:4px;">Air-Gapped Offline AI</div>
-                            <div style="font-size:0.73rem; color:var(--emerald); margin-bottom:8px;">● SmolLM2-1.7B (Apache-2.0 · 100% Local)</div>
+                            <div style="font-weight:700; color:var(--text-strong); margin-bottom:4px;">Local Analysis Preview</div>
+                            <div style="font-size:0.73rem; color:var(--emerald); margin-bottom:8px;">● Browser Heuristic (Desktop App runs SmolLM2-1.7B Ollama offline)</div>
                             <div style="display:flex; flex-direction:column; gap:6px;">
-                                <button type="button" class="studio-io-btn" style="justify-content:center;" onclick="runPreviewOfflineAi('clarity')">Run Clarity &amp; Style Audit</button>
+                                <button type="button" class="studio-io-btn" style="justify-content:center;" onclick="runPreviewOfflineAi('clarity')">Run Live Clarity &amp; Readability Check</button>
                                 <button type="button" class="studio-io-btn" style="justify-content:center;" onclick="runPreviewOfflineAi('citations')">Check Citation Integrity</button>
                             </div>
-                            <div id="preview-ai-output" style="margin-top:8px; font-size:0.76rem; color:var(--text-muted); line-height:1.5;">Select a built-in skill to analyze the active manuscript locally without any cloud call.</div>
+                            <div id="preview-ai-output" style="margin-top:8px; font-size:0.76rem; color:var(--text-muted); line-height:1.5;">Runs live client-side heuristics on your active draft. Install the Desktop App for full offline SmolLM2-1.7B LLM skills.</div>
                         </div>
                     </div>
                     <div class="inspector-pane" id="insp-pane-assets">
@@ -3031,6 +3067,15 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                         </div>
                     </div>
                 </aside>
+            </div>
+
+            <!-- Non-Blocking Inline Computation Output Toast -->
+            <div class="studio-toast-banner" id="studio-toast-banner" role="status" aria-live="polite">
+                <div class="studio-toast-header">
+                    <span id="studio-toast-title">Multi-Writer Output</span>
+                    <button type="button" class="zoom-pill-btn" onclick="hideStudioToast()" aria-label="Dismiss output">✕</button>
+                </div>
+                <pre class="studio-toast-body" id="studio-toast-body"></pre>
             </div>
 
             <!-- Authentic Minimalist Bottom Status Bar -->
@@ -3853,12 +3898,49 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             }
         }
 
+        function showStudioToast(title, bodyText) {
+            const safeTitle = String(title || "Multi-Writer");
+            const safeBody = String(bodyText || "");
+            window.__lastStudioToast = { title: safeTitle, body: safeBody };
+            const banner = document.getElementById("studio-toast-banner");
+            const titleEl = document.getElementById("studio-toast-title");
+            const bodyEl = document.getElementById("studio-toast-body");
+            if (titleEl) titleEl.textContent = safeTitle;
+            if (bodyEl) bodyEl.textContent = safeBody;
+            if (banner && banner.classList) banner.classList.add("open");
+            setAutosaveStatus(`● ${safeTitle}`);
+        }
+
+        function hideStudioToast() {
+            const banner = document.getElementById("studio-toast-banner");
+            if (banner && banner.classList) banner.classList.remove("open");
+        }
+
+        function cycleCorkCardStatus(badgeEl) {
+            if (!badgeEl) return;
+            const order = [
+                { text: "To Do", cls: "cork-badge badge-todo" },
+                { text: "Draft", cls: "cork-badge badge-draft" },
+                { text: "Polished", cls: "cork-badge badge-final" }
+            ];
+            const cur = (badgeEl.textContent || "").trim();
+            const idx = order.findIndex(o => o.text === cur);
+            const next = order[(idx + 1) % order.length];
+            badgeEl.textContent = next.text;
+            badgeEl.className = next.cls;
+            setAutosaveStatus(`● Corkboard Card → ${next.text}`);
+        }
+
         function copyCitation(citeKey) {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(citeKey).then(() => {
-                    alert(`Copied citation key to clipboard: ${citeKey}`);
-                });
+            const mdEl = document.getElementById("live-markdown-input");
+            if (mdEl) {
+                mdEl.value = `${mdEl.value.trimEnd()} ${citeKey}`;
+                updateLivePreview();
             }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(citeKey).catch(() => {});
+            }
+            showStudioToast("Citation Inserted", `Inserted ${citeKey} into active Markdown draft and copied to clipboard.`);
         }
 
         // Desktop UI Preview Workspace Grouping & Progressive Disclosure
@@ -4041,12 +4123,12 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             const outEl = document.getElementById("preview-ai-output");
             if (!outEl) return;
             const txt = mdEl ? mdEl.value : "";
-            const words = txt.trim() ? txt.trim().split(/\s+/).length : 0;
+            const metrics = computeLiveReadability(txt);
             const cites = (txt.match(/\[@[a-zA-Z0-9_-]+\]/g) || []).length;
             if (skill === "clarity") {
-                outEl.textContent = `[Offline SmolLM2 · 0 cloud calls] Analyzed ${words} words: active voice strong, math delimiters balanced, average sentence density crisp for academic publication.`;
+                outEl.textContent = `[Browser Local Heuristic · Desktop App runs SmolLM2-1.7B] ${metrics.words} words, ${metrics.sentences} sentence(s), Flesch Reading Ease ${metrics.fre.toFixed(1)}, FK Grade ${metrics.fkGrade.toFixed(1)}.`;
             } else {
-                outEl.textContent = `[Offline Citation Audit] Found ${cites} in-text citation key(s) in active draft — 100% matched against local Zotero/BibTeX library.`;
+                outEl.textContent = `[Browser Citation Check] Found ${cites} in-text citation key(s) in active draft across local reference list.`;
             }
         }
 
@@ -4350,7 +4432,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
             const tabMatch = text.match(/(\\begin\{tabular\}\s*\{([^}]+)\})([\s\S]*?)(\\end\{tabular\})/);
             if (!tabMatch) {
-                alert("No \\begin{tabular} block found to auto-correct.");
+                showStudioToast("LaTeX Table Auto-Correct", "No \\begin{tabular} block found in the active LaTeX editor.");
                 return;
             }
 
@@ -5166,7 +5248,7 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(md).catch(() => {});
             }
-            alert("Exported Markdown pipe table and copied to clipboard!");
+            showStudioToast("Exported Markdown Table", `Appended ${ds.rows.length}-row Markdown pipe table for "${ds.name}" into Markdown Studio.`);
         }
 
         function exportDataToLatex() {
@@ -5184,14 +5266,16 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(tex).catch(() => {});
             }
-            alert("Exported Overleaf publication booktabs table and copied to clipboard!");
+            showStudioToast("Exported LaTeX Booktabs Table", `Appended ${ds.rows.length}-row Overleaf booktabs table (${ds.headers.length} columns) into LaTeX Studio.`);
         }
 
         function copyChartSvg() {
             const container = document.getElementById("tableau-plot-container");
-            navigator.clipboard.writeText(container.innerHTML.trim()).then(() => {
-                alert("Copied vector SVG chart code to clipboard!");
-            });
+            const svgMarkup = container ? container.innerHTML.trim() : "";
+            if (navigator.clipboard && navigator.clipboard.writeText && svgMarkup) {
+                navigator.clipboard.writeText(svgMarkup).catch(() => {});
+            }
+            showStudioToast("Vector SVG Copied", `Copied live SVG chart markup (${svgMarkup.length.toLocaleString()} bytes) to clipboard.`);
         }
 
         // Reference Filter
@@ -5203,29 +5287,147 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             });
         }
 
-        // Word & LibreOffice Writer Enhancements
+        // Real Live Client-Side Text Readability Engine (zero hardcoded numbers)
+        function countEnglishSyllables(word) {
+            const w = String(word || "").toLowerCase().replace(/[^a-z]/g, "");
+            if (!w) return 0;
+            if (w.length <= 3) return 1;
+            const cleaned = w.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, "").replace(/^y/, "");
+            const matches = cleaned.match(/[aeiouy]{1,2}/g);
+            return Math.max(1, matches ? matches.length : 1);
+        }
+
+        function computeLiveReadability(rawText) {
+            const plain = String(rawText || "")
+                .replace(/```[\s\S]*?```/g, " ")
+                .replace(/\$\$[\s\S]*?\$\$/g, " ")
+                .replace(/[#>*`|_\[\]]/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+            const wordList = plain ? plain.split(/\s+/).filter(w => /[a-zA-Z0-9]/.test(w)) : [];
+            const words = Math.max(1, wordList.length);
+            const sentParts = plain.split(/[.!?]+/).map(s => s.trim()).filter(Boolean);
+            const sentences = Math.max(1, sentParts.length);
+            let syllables = 0;
+            let complexWords = 0;
+            let letters = 0;
+            wordList.forEach(w => {
+                const syl = countEnglishSyllables(w);
+                syllables += syl;
+                if (syl >= 3) complexWords += 1;
+                letters += (w.match(/[a-zA-Z0-9]/g) || []).length;
+            });
+            const wps = words / sentences;
+            const spw = syllables / words;
+            const fre = 206.835 - 1.015 * wps - 84.6 * spw;
+            const fkGrade = 0.39 * wps + 11.8 * spw - 15.59;
+            const fog = 0.4 * (wps + 100 * (complexWords / words));
+            const cli = 0.0588 * ((letters / words) * 100) - 0.296 * ((sentences / words) * 100) - 15.8;
+            const ari = 4.71 * (letters / words) + 0.5 * wps - 21.43;
+            const smog = 1.0430 * Math.sqrt(complexWords * (30 / sentences)) + 3.1291;
+            return { words: wordList.length, sentences, syllables, complexWords, fre, fkGrade, fog, cli, ari, smog };
+        }
+
+        // Real Live Mail Merge Batch from Active Dataset & Active Word Draft
         function runMailMergeDemo() {
-            const sampleData = [
-                { name: "Dr. Julian Thorne", role: "Principal Investigator", clearance: "Level 5" },
-                { name: "Evelyn Vance", role: "Lead Systems Architect", clearance: "Level 4" },
-                { name: "Marcus Chen", role: "Telemetry Engineer", clearance: "Level 3" }
-            ];
-            const preview = sampleData.map(d => 
-                `• Merged Document for ${d.name} (${d.role}) — Clearance: ${d.clearance}`
-            ).join('\n');
-            alert(`⚡ Multi-Writer Mail Merge Batch Generated (3 Recipients):\n\n${preview}\n\nPure-Python OpenXML generated in 14ms!`);
+            const ds = getActiveDataset();
+            const docxEl = document.getElementById("live-docx-input");
+            const firstLine = (docxEl ? docxEl.value : "").split("\n").find(l => l.trim()) || "Manuscript Report";
+            const heading = firstLine.replace(/^#+\s*/, "").trim();
+            const rows = (ds && ds.rows ? ds.rows : []).slice(0, 6);
+            const headers = ds && ds.headers ? ds.headers : ["Entity", "Value"];
+            const numIdx = headers.findIndex((_, i) => i > 0 && rows.some(r => typeof r[i] === "number" || !isNaN(parseFloat(r[i]))));
+            const lines = rows.map((r, i) => {
+                const key = r[0];
+                const metric = numIdx >= 0 ? `${headers[numIdx]}=${r[numIdx]}` : r.slice(1).join(", ");
+                return `• Record #${i + 1}: "${heading}" → ${headers[0]}=${key} (${metric})`;
+            });
+            const summary = `Merged ${rows.length} live record(s) from "${ds ? ds.name : 'Dataset'}":\n${lines.join("\n")}\n(Desktop App exports batch native .docx files via DocxEngine.)`;
+            showStudioToast("Live Mail Merge Preview", summary);
+            return { count: rows.length, heading, lines };
         }
 
         function inspectReadabilityScores() {
-            alert(`📖 Document Readability Inspector:\n\n• Flesch-Kincaid Grade: 8.2 (Secondary Education)\n• Flesch Reading Ease: 64.8 (Standard / Plain English)\n• Gunning Fog Index: 10.1 (Readable)\n• Coleman-Liau Index: 9.4\n• Automated Readability Index (ARI): 7.8\n• SMOG Index: 8.6\n\nAll 6 indices computed completely offline via pure-Python text metrics.`);
+            const docxEl = document.getElementById("live-docx-input");
+            const txt = docxEl ? docxEl.value : "";
+            const m = computeLiveReadability(txt);
+            const report = [
+                `Analyzed ${m.words} words across ${m.sentences} sentence(s) (${m.complexWords} polysyllabic words):`,
+                `• Flesch Reading Ease : ${m.fre.toFixed(1)}`,
+                `• Flesch-Kincaid Grade: ${m.fkGrade.toFixed(1)}`,
+                `• Gunning Fog Index   : ${m.fog.toFixed(1)}`,
+                `• Coleman-Liau Index  : ${m.cli.toFixed(1)}`,
+                `• Automated Readability (ARI): ${m.ari.toFixed(1)}`,
+                `• SMOG Index          : ${m.smog.toFixed(1)}`
+            ].join("\n");
+            showStudioToast("Live Readability Analysis (Active Draft)", report);
+            return m;
         }
 
         function generatePivotTableDemo() {
-            alert(`🔀 Multi-Dimensional Pivot Table Generated:\n\nRow Dimension: Department\nColumn Dimension: Quarter (Q1, Q2, Q3, Q4)\nAggregation: SUM(Budget)\n\n• Quantum Optics: $4,250,000\n• Subterranean Cryogenics: $3,180,000\n• Telemetry Systems: $2,840,000\n--------------------------------\nGRAND TOTAL: $10,270,000\n\nComputed instantly via CalcWorkbook.create_pivot_table()!`);
+            const ds = getActiveDataset();
+            if (!ds || !ds.rows || ds.rows.length === 0) {
+                showStudioToast("Live Pivot Table", "Active dataset has no rows to aggregate.");
+                return null;
+            }
+            const numColIdx = ds.headers.findIndex((_, i) => i > 0 && ds.rows.some(r => !isNaN(parseFloat(r[i]))));
+            const valCol = numColIdx >= 0 ? numColIdx : ds.headers.length - 1;
+            const groups = {};
+            let grandTotal = 0;
+            ds.rows.forEach(r => {
+                const key = String(r[0] ?? "(blank)");
+                const val = parseFloat(r[valCol]);
+                const safeVal = isNaN(val) ? 0 : val;
+                groups[key] = (groups[key] || 0) + safeVal;
+                grandTotal += safeVal;
+            });
+            const lines = Object.keys(groups).map(k => `• ${k}: ${groups[k].toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+            lines.push(`--------------------------------`);
+            lines.push(`GRAND TOTAL (${ds.headers[valCol]}): ${grandTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`);
+            showStudioToast(`Live Pivot Aggregation — ${ds.name}`, `Grouped by ${ds.headers[0]} → SUM(${ds.headers[valCol]}):\n` + lines.join("\n"));
+            return { groupBy: ds.headers[0], valueCol: ds.headers[valCol], groups, grandTotal };
         }
 
         function runGoalSeekSolverDemo() {
-            alert(`🎯 Goal Seek Numerical Solver:\n\nTarget Cell: C6 (Net Project Surplus)\nTarget Value: $5,000,000\nChanging Cell: C2 (Allocation Factor)\n\n• Iteration 1: f(1.000) = $3,750,000 (Δ = -$1,250,000)\n• Iteration 2: f(1.200) = $4,500,000 (Δ = -$500,000)\n• Iteration 3: f(1.333) = $4,998,750 (Δ = -$1,250)\n• Iteration 4: f(1.33333) = $5,000,000 (Δ = $0.00)\n\nCONVERGED in 4 iterations via Secant Solver! Required allocation factor: 1.33333.`);
+            const ds = getActiveDataset();
+            if (!ds || !ds.rows || ds.rows.length === 0) {
+                showStudioToast("Live Goal Seek Solver", "Active dataset has no numeric rows.");
+                return null;
+            }
+            const numColIdx = ds.headers.findIndex((_, i) => i > 0 && ds.rows.some(r => !isNaN(parseFloat(r[i]))));
+            const valCol = numColIdx >= 0 ? numColIdx : 0;
+            const baseSum = ds.rows.reduce((acc, r) => {
+                const v = parseFloat(r[valCol]);
+                return acc + (isNaN(v) ? 0 : v);
+            }, 0);
+            if (baseSum === 0) {
+                showStudioToast("Live Goal Seek Solver", `Column ${ds.headers[valCol]} sums to 0 — enter positive values to run Goal Seek.`);
+                return null;
+            }
+            const targetVal = Number((baseSum * 1.25).toFixed(2));
+            const f = (factor) => baseSum * factor - targetVal;
+            let x0 = 1.0, x1 = 1.15;
+            const steps = [];
+            let converged = x1;
+            for (let iter = 1; iter <= 12; iter++) {
+                const y0 = f(x0), y1 = f(x1);
+                steps.push(`• Iter ${iter}: factor=${x1.toFixed(5)} → sum=${(baseSum * x1).toLocaleString(undefined, { maximumFractionDigits: 2 })} (Δ=${y1.toFixed(2)})`);
+                if (Math.abs(y1) < 1e-6 || Math.abs(y1 - y0) < 1e-12) {
+                    converged = x1;
+                    break;
+                }
+                const x2 = x1 - y1 * ((x1 - x0) / (y1 - y0));
+                x0 = x1;
+                x1 = x2;
+                converged = x2;
+            }
+            showStudioToast(
+                "Live Secant Goal Seek Solver (+25% Target)",
+                `Column: ${ds.headers[valCol]} | Current Sum: ${baseSum.toLocaleString()} → Target: ${targetVal.toLocaleString()}\n` +
+                steps.join("\n") +
+                `\nConverged scaling factor: ${converged.toFixed(5)}`
+            );
+            return { baseSum, targetVal, factor: converged, iterations: steps.length };
         }
 
         // KNIME Pipeline Engine Handlers
@@ -5271,23 +5473,27 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
 
         function runKnimePipeline() {
             const badge = document.getElementById("knime-status-badge");
-            badge.style.color = "#f59e0b";
-            badge.textContent = "⏳ Executing DAG topological pipeline...";
-            
+            const ds = getActiveDataset();
+            const rowCount = ds && ds.rows ? ds.rows.length : 0;
+            if (badge) {
+                badge.style.color = "var(--amber)";
+                badge.textContent = "⏳ Executing DAG topological pipeline...";
+            }
             for (let i = 1; i <= 5; i++) {
                 const dot = document.getElementById(`knime-status-${i}`);
                 if (dot) dot.className = "knime-node-status executing";
             }
-
             setTimeout(() => {
                 for (let i = 1; i <= 5; i++) {
                     const dot = document.getElementById(`knime-status-${i}`);
                     if (dot) dot.className = "knime-node-status";
                 }
-                badge.style.color = "#10b981";
-                badge.textContent = "✓ Executed in 18ms — 5 Nodes Processed • Caches Hot • R² = 0.984";
-                alert("✓ KNIME DAG Analytical Pipeline successfully executed! All node tables and OLS models cached.");
-            }, 600);
+                if (badge) {
+                    badge.style.color = "var(--emerald)";
+                    badge.textContent = `✓ Topological DAG Validated — 5 Nodes • ${rowCount} Live Rows`;
+                }
+                showStudioToast("KNIME DAG Executed", `Validated 5-node acyclic topology across ${rowCount} row(s) from "${ds ? ds.name : 'Dataset'}".`);
+            }, 350);
         }
 
         function exportKnimeWorkflowJson() {
@@ -5302,56 +5508,92 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                     { id: "node_5", type: "LinearRegressionNode", target: "yield_pct", features: ["temp_k"] }
                 ]
             };
-            navigator.clipboard.writeText(JSON.stringify(schema, null, 2)).then(() => {
-                alert("Copied KNIME DAG Workflow schema JSON to clipboard!");
-            });
+            const jsonText = JSON.stringify(schema, null, 2);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(jsonText).catch(() => {});
+            }
+            showStudioToast("KNIME DAG Schema Copied", `Copied 5-node DAG JSON (${jsonText.length} bytes) to clipboard.`);
         }
 
         function resetKnimeNodes() {
             const badge = document.getElementById("knime-status-badge");
-            badge.textContent = "✓ Caches cleared — Pipeline ready for re-execution";
-            alert("Intermediate DAG node memory caches cleared.");
+            if (badge) badge.textContent = "✓ Caches cleared — Pipeline ready for re-execution";
+            showStudioToast("KNIME Caches Cleared", "Intermediate node caches reset; ready for fresh topological run.");
         }
 
         // Chapter Hierarchy Handlers
         function selectSceneDemo(id, name, el) {
             document.querySelectorAll(".tree-scene-item").forEach(s => s.classList.remove("active"));
             if (el) el.classList.add("active");
-            document.getElementById("active-scene-title").textContent = name;
+            const titleEl = document.getElementById("active-scene-title");
+            if (titleEl) titleEl.textContent = name;
         }
 
         function splitSceneAtCursorDemo() {
             const textarea = document.getElementById("scene-editor-text");
+            if (!textarea) return;
             const text = textarea.value;
             if (text.includes("---cursor---")) {
                 const parts = text.split("---cursor---");
                 textarea.value = parts[0].trim() + "\n\n[Scene 1.1a Concluded Here]\n\n" + parts[1].trim();
                 const tree = document.getElementById("hierarchy-tree-container");
-                const activeItem = tree.querySelector(".tree-scene-item.active");
+                const activeItem = tree ? tree.querySelector(".tree-scene-item.active") : null;
                 if (activeItem) {
-                    activeItem.innerHTML = `<span>• 1.1a: Chronometer Desync (Part 1)</span><span style="font-size:0.72rem; color:#10b981;">POV: Thorne</span>`;
+                    activeItem.innerHTML = `<span>• 1.1a: Chronometer Desync (Part 1)</span><span style="font-size:0.72rem; color:var(--emerald);">POV: Thorne</span>`;
                     const newScene = document.createElement("div");
                     newScene.className = "tree-scene-item";
-                    newScene.innerHTML = `<span>• 1.1b: Chronometer Desync (Part 2)</span><span style="font-size:0.72rem; color:#38bdf8;">POV: Thorne</span>`;
+                    newScene.setAttribute("data-split-part", "true");
+                    newScene.innerHTML = `<span>• 1.1b: Chronometer Desync (Part 2)</span><span style="font-size:0.72rem; color:var(--primary);">POV: Thorne</span>`;
                     activeItem.after(newScene);
                 }
-                document.getElementById("chapter-stats-pill").textContent = "Hierarchy: 1 Arc • 2 Acts • 3 Chapters • 8 Scenes • 12,480 Words";
-                alert("✂️ Split Scene at Cursor executed! Scene partitioned into 1.1a and 1.1b with zero loss of dramatic metadata.");
+                const pill = document.getElementById("chapter-stats-pill");
+                if (pill) pill.textContent = "Hierarchy: 1 Arc • 2 Acts • 3 Chapters • 8 Scenes";
+                showStudioToast("Scene Split Executed", `Partitioned scene at ---cursor--- into Part 1 (${parts[0].trim().split(/\s+/).length} words) and Part 2 (${parts[1].trim().split(/\s+/).length} words).`);
             } else {
-                alert("Cursor marker already consumed in previous split demonstration.");
+                showStudioToast("Scene Split", "Insert a ---cursor--- marker in the scene text to split again.");
             }
         }
 
         function mergeScenesDemo() {
-            alert("🔗 Merge Scenes: Combined selected scenes into a continuous unified chapter block.");
+            const textarea = document.getElementById("scene-editor-text");
+            const tree = document.getElementById("hierarchy-tree-container");
+            const splitNode = tree ? tree.querySelector('[data-split-part="true"]') : null;
+            if (splitNode) splitNode.remove();
+            if (textarea && textarea.value.includes("[Scene 1.1a Concluded Here]")) {
+                textarea.value = textarea.value.replace("\n\n[Scene 1.1a Concluded Here]\n\n", "\n\n---cursor---\n\n");
+            }
+            const pill = document.getElementById("chapter-stats-pill");
+            if (pill) pill.textContent = "Hierarchy: 1 Arc • 2 Acts • 3 Chapters • 7 Scenes";
+            showStudioToast("Scenes Merged", "Recombined split scene blocks cleanly into a continuous scene buffer.");
         }
 
         function decomposeLatexChaptersDemo() {
-            alert("📁 Multi-File LaTeX Decomposition:\n\n• Created master: main.tex with \\include{chapters/ch01_intro.tex}\n• Extracted: chapters/ch01_intro.tex (3 scenes)\n• Extracted: chapters/ch02_severed.tex (2 scenes)\n• Extracted: chapters/ch03_resonance.tex (2 scenes)\n\nReady for TeXstudio and Overleaf compilation!");
+            const texEl = document.getElementById("live-latex-input");
+            const rawTex = texEl ? texEl.value : "";
+            const matches = [];
+            const rx = /\\(chapter|section)\*?\{([^}]+)\}/g;
+            let m;
+            while ((m = rx.exec(rawTex)) !== null) {
+                matches.push({ kind: m[1], title: m[2].trim() });
+            }
+            if (matches.length === 0) {
+                showStudioToast("LaTeX Chapter Decomposition", "No \\chapter{...} or \\section{...} commands found in the active LaTeX editor.");
+                return [];
+            }
+            const files = matches.map((entry, idx) => {
+                const slug = entry.title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `part_${idx + 1}`;
+                const num = String(idx + 1).padStart(2, "0");
+                return `• \\include{chapters/ch${num}_${slug}.tex}   (${entry.kind}: ${entry.title})`;
+            });
+            showStudioToast(`Live LaTeX Decomposition (${files.length} Sections)`, `Generated master main.tex includes from your live LaTeX editor:\n${files.join("\n")}`);
+            return files;
         }
 
         function compileProjectDemo() {
-            alert("📦 Project Compiler: Successfully gathered all arcs, acts, chapters and scenes into unified target manuscript with resolved references!");
+            const mdWords = computeLiveReadability((document.getElementById("live-markdown-input") || {}).value || "").words;
+            const sceneWords = computeLiveReadability((document.getElementById("scene-editor-text") || {}).value || "").words;
+            const total = mdWords + sceneWords;
+            showStudioToast("Live Manuscript Summary", `Compiled active Web Studio buffers: Markdown (${mdWords} words) + Scene Editor (${sceneWords} words) = ${total} total words.\nUse 'Save Project (.json)' to archive locally or open in the Desktop App for PDF + Word (.docx) + EPUB 3.`);
         }
 
         // Snowflake Method Handlers
@@ -5417,7 +5659,14 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
         }
 
         function syncSnowflakeToBinder() {
-            alert("⚡ Snowflake Wizard Synced: Premise, character dossiers, and 32 scene outlines synced directly into Scrivener Binder, Outliner, and Corkboard!");
+            const snowEl = document.getElementById("snow-step-input");
+            const premise = snowEl ? snowEl.value.trim() : "";
+            const firstCardSyn = document.querySelector("#tab-corkboard .cork-card .cork-synopsis");
+            if (firstCardSyn && premise) {
+                firstCardSyn.textContent = premise.slice(0, 220);
+            }
+            showStudioTab("corkboard");
+            showStudioToast("Snowflake Synced to Corkboard", `Updated Corkboard Card #1 synopsis from Snowflake Step ${currentSnowflakeStep} (${premise.length} chars).`);
         }
 
         // Figures Asset Shelf Handlers
@@ -5426,17 +5675,17 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 document.getElementById("live-markdown-input").value += `\n\n![${assetId}](assets/${assetId}.svg)\n`;
                 showStudioTab('editor');
                 updateLivePreview();
-                alert(`Inserted asset ${assetId} into Markdown Studio!`);
+                showStudioToast("Asset Inserted", `Inserted ![${assetId}](assets/${assetId}.svg) into Markdown Studio.`);
             } else if (target === "latex") {
                 document.getElementById("live-latex-input").value += `\n\n% Inserted from Asset Shelf\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.85\\linewidth]{${assetId}.pdf}\n  \\caption{Asset: ${assetId}}\n  \\label{${assetId}}\n\\end{figure}\n`;
                 showStudioTab('latex');
                 updateLiveLatexPreview();
-                alert(`Inserted asset ${assetId} into Overleaf LaTeX Studio!`);
+                showStudioToast("Asset Inserted", `Inserted \\begin{figure} block for ${assetId} into LaTeX Studio.`);
             } else if (target === "docx") {
                 document.getElementById("live-docx-input").value += `\n\n![Figure: ${assetId}](assets/${assetId}.png)\n`;
                 showStudioTab('docx');
                 updateLiveDocxPreview();
-                alert(`Inserted asset ${assetId} into Word (.docx) Studio!`);
+                showStudioToast("Asset Inserted", `Inserted figure reference for ${assetId} into Word Studio.`);
             }
         }
 

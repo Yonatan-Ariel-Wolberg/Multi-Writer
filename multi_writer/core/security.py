@@ -45,6 +45,42 @@ class SecurityError(Exception):
     pass
 
 
+class AirGapBlockedError(PermissionError):
+    """Raised when an outbound network operation is blocked by StrictAirGapPolicy."""
+    pass
+
+
+class StrictAirGapPolicy:
+    """
+    Process-wide fail-closed Strict Air-Gap Lock.
+
+    Default state is ``locked=True`` so external HTTPS metadata lookups
+    (CrossRef, Europe PMC, arXiv, Open Library) cannot fire accidentally
+    unless the user explicitly unlocks online reference lookups.
+    Local loopback (127.0.0.1 / ::1 for offline Ollama) is never affected.
+    """
+
+    _locked: bool = True
+
+    @classmethod
+    def is_enabled(cls) -> bool:
+        return bool(cls._locked)
+
+    @classmethod
+    def set_enabled(cls, locked: bool) -> bool:
+        cls._locked = bool(locked)
+        return cls._locked
+
+    @classmethod
+    def assert_network_allowed(cls, operation: str = "external network request") -> None:
+        if cls._locked:
+            raise AirGapBlockedError(
+                f"Blocked {operation}: Strict Air-Gap Lock is enabled. "
+                "Disable 'Strict Air-Gap Lock' in File → Security (or call "
+                "StrictAirGapPolicy.set_enabled(False)) to allow opt-in external lookups."
+            )
+
+
 class _StrictHTMLSanitizerParser(HTMLParser):
     """True HTMLParser-based strict allowlist sanitizer."""
 

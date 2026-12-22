@@ -3932,7 +3932,7 @@ if PYQT_AVAILABLE:
             self._main_layout.addWidget(self.status_bar_widget)
 
             # Coalesce rapid edits into a single 300ms preview + diagnostics refresh
-            self.render_timer = QTimer()
+            self.render_timer = QTimer(self)
             self.render_timer.setSingleShot(True)
             self.render_timer.timeout.connect(self._on_debounced_render)
 
@@ -4685,9 +4685,25 @@ if PYQT_AVAILABLE:
             self._update_preview()
             self._run_diagnostics()
 
-        def set_text(self, text: str):
+        def set_text(self, text: str, *, preserve_undo: bool = False):
+            new_text = text if text is not None else ""
+            if self.editor.toPlainText() == new_text:
+                return
             self.editor.blockSignals(True)
-            self.editor.setPlainText(text)
+            replaced_via_cursor = False
+            if preserve_undo and hasattr(self.editor, "textCursor"):
+                try:
+                    cursor = self.editor.textCursor()
+                    if hasattr(cursor, "beginEditBlock") and hasattr(cursor, "select") and QTextCursor is not None:
+                        cursor.beginEditBlock()
+                        cursor.select(QTextCursor.SelectionType.Document)
+                        cursor.insertText(new_text)
+                        cursor.endEditBlock()
+                        replaced_via_cursor = True
+                except Exception:
+                    replaced_via_cursor = False
+            if not replaced_via_cursor:
+                self.editor.setPlainText(new_text)
             self.editor.blockSignals(False)
             self._update_preview()
             self._run_diagnostics()

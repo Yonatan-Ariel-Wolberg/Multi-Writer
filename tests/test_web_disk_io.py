@@ -88,6 +88,19 @@ class TestWebDiskIO(unittest.TestCase):
             "autosave-status must use textContent, never innerHTML",
         )
 
+        # Wave 1 honesty & UX gate: ZERO blocking window.alert() popups in the Web Studio
+        non_xss_alerts = [
+            ln for ln in self.html.splitlines()
+            if "alert(" in ln and "onerror=alert(1)" not in ln and "<script>alert(1)" not in ln
+        ]
+        self.assertEqual(
+            non_xss_alerts,
+            [],
+            f"Web Studio must not use fake blocking alert() popups; found: {non_xss_alerts[:5]}",
+        )
+        self.assertIn("function computeLiveReadability(", self.html)
+        self.assertIn("function showStudioToast(", self.html)
+
     def test_version_badges_bumped_to_v1_3_1(self):
         self.assertNotIn("v1.1.0", self.html, "Stale v1.1.0 version badge found in docs/index.html")
         self.assertNotIn("v1.1.3", self.html, "Stale v1.1.3 version badge found in docs/index.html")
@@ -562,6 +575,24 @@ class TestWebDiskIO(unittest.TestCase):
                 assert.strictEqual(sandbox.executeWebCommand('ws-diff'), true);
                 assert.strictEqual(sandbox.getActiveStudioTabId(), 'diff');
                 assert.strictEqual(elements['web-cmd-palette-backdrop'].classList.contains('open'), false);
+
+                // 12. Wave 1: verify live dynamic Readability, Pivot, Goal Seek & LaTeX Decomposition (zero hardcoded fake numbers)
+                elements['live-docx-input'].value = 'Cat sat on mat. Dog ran fast.';
+                const easyMetrics = sandbox.inspectReadabilityScores();
+                elements['live-docx-input'].value = 'Electroencephalographical characterization of multifactorial neurodevelopmental heterozygosity necessitates comprehensive epistemological operationalization.';
+                const hardMetrics = sandbox.inspectReadabilityScores();
+                assert.ok(easyMetrics.fkGrade < hardMetrics.fkGrade, 'Flesch-Kincaid grade must dynamically respond to prose complexity');
+                assert.ok(easyMetrics.fre > hardMetrics.fre, 'Flesch Reading Ease must dynamically decrease on dense prose');
+
+                const piv = sandbox.generatePivotTableDemo();
+                assert.ok(piv && piv.grandTotal > 0);
+                const gs = sandbox.runGoalSeekSolverDemo();
+                assert.ok(gs && Math.abs(gs.factor - 1.25) < 1e-4, 'Secant Goal Seek must converge dynamically to 1.25 for +25% target');
+
+                elements['live-latex-input'].value = '\\chapter{Intro}\n\\section{Methods}\n\\section{Results}';
+                const decomp = sandbox.decomposeLatexChaptersDemo();
+                assert.strictEqual(decomp.length, 3);
+                assert.ok(decomp[0].includes('ch01_intro.tex'));
 
                 console.log('ALL_NODE_RUNTIME_CHECKS_PASSED');
             })().catch(err => {

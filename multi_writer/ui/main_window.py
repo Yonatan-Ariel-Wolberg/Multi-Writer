@@ -2448,6 +2448,7 @@ class MultiWriterApp(QMainWindow):
         self.is_dark_theme: bool = False
         self.theme_mode: str = "light"
         self.minimalist_mode: bool = True
+        self.strict_airgap_enabled: bool = True
         self._theme_actions: Dict[str, Any] = {}
         self.is_focus_mode: bool = False
         self.is_typewriter_mode: bool = False
@@ -2478,6 +2479,7 @@ class MultiWriterApp(QMainWindow):
         self._docx_latest_text: Dict[str, str] = {}
         self._syncing_document_views: bool = False
         self._doc_sync_hashes: Dict[str, str] = {}
+        self._doc_latex_envelopes: Dict[str, Dict[str, Any]] = {}
         self._settings = self._create_settings()
 
         # Core project & data managers
@@ -2613,6 +2615,7 @@ class MultiWriterApp(QMainWindow):
             saved_binder = _coerce_bool(settings.value("ui/binder_visible", True), default=True)
             saved_inspector = _coerce_bool(settings.value("ui/inspector_visible", False), default=False)
             saved_minimalist = _coerce_bool(settings.value("ui/minimalist_mode", True), default=True)
+            saved_airgap = _coerce_bool(settings.value("security/strict_airgap", True), default=True)
             saved_typewriter = _coerce_bool(settings.value("ui/typewriter_mode", False), default=False)
             saved_split = _coerce_bool(settings.value("ui/split_editor_enabled", False), default=False)
             self.auto_version_enabled = _coerce_bool(settings.value("writing/auto_version_enabled", True), default=True)
@@ -2645,6 +2648,7 @@ class MultiWriterApp(QMainWindow):
 
             self.set_inspector_visible(saved_inspector)
             self.set_minimalist_mode(saved_minimalist, persist=False)
+            self.set_strict_airgap_enabled(saved_airgap, persist=False)
             self.set_typewriter_mode(saved_typewriter, persist=False)
             if hasattr(self, "split_editor_pane"):
                 self.toggle_split_editor(saved_split, persist=False)
@@ -2667,6 +2671,7 @@ class MultiWriterApp(QMainWindow):
             settings.setValue("ui/theme_mode", str(self.theme_mode))
             settings.setValue("ui/is_dark_theme", bool(self.is_dark_theme))
             settings.setValue("ui/minimalist_mode", bool(self.minimalist_mode))
+            settings.setValue("security/strict_airgap", bool(self.strict_airgap_enabled))
             settings.setValue("ui/binder_visible", bool(self.binder_visible))
             settings.setValue("ui/inspector_visible", bool(self.inspector_visible))
             settings.setValue("ui/typewriter_mode", bool(self.is_typewriter_mode))
@@ -3509,43 +3514,60 @@ class MultiWriterApp(QMainWindow):
     @staticmethod
     def _is_latex_document(text: str) -> bool:
         s = (text or "").strip()
-        return s.startswith("\\documentclass") or "\\begin{document}" in s
+        return s.startswith("\\documentclass") or ("\\begin{document}" in s and "\\end{document}" in s)
 
     @classmethod
-    def _document_to_markdown(cls, raw_text: str) -> str:
+    def _document_to_markdown(cls, raw_text: str, *, envelope_out: Optional[Dict[str, Any]] = None) -> str:
         if not raw_text:
             return ""
         if cls._is_latex_document(raw_text):
             try:
-                return ManuscriptExporter.import_latex(raw_text).get("content", raw_text)
+                parsed = ManuscriptExporter.import_latex(raw_text)
+                if isinstance(envelope_out, dict) and isinstance(parsed.get("envelope"), dict):
+                    envelope_out.clear()
+                    envelope_out.update(parsed["envelope"])
+                return parsed.get("content", raw_text)
             except Exception:
                 return raw_text
         return raw_text
 
-    def _document_to_latex(self, raw_text: str, title: Optional[str] = None) -> str:
+    def _document_to_latex(
+        self,
+        raw_text: str,
+        title: Optional[str] = None,
+        doc_id: Optional[str] = None,
+    ) -> str:
         if not raw_text:
             return ""
         if self._is_latex_document(raw_text):
+            envelopes = getattr(self, "_doc_latex_envelopes", None)
+            target_id = doc_id or getattr(self, "active_doc_id", None)
+            if isinstance(envelopes, dict) and target_id:
+                env = ManuscriptExporter.extract_latex_envelope(raw_text)
+                if env:
+                    envelopes[target_id] = env
             return raw_text
+        proj = getattr(self, "project", None)
         doc_title = (
             title
-            or (self.project.title if self.project else "Manuscript")
+            or (proj.title if proj else "Manuscript")
             or "Manuscript"
         ).strip()
         doc_author = (
             self.get_active_author()
             if hasattr(self, "get_active_author")
-            else (self.project.author if self.project else "Author")
+            else (proj.author if proj else "Author")
         )
-        try:
-            return ManuscriptExporter.export_latex(
-                content=raw_text,
-                title=doc_title,
-                author=doc_author or "Author",
-                ref_manager=self.ref_manager,
-            )
-        except Exception:
-            return raw_text
+        envelopes = getattr(self, "_doc_latex_envelopes", None)
+        target_id = doc_id or getattr(self, "active_doc_id", None)
+        cached_env = envelopes.get(target_id) if (isinstance(envelopes, dict) and target_id) else None
+        return ManuscriptExporter.export_latex(
+            content=raw_text,
+            title=doc_title,
+            author=doc_author or "Author",
+            ref_manager=getattr(self, "ref_manager", None),
+            latex_envelope=cached_env,
+        )
 
     def _get_folder_for_document(self, doc_id: Optional[str]) -> Optional[str]:
         """Return the Binder folder containing `doc_id`, or the default Manuscript folder."""
@@ -3591,20 +3613,29 @@ class MultiWriterApp(QMainWindow):
             if (self.project and target_id in self.project.items)
             else "Active Document"
         )
-        md_text = self._document_to_markdown(text)
-        tex_text = self._document_to_latex(text, title=doc_title)
+        extracted_env: Dict[str, Any] = {}
+        md_text = self._document_to_markdown(text, envelope_out=extracted_env)
+        if extracted_env:
+            self._doc_latex_envelopes[target_id] = extracted_env
+        tex_text = self._document_to_latex(text, title=doc_title, doc_id=target_id)
 
         self._syncing_document_views = True
         try:
-            # 1. Markdown Editor + Live Preview Viewer
+            # 1. Markdown Editor + Live Preview Viewer (preserve Undo stack on cross-view sync)
             editor_tab = getattr(self, "editor_tab", None)
             if source != "markdown" and editor_tab is not None and hasattr(editor_tab, "set_text"):
-                editor_tab.set_text(md_text)
+                try:
+                    editor_tab.set_text(md_text, preserve_undo=(source != "disk"))
+                except TypeError:
+                    editor_tab.set_text(md_text)
 
             # 2. LaTeX Editor + Live Preview Viewer
             latex_tab = getattr(self, "latex_editor_tab", None)
             if source != "latex" and latex_tab is not None and hasattr(latex_tab, "set_text"):
-                latex_tab.set_text(tex_text)
+                try:
+                    latex_tab.set_text(tex_text, preserve_undo=(source != "disk"))
+                except TypeError:
+                    latex_tab.set_text(tex_text)
 
             # 3. Word (DOCX) Editor + Paginated Paper Viewer (preserve external standalone .docx files)
             docx_tab = getattr(self, "docx_tab", None)
@@ -4473,8 +4504,8 @@ class MultiWriterApp(QMainWindow):
         act_export_ywriter.triggered.connect(self._export_ywriter_project)
         menu_export.addAction(act_export_ywriter)
 
-        # Encrypted Vault submenu
-        menu_vault = menu_file.addMenu("Encrypted Vault")
+        # Encrypted Vault & Air-Gap Security submenu
+        menu_vault = menu_file.addMenu("Encrypted Vault & Security")
 
         act_export_vault = QAction("Export to Encrypted Vault (.mwvault)...", self)
         act_export_vault.triggered.connect(self._export_encrypted_vault)
@@ -4483,6 +4514,16 @@ class MultiWriterApp(QMainWindow):
         act_import_vault = QAction("Open Encrypted Vault (.mwvault)...", self)
         act_import_vault.triggered.connect(self._import_encrypted_vault)
         menu_vault.addAction(act_import_vault)
+
+        menu_vault.addSeparator()
+
+        self.act_strict_airgap = QAction("Strict Air-Gap Lock (Block All External Network)", self)
+        self.act_strict_airgap.setCheckable(True)
+        self.act_strict_airgap.setChecked(self.strict_airgap_enabled)
+        self.act_strict_airgap.triggered.connect(
+            lambda checked=False: self.set_strict_airgap_enabled(checked, persist=True)
+        )
+        menu_vault.addAction(self.act_strict_airgap)
 
         menu_file.addSeparator()
 
@@ -5124,6 +5165,7 @@ class MultiWriterApp(QMainWindow):
             return False
 
         self._doc_editor_modes.clear()
+        self._doc_latex_envelopes.clear()
         self._pending_save_doc_id = None
         self._pending_save_text = None
         self._planning_folder_id = None
@@ -5172,9 +5214,22 @@ class MultiWriterApp(QMainWindow):
 
     def open_project(self, directory: str) -> bool:
         prev_project = self.project
+        from ..core.project import ProjectLockError
+
         try:
             candidate = MultiWriterProject(directory)
-            candidate.load()
+            try:
+                candidate.load(acquire_lock=True)
+            except ProjectLockError as lock_err:
+                QMessageBox.warning(
+                    self,
+                    "Project Locked by Another Session",
+                    f"{lock_err}\n\nOpening in read-safe takeover mode only if you confirm; refusing silent overwrite.",
+                )
+                self.project = prev_project
+                return False
+            if prev_project is not None and prev_project is not candidate and hasattr(prev_project, "release_lock"):
+                prev_project.release_lock()
             self.project = candidate
         except (PermissionError, OSError) as err:
             self.project = prev_project
@@ -5187,6 +5242,7 @@ class MultiWriterApp(QMainWindow):
             return False
 
         self._doc_editor_modes.clear()
+        self._doc_latex_envelopes.clear()
         self._pending_save_doc_id = None
         self._pending_save_text = None
         self._planning_folder_id = None
@@ -6050,6 +6106,22 @@ class MultiWriterApp(QMainWindow):
     def toggle_minimalist_mode(self) -> bool:
         return self.set_minimalist_mode(not self.minimalist_mode, persist=True)
 
+    def set_strict_airgap_enabled(self, enabled: bool, *, persist: bool = True) -> bool:
+        """Toggle the process-wide Strict Air-Gap Lock blocking external HTTPS reference fetches."""
+        from ..core.security import StrictAirGapPolicy
+
+        self.strict_airgap_enabled = StrictAirGapPolicy.set_enabled(bool(enabled))
+        if hasattr(self, "act_strict_airgap") and self.act_strict_airgap is not None:
+            self.act_strict_airgap.setChecked(self.strict_airgap_enabled)
+        if hasattr(self, "vault_chip") and self.vault_chip is not None:
+            self.vault_chip.setText("Offline Vault (Air-Gap Locked)" if self.strict_airgap_enabled else "Offline Vault (Online Refs Unlocked)")
+        if persist:
+            self._save_preferences()
+        return self.strict_airgap_enabled
+
+    def toggle_strict_airgap(self) -> bool:
+        return self.set_strict_airgap_enabled(not self.strict_airgap_enabled, persist=True)
+
     def build_command_palette_entries(self) -> List[Dict[str, Any]]:
         """Return the complete searchable registry of Multi-Writer workspaces, tools, exports & documents."""
         entries: List[Dict[str, Any]] = [
@@ -6094,6 +6166,7 @@ class MultiWriterApp(QMainWindow):
             {"id": "file:newdoc", "category": "File", "label": "Add New Section to Binder", "shortcut": "", "keywords": "new chapter scene document", "callback": self._prompt_add_document},
             {"id": "file:compile", "category": "Export", "label": "Compile & Dual-Engine Export (PDF + Word + EPUB + Slides)", "shortcut": "Ctrl+Shift+E", "keywords": "compile export pdf docx epub reveal beamer overleaf", "callback": self.show_compile_dialog},
             {"id": "file:folder", "category": "File", "label": "Open Project Folder in File Explorer", "shortcut": "", "keywords": "explorer finder folder directory", "callback": self.open_project_folder},
+            {"id": "security:airgap", "category": "Security", "label": "Toggle Strict Air-Gap Lock (Block External Network)", "shortcut": "", "keywords": "airgap offline privacy network security lock", "callback": self.toggle_strict_airgap},
         ]
 
         # Append every Binder document so Ctrl+K doubles as Quick Switcher
@@ -6339,6 +6412,8 @@ class MultiWriterApp(QMainWindow):
                     return
             journal = CrashRecoveryJournal(self.project.root_dir)
             journal.clear_all(committed=True)
+            if hasattr(self.project, "release_lock"):
+                self.project.release_lock()
         self._save_preferences()
         if hasattr(self, "assistant_dock") and hasattr(self.assistant_dock, "shutdown_runtime"):
             self.assistant_dock.shutdown_runtime()

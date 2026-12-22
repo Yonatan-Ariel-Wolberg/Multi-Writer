@@ -1057,12 +1057,12 @@ class OverleafMarkdownEditor(QWidget):
         self._main_layout.addWidget(self.stats_bar_widget)
 
         # Coalesce rapid keystrokes: 250ms HTML preview vs 500ms heavier readability/stats pass
-        self.preview_timer = QTimer()
+        self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
         self.preview_timer.timeout.connect(self._update_preview)
 
         # Debounced heavy readability stats timer (500ms)
-        self.stats_timer = QTimer()
+        self.stats_timer = QTimer(self)
         self.stats_timer.setSingleShot(True)
         self.stats_timer.timeout.connect(self._update_full_stats)
 
@@ -1208,9 +1208,25 @@ class OverleafMarkdownEditor(QWidget):
         self.references_dict = refs
         self._update_preview()
 
-    def set_text(self, text: str):
+    def set_text(self, text: str, *, preserve_undo: bool = False):
+        new_text = text if text is not None else ""
+        if self.editor.toPlainText() == new_text:
+            return
         self.editor.blockSignals(True)
-        self.editor.setPlainText(text)
+        replaced_via_cursor = False
+        if preserve_undo and hasattr(self.editor, "textCursor"):
+            try:
+                cursor = self.editor.textCursor()
+                if hasattr(cursor, "beginEditBlock") and hasattr(cursor, "select") and QTextCursor is not None:
+                    cursor.beginEditBlock()
+                    cursor.select(QTextCursor.SelectionType.Document)
+                    cursor.insertText(new_text)
+                    cursor.endEditBlock()
+                    replaced_via_cursor = True
+            except Exception:
+                replaced_via_cursor = False
+        if not replaced_via_cursor:
+            self.editor.setPlainText(new_text)
         self.editor.blockSignals(False)
         self._web_page_loaded = False
         self._update_preview()

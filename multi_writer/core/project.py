@@ -31,12 +31,68 @@ import math
 import uuid
 import time
 import shutil
+import socket
 import hashlib
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from .recovery import atomic_write
 from .security import PathSecurity, IntegrityAuditor
+
+
+class ProjectLockError(RuntimeError):
+    """Raised when another active process holds the advisory lock for a project directory."""
+
+    def __init__(self, message: str, lock_info: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.lock_info: Dict[str, Any] = dict(lock_info or {})
+
+
+class ExternalEditConflictError(RuntimeError):
+    """Raised when a document file on disk changed externally since Multi-Writer last loaded/saved it."""
+
+    def __init__(
+        self,
+        item_id: str,
+        disk_hash: str,
+        expected_hash: str,
+        backup_path: Optional[str] = None,
+    ):
+        self.item_id = item_id
+        self.disk_hash = disk_hash
+        self.expected_hash = expected_hash
+        self.backup_path = backup_path
+        super().__init__(
+            f"External modification detected for document '{item_id}' "
+            f"(expected {expected_hash[:8]}, disk {disk_hash[:8]}). "
+            f"External disk version safely backed up to: {backup_path or 'snapshots/'}"
+        )
+
+
+def _is_pid_alive(pid: int) -> bool:
+    """Best-effort cross-platform PID liveness probe for stale lockfile reclamation."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                ctypes.windll.kernel32.CloseHandle(handle)
+                return True
+            return False
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
 
 
 def _is_program_files_path(path: str) -> bool:
@@ -325,6 +381,7 @@ class MultiWriterProject:
         self.plottr_file = os.path.join(self.root_dir, "plottr.json")
         self.references_file = os.path.join(self.root_dir, "references.json")
         self.characters_file = os.path.join(self.root_dir, "characters.json")
+        self.lock_file = os.path.join(self.root_dir, ".multiwriter.lock")
 
         self.title = "Untitled Project"
         self.author = "Author"
@@ -335,6 +392,92 @@ class MultiWriterProject:
         self._dirty: bool = True
         self._dirty_docs: set = set()
         self._text_hash_cache: Dict[str, str] = {}
+        self._lock_acquired: bool = False
+        self._lock_owner_id: str = str(uuid.uuid4())
+        self.last_conflicts: List[Dict[str, Any]] = []
+
+    def acquire_lock(self, *, force: bool = False, strict_same_process: bool = False) -> Dict[str, Any]:
+        """
+        Acquire an advisory `.multiwriter.lock` in `self.root_dir`.
+        Automatically reclaims stale locks left by dead PIDs; raises `ProjectLockError`
+        if another live process (or another instance when `strict_same_process=True`) holds it.
+        """
+        os.makedirs(self.root_dir, exist_ok=True)
+        my_pid = os.getpid()
+        my_host = socket.gethostname()
+
+        if os.path.exists(self.lock_file) and not force:
+            try:
+                with open(self.lock_file, "r", encoding="utf-8") as fh:
+                    existing = json.load(fh)
+            except Exception:
+                existing = {}
+
+            if isinstance(existing, dict) and existing:
+                lock_pid = existing.get("pid")
+                lock_host = existing.get("hostname", "")
+                lock_owner = existing.get("owner_id", "")
+                same_owner = bool(lock_owner and lock_owner == self._lock_owner_id)
+                same_proc = (lock_pid == my_pid and lock_host == my_host)
+                if not same_owner:
+                    if same_proc and not strict_same_process:
+                        self._lock_acquired = True
+                        return existing
+                    is_live = (
+                        (lock_host != my_host)
+                        or (isinstance(lock_pid, int) and _is_pid_alive(lock_pid))
+                    )
+                    if is_live:
+                        raise ProjectLockError(
+                            f"Project '{self.root_dir}' is currently open in another Multi-Writer session "
+                            f"(PID {lock_pid} on {lock_host or 'unknown host'}). "
+                            "Close the other session or pass force=True to take over.",
+                            lock_info=existing,
+                        )
+
+        payload = {
+            "pid": my_pid,
+            "hostname": my_host,
+            "owner_id": self._lock_owner_id,
+            "acquired_at": time.time(),
+            "app": "Multi-Writer",
+        }
+        atomic_write(self.lock_file, json.dumps(payload, indent=2))
+        self._lock_acquired = True
+        return payload
+
+    def release_lock(self) -> bool:
+        """Release `.multiwriter.lock` if held by this instance."""
+        if not os.path.exists(self.lock_file):
+            self._lock_acquired = False
+            return False
+        try:
+            with open(self.lock_file, "r", encoding="utf-8") as fh:
+                existing = json.load(fh)
+            if (
+                isinstance(existing, dict)
+                and existing.get("owner_id")
+                and existing.get("owner_id") != self._lock_owner_id
+                and existing.get("pid") != os.getpid()
+            ):
+                return False
+            os.unlink(self.lock_file)
+            self._lock_acquired = False
+            return True
+        except OSError:
+            self._lock_acquired = False
+            return False
+
+    def inspect_lock(self) -> Optional[Dict[str, Any]]:
+        """Return parsed `.multiwriter.lock` metadata if present, else None."""
+        if not os.path.exists(self.lock_file):
+            return None
+        try:
+            with open(self.lock_file, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
 
     def mark_dirty(self) -> None:
         """Marks the project metadata/binder as having unsaved changes."""
@@ -658,20 +801,69 @@ class MultiWriterProject:
         if os.path.exists(doc_path):
             try:
                 with open(doc_path, "r", encoding="utf-8") as f:
-                    return f.read()
+                    content = f.read()
+                self._text_hash_cache[item_id] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                return content
             except Exception:
                 return ""
         return ""
 
-    def save_text(self, item_id: str, text: str, author: Optional[str] = None):
+    def save_text(
+        self,
+        item_id: str,
+        text: str,
+        author: Optional[str] = None,
+        *,
+        raise_on_conflict: bool = False,
+    ):
         os.makedirs(self.docs_dir, exist_ok=True)
         safe_id = PathSecurity.sanitize_filename(item_id)
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
 
         # Skip redundant atomic writes + fsyncs during autosave when content hash matches on-disk file
         h = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        if self._text_hash_cache.get(item_id) == h and os.path.exists(doc_path):
-            return
+        expected_hash = self._text_hash_cache.get(item_id)
+        if os.path.exists(doc_path):
+            try:
+                with open(doc_path, "r", encoding="utf-8", errors="replace") as fh:
+                    disk_text = fh.read()
+                disk_hash = hashlib.sha256(disk_text.encode("utf-8")).hexdigest()
+            except OSError:
+                disk_text = None
+                disk_hash = None
+
+            if expected_hash == h and disk_hash == h:
+                return
+
+            # External-edit conflict guard: if disk changed outside this session, NEVER silently clobber!
+            if expected_hash is not None and disk_hash is not None and disk_hash != expected_hash and disk_hash != h:
+                backup_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
+                os.makedirs(backup_dir, exist_ok=True)
+                conflict_id = f"external_conflict_{int(time.time() * 1000)}"
+                backup_path = PathSecurity.safe_join(backup_dir, f"{conflict_id}.txt")
+                atomic_write(backup_path, disk_text or "")
+                conflict_meta = {
+                    "id": conflict_id,
+                    "item_id": item_id,
+                    "note": "External disk version preserved automatically before overwrite",
+                    "author": "External Editor",
+                    "timestamp": time.time(),
+                    "disk_sha256": disk_hash,
+                    "expected_sha256": expected_hash,
+                    "backup_path": backup_path,
+                }
+                atomic_write(
+                    PathSecurity.safe_join(backup_dir, f"{conflict_id}.json"),
+                    json.dumps(conflict_meta, indent=2),
+                )
+                self.last_conflicts.append(conflict_meta)
+                if raise_on_conflict:
+                    raise ExternalEditConflictError(
+                        item_id=item_id,
+                        disk_hash=disk_hash,
+                        expected_hash=expected_hash,
+                        backup_path=backup_path,
+                    )
 
         atomic_write(doc_path, text)
         item = self.items.get(item_id)
@@ -1020,8 +1212,10 @@ class MultiWriterProject:
         atomic_write(self.binder_file, json.dumps(binder_data, indent=2))
         self._dirty = False
 
-    def load(self):
-        """Loads project from directory."""
+    def load(self, *, acquire_lock: bool = False, force_lock: bool = False):
+        """Loads project from directory (optionally acquiring the advisory `.multiwriter.lock`)."""
+        if acquire_lock:
+            self.acquire_lock(force=force_lock)
         if os.path.exists(self.meta_file):
             with open(self.meta_file, "r", encoding="utf-8") as f:
                 meta = json.load(f)

@@ -1490,7 +1490,11 @@ def classify_identifier(identifier: str) -> Tuple[str, str]:
 
 
 def _http_get_text(url: str, timeout: int = 10) -> str:
-    """Performs a strictly HTTPS GET request with polite User-Agent and timeout."""
+    """Performs a strictly HTTPS GET request with polite User-Agent, timeout, and StrictAirGapPolicy gate."""
+    from ..core.security import StrictAirGapPolicy
+
+    StrictAirGapPolicy.assert_network_allowed(f"HTTPS metadata fetch ({url})")
+
     import urllib.request
 
     if not url.startswith("https://"):

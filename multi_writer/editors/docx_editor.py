@@ -1893,12 +1893,28 @@ class DocxEditorTab(QWidget):
         if hasattr(self.editor, "selectAll"):
             self.editor.selectAll()
 
-    def set_text(self, text: str):
+    def set_text(self, text: str, *, preserve_undo: bool = False):
+        new_text = text or ""
+        if self.get_text() == new_text:
+            return
         self.editor.blockSignals(True)
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
-            self.editor.setHtml(markdown_to_wysiwyg_html(text or ""))
+            self.editor.setHtml(markdown_to_wysiwyg_html(new_text))
         else:
-            self.editor.setPlainText(text or "")
+            replaced_via_cursor = False
+            if preserve_undo and hasattr(self.editor, "textCursor"):
+                try:
+                    cursor = self.editor.textCursor()
+                    if hasattr(cursor, "beginEditBlock") and hasattr(cursor, "select") and QTextCursor is not None:
+                        cursor.beginEditBlock()
+                        cursor.select(QTextCursor.SelectionType.Document)
+                        cursor.insertText(new_text)
+                        cursor.endEditBlock()
+                        replaced_via_cursor = True
+                except Exception:
+                    replaced_via_cursor = False
+            if not replaced_via_cursor:
+                self.editor.setPlainText(new_text)
         self.editor.blockSignals(False)
         self._update_preview()
         self._update_stats()
