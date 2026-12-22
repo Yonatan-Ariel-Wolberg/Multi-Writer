@@ -17,6 +17,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from dataclasses import dataclass
+from ..core.recovery import atomic_write, atomic_write_bytes
 
 
 _SAFE_ARITH_BIN_OPS = {
@@ -130,6 +131,8 @@ class TabularDataset:
         self._stats_cache: Dict[str, ColumnMetadata] = {}
         self._infer_column_types()
 
+    _VALID_COL_TYPES = ("numeric", "text", "date", "boolean")
+
     @property
     def row_count(self) -> int:
         return len(self.rows)
@@ -137,6 +140,71 @@ class TabularDataset:
     @property
     def col_count(self) -> int:
         return len(self.columns)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes the dataset to a JSON-safe dictionary preserving schema, rows, and column types."""
+        def _safe_val(v: Any) -> Any:
+            if v is None or isinstance(v, (bool, int, str)):
+                return v
+            if isinstance(v, float):
+                return v if math.isfinite(v) else None
+            return str(v)
+
+        return {
+            "name": str(self.name) if self.name is not None else "Dataset",
+            "columns": [str(c) for c in self.columns],
+            "rows": [
+                [_safe_val(v) for v in (r if isinstance(r, (list, tuple)) else [r])]
+                for r in self.rows
+            ],
+            "col_types": dict(self.col_types),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "TabularDataset":
+        """Deserializes a TabularDataset from a dictionary, handling missing/malformed fields safely."""
+        if not isinstance(data, dict):
+            return cls("Dataset", [], [])
+
+        raw_name = data.get("name")
+        if isinstance(raw_name, str) and raw_name.strip():
+            name = raw_name
+        elif raw_name is not None and str(raw_name).strip():
+            name = str(raw_name)
+        else:
+            name = "Dataset"
+
+        raw_cols = data.get("columns")
+        columns: List[str] = (
+            [str(c) for c in raw_cols] if isinstance(raw_cols, (list, tuple)) else []
+        )
+
+        raw_rows = data.get("rows")
+        clean_rows: List[List[Any]] = []
+        if isinstance(raw_rows, (list, tuple)):
+            num_cols = len(columns)
+            for r in raw_rows:
+                if isinstance(r, (list, tuple)):
+                    row_vals = list(r)
+                    if num_cols > 0:
+                        if len(row_vals) < num_cols:
+                            row_vals.extend([""] * (num_cols - len(row_vals)))
+                        elif len(row_vals) > num_cols:
+                            row_vals = row_vals[:num_cols]
+                    clean_rows.append(row_vals)
+                elif isinstance(r, dict) and num_cols > 0:
+                    clean_rows.append([r.get(c, "") for c in columns])
+
+        ds = cls(name, columns, clean_rows)
+
+        raw_types = data.get("col_types")
+        if isinstance(raw_types, dict):
+            for col, ctype in raw_types.items():
+                if col in ds.columns and isinstance(ctype, str) and ctype in cls._VALID_COL_TYPES:
+                    ds.col_types[col] = ctype
+            ds._stats_cache.clear()
+
+        return ds
 
     def _infer_column_types(self):
         """Infers data types for each column based on values."""
@@ -808,27 +876,27 @@ class TabularDataLoader:
 
     @classmethod
     def save_csv(cls, dataset: TabularDataset, file_path: str, delimiter: str = ","):
-        """Saves dataset to CSV or TSV file."""
-        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-        with open(file_path, "w", encoding="utf-8", newline="") as f:
-            writer = csv.writer(f, delimiter=delimiter)
-            writer.writerow(dataset.columns)
-            for r in dataset.rows:
-                writer.writerow(r)
+        """Atomically saves dataset to CSV or TSV file."""
+        buf = io.StringIO()
+        writer = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
+        writer.writerow(dataset.columns)
+        for r in dataset.rows:
+            writer.writerow(r)
+        atomic_write(file_path, buf.getvalue(), encoding="utf-8")
 
     @classmethod
     def save_tsv(cls, dataset: TabularDataset, file_path: str):
-        """Saves dataset to TSV file."""
+        """Atomically saves dataset to TSV file."""
         cls.save_csv(dataset, file_path, delimiter="\t")
 
     @classmethod
     def save_excel(cls, dataset: TabularDataset, file_path: str, sheet_name: str = "Sheet1"):
         """
         Pure Python OpenXML Excel (.xlsx) generator with zero external dependencies.
-        Produces compliant, fully functional Microsoft Excel workbook.
+        Builds the archive in memory and atomically commits bytes to disk.
         """
-        os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
-        with zipfile.ZipFile(file_path, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as z:
             # [Content_Types].xml
             ct_xml = (
                 '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -928,6 +996,8 @@ class TabularDataLoader:
                 '</sst>'
             )
             z.writestr('xl/sharedStrings.xml', ss_xml)
+
+        atomic_write_bytes(file_path, buf.getvalue())
 
     @classmethod
     def save_file(cls, dataset: TabularDataset, file_path: str):

@@ -7,6 +7,7 @@ bundling, Inno Setup configuration, and cross-file mirror parity.
 import base64
 import hashlib
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -76,14 +77,24 @@ class _DummyWidget:
     def stop(self):
         pass
 
+    def update_progress(self, *args, **kwargs):
+        pass
+
+
+_QT_APP = None
+
 
 def _ensure_qt_app_if_available():
-    """Initialize an offscreen QApplication only if PyQt6 is actually installed."""
+    """Initialize and retain a singleton offscreen QApplication only if PyQt6 is installed."""
+    global _QT_APP
     if main_window_mod.PYQT_AVAILABLE:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         qapp = main_window_mod.QApplication.instance()
         if qapp is None:
-            main_window_mod.QApplication([])
+            qapp = main_window_mod.QApplication([])
+        _QT_APP = qapp
+        return qapp
+    return None
 
 
 class TestWritableProjectDirAndStartup(unittest.TestCase):
@@ -102,16 +113,17 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
             os.makedirs(fake_docs, exist_ok=True)
             os.makedirs(fake_localappdata, exist_ok=True)
 
-            # Force Documents and Home candidates to fail the write probe (simulating
-            # Windows Defender Controlled Folder Access / read-only Documents ACLs),
-            # while allowing LocalAppData\Multi-Writer\Projects to succeed.
+            # Reject all Documents/Home candidates (including real runner Documents from
+            # QStandardPaths / SHGetFolderPathW on Windows/macOS/Linux) so ONLY paths
+            # strictly under fake_localappdata pass the write probe.
             real_probe = project_mod._probe_writable_dir
+            localappdata_root = os.path.normcase(os.path.abspath(fake_localappdata))
 
             def selective_probe(candidate: str):
-                abs_cand = os.path.abspath(candidate)
-                if abs_cand.startswith(os.path.abspath(fake_home)):
-                    return None
-                return real_probe(candidate)
+                abs_cand = os.path.normcase(os.path.abspath(candidate))
+                if abs_cand == localappdata_root or abs_cand.startswith(localappdata_root + os.sep):
+                    return real_probe(candidate)
+                return None
 
             with mock.patch.object(project_mod.Path, "home", return_value=Path(fake_home)), \
                  mock.patch.object(project_mod, "_probe_writable_dir", side_effect=selective_probe), \
@@ -434,7 +446,7 @@ class TestInstallerGuiAndCleanUninstall(unittest.TestCase):
                 fh.write(b"icns")
 
             with mock.patch.object(installer_gui.platform, "system", return_value="Darwin"), \
-                 mock.patch.dict(os.environ, {"HOME": fake_home}, clear=False):
+                 mock.patch.dict(os.environ, {"HOME": fake_home, "USERPROFILE": fake_home}, clear=False):
                 installer_gui.create_menu_shortcut(target_dir)
 
             app_bundle = os.path.join(fake_home, "Applications", "Multi-Writer.app")
@@ -442,11 +454,12 @@ class TestInstallerGuiAndCleanUninstall(unittest.TestCase):
             launcher = os.path.join(app_bundle, "Contents", "MacOS", "Multi-Writer")
             self.assertTrue(os.path.isfile(plist))
             self.assertTrue(os.path.isfile(launcher))
-            self.assertTrue(os.stat(launcher).st_mode & stat.S_IXUSR)
+            if os.name == "posix":
+                self.assertTrue(os.stat(launcher).st_mode & stat.S_IXUSR)
             with open(launcher, "r", encoding="utf-8") as fh:
                 content = fh.read()
-            self.assertIn(venv_py, content)
-            self.assertIn(os.path.join(target_dir, "run.py"), content)
+            self.assertIn(os.path.abspath(venv_py), content)
+            self.assertIn(os.path.abspath(os.path.join(target_dir, "run.py")), content)
 
     def test_perform_clean_uninstall_preserves_and_purges_manuscripts(self):
         """perform_clean_uninstall removes app/shortcuts/caches while preserving manuscripts by default."""
@@ -539,14 +552,23 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         for rel in scripts:
             full_path = os.path.join(REPO_ROOT, rel)
             self.assertTrue(os.path.isfile(full_path), f"Missing script: {rel}")
+
+        if os.name != "posix":
+            self.skipTest("POSIX bash required")
+
+        for rel in scripts:
+            full_path = os.path.join(REPO_ROOT, rel)
             proc = subprocess.run(["bash", "-n", full_path], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, f"bash -n failed for {rel}: {proc.stderr}")
 
     def test_uninstall_sh_and_linux_desktop_script_in_isolated_home(self):
         """Safely execute uninstall.sh and install_linux_desktop.sh against a temporary HOME."""
+        if os.name != "posix":
+            self.skipTest("POSIX bash required")
+
         uninstall_sh = os.path.join(REPO_ROOT, "uninstall.sh")
         if not sys.platform.startswith("linux"):
-            # On macOS/Windows runners, verify --help executes cleanly without touching host paths
+            # On macOS runners, verify --help executes cleanly without touching host paths
             help_res = subprocess.run(["bash", uninstall_sh, "--help"], capture_output=True, text=True, check=False)
             self.assertEqual(help_res.returncode, 0, help_res.stderr)
             self.assertIn("--purge-user-data", help_res.stdout)
@@ -646,7 +668,10 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("ArchitecturesAllowed=x64compatible", iss)
         self.assertIn("ArchitecturesInstallIn64BitMode=x64compatible", iss)
         self.assertIn("PrivilegesRequired=lowest", iss)
-        self.assertIn("PrivilegesRequiredOverridesAllowed=dialog", iss)
+        self.assertIn(r"DefaultDirName={localappdata}\Programs\{#MyAppName}", iss)
+        self.assertNotIn("PrivilegesRequiredOverridesAllowed", iss)
+        self.assertNotIn("HKLM", iss)
+        self.assertNotIn("IsAdminInstallMode", iss)
         self.assertIn(r"UninstallDisplayIcon={app}\icon.ico", iss)
         self.assertIn("UninstallDisplayName={#MyAppName}", iss)
         self.assertIn("CloseApplications=yes", iss)
@@ -690,6 +715,12 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("Verify Standalone Binary", wf_text)
         self.assertIn("uninstall.ps1", wf_text)
         self.assertIn("uninstall.sh", wf_text)
+        self.assertIn("QT_QPA_PLATFORM: offscreen", wf_text)
+        self.assertIn('PYTHONUTF8: "1"', wf_text)
+        self.assertIn("libegl1", wf_text)
+        self.assertIn("choco install innosetup", wf_text)
+        self.assertIn("v1.1.1", wf_text)
+        self.assertNotIn("v1.1.0", wf_text)
 
         for script_rel in ("build_windows.bat", "build_macos.sh", "build_unix.sh"):
             with open(os.path.join(REPO_ROOT, script_rel), "r", encoding="utf-8") as fh:
@@ -734,6 +765,29 @@ class TestShellScriptsAndStaticValidation(unittest.TestCase):
         self.assertIn("uninstall.sh", html)
         self.assertIn("switchTerminalMode", html)
         self.assertIn("Documents/Multi-Writer Projects", html)
+
+    def test_strictly_rootless_installers_no_sudo_or_admin(self):
+        """Verify install.sh and install.ps1 are 100% rootless (zero sudo, zero HKLM, zero RunAs)."""
+        for sh_rel in ("install.sh", "docs/install.sh"):
+            with open(os.path.join(REPO_ROOT, sh_rel), "r", encoding="utf-8") as fh:
+                sh_text = fh.read()
+            self.assertIsNone(
+                re.search(r"\bsudo\b", sh_text),
+                f"Rootless violation: 'sudo' found in {sh_rel}",
+            )
+            self.assertIn('APPS_DIR="$HOME/Applications"', sh_text, sh_rel)
+            self.assertNotIn('APPS_DIR="/Applications"', sh_text, sh_rel)
+            self.assertIn('INSTALL_DIR="$HOME/.local/share/multi-writer"', sh_text, sh_rel)
+
+        for ps_rel in ("install.ps1", "docs/install.ps1"):
+            with open(os.path.join(REPO_ROOT, ps_rel), "r", encoding="utf-8") as fh:
+                ps_text = fh.read()
+            self.assertNotIn("HKLM", ps_text, f"Rootless violation: 'HKLM' found in {ps_rel}")
+            self.assertIsNone(
+                re.search(r"-Verb\s+RunAs", ps_text, re.IGNORECASE),
+                f"Rootless violation: '-Verb RunAs' found in {ps_rel}",
+            )
+            self.assertIn("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Multi-Writer", ps_text, ps_rel)
 
 
 if __name__ == "__main__":

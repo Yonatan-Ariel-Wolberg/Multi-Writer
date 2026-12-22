@@ -7,16 +7,20 @@ Integrates directly with Markdown and LaTeX manuscript editors.
 import os
 import ast
 import json
+import logging
 import math
 import time
 import uuid
 from typing import Optional, List, Dict, Any
+from ..core.recovery import atomic_write
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata, safe_eval_arithmetic
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
 from .story_analytics import StoryAnalyticsExtractor
 from .stat_engine import RLibrary, StataEngine, StatisticaEngine, ExcelEngine, StatDistributions
 from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
+
+logger = logging.getLogger(__name__)
 
 try:
     from PyQt6.QtWidgets import (
@@ -36,8 +40,15 @@ except ImportError:
     class _DummyWidget:
         def __init__(self, *args, **kwargs):
             self._signals = {}
-            self._current_text = ""
+            self._signals_blocked = False
+            self._current_text = args[0] if (args and isinstance(args[0], str)) else ""
             self._items = []
+            self._cells = {}
+            self._rows = 0
+            self._cols = 0
+            self._row = -1
+            self._col = -1
+            self._checked = False
         def __getattr__(self, name):
             if name.startswith("_"):
                 raise AttributeError(name)
@@ -54,6 +65,9 @@ except ImportError:
         def setPlaceholderText(self, *a, **k): pass
         def clear(self):
             self._items.clear()
+            self._cells.clear()
+            self._rows = 0
+            self._cols = 0
             self._current_text = ""
         def addItems(self, items, *a, **k):
             for it in items:
@@ -63,7 +77,11 @@ except ImportError:
             if not self._current_text:
                 self._current_text = str(item)
         def setCurrentText(self, text):
-            self._current_text = str(text)
+            new_val = str(text)
+            changed = (new_val != self._current_text)
+            self._current_text = new_val
+            if changed and not self._signals_blocked and "currentTextChanged" in self._signals:
+                self._signals["currentTextChanged"].emit(new_val)
         def currentText(self):
             return self._current_text
         def count(self):
@@ -72,15 +90,34 @@ except ImportError:
             return self._items[idx] if 0 <= idx < len(self._items) else ""
         def currentData(self): return None
         def text(self): return getattr(self, "_current_text", "")
-        def setText(self, text, *a, **k): self._current_text = str(text)
+        def setText(self, text, *a, **k):
+            new_val = str(text)
+            changed = (new_val != self._current_text)
+            self._current_text = new_val
+            if changed and not self._signals_blocked and "textChanged" in self._signals:
+                self._signals["textChanged"].emit(new_val)
         def toPlainText(self): return getattr(self, "_current_text", "")
         def setPlainText(self, text, *a, **k): self._current_text = str(text)
         def isChecked(self): return getattr(self, "_checked", True)
-        def setChecked(self, val): self._checked = bool(val)
-        def setRowCount(self, *a): pass
-        def setColumnCount(self, *a): pass
-        def setHorizontalHeaderLabels(self, *a): pass
-        def setItem(self, *a): pass
+        def setChecked(self, val):
+            new_val = bool(val)
+            changed = (new_val != self._checked)
+            self._checked = new_val
+            if changed and not self._signals_blocked and "stateChanged" in self._signals:
+                self._signals["stateChanged"].emit(2 if new_val else 0)
+        def setRowCount(self, count): self._rows = int(count)
+        def setColumnCount(self, count): self._cols = int(count)
+        def rowCount(self): return self._rows
+        def columnCount(self): return self._cols
+        def setHorizontalHeaderLabels(self, labels): self._hlabels = list(labels)
+        def setItem(self, row, col, item):
+            self._cells[(row, col)] = item
+            if hasattr(item, "_row"):
+                item._row = row
+                item._col = col
+        def item(self, row, col): return self._cells.get((row, col))
+        def row(self): return getattr(self, "_row", -1)
+        def column(self): return getattr(self, "_col", -1)
         def currentRow(self): return getattr(self, "_current_row", -1)
         def currentColumn(self): return getattr(self, "_current_col", -1)
         def horizontalHeader(self):
@@ -88,8 +125,8 @@ except ImportError:
                 def setSectionResizeMode(self, *a, **k): pass
             return _H()
         def setSelectionBehavior(self, *a): pass
-        def setHtml(self, *a, **k): pass
-        def blockSignals(self, *a): pass
+        def setHtml(self, html_str, *a, **k): self._html = str(html_str)
+        def blockSignals(self, block): self._signals_blocked = bool(block)
         def setVisible(self, *a): pass
         def setFont(self, *a): pass
         def setReadOnly(self, *a): pass
@@ -180,6 +217,7 @@ class DataStudioWidget(QWidget):
     insert_docx_requested = pyqtSignal(str)
     pin_to_shelf_requested = pyqtSignal(object)
     dataset_loaded = pyqtSignal(str)
+    data_modified = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -190,7 +228,11 @@ class DataStudioWidget(QWidget):
         self._filtered_row_indices: List[int] = []
         self._last_rendered_svg: str = ""
         self._last_math_report: str = ""
+        self._is_dirty: bool = False
+        self._is_populating: bool = False
+        self._is_restoring: bool = False
         self._init_ui()
+        self._is_dirty = False
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -336,43 +378,43 @@ class DataStudioWidget(QWidget):
             "Bar Chart", "Horizontal Bar", "Line Chart", "Area Chart",
             "Scatter Plot", "Histogram", "Box Plot", "Pie Chart", "Donut Chart", "Heatmap"
         ])
-        self.cb_chart_type.currentTextChanged.connect(self._render_current_plot)
+        self.cb_chart_type.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("📊 Chart Type:", self.cb_chart_type)
 
         self.cb_x_col = QComboBox()
-        self.cb_x_col.currentTextChanged.connect(self._render_current_plot)
+        self.cb_x_col.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Columns (X-Axis):", self.cb_x_col)
 
         self.cb_y_col = QComboBox()
-        self.cb_y_col.currentTextChanged.connect(self._render_current_plot)
+        self.cb_y_col.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Rows (Y-Measure):", self.cb_y_col)
 
         self.cb_color_col = QComboBox()
-        self.cb_color_col.currentTextChanged.connect(self._render_current_plot)
+        self.cb_color_col.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Color / Breakdown:", self.cb_color_col)
 
         self.cb_agg = QComboBox()
         self.cb_agg.addItems(["Sum", "Mean", "Median", "Count", "Min", "Max"])
-        self.cb_agg.currentTextChanged.connect(self._render_current_plot)
+        self.cb_agg.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Aggregation:", self.cb_agg)
 
         self.cb_palette = QComboBox()
         self.cb_palette.addItems(["Tableau10", "Viridis", "Sunset", "Emerald", "Slate"])
-        self.cb_palette.currentTextChanged.connect(self._render_current_plot)
+        self.cb_palette.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Color Palette:", self.cb_palette)
 
         self.txt_title = QLineEdit("Dynamic Visual Analytics")
-        self.txt_title.textChanged.connect(self._render_current_plot)
+        self.txt_title.textChanged.connect(self._on_plot_config_changed)
         form.addRow("Chart Title:", self.txt_title)
 
         self.chk_grid = QCheckBox("Show Gridlines")
         self.chk_grid.setChecked(True)
-        self.chk_grid.stateChanged.connect(self._render_current_plot)
+        self.chk_grid.stateChanged.connect(self._on_plot_config_changed)
         form.addRow("", self.chk_grid)
 
         self.chk_labels = QCheckBox("Show Value Labels")
         self.chk_labels.setChecked(False)
-        self.chk_labels.stateChanged.connect(self._render_current_plot)
+        self.chk_labels.stateChanged.connect(self._on_plot_config_changed)
         form.addRow("", self.chk_labels)
 
         shelf_layout.addWidget(form_box)
@@ -501,11 +543,285 @@ class DataStudioWidget(QWidget):
 
         main_layout.addWidget(self.tabs)
 
+    def _mark_dirty(self):
+        """Marks the Data Studio workspace dirty and notifies listeners unless restoring/populating."""
+        if getattr(self, "_is_restoring", False) or getattr(self, "_is_populating", False):
+            return
+        self._is_dirty = True
+        if hasattr(self, "data_modified"):
+            self.data_modified.emit()
+
+    def _on_plot_config_changed(self, *_args):
+        """Handles interactive chart configuration edits."""
+        self._render_current_plot()
+        if not getattr(self, "_is_restoring", False) and not getattr(self, "_is_populating", False):
+            self._mark_dirty()
+
+    def _safe_combo_text(self, attr: str, default: str = "") -> str:
+        widget = getattr(self, attr, None)
+        if widget is not None and hasattr(widget, "currentText"):
+            return str(widget.currentText())
+        return default
+
+    def _safe_line_text(self, attr: str, default: str = "") -> str:
+        widget = getattr(self, attr, None)
+        if widget is not None and hasattr(widget, "text"):
+            return str(widget.text())
+        return default
+
+    def _safe_check_state(self, attr: str, default: bool = False) -> bool:
+        widget = getattr(self, attr, None)
+        if widget is not None and hasattr(widget, "isChecked"):
+            return bool(widget.isChecked())
+        return default
+
+    def get_workspace_state(self) -> Dict[str, Any]:
+        """Captures full serializable Data Studio state for project persistence."""
+        plot_config = {
+            "chart_type": self._safe_combo_text("cb_chart_type", "Bar Chart"),
+            "x_col": self._safe_combo_text("cb_x_col", ""),
+            "y_col": self._safe_combo_text("cb_y_col", "(None)"),
+            "color_col": self._safe_combo_text("cb_color_col", "(None)"),
+            "agg_func": self._safe_combo_text("cb_agg", "Sum"),
+            "palette": self._safe_combo_text("cb_palette", "Tableau10"),
+            "title": self._safe_line_text("txt_title", "Dynamic Visual Analytics"),
+            "show_grid": self._safe_check_state("chk_grid", True),
+            "show_labels": self._safe_check_state("chk_labels", False),
+        }
+        return {
+            "schema_version": 1,
+            "updated_at": time.time(),
+            "current_file_path": self.current_file_path,
+            "filter_text": self._safe_line_text("txt_search", ""),
+            "dataset": self.dataset.to_dict() if self.dataset is not None else None,
+            "plot_config": plot_config,
+            "last_math_report": getattr(self, "_last_math_report", ""),
+        }
+
+    def _apply_plot_config(self, plot_cfg: Dict[str, Any]) -> None:
+        combo_fields = (
+            ("chart_type", "cb_chart_type"),
+            ("x_col", "cb_x_col"),
+            ("y_col", "cb_y_col"),
+            ("color_col", "cb_color_col"),
+            ("agg_func", "cb_agg"),
+            ("palette", "cb_palette"),
+        )
+        for key, attr in combo_fields:
+            val = plot_cfg.get(key)
+            cb = getattr(self, attr, None)
+            if cb is not None and isinstance(val, str) and val:
+                cb.blockSignals(True)
+                cb.setCurrentText(val)
+                cb.blockSignals(False)
+
+        title = plot_cfg.get("title")
+        if isinstance(title, str) and hasattr(self, "txt_title"):
+            self.txt_title.blockSignals(True)
+            self.txt_title.setText(title)
+            self.txt_title.blockSignals(False)
+
+        show_grid = plot_cfg.get("show_grid")
+        if isinstance(show_grid, bool) and hasattr(self, "chk_grid"):
+            self.chk_grid.blockSignals(True)
+            self.chk_grid.setChecked(show_grid)
+            self.chk_grid.blockSignals(False)
+
+        show_labels = plot_cfg.get("show_labels")
+        if isinstance(show_labels, bool) and hasattr(self, "chk_labels"):
+            self.chk_labels.blockSignals(True)
+            self.chk_labels.setChecked(show_labels)
+            self.chk_labels.blockSignals(False)
+
+    def _reset_workspace_state(self) -> None:
+        """Clears active dataset, grid, filter, plot preview, math output, and dirty state."""
+        prev_restoring = getattr(self, "_is_restoring", False)
+        self._is_restoring = True
+        try:
+            self.dataset = None
+            self.current_file_path = None
+            self._filtered_row_indices = []
+            self._last_rendered_svg = ""
+            self._last_math_report = ""
+            self._is_dirty = False
+
+            if hasattr(self, "grid"):
+                self.grid.blockSignals(True)
+                self.grid.clear()
+                self.grid.setRowCount(0)
+                self.grid.setColumnCount(0)
+                self.grid.blockSignals(False)
+
+            if hasattr(self, "txt_search"):
+                self.txt_search.blockSignals(True)
+                self.txt_search.setText("")
+                self.txt_search.blockSignals(False)
+
+            if hasattr(self, "cb_sheets"):
+                self.cb_sheets.blockSignals(True)
+                self.cb_sheets.clear()
+                self.cb_sheets.blockSignals(False)
+                self.cb_sheets.setVisible(False)
+            if hasattr(self, "lbl_sheet"):
+                self.lbl_sheet.setVisible(False)
+
+            for cb_name in ("cb_x_col", "cb_y_col", "cb_color_col"):
+                cb = getattr(self, cb_name, None)
+                if cb is not None:
+                    cb.blockSignals(True)
+                    cb.clear()
+                    cb.blockSignals(False)
+
+            self._apply_plot_config({
+                "chart_type": "Bar Chart",
+                "agg_func": "Sum",
+                "palette": "Tableau10",
+                "title": "Dynamic Visual Analytics",
+                "show_grid": True,
+                "show_labels": False,
+            })
+
+            if hasattr(self, "plot_preview"):
+                self.plot_preview.setHtml("")
+            if hasattr(self, "txt_math_output"):
+                self.txt_math_output.setPlainText("")
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.setText("No dataset loaded. Click 'Open Dataset...' to load Excel, TSV, or CSV data.")
+            if hasattr(self, "lbl_col_stats"):
+                self.lbl_col_stats.setText("Select a column to inspect data type and statistical summary.")
+        finally:
+            self._is_restoring = prev_restoring
+
+    def save_to_project(self, project_root: Optional[str] = None) -> Optional[str]:
+        """
+        Atomically persists the Data Studio workspace (`workspace.json` and human-readable
+        `active_dataset.csv`) under `<project_root>/data_studio/`.
+        """
+        root = project_root or self.project_path or getattr(self.project, "root_dir", None)
+        if not root:
+            return None
+
+        ds_dir = os.path.join(os.path.abspath(root), "data_studio")
+        workspace_path = os.path.join(ds_dir, "workspace.json")
+        csv_path = os.path.join(ds_dir, "active_dataset.csv")
+
+        has_dataset = self.dataset is not None
+        has_math = bool(getattr(self, "_last_math_report", "").strip())
+        has_existing = os.path.exists(workspace_path)
+        if not has_dataset and not has_math and not has_existing:
+            self._is_dirty = False
+            return None
+
+        state = self.get_workspace_state()
+        atomic_write(workspace_path, json.dumps(state, indent=2, ensure_ascii=False))
+
+        if self.dataset is not None:
+            TabularDataLoader.save_csv(self.dataset, csv_path)
+        elif os.path.exists(csv_path):
+            try:
+                os.remove(csv_path)
+            except OSError:
+                pass
+
+        self._is_dirty = False
+        if self.dataset is not None and hasattr(self, "lbl_status"):
+            self.lbl_status.setText(
+                f"<b>{self.dataset.name}</b>: {self.dataset.row_count:,} rows × {self.dataset.col_count} columns | "
+                f"Path: {self.current_file_path or 'Project Workspace'}"
+            )
+        return workspace_path
+
+    def load_from_project(self, project_root: Optional[str] = None) -> bool:
+        """
+        Resets current state cleanly and restores Data Studio workspace from
+        `<project_root>/data_studio/workspace.json` if present.
+        """
+        self._reset_workspace_state()
+
+        root = project_root or self.project_path or getattr(self.project, "root_dir", None)
+        if not root:
+            return False
+
+        workspace_path = os.path.join(os.path.abspath(root), "data_studio", "workspace.json")
+        if not os.path.isfile(workspace_path):
+            return False
+
+        try:
+            with open(workspace_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("Failed to read Data Studio workspace %s: %s", workspace_path, exc)
+            self._is_dirty = False
+            return False
+
+        if not isinstance(data, dict):
+            logger.warning("Malformed Data Studio workspace in %s: expected JSON object", workspace_path)
+            self._is_dirty = False
+            return False
+
+        self._is_restoring = True
+        try:
+            saved_path = data.get("current_file_path")
+            if saved_path is not None and not isinstance(saved_path, str):
+                saved_path = None
+
+            ds_payload = data.get("dataset")
+            if isinstance(ds_payload, dict):
+                ds = TabularDataset.from_dict(ds_payload)
+                self.load_dataset(ds, file_path=saved_path)
+            else:
+                self.current_file_path = saved_path
+
+            plot_cfg = data.get("plot_config")
+            if isinstance(plot_cfg, dict):
+                self._apply_plot_config(plot_cfg)
+
+            filter_text = data.get("filter_text")
+            if isinstance(filter_text, str):
+                if hasattr(self, "txt_search"):
+                    self.txt_search.blockSignals(True)
+                    self.txt_search.setText(filter_text)
+                    self.txt_search.blockSignals(False)
+                if filter_text.strip() and self.dataset is not None:
+                    self._on_search_filter(filter_text)
+
+            last_report = data.get("last_math_report")
+            if isinstance(last_report, str):
+                self._last_math_report = last_report
+                if hasattr(self, "txt_math_output"):
+                    self.txt_math_output.setPlainText(last_report)
+
+            if self.dataset is not None:
+                self._render_current_plot()
+
+            self._is_dirty = False
+            return True
+        except Exception as exc:
+            logger.warning("Failed to restore Data Studio workspace from %s: %s", workspace_path, exc)
+            self._reset_workspace_state()
+            return False
+        finally:
+            self._is_restoring = False
+
     def set_project(self, project: Any):
-        """Binds the active project for story arc and dramatic analytics extraction."""
+        """Binds the active project and automatically loads its saved Data Studio workspace."""
         self.project = project
-        if hasattr(project, "root_dir"):
-            self.project_path = project.root_dir
+        self.project_path = getattr(project, "root_dir", None) if project is not None else None
+        self.load_from_project()
+
+    def sort_by_column(self, col_name: str, ascending: bool = True) -> bool:
+        """Sorts the active dataset by column, refreshes views, and marks workspace modified."""
+        if not self.dataset or col_name not in self.dataset.columns:
+            return False
+        self.dataset = self.dataset.sort_by(col_name, ascending=ascending)
+        search_q = self.txt_search.text().strip() if hasattr(self, "txt_search") else ""
+        if search_q:
+            self._on_search_filter(search_q)
+        else:
+            self._populate_grid(self.dataset)
+        self._render_current_plot()
+        self._mark_dirty()
+        return True
 
     def _on_load_story_arc(self):
         if not getattr(self, "project", None):
@@ -568,8 +884,10 @@ class DataStudioWidget(QWidget):
         # Render default plot
         self._render_current_plot()
 
-        if file_path:
-            self.dataset_loaded.emit(file_path)
+        if not getattr(self, "_is_restoring", False):
+            self._mark_dirty()
+            if file_path:
+                self.dataset_loaded.emit(file_path)
 
     def load_file(self, file_path: str):
         """Loads dataset from file path with automatic format detection."""
@@ -645,7 +963,7 @@ class DataStudioWidget(QWidget):
         else:
             self.dataset.set_cell(row, col, raw_text)
 
-        self._is_dirty = True
+        self._mark_dirty()
         self.lbl_status.setText(
             f"<b>{self.dataset.name}* (Unsaved Changes)</b>: {self.dataset.row_count:,} rows × {self.dataset.col_count} columns"
         )
@@ -662,7 +980,7 @@ class DataStudioWidget(QWidget):
             self._on_search_filter(search_q)
         else:
             self._populate_grid(self.dataset)
-        self._is_dirty = True
+        self._mark_dirty()
 
     def _on_delete_row(self):
         if not self.dataset or self.dataset.row_count == 0:
@@ -676,7 +994,7 @@ class DataStudioWidget(QWidget):
                 self._on_search_filter(search_q)
             else:
                 self._populate_grid(self.dataset)
-            self._is_dirty = True
+            self._mark_dirty()
 
     def _on_add_column(self):
         if not self.dataset:
@@ -686,7 +1004,7 @@ class DataStudioWidget(QWidget):
             self.dataset.add_column(col_name.strip())
             self._populate_grid(self.dataset)
             self._update_shelves(self.dataset)
-            self._is_dirty = True
+            self._mark_dirty()
 
     def _on_delete_column(self):
         if not self.dataset or self.dataset.col_count <= 1:
@@ -702,7 +1020,7 @@ class DataStudioWidget(QWidget):
                 self.dataset.delete_column(col_name)
                 self._populate_grid(self.dataset)
                 self._update_shelves(self.dataset)
-                self._is_dirty = True
+                self._mark_dirty()
 
     def _on_save_dataset(self):
         if not self.dataset:
@@ -726,6 +1044,8 @@ class DataStudioWidget(QWidget):
         try:
             TabularDataLoader.save_file(self.dataset, target_path)
             self.current_file_path = target_path
+            if self.project_path or getattr(self.project, "root_dir", None):
+                self.save_to_project()
             self._is_dirty = False
             self.lbl_status.setText(
                 f"<b>{self.dataset.name}</b>: Saved successfully to {os.path.basename(target_path)}!"
@@ -1342,6 +1662,7 @@ class DataStudioWidget(QWidget):
 
         self._last_math_report = report
         self.txt_math_output.setPlainText(report)
+        self._mark_dirty()
 
     def _on_pin_math_report_to_shelf(self):
         if not self._last_math_report:

@@ -58,11 +58,11 @@ class TestDataStudio(unittest.TestCase):
         self.assertEqual(ds_tsv.col_types["Temperature"], "numeric")
 
     def test_file_loading_auto_detection(self):
-        with tempfile.NamedTemporaryFile(suffix=".csv", mode="w", delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix=".csv", mode="w", encoding="utf-8", delete=False) as f:
             f.write(self.sample_csv)
             csv_path = f.name
 
-        with tempfile.NamedTemporaryFile(suffix=".tsv", mode="w", delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix=".tsv", mode="w", encoding="utf-8", delete=False) as f:
             f.write(self.sample_tsv)
             tsv_path = f.name
 

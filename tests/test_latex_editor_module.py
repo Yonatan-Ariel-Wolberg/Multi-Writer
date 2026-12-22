@@ -7,6 +7,7 @@ Tests:
 - Two-way interaction between Markdown and LaTeX editor modules
 """
 
+import os
 import unittest
 from multi_writer.editors.latex_editor import (
     LaTeXPreambleManager,
@@ -513,6 +514,14 @@ class TestLaTeXEditorModule(unittest.TestCase):
 
     def test_overleaf_taskbar_symbols_and_diagnostics_pills(self):
         """Tests Overleaf taskbar operations: quick symbol insertions, lists, code, and mock editor parity."""
+        try:
+            from PyQt6.QtWidgets import QApplication
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            if QApplication.instance() is None:
+                self.__class__._qt_app = QApplication([])
+        except ImportError:
+            pass
+
         from multi_writer.editors.latex_editor import OverleafLaTeXEditor
 
         editor = OverleafLaTeXEditor()

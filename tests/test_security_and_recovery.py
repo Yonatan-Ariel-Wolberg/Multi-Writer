@@ -40,9 +40,9 @@ class TestSecurityAndRecovery(unittest.TestCase):
         base = os.path.join(self.test_dir, "project")
         os.makedirs(base, exist_ok=True)
 
-        # Safe path
+        # Safe path (compare against realpath for macOS /var -> /private/var and Windows 8.3 paths)
         safe = PathSecurity.safe_join(base, "docs", "scene1.md")
-        self.assertTrue(safe.startswith(base))
+        self.assertTrue(safe.startswith(os.path.realpath(base)))
 
         # Traversal attempt
         with self.assertRaises(SecurityError):
@@ -72,7 +72,7 @@ class TestSecurityAndRecovery(unittest.TestCase):
         vault_file = os.path.join(self.test_dir, "project.mwvault")
         os.makedirs(proj_dir, exist_ok=True)
 
-        with open(os.path.join(proj_dir, "story.txt"), "w") as f:
+        with open(os.path.join(proj_dir, "story.txt"), "w", encoding="utf-8") as f:
             f.write("Important novel content")
 
         VaultEncryption.export_project_to_vault(proj_dir, "mypassword", vault_file)
@@ -81,18 +81,18 @@ class TestSecurityAndRecovery(unittest.TestCase):
         VaultEncryption.import_vault_to_project(vault_file, "mypassword", restore_dir)
         restored_file = os.path.join(restore_dir, "story.txt")
         self.assertTrue(os.path.exists(restored_file))
-        with open(restored_file, "r") as f:
+        with open(restored_file, "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), "Important novel content")
 
     def test_atomic_write(self):
         target = os.path.join(self.test_dir, "atomic_doc.txt")
         atomic_write(target, "First content")
         self.assertTrue(os.path.exists(target))
-        with open(target, "r") as f:
+        with open(target, "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), "First content")
 
         atomic_write(target, "Second updated content")
-        with open(target, "r") as f:
+        with open(target, "r", encoding="utf-8") as f:
             self.assertEqual(f.read(), "Second updated content")
 
     def test_crash_recovery_journal(self):

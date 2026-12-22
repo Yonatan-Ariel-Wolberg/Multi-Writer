@@ -173,7 +173,7 @@ class TestSecurityAndCompilerHardening(unittest.TestCase):
         self.assertEqual(count_latex_log_errors(sample_log), 4)
 
     def test_live_compile_strips_malicious_latexmkrc_and_detects_file_line_error(self):
-        env = _build_tex_env("/tmp")
+        env = _build_tex_env(tempfile.gettempdir())
         if not (shutil.which("latexmk", path=env["PATH"]) or shutil.which("pdflatex", path=env["PATH"])):
             self.skipTest("Neither latexmk nor pdflatex available")
 
@@ -205,7 +205,7 @@ class TestSecurityAndCompilerHardening(unittest.TestCase):
             self.assertGreaterEqual(bad_res["latex_errors"], 1)
 
     def test_live_compile_nomenclature_fallback_without_latexmkrc(self):
-        env = _build_tex_env("/tmp")
+        env = _build_tex_env(tempfile.gettempdir())
         makeindex_bin = shutil.which("makeindex", path=env["PATH"])
         if not (
             (shutil.which("latexmk", path=env["PATH"]) or shutil.which("pdflatex", path=env["PATH"]))
@@ -616,7 +616,7 @@ A & B & C & D & E & F \\
             "    sys.modules[mod] = None\n"
             "import multiwriter\n"
             "from multiwriter.parser.math_extractor import parse_math_to_runs\n"
-            "assert any(r['text'] == '∞' for r in parse_math_to_runs(r'\\infty'))\n"
+            "assert any(r['text'] == '\\u221e' for r in parse_math_to_runs(r'\\infty'))\n"
         )
         proc = subprocess.run(
             [sys.executable, "-c", code],
@@ -624,6 +624,8 @@ A & B & C & D & E & F \\
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         self.assertEqual(proc.returncode, 0, f"Lazy import failed without optional deps:\n{proc.stderr}")
 
@@ -702,7 +704,7 @@ class TestAuditorsHardGates(unittest.TestCase):
             self.assertFalse(r_tbl["passed"])
 
     def test_pdf_docx_parity_strict_failure_gates(self):
-        env = _build_tex_env("/tmp")
+        env = _build_tex_env(tempfile.gettempdir())
         if not (shutil.which("latexmk", path=env["PATH"]) or shutil.which("pdflatex", path=env["PATH"])):
             self.skipTest("Neither latexmk nor pdflatex available")
 

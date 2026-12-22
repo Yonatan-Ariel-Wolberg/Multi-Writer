@@ -21,6 +21,7 @@ Covers verified defects D01, D03, D05, D06, D07, D09, D13, D14, D15:
 """
 
 import ast
+import json
 import math
 import os
 import re
@@ -32,6 +33,23 @@ import zipfile
 from unittest.mock import patch
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+_QT_APP = None
+
+
+def _ensure_qt_app():
+    """Initialize and retain a singleton offscreen QApplication when PyQt6 is installed."""
+    global _QT_APP
+    try:
+        from PyQt6.QtWidgets import QApplication
+    except ImportError:
+        return None
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    _QT_APP = app
+    return app
 
 
 class TestDataStudioSecurityAndMath(unittest.TestCase):
@@ -53,6 +71,7 @@ class TestDataStudioSecurityAndMath(unittest.TestCase):
         self.assertEqual(offenders, [], f"Forbidden eval/exec found in data_studio: {offenders}")
 
     def test_data_viewer_widget_headless_instantiation_and_no_rce(self):
+        _ensure_qt_app()
         from multi_writer.data_studio.data_viewer_widget import DataStudioWidget
 
         widget = DataStudioWidget()
@@ -437,7 +456,7 @@ class TestPreviewXSSAndEditorsHardening(unittest.TestCase):
         if node_bin:
             js_probe = (
                 "const fs=require('fs');"
-                f"const code=fs.readFileSync({mjs_path!r},'utf8');"
+                f"const code=fs.readFileSync({json.dumps(mjs_path)},'utf8');"
                 "const els=[{textContent:'graph LR\\nA[<img src=x onerror=1>] -->|<b>hi</b>| B',parentNode:{replaceChild(n){this.out=n.innerHTML;}}}];"
                 "const win={};global.document={readyState:'loading',addEventListener(){},querySelectorAll(){return els;},createElement(){return {style:{},innerHTML:''};}};"
                 "new Function('window',code)(win);win.mermaid.run();"
@@ -445,10 +464,17 @@ class TestPreviewXSSAndEditorsHardening(unittest.TestCase):
                 "if(/<img|<b\\b/i.test(out)){process.exit(2);}"
                 "if(!out.includes('&lt;img')){process.exit(3);}"
             )
-            proc = subprocess.run([node_bin, "-e", js_probe], capture_output=True, text=True)
+            proc = subprocess.run(
+                [node_bin, "-e", js_probe],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             self.assertEqual(proc.returncode, 0, f"Node mermaid probe failed: {proc.stderr}")
 
     def test_latex_editor_math_dropdown_compiler_hardening_and_hyperref_last(self):
+        _ensure_qt_app()
         from multi_writer.editors.latex_editor import (
             LaTeXPreambleManager, OverleafLaTeXEditor, OfflinePDFCompiler
         )

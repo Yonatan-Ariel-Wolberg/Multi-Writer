@@ -46,6 +46,24 @@ from multi_writer.analysis.nlp_context import LocalEntityTracker
 from multi_writer.ai.offline_ai import OfflineAIEngine, LocalAIConfig
 
 
+_QT_APP = None
+
+
+def _ensure_qt_app():
+    """Initialize and retain a singleton offscreen QApplication when PyQt6 is installed."""
+    global _QT_APP
+    try:
+        from PyQt6.QtWidgets import QApplication
+    except ImportError:
+        return None
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    _QT_APP = app
+    return app
+
+
 class TestSecuritySanitizerAndCryptoHardening(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp(prefix="mw_p0_sec_")
@@ -108,11 +126,18 @@ class TestSecuritySanitizerAndCryptoHardening(unittest.TestCase):
             f.write("top secret")
 
         # Create symlink inside base pointing outside base
+        # (Windows runners without SeCreateSymbolicLinkPrivilege raise OSError/WinError 1314)
         link_path = os.path.join(base, "escape_link")
-        os.symlink(outside, link_path)
+        symlink_created = False
+        try:
+            os.symlink(outside, link_path)
+            symlink_created = True
+        except (OSError, NotImplementedError):
+            symlink_created = False
 
-        with self.assertRaises(SecurityError):
-            PathSecurity.safe_join(base, "escape_link", "secret.txt")
+        if symlink_created:
+            with self.assertRaises(SecurityError):
+                PathSecurity.safe_join(base, "escape_link", "secret.txt")
 
         # Valid inside path still succeeds
         ok_path = PathSecurity.safe_join(base, "docs", "chapter1.md")
@@ -270,8 +295,9 @@ class TestSecuritySanitizerAndCryptoHardening(unittest.TestCase):
 
         with mock.patch("multi_writer.core.recovery.os.fsync", side_effect=spy_fsync):
             atomic_write(target, "hello durable world")
-        # Both temp file FD and parent directory FD must have been fsynced
-        self.assertGreaterEqual(len(fsync_calls), 2)
+        # POSIX fsyncs both temp file FD and parent directory FD (>=2); Windows cannot fsync directory FDs (>=1)
+        min_fsyncs = 2 if os.name == "posix" else 1
+        self.assertGreaterEqual(len(fsync_calls), min_fsyncs)
 
         # CrashRecoveryJournal: never clears drafts unless explicitly committed=True
         journal = CrashRecoveryJournal(self.test_dir)
@@ -404,6 +430,7 @@ class TestProjectScrivenerPlottrYWriterHardening(unittest.TestCase):
         self.assertEqual(BinderItem("6", "T", tension_rating=float("nan")).tension_rating, 5)
 
     def test_scrivener_inspector_binder_scrivenings_corkboard_characters(self):
+        _ensure_qt_app()
         proj = MultiWriterProject(self.test_dir)
         proj.initialize_new(title="Scrivener Test", template="novel")
         ch = proj.add_item("Chapter X", item_type="folder")
@@ -517,6 +544,7 @@ class TestProjectScrivenerPlottrYWriterHardening(unittest.TestCase):
         self.assertEqual(char_tab.role_in.currentText(), "Location / Setting")
 
     def test_plottr_persistence_cross_project_isolation_template_confirm_and_filter(self):
+        _ensure_qt_app()
         dir_a = os.path.join(self.test_dir, "proj_a")
         dir_b = os.path.join(self.test_dir, "proj_b")
         proj_a = MultiWriterProject(dir_a)

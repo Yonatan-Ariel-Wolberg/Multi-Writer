@@ -26,6 +26,7 @@ except ImportError:
         def resize(self, *a): pass
         def setCentralWidget(self, *a): pass
         def menuBar(self): return QMenuBar()
+        def closeEvent(self, event): pass
     class QWidget:
         def __init__(self, *a, **k): pass
         def setContentsMargins(self, *a): pass
@@ -55,12 +56,20 @@ except ImportError:
         def addAction(self, *a): pass
         def addSeparator(self): pass
     class QMessageBox:
+        class StandardButton:
+            Yes = 1
+            No = 2
+            Save = 4
+            Discard = 8
+            Cancel = 16
         @staticmethod
         def critical(*a, **k): pass
         @staticmethod
         def warning(*a, **k): pass
         @staticmethod
         def information(*a, **k): pass
+        @staticmethod
+        def question(*a, **k): return QMessageBox.StandardButton.Discard
     class QInputDialog:
         @staticmethod
         def getText(*a, **k): return ("", False)
@@ -288,6 +297,8 @@ class MultiWriterApp(QMainWindow):
         self.data_studio_tab.insert_latex_requested.connect(self._insert_data_to_latex_editor)
         if hasattr(self.data_studio_tab, "insert_docx_requested"):
             self.data_studio_tab.insert_docx_requested.connect(self._insert_data_to_docx_editor)
+        if hasattr(self.data_studio_tab, "data_modified"):
+            self.data_studio_tab.data_modified.connect(self._mark_modified)
         self.tabs.addTab(self.data_studio_tab, "📊 Data Studio (Tableau)")
 
         self.main_splitter.addWidget(self.tabs)
@@ -345,7 +356,7 @@ class MultiWriterApp(QMainWindow):
         tb.setMovable(False)
 
         act_save = QAction("💾 Save", self)
-        act_save.setToolTip("Save all manuscripts, references, and plots (Ctrl+S)")
+        act_save.setToolTip("Save all manuscripts, datasets, references, and plots (Ctrl+S)")
         act_save.triggered.connect(self.save_project)
         tb.addAction(act_save)
 
@@ -697,14 +708,16 @@ class MultiWriterApp(QMainWindow):
             self.project.save_text(self.active_doc_id, active_text)
         if hasattr(self, "plottr_tab") and hasattr(self.plottr_tab, "save_to_project"):
             self.plottr_tab.save_to_project()
+        if hasattr(self, "data_studio_tab") and hasattr(self.data_studio_tab, "save_to_project"):
+            self.data_studio_tab.save_to_project()
         self.project.save()
         self.ref_manager.save()
-        CrashRecoveryJournal(self.project.root_dir).clear_all()
+        CrashRecoveryJournal(self.project.root_dir).clear_all(committed=True)
         self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         if hasattr(self, 'status_lbl'):
             self.status_lbl.setText("● Ready")
             self.status_lbl.setStyleSheet("color: #10b981; font-weight: 600; padding: 0 10px;")
-        QMessageBox.information(self, "Project Saved", "All manuscripts, references, and plots saved successfully!")
+        QMessageBox.information(self, "Project Saved", "All manuscripts, datasets, references, and plots saved successfully!")
 
     def _open_document_by_id(self, item_id: str):
         if not self.project or item_id not in self.project.items:
@@ -1227,10 +1240,13 @@ class MultiWriterApp(QMainWindow):
     def closeEvent(self, event):
         if self.project:
             self._flush_pending_doc_write()
-            if getattr(self.project, '_dirty', False):
+            has_unsaved = getattr(self.project, "_dirty", False) or getattr(
+                getattr(self, "data_studio_tab", None), "_is_dirty", False
+            )
+            if has_unsaved:
                 reply = QMessageBox.question(
                     self, "Unsaved Changes",
-                    "You have unsaved changes in your manuscript. Do you want to save before closing?",
+                    "You have unsaved changes in your manuscript or dataset. Do you want to save before closing?",
                     QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel
                 )
                 if reply == QMessageBox.StandardButton.Save:
