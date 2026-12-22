@@ -19,6 +19,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+UNINSTALL_URL="https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh"
+
 verify_checksum() {
     local file_path="$1"
     local artifact_name="$2"
@@ -50,6 +52,45 @@ verify_checksum() {
     fi
 }
 
+prepare_git_clone_target() {
+    local target_dir="$1"
+    if [ -d "$target_dir" ] && [ ! -d "$target_dir/.git" ]; then
+        if [ -n "$(ls -A "$target_dir" 2>/dev/null || true)" ]; then
+            local backup_dir="${target_dir}.bak.$(date +%Y%m%d%H%M%S)"
+            echo -e "${YELLOW}Existing non-git directory detected at ${target_dir}; moving aside to ${backup_dir}...${NC}"
+            mv "$target_dir" "$backup_dir"
+        fi
+    fi
+}
+
+install_uninstaller() {
+    local target_dir="$1"
+    local extra_source="${2:-}"
+    local bin_dir="$HOME/.local/bin"
+    mkdir -p "$target_dir" "$bin_dir"
+
+    local uninstaller_dst="$target_dir/uninstall.sh"
+    if [ -n "$extra_source" ] && [ -f "$extra_source" ] && [ "$extra_source" != "$uninstaller_dst" ]; then
+        cp "$extra_source" "$uninstaller_dst"
+    elif [ ! -f "$uninstaller_dst" ]; then
+        if [ -f "$target_dir/_internal/uninstall.sh" ]; then
+            cp "$target_dir/_internal/uninstall.sh" "$uninstaller_dst"
+        else
+            curl -fsSL "$UNINSTALL_URL" -o "$uninstaller_dst" 2>/dev/null || true
+        fi
+    fi
+
+    if [ -f "$uninstaller_dst" ]; then
+        chmod +x "$uninstaller_dst"
+        cat <<EOF > "$bin_dir/uninstall-multi-writer"
+#!/usr/bin/env bash
+set -euo pipefail
+exec "$uninstaller_dst" "\$@"
+EOF
+        chmod +x "$bin_dir/uninstall-multi-writer"
+    fi
+}
+
 echo -e "${CYAN}"
 echo "  __  __       _ _   _      __          __    _ _             "
 echo " |  \/  |     | | | (_)     \ \        / /   (_) |            "
@@ -69,8 +110,14 @@ echo -e "Detected OS: ${GREEN}${OS}${NC} (${ARCH})"
 
 if [ "$OS" = "Darwin" ]; then
     echo -e "Preparing installation for ${CYAN}macOS${NC}..."
+    INSTALL_DIR="$HOME/.local/share/multi-writer"
     DEST_DIR="$HOME/Applications/Multi-Writer"
-    mkdir -p "$HOME/Applications" "$DEST_DIR"
+    if [ -d "/Applications" ] && [ -w "/Applications" ]; then
+        APPS_DIR="/Applications"
+    else
+        APPS_DIR="$HOME/Applications"
+    fi
+    mkdir -p "$APPS_DIR" "$HOME/Applications" "$INSTALL_DIR" "$HOME/.local/bin"
 
     ARTIFACT="Multi-Writer-macOS.zip"
     RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
@@ -79,13 +126,25 @@ if [ "$OS" = "Darwin" ]; then
     echo "Downloading Multi-Writer for macOS..."
     if curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_ZIP"; then
         verify_checksum "$TMP_ZIP" "$ARTIFACT" "$SUMS_URL"
-        echo "Extracting Multi-Writer.app..."
-        unzip -q -o "$TMP_ZIP" -d "$HOME/Applications"
-        echo -e "${GREEN}✓ Successfully installed Multi-Writer to ~/Applications/Multi-Writer.app${NC}"
+        echo "Extracting Multi-Writer.app to ${APPS_DIR}..."
+        STAGE_DIR="$TMP_DIR/macos-stage"
+        mkdir -p "$STAGE_DIR"
+        unzip -q -o "$TMP_ZIP" -d "$STAGE_DIR"
+        if [ -d "$STAGE_DIR/Multi-Writer.app" ]; then
+            rm -rf "$APPS_DIR/Multi-Writer.app"
+            cp -R "$STAGE_DIR/Multi-Writer.app" "$APPS_DIR/Multi-Writer.app"
+        else
+            unzip -q -o "$TMP_ZIP" -d "$APPS_DIR"
+        fi
+        install_uninstaller "$INSTALL_DIR" "$STAGE_DIR/uninstall.sh"
+        echo -e "${GREEN}✓ Successfully installed Multi-Writer to ${APPS_DIR}/Multi-Writer.app${NC}"
+        echo -e "To cleanly uninstall later, run: ${CYAN}$HOME/.local/bin/uninstall-multi-writer${NC}"
     else
         echo -e "${YELLOW}Online release asset not yet available or network unreachable.${NC}"
         echo "Cloning repository and configuring PEP 668 isolated virtual environment..."
+        mkdir -p "$DEST_DIR"
         if [ ! -d "$DEST_DIR/.git" ]; then
+            prepare_git_clone_target "$DEST_DIR"
             git clone "https://github.com/${REPO}.git" "$DEST_DIR"
         else
             (cd "$DEST_DIR" && git pull --ff-only)
@@ -102,7 +161,9 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec "$DIR/.venv/bin/python" "$DIR/run.py" "$@"
 EOF
         chmod +x "$DEST_DIR/launch.sh"
+        install_uninstaller "$INSTALL_DIR" "$DEST_DIR/uninstall.sh"
         echo -e "${GREEN}✓ Ready! Launch using: $DEST_DIR/launch.sh${NC}"
+        echo -e "To cleanly uninstall later, run: ${CYAN}$HOME/.local/bin/uninstall-multi-writer${NC}"
     fi
 
 elif [ "$OS" = "Linux" ]; then
@@ -125,6 +186,7 @@ elif [ "$OS" = "Linux" ]; then
         echo -e "${YELLOW}Online binary package not yet available or network unreachable.${NC}"
         echo "Configuring source workspace in PEP 668 isolated virtual environment..."
         if [ ! -d "$INSTALL_DIR/.git" ]; then
+            prepare_git_clone_target "$INSTALL_DIR"
             git clone "https://github.com/${REPO}.git" "$INSTALL_DIR"
         else
             (cd "$INSTALL_DIR" && git pull --ff-only)
@@ -135,7 +197,10 @@ elif [ "$OS" = "Linux" ]; then
         "$INSTALL_DIR/.venv/bin/pip" install -e "$INSTALL_DIR"
     fi
 
-    # Ensure icon.png exists at expected top-level path
+    # Install local uninstaller script and ~/.local/bin/uninstall-multi-writer command
+    install_uninstaller "$INSTALL_DIR"
+
+    # Ensure icon.png exists at expected top-level path and register hicolor theme icon
     if [ ! -f "$INSTALL_DIR/icon.png" ]; then
         for candidate in \
             "$INSTALL_DIR/multi_writer/ui/assets/icon.png" \
@@ -146,6 +211,12 @@ elif [ "$OS" = "Linux" ]; then
                 break
             fi
         done
+    fi
+
+    ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+    if [ -f "$INSTALL_DIR/icon.png" ]; then
+        mkdir -p "$ICON_DIR"
+        cp "$INSTALL_DIR/icon.png" "$ICON_DIR/multi-writer.png"
     fi
 
     # Create robust launcher wrapper in BIN_DIR
@@ -167,6 +238,11 @@ EOF
     DESKTOP_DIR="$HOME/.local/share/applications"
     mkdir -p "$DESKTOP_DIR"
     ICON_PATH="$INSTALL_DIR/icon.png"
+    if [ -f "$ICON_DIR/multi-writer.png" ]; then
+        ICON_FIELD="multi-writer"
+    else
+        ICON_FIELD="$ICON_PATH"
+    fi
 
     cat <<EOF > "$DESKTOP_DIR/multi-writer.desktop"
 [Desktop Entry]
@@ -176,7 +252,7 @@ Name=Multi-Writer
 GenericName=Writing Studio
 Comment=Offline Academic & Creative Writing Studio
 Exec=$BIN_DIR/multi-writer %F
-Icon=$ICON_PATH
+Icon=$ICON_FIELD
 Terminal=false
 Categories=Office;WordProcessor;TextEditor;
 StartupWMClass=Multi-Writer
@@ -188,8 +264,16 @@ EOF
         chmod +x "$HOME/Desktop/multi-writer.desktop"
     fi
 
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$HOME/.local/share/icons/hicolor" ]; then
+        gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+    fi
+
     echo -e "${GREEN}✓ Multi-Writer has been successfully installed on your system!${NC}"
-    echo -e "You can launch it from your Applications menu or run: ${CYAN}$BIN_DIR/multi-writer${NC}\n"
+    echo -e "Launch from your Applications menu or run: ${CYAN}$BIN_DIR/multi-writer${NC}"
+    echo -e "To cleanly uninstall later, run: ${CYAN}$BIN_DIR/uninstall-multi-writer${NC}\n"
 
 else
     echo -e "${RED}Unsupported OS: $OS. Please visit https://yonatan-ariel-wolberg.github.io/Multi-Writer/ for supported platforms.${NC}" >&2
