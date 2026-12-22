@@ -773,6 +773,7 @@ class LocalOfflineReviewWorker(QThread):
         auto_start_bundled: bool = True,
         project_snapshot: Optional[Dict[str, Any]] = None,
         scope: str = "entire_project",
+        chat_history: Optional[List[Dict[str, str]]] = None,
     ):
         super().__init__()
         self.config = config
@@ -782,6 +783,7 @@ class LocalOfflineReviewWorker(QThread):
         self.auto_start_bundled = bool(auto_start_bundled)
         self.project_snapshot = project_snapshot or {}
         self.scope = scope or "entire_project"
+        self.chat_history = list(chat_history or [])
         self._cancel_event = threading.Event()
 
     def cancel(self):
@@ -839,6 +841,7 @@ class LocalOfflineReviewWorker(QThread):
                     scope=self.scope,
                     on_token=_emit_token,
                     cancel_event=self._cancel_event,
+                    chat_history=self.chat_history,
                 )
             else:
                 res = engine.review_manuscript(
@@ -846,6 +849,7 @@ class LocalOfflineReviewWorker(QThread):
                     self.prompt,
                     on_token=_emit_token,
                     cancel_event=self._cancel_event,
+                    chat_history=self.chat_history,
                 )
 
             if self._is_cancelled():
@@ -1271,6 +1275,7 @@ class AntigravityDock(QDockWidget):
     """
 
     review_requested = pyqtSignal()
+    insert_response_requested = pyqtSignal(str)
     _KEYRING_SERVICE = "Multi-Writer"
     _KEYRING_ACCOUNT = "gemini_api_key"
     _DEFAULT_REVIEW_BTN_TEXT = "✨ Review Active Draft (Offline)"
@@ -1482,12 +1487,30 @@ class AntigravityDock(QDockWidget):
         self.lbl_hint.setWordWrap(True)
         layout.addWidget(self.lbl_hint)
 
-        # 8. Output Panel
+        # 8. Output Panel + Multi-Turn Actions
         self.chat_display = QTextBrowser()
         self.chat_display.setPlaceholderText(
             "Offline AI whole-project reviews, continuity audits, and editorial feedback appear here..."
         )
         layout.addWidget(self.chat_display, 1)
+
+        self.conversation_history: List[Dict[str, str]] = []
+        self.last_assistant_response: str = ""
+        self._pending_user_prompt: str = ""
+
+        chat_footer = QHBoxLayout()
+        chat_footer.setSpacing(4)
+        self.btn_insert_ai = QPushButton("📋 Insert to Editor")
+        self.btn_insert_ai.setToolTip("Insert the latest AI response cleanly at the cursor in the active editor")
+        self.btn_insert_ai.setEnabled(False)
+        self.btn_insert_ai.clicked.connect(self._on_insert_ai_clicked)
+        chat_footer.addWidget(self.btn_insert_ai, 1)
+
+        self.btn_clear_chat = QPushButton("🧹 Clear History")
+        self.btn_clear_chat.setToolTip("Clear multi-turn conversation history and output pane")
+        self.btn_clear_chat.clicked.connect(self.clear_conversation_history)
+        chat_footer.addWidget(self.btn_clear_chat)
+        layout.addLayout(chat_footer)
 
         self.setWidget(widget)
         self.refresh_skills()
@@ -2319,6 +2342,7 @@ class AntigravityDock(QDockWidget):
             self.btn_stop_ai.setEnabled(True)
         self._stream_buffer = []
         self._stream_header = f"**🟢 Streaming Offline AI (`{config.model}` • Air-Gapped)**\n\n"
+        self._pending_user_prompt = effective_prompt
 
         worker = LocalOfflineReviewWorker(
             config=config,
@@ -2328,6 +2352,7 @@ class AntigravityDock(QDockWidget):
             auto_start_bundled=True,
             project_snapshot=project_snapshot,
             scope=scope,
+            chat_history=list(self.conversation_history),
         )
         worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
         worker.token_received.connect(self._on_stream_token)
@@ -2364,8 +2389,46 @@ class AntigravityDock(QDockWidget):
         """Backward-compatible entry point delegating to Offline-by-default run_review()."""
         self.run_review(text, prompt=prompt)
 
+    @staticmethod
+    def _strip_status_chrome(markdown_text: str) -> str:
+        """Strip top status banner and bottom BM25 source footer for clean insertion into prose."""
+        body = str(markdown_text or "").strip()
+        if body.startswith("**🟢") or body.startswith("**🔵"):
+            parts = body.split("\n\n", 1)
+            body = parts[1].strip() if len(parts) == 2 else body
+        marker = "\n\n---\n**Grounded Sources (BM25 RAG):**"
+        if marker in body:
+            body = body.split(marker, 1)[0].strip()
+        return body
+
+    def _on_insert_ai_clicked(self, *_args) -> None:
+        clean = (self.last_assistant_response or "").strip()
+        if clean:
+            self.insert_response_requested.emit(clean)
+
+    def clear_conversation_history(self, *_args) -> None:
+        """Reset multi-turn conversation history and clear the assistant display."""
+        self.conversation_history.clear()
+        self.last_assistant_response = ""
+        self._pending_user_prompt = ""
+        self._stream_buffer.clear()
+        self.chat_display.setMarkdown("")
+        if hasattr(self, "btn_insert_ai"):
+            self.btn_insert_ai.setEnabled(False)
+
     def _on_finished(self, result: str):
         self._stream_buffer.clear()
+        clean_body = self._strip_status_chrome(result)
+        self.last_assistant_response = clean_body
+        if self._pending_user_prompt:
+            self.conversation_history.append({"role": "user", "content": self._pending_user_prompt})
+        if clean_body:
+            self.conversation_history.append({"role": "assistant", "content": clean_body})
+        if len(self.conversation_history) > 12:
+            self.conversation_history = self.conversation_history[-12:]
+        self._pending_user_prompt = ""
+        if hasattr(self, "btn_insert_ai"):
+            self.btn_insert_ai.setEnabled(bool(clean_body))
         self.chat_display.setMarkdown(result)
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)

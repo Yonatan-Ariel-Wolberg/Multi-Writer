@@ -33,6 +33,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml
 
+      - name: Verify Reproducible Lockfile Parity (requirements.lock)
+        run: |
+          python scripts/verify_lockfile.py
+
       - name: Run Unit Test Suite
         env:
           PYTHONUTF8: "1"

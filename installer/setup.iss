@@ -81,10 +81,11 @@ Root: HKCU; Subkey: "Software\MultiWriterStudio\Multi-Writer"; Flags: uninsdelet
 Root: HKCU; Subkey: "Software\MultiWriterStudio"; Flags: uninsdeletekeyifempty dontcreatekey
 
 [UninstallDelete]
-; Remove app binaries, bundled Ollama runtimes/models, and Qt caches; preserve user documents
+; Remove app binaries, bundled Ollama/TeX runtimes & caches; preserve user documents
 Type: filesandordirs; Name: "{app}"
 Type: filesandordirs; Name: "{localappdata}\Multi-Writer\ollama_models"
 Type: filesandordirs; Name: "{localappdata}\Multi-Writer\ollama_bundle"
+Type: filesandordirs; Name: "{localappdata}\Multi-Writer\tex_bundle"
 Type: dirifempty; Name: "{localappdata}\Multi-Writer"
 Type: filesandordirs; Name: "{localappdata}\MultiWriterStudio\Multi-Writer"
 Type: dirifempty; Name: "{localappdata}\MultiWriterStudio"

@@ -2273,6 +2273,35 @@ class OfflineAIEngine:
         )
         return "\n".join(fb_lines), metrics
 
+    @staticmethod
+    def _format_chat_history(
+        chat_history: Optional[Sequence[Dict[str, str]]],
+        max_turns: int = 6,
+        max_chars: int = 1200,
+    ) -> str:
+        """Format bounded recent multi-turn Q&A history for Eco-Mode 2048-ctx follow-ups."""
+        if not chat_history:
+            return ""
+        tail = list(chat_history)[-max(1, int(max_turns) * 2) :]
+        lines: List[str] = []
+        used = 0
+        for msg in reversed(tail):
+            if not isinstance(msg, dict):
+                continue
+            role = str(msg.get("role", "user")).strip().lower()
+            content = str(msg.get("content", "")).strip()
+            if not content:
+                continue
+            prefix = "Author" if role == "user" else "Editor"
+            snippet = content if len(content) <= 320 else (content[:317] + "...")
+            entry = f"{prefix}: {snippet}"
+            if used + len(entry) > max_chars and lines:
+                break
+            lines.append(entry)
+            used += len(entry) + 1
+        lines.reverse()
+        return "\n".join(lines)
+
     def review_manuscript(
         self,
         text: str,
@@ -2280,6 +2309,7 @@ class OfflineAIEngine:
         *,
         on_token: Optional[Callable[[str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
+        chat_history: Optional[Sequence[Dict[str, str]]] = None,
     ) -> AIAnalysisResult:
         """
         Reviews manuscript prose using strictly air-gapped local Ollama (with Eco CPU/RAM caps
@@ -2311,12 +2341,15 @@ class OfflineAIEngine:
                 "Provide actionable bullet-point feedback grounded strictly in the excerpt."
             )
             total = len(chunks)
+            history_block = self._format_chat_history(chat_history)
+            history_prefix = f"PRIOR CONVERSATION:\n{history_block}\n\n" if history_block else ""
             for idx, chunk in enumerate(chunks, start=1):
                 if cancel_event is not None and cancel_event.is_set():
                     break
                 if total > 1 and callable(on_token):
                     on_token(f"\n\n### Section {idx}/{total}\n" if idx > 1 else f"### Section {idx}/{total}\n")
                 prompt = (
+                    f"{history_prefix}"
                     f"Editorial focus: {instruction}\n"
                     f"Section {idx} of {total}:\n\n{chunk}"
                 )
@@ -2557,6 +2590,7 @@ class OfflineAIEngine:
         scope: str = "entire_project",
         on_token: Optional[Callable[[str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
+        chat_history: Optional[Sequence[Dict[str, str]]] = None,
     ) -> AIAnalysisResult:
         """
         Answers questions or performs editorial audits across the entire Multi-Writer project
@@ -2606,6 +2640,7 @@ class OfflineAIEngine:
                 instruction=f"[{active_title}] {clean_question}",
                 on_token=on_token,
                 cancel_event=cancel_event,
+                chat_history=chat_history,
             )
             res.data["scope"] = norm_scope
             res.data["summary"] = summary
@@ -2635,7 +2670,10 @@ class OfflineAIEngine:
                 "Ground every observation strictly in the provided project context and cite chapter, "
                 "entity, reference, dataset, or figure names explicitly."
             )
+            history_block = self._format_chat_history(chat_history)
+            history_section = f"RECENT CONVERSATION HISTORY:\n{history_block}\n\n" if history_block else ""
             prompt = (
+                f"{history_section}"
                 f"USER QUESTION / AUDIT REQUEST:\n{clean_question}\n\n"
                 f"FULL PROJECT CONTEXT:\n{context_text}\n\n"
                 "Provide a concise, well-structured Markdown response referencing exact project items."

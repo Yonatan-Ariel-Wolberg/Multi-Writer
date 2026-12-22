@@ -97,6 +97,7 @@ from .headless_qt import (
 
 from ..core.logging_utils import get_logger, get_log_file_path, log_suppressed
 from ..core.project import MultiWriterProject, get_default_user_projects_dir, _is_program_files_path
+from ..core.project_health import format_health_report_markdown, run_project_health_check
 
 _logger = get_logger("ui.main_window")
 from ..core.ywriter_io import YWriterIO
@@ -135,6 +136,7 @@ from .theme import (
 from .project_search import ProjectSearchDialog
 from .compile_dialog import CompileDialog
 from .assistant_pane import AntigravityDock
+from .document_outline import DocumentOutlinePanel
 
 try:
     from ..scrivener.scrivenings import ScriveningsEditor
@@ -643,6 +645,8 @@ class MultiWriterApp(QMainWindow):
         self.assistant_dock = AntigravityDock(self)
         if hasattr(self.assistant_dock, "review_requested"):
             self.assistant_dock.review_requested.connect(self._request_ai_review)
+        if hasattr(self.assistant_dock, "insert_response_requested"):
+            self.assistant_dock.insert_response_requested.connect(self._insert_ai_response_into_editor)
         if hasattr(self.assistant_dock, "set_project_provider"):
             self.assistant_dock.set_project_provider(self._get_ai_project_context)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.assistant_dock)
@@ -907,6 +911,12 @@ class MultiWriterApp(QMainWindow):
         self.btn_binder_delete.clicked.connect(lambda: self.binder.prompt_delete_selected())
 
         layout.addWidget(self.binder, 1)
+
+        # Intra-Document Markdown / LaTeX Heading Outline Navigator
+        self.document_outline = DocumentOutlinePanel(panel)
+        if hasattr(self.document_outline, "heading_selected"):
+            self.document_outline.heading_selected.connect(self._jump_to_active_outline_line)
+        layout.addWidget(self.document_outline)
         return panel
 
     def _build_breadcrumb_bar(self) -> QFrame:
@@ -1467,6 +1477,9 @@ class MultiWriterApp(QMainWindow):
             if source != "split" and self.is_split_editor_enabled:
                 split_text = tex_text if self._get_doc_editor_mode(target_id) == "latex" else md_text
                 self._sync_primary_to_split(split_text)
+
+            if hasattr(self, "document_outline") and self.document_outline is not None:
+                self.document_outline.set_document_text(text)
 
             self._doc_sync_hashes[target_id] = sig
         finally:
@@ -3336,6 +3349,37 @@ class MultiWriterApp(QMainWindow):
         diag.citation_selected.connect(self._insert_citation_text)
         diag.exec()
 
+    def _jump_to_active_outline_line(self, line_no: int) -> None:
+        """Jump the active Markdown or LaTeX editor cursor to a heading line from DocumentOutlinePanel."""
+        if self.active_doc_id:
+            self._jump_to_search_hit(self.active_doc_id, max(1, int(line_no)))
+
+    def _insert_ai_response_into_editor(self, response_text: str) -> None:
+        """Insert clean Offline AI output at the cursor in the active Markdown or LaTeX editor."""
+        clean = str(response_text or "").strip()
+        if not clean:
+            return
+        if self.tabs.currentWidget() == self.latex_editor_tab:
+            self.latex_editor_tab.insert_text_at_cursor("\n\n" + clean + "\n")
+            self._on_latex_text_changed()
+            self.set_workspace("write", target_widget=self.latex_editor_tab)
+        else:
+            self.editor_tab.insert_text_at_cursor("\n\n" + clean + "\n")
+            self._on_editor_text_changed()
+            self.set_workspace("write", target_widget=self.editor_tab)
+
+    def show_project_health_check(self) -> Dict[str, Any]:
+        """Run a read-only Project Health & Integrity audit and present the Markdown summary."""
+        report = run_project_health_check(
+            self.project,
+            ref_manager=getattr(self, "ref_manager", None),
+            strict_airgap=bool(getattr(self, "strict_airgap_enabled", True)),
+        )
+        self._last_health_report = report
+        summary_md = format_health_report_markdown(report)
+        QMessageBox.information(self, "Project Health Check", summary_md)
+        return report
+
     def _insert_citation_text(self, citation_str: str):
         if self.tabs.currentWidget() == self.latex_editor_tab:
             raw = re.sub(r"^\[(.*)\]$", r"\1", citation_str.strip())
@@ -3973,8 +4017,25 @@ class MultiWriterApp(QMainWindow):
             {"id": "file:compile", "category": "Export", "label": "Compile & Dual-Engine Export (PDF + Word + EPUB + Slides)", "shortcut": "Ctrl+Shift+E", "keywords": "compile export pdf docx epub reveal beamer overleaf", "callback": self.show_compile_dialog},
             {"id": "file:folder", "category": "File", "label": "Open Project Folder in File Explorer", "shortcut": "", "keywords": "explorer finder folder directory", "callback": self.open_project_folder},
             {"id": "security:airgap", "category": "Security", "label": "Toggle Strict Air-Gap Lock (Block External Network)", "shortcut": "", "keywords": "airgap offline privacy network security lock", "callback": self.toggle_strict_airgap},
+            {"id": "tool:health", "category": "Tools", "label": "Run Project Health & Integrity Self-Check", "shortcut": "", "keywords": "health integrity audit backup lockfile wikilinks citations", "callback": self.show_project_health_check},
             {"id": "tool:log", "category": "Tools", "label": "View Local Diagnostic Log Path", "shortcut": "", "keywords": "log debug diagnostics errors", "callback": self.show_diagnostic_log},
         ]
+
+        # Append active-document headings from the live Outline Navigator
+        outline = getattr(self, "document_outline", None)
+        if outline is not None and hasattr(outline, "headings"):
+            for h in outline.headings()[:40]:
+                ln = int(h.get("line_no", 1))
+                htitle = str(h.get("title", "")).strip()
+                if htitle:
+                    entries.append({
+                        "id": f"outline:{ln}",
+                        "category": "Outline",
+                        "label": f"Heading: {htitle} (L{ln})",
+                        "shortcut": "",
+                        "keywords": f"heading section chapter outline jump {htitle}",
+                        "callback": lambda target_line=ln: self._jump_to_active_outline_line(target_line),
+                    })
 
         # Append every Binder document so Ctrl+K doubles as Quick Switcher
         if self.project and getattr(self.project, "items", None):
@@ -4113,6 +4174,7 @@ class MultiWriterApp(QMainWindow):
             "assistant_dock",
             "asset_shelf",
             "binder",
+            "document_outline",
         )
         for attr in theme_targets:
             widget = getattr(self, attr, None)
