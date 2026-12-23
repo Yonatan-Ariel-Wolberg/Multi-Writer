@@ -2528,9 +2528,346 @@
             color: var(--text-strong);
         }
         @media (max-width: 960px) {
-            .web-slide-studio-grid, .web-slide-editor-row, .web-notebook-grid, .web-sql-pivot-grid {
+            .web-slide-studio-grid, .web-slide-editor-row, .web-notebook-grid, .web-sql-pivot-grid, .web-mm-grid, .zotero-grid-cols {
                 grid-template-columns: 1fr;
             }
+        }
+
+        /* Wave G: Word Track Changes, Margin Comments, ODT Export, Mail Merge Modal & Zotero/Mendeley Upgrades */
+        .tc-toggle-active {
+            background: var(--emerald) !important;
+            color: #ffffff !important;
+            border-color: transparent !important;
+            font-weight: 700;
+        }
+        .tc-ins {
+            background: rgba(22, 163, 74, 0.16);
+            color: #15803d;
+            text-decoration: underline;
+            text-decoration-thickness: 2px;
+            text-underline-offset: 2px;
+            padding: 0 2px;
+            border-radius: 3px;
+        }
+        .tc-del {
+            background: rgba(220, 38, 38, 0.14);
+            color: #b91c1c;
+            text-decoration: line-through;
+            text-decoration-thickness: 2px;
+            padding: 0 2px;
+            border-radius: 3px;
+        }
+        .tc-sub {
+            display: inline;
+            border-bottom: 1px dotted #94a3b8;
+        }
+        .tc-comment-chip {
+            display: inline-block;
+            background: rgba(245, 158, 11, 0.22);
+            color: #92400e;
+            border: 1px solid rgba(217, 119, 6, 0.45);
+            border-radius: 10px;
+            padding: 0 6px;
+            margin: 0 2px;
+            font-size: 0.74rem;
+            font-weight: 600;
+            vertical-align: middle;
+        }
+        .tc-margin-comments {
+            margin-top: 18px;
+            padding-top: 12px;
+            border-top: 1px dashed #cbd5e1;
+        }
+        .tc-margin-comment-card {
+            background: #fffbeb;
+            border-left: 3px solid #d97706;
+            color: #451a03;
+            padding: 6px 10px;
+            margin-top: 6px;
+            border-radius: 4px;
+            font-size: 0.82rem;
+        }
+        .tc-review-panel {
+            background: var(--bg-surface);
+            border-top: 1px solid var(--border);
+            padding: 10px 14px;
+            max-height: 185px;
+            overflow-y: auto;
+        }
+        .tc-review-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+        .tc-change-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .tc-change-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            font-size: 0.78rem;
+            color: var(--text-main);
+        }
+        .tc-change-actions {
+            display: flex;
+            gap: 4px;
+            flex-shrink: 0;
+        }
+        .tc-mini-btn {
+            background: var(--bg-surface-alt);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            padding: 2px 7px;
+            font-size: 0.74rem;
+            cursor: pointer;
+        }
+        .tc-mini-btn.accept {
+            color: var(--emerald);
+            border-color: var(--emerald);
+        }
+        .tc-mini-btn.reject {
+            color: var(--rose);
+            border-color: var(--rose);
+        }
+
+        /* Dark & Sepia Theme Overrides for Track Changes & Margin Comments */
+        html[data-theme="dark"] .word-page-sheet {
+            background: #1a202c;
+            color: #e2e8f0;
+            border-color: #334155;
+        }
+        html[data-theme="dark"] .word-page-sheet h1,
+        html[data-theme="dark"] .word-page-sheet h2,
+        html[data-theme="dark"] .word-page-sheet h3 {
+            color: #93c5fd;
+            border-bottom-color: #334155;
+        }
+        html[data-theme="dark"] .word-page-sheet th {
+            background: #242d3d;
+            color: #f1f5f9;
+        }
+        html[data-theme="dark"] .word-page-sheet th,
+        html[data-theme="dark"] .word-page-sheet td {
+            border-color: #334155;
+        }
+        html[data-theme="dark"] .tc-ins {
+            background: rgba(52, 199, 142, 0.22);
+            color: #86efac;
+        }
+        html[data-theme="dark"] .tc-del {
+            background: rgba(227, 100, 100, 0.22);
+            color: #fca5a5;
+        }
+        html[data-theme="dark"] .tc-comment-chip {
+            background: rgba(229, 169, 60, 0.22);
+            color: #fde68a;
+            border-color: rgba(229, 169, 60, 0.5);
+        }
+        html[data-theme="dark"] .tc-margin-comment-card {
+            background: rgba(229, 169, 60, 0.14);
+            color: #fef3c7;
+            border-left-color: #f59e0b;
+        }
+        html[data-theme="sepia"] .word-page-sheet {
+            background: #fbf6ea;
+            color: #2f251b;
+            border-color: #d6c8ad;
+        }
+        html[data-theme="sepia"] .word-page-sheet h1,
+        html[data-theme="sepia"] .word-page-sheet h2,
+        html[data-theme="sepia"] .word-page-sheet h3 {
+            color: #7c2d12;
+            border-bottom-color: #d6c8ad;
+        }
+        html[data-theme="sepia"] .tc-ins {
+            background: rgba(44, 122, 81, 0.16);
+            color: #1f5c3c;
+        }
+        html[data-theme="sepia"] .tc-del {
+            background: rgba(179, 58, 51, 0.16);
+            color: #991b1b;
+        }
+        html[data-theme="sepia"] .tc-margin-comment-card {
+            background: #f5ebd6;
+            color: #3f2d19;
+            border-left-color: #a66712;
+        }
+
+        /* Offline Mail Merge Modal */
+        .web-mm-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.58);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 9500;
+            padding: 18px;
+        }
+        .web-mm-backdrop.open {
+            display: flex;
+        }
+        .web-mm-modal {
+            width: 100%;
+            max-width: 960px;
+            max-height: 90vh;
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border-highlight);
+            border-radius: 14px;
+            box-shadow: var(--shadow-studio);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .web-mm-header {
+            background: var(--bg-surface-alt);
+            border-bottom: 1px solid var(--border);
+            padding: 12px 18px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+        .web-mm-body {
+            padding: 16px 18px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .web-mm-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+        }
+        .web-mm-chip-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+        }
+        .web-mm-chip {
+            background: var(--primary-soft);
+            color: var(--primary);
+            border: 1px solid var(--primary-border);
+            border-radius: 999px;
+            padding: 2px 9px;
+            font-size: 0.76rem;
+            font-family: Consolas, monospace;
+            cursor: pointer;
+        }
+        .web-mm-preview-box {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px 14px;
+            min-height: 220px;
+            max-height: 300px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            font-size: 0.85rem;
+            line-height: 1.55;
+            color: var(--text-main);
+        }
+        .web-mm-footer {
+            background: var(--bg-surface-alt);
+            border-top: 1px solid var(--border);
+            padding: 10px 18px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        /* Zotero / Mendeley Reference Upgrades */
+        .zotero-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            background: var(--bg-surface-alt);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+            margin-bottom: 12px;
+        }
+        .zotero-chip-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+        .zotero-chip-label {
+            font-size: 0.76rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            margin-right: 4px;
+        }
+        .zotero-chip {
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 3px 10px;
+            font-size: 0.76rem;
+            cursor: pointer;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .zotero-chip:hover {
+            border-color: var(--primary);
+        }
+        .zotero-chip.active {
+            background: var(--primary);
+            color: #ffffff;
+            border-color: var(--primary);
+            font-weight: 600;
+        }
+        .zotero-dup-panel, .zotero-mendeley-box {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+        }
+        .zotero-dup-card {
+            background: var(--bg-canvas);
+            border: 1px solid var(--amber);
+            border-left: 4px solid var(--amber);
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-top: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            font-size: 0.82rem;
+        }
+        .zotero-badge {
+            display: inline-block;
+            background: var(--bg-surface-alt);
+            color: var(--text-muted);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 1px 7px;
+            font-size: 0.7rem;
+            margin-right: 4px;
         }
     </style>
 </head>
@@ -2985,9 +3322,17 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
-                        <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(245,158,11,0.2); border:1px solid rgba(245,158,11,0.4);" onclick="runMailMergeDemo()">⚡ Mail Merge Batch</button>
+                        <button type="button" id="btn-docx-track-changes" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="toggleWordTrackChanges()" title="Toggle Word Track Changes (CriticMarkup redlines)">📝 Track Changes: OFF</button>
+                        <button type="button" id="btn-docx-ins-add" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; color:var(--emerald);" onclick="insertWordTrackedInsertion()" title="Insert Tracked Insertion {++text++}">+ Ins</button>
+                        <button type="button" id="btn-docx-del-add" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; color:var(--rose);" onclick="insertWordTrackedDeletion()" title="Mark Tracked Deletion {--text--}">− Del</button>
+                        <button type="button" id="btn-docx-sub-add" class="copy-btn" style="padding:4px 8px; font-size:0.78rem;" onclick="insertWordTrackedSubstitution()" title="Insert Tracked Substitution {~~old~>new~~}">~ Sub</button>
+                        <button type="button" id="btn-docx-comment-add" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; color:var(--amber);" onclick="insertWordMarginComment()" title="Insert Margin Comment {>>Author: note<<}">💬 Comment</button>
+                        <button type="button" id="btn-docx-accept-all" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; border-color:var(--emerald); color:var(--emerald);" onclick="acceptAllWordTrackChanges()">✓ Accept All</button>
+                        <button type="button" id="btn-docx-reject-all" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; border-color:var(--rose); color:var(--rose);" onclick="rejectAllWordTrackChanges()">✕ Reject All</button>
+                        <button type="button" id="btn-docx-mail-merge" class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(245,158,11,0.2); border:1px solid rgba(245,158,11,0.4);" onclick="openMailMergeModal()">⚡ Mail Merge</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(16,185,129,0.2); border:1px solid rgba(16,185,129,0.4);" onclick="inspectReadabilityScores()">📖 Readability Inspector</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary);" onclick="exportWordDocxToDisk()">⬇ Export Word (.docx)</button>
+                        <button type="button" id="btn-export-web-odt" class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--emerald-soft); border:1px solid var(--emerald); color:var(--emerald-text); font-weight:600;" onclick="exportWordOdtToDisk()">⬇ Export LibreOffice (.odt)</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4);" onclick="sendDocxToMarkdown()">📝 Send to Markdown</button>
                         <span id="docx-stats" style="font-size:0.8rem; color:var(--text-muted); margin-left:auto;">Words: 245 • Chars: 1,620 • Pages: ~1.0 pages (Word standard)</span>
                     </div>
@@ -2995,18 +3340,18 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                     <div class="split-view" style="border:none;">
                         <div class="split-pane">
                             <div class="pane-header">
-                                <span>Word Document Source &amp; Formatting</span>
+                                <span>Word Document Source &amp; Track Changes (CriticMarkup)</span>
                                 <span style="color:var(--primary);">Split Editor</span>
                             </div>
-                            <textarea id="live-docx-input" class="pane-textarea" style="font-family:'Segoe UI', Calibri, sans-serif; font-size:0.95rem; color:var(--text-main);" oninput="updateLiveDocxPreview()" onkeydown="handleEditorSlashKeydown(event, this, 'docx')"># Executive Summary: Neural Quantum Telemetry
+                            <textarea id="live-docx-input" class="pane-textarea" style="font-family:'Segoe UI', Calibri, sans-serif; font-size:0.95rem; color:var(--text-main);" oninput="updateLiveDocxPreview()" onkeydown="if (!handleDocxTrackChangesKeydown(event, this)) handleEditorSlashKeydown(event, this, 'docx')"># Executive Summary: Neural Quantum Telemetry
 
-This document outlines the operational deployment of our air-gapped quantum telemetry relay. Multi-Writer provides full Microsoft Word (.docx) document parity with pure-Python OpenXML generation.
+This document outlines the operational deployment of our air-gapped quantum telemetry relay. Multi-Writer provides full Microsoft Word (.docx) {++and LibreOffice OpenDocument (.odt) ++}document parity with pure-Python OpenXML generation. {>>Reviewer: Verify ODF 1.2 mimetype entry before final release.<<}
 
 ## Key Performance Indicators
 
 - Complete air-gap guarantees 100% data residency and confidentiality.
-- Native DOCX document export compatible with Microsoft Office 365, Word 2016-2024, and LibreOffice.
-- Fast pagination rendering matching exact print margins.
+- Native DOCX {~~export~>and ODT export~~} compatible with Microsoft Office 365, Word 2016-2024, and LibreOffice.
+- Fast pagination rendering matching exact print margins{-- (beta)--}.
 
 | Metric | Target | Status | Verification |
 | :--- | :--- | :--- | :--- |
@@ -3026,13 +3371,20 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                         <div class="split-pane">
                             <div class="pane-header">
-                                <span>Paginated Word Preview (A4 / Letter Margins)</span>
+                                <span>Paginated Word Preview (A4 / Letter Margins + Redlines)</span>
                                 <span style="color:var(--emerald);">100% Print-Fidelity</span>
                             </div>
                             <div class="word-preview-page-container">
                                 <div id="live-docx-preview" class="word-page-sheet">
                                     <!-- Dynamic paginated content rendered here -->
                                 </div>
+                            </div>
+                            <div id="docx-review-panel" class="tc-review-panel">
+                                <div class="tc-review-header">
+                                    <span id="docx-tc-summary">Track Changes: 0 edits • 0 margin comments</span>
+                                    <span style="font-size:0.74rem;">Synced to OOXML &lt;w:ins&gt;/&lt;w:del&gt; + word/comments.xml</span>
+                                </div>
+                                <div id="docx-tc-list" class="tc-change-list"></div>
                             </div>
                         </div>
                     </div>
@@ -3247,11 +3599,51 @@ This document outlines the operational deployment of our air-gapped quantum tele
                 </div>
             </div>
 
-            <!-- Tab 4: Zotero Reference Picker -->
+            <!-- Tab 4: Zotero & Mendeley Reference Manager -->
             <div id="tab-zotero" class="studio-tab-content">
-                <div class="ref-search-bar">
-                    <input type="text" id="ref-search-input" class="ref-input" placeholder="Search references by author, title, year, or BibTeX key..." oninput="filterReferences()">
+                <div class="zotero-toolbar">
+                    <button type="button" id="btn-zotero-find-dups" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="scanZoteroDuplicates()">🔍 Find Duplicates</button>
+                    <button type="button" id="btn-zotero-merge-all-dups" class="copy-btn" style="padding:5px 10px; font-size:0.8rem; border-color:var(--amber); color:var(--amber);" onclick="mergeAllZoteroDuplicatesUi()">🔀 Merge All Duplicates</button>
+                    <button type="button" id="btn-zotero-toggle-mendeley" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="toggleMendeleyCleanerPanel()">🧹 Mendeley BibTeX Cleaner</button>
+                    <button type="button" id="btn-zotero-export-ris" class="copy-btn" style="padding:5px 10px; font-size:0.8rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportZoteroRisToDisk()">⬇ Export RIS</button>
+                    <button type="button" id="btn-zotero-export-csljson" class="copy-btn" style="padding:5px 10px; font-size:0.8rem; background:var(--emerald-soft); border-color:var(--emerald); color:var(--emerald-text); font-weight:600;" onclick="exportZoteroCslJsonToDisk()">⬇ Export CSL-JSON</button>
+                    <button type="button" id="btn-zotero-export-bib" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="exportZoteroBibtexToDisk()">⬇ Export Clean .bib</button>
+                    <span id="zotero-lib-stats" style="font-size:0.8rem; color:var(--text-muted); margin-left:auto;">Loading references...</span>
                 </div>
+
+                <div class="ref-search-bar" style="margin-bottom:10px;">
+                    <input type="text" id="ref-search-input" class="ref-input" placeholder="Search references by author, title, year, DOI, tag, or BibTeX key..." oninput="filterReferences()">
+                </div>
+
+                <div class="zotero-chip-bar" id="zotero-collection-chips" role="group" aria-label="Collections filter"></div>
+                <div class="zotero-chip-bar" id="zotero-tag-chips" role="group" aria-label="Tags filter"></div>
+
+                <div id="zotero-duplicates-panel" class="zotero-dup-panel" style="display:none;"></div>
+
+                <div id="zotero-mendeley-panel" class="zotero-mendeley-box" style="display:none;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px; flex-wrap:wrap;">
+                        <strong style="color:var(--text-strong); font-size:0.88rem;">🧹 Mendeley BibTeX Corruption Cleaner (Offline Repair)</strong>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button type="button" id="btn-zotero-clean-mendeley" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); color:var(--primary);" onclick="runMendeleyCleanerUi()">✨ Repair BibTeX</button>
+                            <button type="button" id="btn-zotero-import-cleaned" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--emerald-soft); color:var(--emerald-text);" onclick="importCleanedMendeleyUi()">➕ Import Cleaned Entry</button>
+                        </div>
+                    </div>
+                    <textarea id="zotero-mendeley-input" class="pane-textarea" style="min-height:130px; font-family:Consolas, monospace; font-size:0.8rem; background:var(--bg-canvas); border:1px solid var(--border); border-radius:8px; padding:10px; color:var(--text-main); width:100%;">@article{Plagnol 2012:cnv,
+  title = {{{A robust model for read count data in exome sequencing experiments and implications for copy number variant calling}}},
+  author = {Plagnol, Vincent and Curtis, James and Epstein, Michael},
+  journal = {Bioinformatics},
+  year = {2012},
+  volume = {28},
+  pages = {2747-2754},
+  doi = {https://doi.org/10.1093/bioinformatics/bts526\_v1},
+  file = {:C\:/Users/researcher/AppData/Local/Mendeley/Plagnol2012.pdf:pdf},
+  mendeley-groups = {Genomics &amp; CNV, Methods},
+  mendeley-tags = {exomedepth, cnv, benchmarking},
+  abstract = {Beta-binomial modeling improves sensitivity by 15{\%} across GC{\_}rich targets {\&} exons.},
+}</textarea>
+                    <div id="zotero-mendeley-report" style="margin-top:8px; font-size:0.8rem; color:var(--text-muted);">Click <b>Repair BibTeX</b> to strip broken local Mendeley file paths, double-escaped braces/symbols, corrupted DOI escapes, and invalid citekey characters.</div>
+                </div>
+
                 <div id="ref-list-container">
                     <div class="ref-item" data-ref="hawking1988">
                         <div class="ref-meta">
@@ -3808,6 +4200,87 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         </div>
     </div>
 
+    <!-- Offline Mail Merge Modal (CSV/TSV {{field}} Substitution + Multi-Doc Batch Export) -->
+    <div class="web-mm-backdrop" id="web-mail-merge-backdrop" role="dialog" aria-modal="true" aria-label="Offline Mail Merge Studio" onclick="if (event.target === this) closeMailMergeModal();">
+        <div class="web-mm-modal">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">⚡ Offline Mail Merge Studio</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Substitute <code>{{field}}</code> placeholders from loaded CSV/TSV or sample datasets with live stepper &amp; multi-document export.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeMailMergeModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                    <label for="mm-dataset-select" style="font-size:0.8rem; font-weight:600; color:var(--text-muted);">Dataset:</label>
+                    <select id="mm-dataset-select" class="word-select" onchange="onMailMergeDatasetChange(this.value)">
+                        <option value="active">Active Data Studio Dataset</option>
+                        <option value="financials">Sample: Quarterly Budgets</option>
+                        <option value="lab">Sample: Lab Experiment Yields</option>
+                        <option value="physics">Sample: Particle Metrics</option>
+                        <option value="custom">Custom Pasted CSV / TSV</option>
+                    </select>
+                    <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="loadMailMergeTemplateSource('docx')">Use Word Draft</button>
+                    <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="loadMailMergeTemplateSource('markdown')">Use Markdown Draft</button>
+                    <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="loadMailMergeTemplateSource('sample')">Load Sample {{field}} Template</button>
+                </div>
+
+                <div id="mm-custom-csv-wrap" style="display:none;">
+                    <div style="display:flex; gap:8px; align-items:center; margin-bottom:4px;">
+                        <span style="font-size:0.78rem; color:var(--text-muted);">Paste CSV or TSV rows (header row first):</span>
+                        <button type="button" id="btn-mm-apply-csv" class="copy-btn" style="padding:3px 9px; font-size:0.76rem;" onclick="applyMailMergeCsvInput()">Apply CSV/TSV</button>
+                    </div>
+                    <textarea id="mm-csv-input" class="web-slide-field" rows="3" style="font-family:Consolas, monospace;">Recipient,Department,Budget,Status
+Dr. Alice Chen,Genomics,1250000,Approved
+Dr. Sipho Ndlovu,Bioinformatics,950000,Active
+Dr. Elena Rossi,Clinical Genetics,820000,Pending</textarea>
+                </div>
+
+                <div class="web-mm-chip-bar" id="mm-field-chips"></div>
+
+                <div class="web-mm-grid">
+                    <div>
+                        <div style="font-size:0.8rem; font-weight:700; color:var(--text-strong); margin-bottom:6px;">Template Document (click any <code>{{field}}</code> chip to insert)</div>
+                        <textarea id="mm-template-input" class="web-slide-field" rows="11" style="font-family:'Segoe UI', sans-serif; line-height:1.5;" oninput="renderMailMergeModal()"># Quarterly Report: {{Department}}
+
+Prepared for the **{{Department}}** division ({{Employees}} team members).
+
+- Allocated Budget: **${{Budget}}**
+- Projected YoY Growth: **{{Growth_Pct}}%**
+
+> Generated 100% offline via Multi-Writer Mail Merge Studio.</textarea>
+                    </div>
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
+                            <span style="font-size:0.8rem; font-weight:700; color:var(--emerald);">Live Record Preview</span>
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <button type="button" id="mm-prev-btn" class="copy-btn" style="padding:2px 8px; font-size:0.76rem;" onclick="stepMailMergeRecord(-1)">◀ Prev</button>
+                                <span id="mm-record-counter" style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">Record 1 / 5</span>
+                                <button type="button" id="mm-next-btn" class="copy-btn" style="padding:2px 8px; font-size:0.76rem;" onclick="stepMailMergeRecord(1)">Next ▶</button>
+                            </div>
+                        </div>
+                        <div id="mm-live-preview" class="web-mm-preview-box"></div>
+                        <div id="mm-merge-status" style="font-size:0.76rem; color:var(--text-muted); margin-top:6px;"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="web-mm-footer">
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <label for="mm-export-format" style="font-size:0.8rem; color:var(--text-muted); font-weight:600;">Batch Format:</label>
+                    <select id="mm-export-format" class="word-select">
+                        <option value="docx">Word (.docx per record)</option>
+                        <option value="odt">LibreOffice (.odt per record)</option>
+                        <option value="md">Markdown (.md per record)</option>
+                    </select>
+                    <button type="button" id="btn-mm-export-zip" class="copy-btn" style="padding:5px 12px; font-size:0.8rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportMailMergeBatchZip()">⬇ Export Multi-Doc Batch (.zip)</button>
+                    <button type="button" id="btn-mm-export-combined-docx" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="exportMailMergeCombined('docx')">⬇ Combined .docx</button>
+                    <button type="button" id="btn-mm-export-combined-odt" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="exportMailMergeCombined('odt')">⬇ Combined .odt</button>
+                </div>
+                <button type="button" id="btn-mm-apply-active" class="copy-btn" style="padding:5px 10px; font-size:0.8rem; background:var(--emerald-soft); border-color:var(--emerald); color:var(--emerald-text);" onclick="applyCurrentMailMergeToEditor()">📋 Apply Current Record to Word</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -3819,7 +4292,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 32 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 40 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -3974,6 +4447,22 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 <div class="test-item-row" id="test-row-36">
                     <span>test_waveF_pivot_table_and_ooxml_xlsx_formulas (Multi-agg Pivot Table &amp; multi-sheet OOXML .xlsx ZIP with live &lt;f&gt; formulas)</span>
                     <span class="test-status-badge status-pending" id="badge-36">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-37">
+                    <span>test_waveG_odt_opendocument_zip_and_landscape (ODF 1.2 .odt ZIP with uncompressed mimetype first, manifest, styles, tables &amp; landscape)</span>
+                    <span class="test-status-badge status-pending" id="badge-37">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-38">
+                    <span>test_waveG_track_changes_criticmarkup_and_docx_redlines (Track Changes accept/reject, margin comments &amp; OOXML &lt;w:ins&gt;/&lt;w:del&gt;/comments.xml)</span>
+                    <span class="test-status-badge status-pending" id="badge-38">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-39">
+                    <span>test_waveG_offline_mail_merge_substitution_and_batch_zip (CSV/TSV {{field}} substitution, stepper preview, path-safe names &amp; batch .zip)</span>
+                    <span class="test-status-badge status-pending" id="badge-39">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-40">
+                    <span>test_waveG_zotero_collections_duplicates_mendeley_ris_csljson (Collections/Tags chips, Duplicate Merger, Mendeley cleaner, RIS &amp; CSL-JSON)</span>
+                    <span class="test-status-badge status-pending" id="badge-40">PENDING</span>
                 </div>
             </div>
         </div>
@@ -7952,7 +8441,14 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             { id: "ws-sql", cat: "Data", label: "Open Offline SQL & Pivot Studio", run: () => { showStudioTab("datastudio"); runWebSqlQueryUi(); renderWebPivotTable(); } },
             { id: "export-pptx", cat: "Export", label: "Export PowerPoint Slides (.pptx)", run: () => exportWebSlidesPptx() },
             { id: "export-xlsx", cat: "Export", label: "Export Excel Workbook (.xlsx with Formulas)", run: () => exportWebWorkbookXlsx() },
-            { id: "export-ipynb", cat: "Export", label: "Export Jupyter Notebook (.ipynb)", run: () => exportWebNotebookIpynb() }
+            { id: "export-ipynb", cat: "Export", label: "Export Jupyter Notebook (.ipynb)", run: () => exportWebNotebookIpynb() },
+            { id: "word-track-changes", cat: "Review", label: "Word: Toggle Track Changes & CriticMarkup Redlines", run: () => { showStudioTab("docx"); toggleWordTrackChanges(); } },
+            { id: "io-export-odt", cat: "Export", label: "Export LibreOffice OpenDocument (.odt)", run: () => exportWordOdtToDisk() },
+            { id: "io-mail-merge", cat: "Export", label: "Open Offline Mail Merge Studio ({{field}} Batch)", run: () => openMailMergeModal() },
+            { id: "zotero-find-dups", cat: "Cite", label: "Zotero: Find & Merge Duplicate References", run: () => { showStudioTab("zotero"); scanZoteroDuplicates(); } },
+            { id: "zotero-clean-mendeley", cat: "Cite", label: "Zotero: Mendeley BibTeX Corruption Cleaner", run: () => { showStudioTab("zotero"); toggleMendeleyCleanerPanel(true); } },
+            { id: "zotero-export-ris", cat: "Cite", label: "Zotero: Export References to RIS (.ris)", run: () => exportZoteroRisToDisk() },
+            { id: "zotero-export-csljson", cat: "Cite", label: "Zotero: Export References to CSL-JSON (.json)", run: () => exportZoteroCslJsonToDisk() }
         ];
 
         let webCmdFiltered = WEB_COMMAND_PALETTE_ITEMS.slice();
@@ -10455,6 +10951,38 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 tokenized += "\n" + stashDocxSec("</div>");
             }
 
+            // Wave G: Stash CriticMarkup Track Changes & Margin Comments (XSS-escaped inner text)
+            const docxTcTokens = [];
+            const stashDocxTc = (frag) => {
+                const tok = `@@MWDXTC${docxTcTokens.length}@@`;
+                docxTcTokens.push(frag);
+                return tok;
+            };
+            const previewMarginComments = [];
+            let tcIdxCounter = 0;
+            const defaultAuthor = typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)";
+            tokenized = tokenized.replace(
+                /\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}|\{~~([\s\S]*?)~>([\s\S]*?)~~\}|\{>>([\s\S]*?)<<\}/g,
+                (_m, insText, delText, subOld, subNew, commentBody) => {
+                    if (insText !== undefined) {
+                        const cid = tcIdxCounter++;
+                        return stashDocxTc(`<ins class="tc-ins" data-tc-idx="${cid}" title="Tracked Insertion">${escapeHtml(insText)}</ins>`);
+                    }
+                    if (delText !== undefined) {
+                        const cid = tcIdxCounter++;
+                        return stashDocxTc(`<del class="tc-del" data-tc-idx="${cid}" title="Tracked Deletion">${escapeHtml(delText)}</del>`);
+                    }
+                    if (subOld !== undefined) {
+                        const cid = tcIdxCounter++;
+                        return stashDocxTc(`<span class="tc-sub" data-tc-idx="${cid}" title="Tracked Substitution"><del class="tc-del">${escapeHtml(subOld)}</del><ins class="tc-ins">${escapeHtml(subNew)}</ins></span>`);
+                    }
+                    const parsedC = parseCriticCommentPayload(commentBody, defaultAuthor);
+                    const cIdx = previewMarginComments.length;
+                    previewMarginComments.push(parsedC);
+                    return stashDocxTc(`<span class="tc-comment-chip" data-comment-idx="${cIdx}" title="${escapeHtml(parsedC.author)}: ${escapeHtml(parsedC.text)}">💬 ${escapeHtml(parsedC.author)}</span>`);
+                }
+            );
+
             // Escape ALL raw user HTML FIRST
             let html = escapeHtml(tokenized)
                 .replace(/^# (.*$)/gim, '<h1>$1</h1>')
@@ -10487,9 +11015,17 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/^\d+\. (.*$)/gim, '<li>$1</li>')
                 .replace(/\n\n/g, '<p></p>');
 
+            docxTcTokens.forEach((frag, idx) => { html = html.split(`@@MWDXTC${idx}@@`).join(frag); });
             docxSecTokens.forEach((frag, idx) => { html = html.split(`@@MWDXSEC${idx}@@`).join(frag); });
             docxCodeTokens.forEach((frag, idx) => { html = html.split(`@@MWDXCODE${idx}@@`).join(frag); });
             docxMermaidTokens.forEach((frag, idx) => { html = html.split(`@@MWDXMERMAID${idx}@@`).join(frag); });
+
+            if (previewMarginComments.length > 0) {
+                const cards = previewMarginComments.map((c, idx) =>
+                    `<div class="tc-margin-comment-card" data-comment-idx="${idx}"><strong>💬 #${idx + 1} ${escapeHtml(c.author)}:</strong> ${escapeHtml(c.text)}</div>`
+                ).join("");
+                html += `<div class="tc-margin-comments"><div style="font-size:0.78rem; font-weight:700; opacity:0.8;">Margin Comments (${previewMarginComments.length})</div>${cards}</div>`;
+            }
 
             return html;
         }
@@ -10512,6 +11048,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
             }
 
             preview.innerHTML = renderDocxPreviewHtml(input);
+            if (typeof renderWordTrackChangesPanel === "function") {
+                renderWordTrackChangesPanel(input);
+            }
         }
 
         function applyDocxStyle(style) {
@@ -11766,11 +12305,16 @@ Leadership approved the cross-editor template library and multi-panel figure com
             showStudioToast("Vector SVG Copied", `Copied live SVG chart markup (${svgMarkup.length.toLocaleString()} bytes) to clipboard.`);
         }
 
-        // Reference Filter
+        // Reference Filter (Delegates to Wave G Zotero Studio when hydrated)
         function filterReferences() {
-            const q = document.getElementById("ref-search-input").value.toLowerCase();
+            if (typeof renderZoteroStudio === "function" && document.getElementById("zotero-collection-chips")) {
+                renderZoteroStudio();
+                return;
+            }
+            const inp = document.getElementById("ref-search-input");
+            const q = inp ? inp.value.toLowerCase() : "";
             document.querySelectorAll(".ref-item").forEach(item => {
-                const text = item.textContent.toLowerCase();
+                const text = (item.textContent || "").toLowerCase();
                 item.style.display = text.includes(q) ? "flex" : "none";
             });
         }
@@ -11816,7 +12360,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return { words: wordList.length, sentences, syllables, complexWords, fre, fkGrade, fog, cli, ari, smog };
         }
 
-        // Real Live Mail Merge Batch from Active Dataset & Active Word Draft
+        // Real Live Mail Merge Batch from Active Dataset & Active Word Draft (Wave G Modal Integrated)
         function runMailMergeDemo() {
             const ds = getActiveDataset();
             const docxEl = document.getElementById("live-docx-input");
@@ -11830,8 +12374,12 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 const metric = numIdx >= 0 ? `${headers[numIdx]}=${r[numIdx]}` : r.slice(1).join(", ");
                 return `• Record #${i + 1}: "${heading}" → ${headers[0]}=${key} (${metric})`;
             });
-            const summary = `Merged ${rows.length} live record(s) from "${ds ? ds.name : 'Dataset'}":\n${lines.join("\n")}\n(Desktop App exports batch native .docx files via DocxEngine.)`;
-            showStudioToast("Live Mail Merge Preview", summary);
+            if (typeof openMailMergeModal === "function" && document.getElementById("web-mail-merge-backdrop")) {
+                openMailMergeModal();
+            } else {
+                const summary = `Merged ${rows.length} live record(s) from "${ds ? ds.name : 'Dataset'}":\n${lines.join("\n")}`;
+                showStudioToast("Live Mail Merge Preview", summary);
+            }
             return { count: rows.length, heading, lines };
         }
 
@@ -12471,6 +13019,102 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         ascii.includes("xl/worksheets/sheet2.xml") &&
                         ascii.includes("<f>SUM(") &&
                         ascii.includes('state="frozen"');
+                }},
+                { id: 37, run: () => {
+                    const odtSample = "# Portrait Title\n\nIntro body.\n\n<!-- section:landscape -->\n\n| Caller | F1 |\n| :--- | :---: |\n| Ensemble | 0.96 |\n\n<!-- section:portrait -->\n\nClosing portrait text.";
+                    const odtBytes = buildWebOdtBytes(odtSample, { title: "Wave G ODT Probe" });
+                    const isZip = odtBytes instanceof Uint8Array && odtBytes.length > 200 &&
+                        odtBytes[0] === 0x50 && odtBytes[1] === 0x4B && odtBytes[2] === 0x03 && odtBytes[3] === 0x04;
+                    const compMethod0 = odtBytes[8] | (odtBytes[9] << 8);
+                    const nameLen0 = odtBytes[26] | (odtBytes[27] << 8);
+                    const extraLen0 = odtBytes[28] | (odtBytes[29] << 8);
+                    const firstEntryName = String.fromCharCode(...odtBytes.slice(30, 30 + nameLen0));
+                    const mimePayload = String.fromCharCode(...odtBytes.slice(30 + nameLen0, 30 + nameLen0 + 39));
+                    const ascii = Array.from(odtBytes).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : "")).join("");
+                    return isZip &&
+                        compMethod0 === 0 &&
+                        extraLen0 === 0 &&
+                        firstEntryName === "mimetype" &&
+                        mimePayload === "application/vnd.oasis.opendocument.text" &&
+                        ascii.includes("META-INF/manifest.xml") &&
+                        ascii.includes("meta.xml") &&
+                        ascii.includes("styles.xml") &&
+                        ascii.includes("content.xml") &&
+                        ascii.includes('style:print-orientation="landscape"') &&
+                        ascii.includes("<table:table");
+                }},
+                { id: 38, run: () => {
+                    const tcSample = "Hello {++world++} {--old--} {~~alpha~>beta~~} {>>Dr. Lin: Check units<<}.";
+                    const parsed = parseCriticMarkupChanges(tcSample);
+                    const accepted = acceptAllTrackChangesText(tcSample, true);
+                    const rejected = rejectAllTrackChangesText(tcSample, true);
+                    const singleAcc = acceptSingleTrackChangeText(tcSample, 0);
+                    const previewHtml = renderDocxPreviewHtml(tcSample + " " + xssPayload);
+                    const docxBytes = buildWordExportDocxBytes(tcSample);
+                    const ascii = Array.from(docxBytes).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : "")).join("");
+                    return parsed.changes.length === 3 &&
+                        parsed.comments.length === 1 &&
+                        parsed.comments[0].author === "Dr. Lin" &&
+                        accepted.includes("Hello world  beta") &&
+                        !accepted.includes("old") &&
+                        rejected.includes("old") &&
+                        rejected.includes("alpha") &&
+                        !rejected.includes("world") &&
+                        singleAcc.includes("Hello world {--old--}") &&
+                        previewHtml.includes('class="tc-ins"') &&
+                        previewHtml.includes('class="tc-del"') &&
+                        previewHtml.includes('class="tc-comment-chip"') &&
+                        !previewHtml.includes("<script") &&
+                        ascii.includes("<w:ins ") &&
+                        ascii.includes("<w:del ") &&
+                        ascii.includes("<w:delText") &&
+                        ascii.includes("word/comments.xml") &&
+                        ascii.includes("Dr. Lin") &&
+                        ascii.includes("Check units");
+                }},
+                { id: 39, run: () => {
+                    const mmDs = {
+                        headers: ["Name", "Cohort", "Score"],
+                        rows: [
+                            ["../../etc/passwd", "AFR", 98.4],
+                            ["Dr. Ada", "EUR", 95.1]
+                        ]
+                    };
+                    const docs = generateMailMergeDocuments("Dear {{Name}}, cohort={{Cohort}}, score={{Score}}.", mmDs, { format: "docx" });
+                    const zipBytes = buildMailMergeBatchZipBytes("Dear {{Name}}, cohort={{Cohort}}.", mmDs, "docx");
+                    const isZip = zipBytes instanceof Uint8Array && zipBytes.length > 200 &&
+                        zipBytes[0] === 0x50 && zipBytes[1] === 0x4B && zipBytes[2] === 0x03 && zipBytes[3] === 0x04;
+                    return docs.length === 2 &&
+                        docs[0].content.includes("cohort=AFR") &&
+                        docs[1].content.includes("Dear Dr. Ada, cohort=EUR, score=95.1.") &&
+                        !docs[0].filename.includes("..") &&
+                        !docs[0].filename.includes("/") &&
+                        isZip;
+                }},
+                { id: 40, run: () => {
+                    const rawBib = "@article{Smith 2024:cnv,\n  title = {{{Genomic {\\_} Variant Calling {\\&} QC}}},\n  author = {Smith, Jane and Doe, John},\n  journal = {Bioinformatics},\n  year = {2024},\n  pages = {101-112},\n  doi = {https://doi.org/10.1093/bioinf/abc\\_123},\n  file = {:C\\:/Users/me/smith.pdf:pdf},\n  mendeley-groups = {Genomics, Methods},\n  mendeley-tags = {cnv, qc}\n}";
+                    const cleaned = cleanMendeleyBibtex(rawBib);
+                    const testRefs = [
+                        { key: "r1", type: "article", title: "Alpha Study", author: "Smith, J.", year: "2024", journal: "Nature", doi: "10.1000/xyz", collections: ["Genomics"], tags: ["cnv"] },
+                        { key: "r2", type: "article", title: "Alpha Study", author: "Smith, J.", year: "2024", journal: "", doi: "https://doi.org/10.1000/XYZ", collections: ["Review"], tags: ["qc"] },
+                        { key: "r3", type: "book", title: "Beta Book", author: "Jones, A.", year: "2020", publisher: "MIT Press", doi: "", collections: ["Physics"], tags: ["classic"] }
+                    ];
+                    const filtered = filterZoteroReferences(testRefs, { collection: "Genomics", tag: "cnv", query: "alpha" });
+                    const dups = findDuplicateReferences(testRefs);
+                    const merged = mergeAllDuplicateReferences(testRefs);
+                    const ris = exportReferencesToRis(merged.refs);
+                    const csl = JSON.parse(exportReferencesToCslJson(merged.refs));
+                    return cleaned.fixCount >= 4 &&
+                        !cleaned.cleaned.includes("C\\:/Users") &&
+                        cleaned.cleaned.includes("10.1093/bioinf/abc_123") &&
+                        cleaned.cleaned.includes("101--112") &&
+                        filtered.length === 1 &&
+                        dups.length === 1 &&
+                        merged.refs.length === 2 &&
+                        merged.refs[0].tags.includes("qc") &&
+                        ris.includes("TY  - JOUR") &&
+                        ris.includes("ER  - ") &&
+                        Array.isArray(csl) && csl.length === 2 && csl[0].DOI === "10.1000/xyz";
                 }}
             ];
 
@@ -12618,9 +13262,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
                 const localHdr = new Uint8Array(30 + nameBytes.length);
                 const lv = new DataView(localHdr.buffer);
+                const gpFlags = entry.noUtf8Flag ? 0x0000 : 0x0800;
                 lv.setUint32(0, 0x04034B50, true);
                 lv.setUint16(4, 20, true);
-                lv.setUint16(6, 0x0800, true);
+                lv.setUint16(6, gpFlags, true);
                 lv.setUint16(8, 0, true);
                 lv.setUint16(10, dosTime, true);
                 lv.setUint16(12, dosDate, true);
@@ -12636,7 +13281,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 cv.setUint32(0, 0x02014B50, true);
                 cv.setUint16(4, 20, true);
                 cv.setUint16(6, 20, true);
-                cv.setUint16(8, 0x0800, true);
+                cv.setUint16(8, gpFlags, true);
                 cv.setUint16(10, 0, true);
                 cv.setUint16(12, dosTime, true);
                 cv.setUint16(14, dosDate, true);
@@ -12688,7 +13333,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/'/g, "&apos;");
         }
 
-        function buildWordRunsXml(text, extraBold = false) {
+        function buildWordInlineFormattedRuns(text, extraBold = false, isDeleted = false) {
             const segments = [];
             const rx = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
             let lastIdx = 0;
@@ -12713,17 +13358,91 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (segments.length === 0) {
                 segments.push({ t: "", bold: extraBold, italic: false, underline: false });
             }
+            const tag = isDeleted ? "w:delText" : "w:t";
             return segments.map((seg) => {
                 const props = [];
                 if (seg.bold) props.push("<w:b/>");
                 if (seg.italic) props.push("<w:i/>");
                 if (seg.underline) props.push('<w:u w:val="single"/>');
                 const rPr = props.length ? `<w:rPr>${props.join("")}</w:rPr>` : "";
-                return `<w:r>${rPr}<w:t xml:space="preserve">${escapeXml(seg.t)}</w:t></w:r>`;
+                return `<w:r>${rPr}<${tag} xml:space="preserve">${escapeXml(seg.t)}</${tag}></w:r>`;
             }).join("");
         }
 
-        function buildWordDocumentXml(rawInput) {
+        function buildWordRunsXml(text, extraBold = false, ctx = null) {
+            const src = String(text == null ? "" : text);
+            const state = ctx || {
+                nextRevId: 1,
+                nextCommentId: 0,
+                author: typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)",
+                date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+                comments: []
+            };
+            const rx = /(\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}|\{~~[\s\S]*?~>[\s\S]*?~~\}|\{>>[\s\S]*?<<\})/g;
+            let lastIdx = 0;
+            let out = "";
+            let m;
+            let emittedAny = false;
+            while ((m = rx.exec(src)) !== null) {
+                if (m.index > lastIdx) {
+                    out += buildWordInlineFormattedRuns(src.slice(lastIdx, m.index), extraBold, false);
+                    emittedAny = true;
+                }
+                const tok = m[0];
+                if (tok.startsWith("{++")) {
+                    const insText = tok.slice(3, -3);
+                    const id = state.nextRevId++;
+                    out += `<w:ins w:id="${id}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(insText, extraBold, false)}</w:ins>`;
+                    emittedAny = true;
+                } else if (tok.startsWith("{--")) {
+                    const delText = tok.slice(3, -3);
+                    const id = state.nextRevId++;
+                    out += `<w:del w:id="${id}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(delText, extraBold, true)}</w:del>`;
+                    emittedAny = true;
+                } else if (tok.startsWith("{~~")) {
+                    const inner = tok.slice(3, -3);
+                    const sepIdx = inner.indexOf("~>");
+                    const oldText = sepIdx >= 0 ? inner.slice(0, sepIdx) : inner;
+                    const newText = sepIdx >= 0 ? inner.slice(sepIdx + 2) : "";
+                    const delId = state.nextRevId++;
+                    const insId = state.nextRevId++;
+                    out += `<w:del w:id="${delId}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(oldText, extraBold, true)}</w:del>` +
+                        `<w:ins w:id="${insId}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(newText, extraBold, false)}</w:ins>`;
+                    emittedAny = true;
+                } else if (tok.startsWith("{>>")) {
+                    const parsedC = parseCriticCommentPayload(tok.slice(3, -3), state.author);
+                    const cid = state.nextCommentId++;
+                    const initials = parsedC.author.split(/\s+/).filter(Boolean).map((w) => w[0].toUpperCase()).join("").slice(0, 4) || "AU";
+                    state.comments.push({
+                        id: cid,
+                        author: parsedC.author,
+                        initials,
+                        date: state.date,
+                        text: parsedC.text
+                    });
+                    out += `<w:commentRangeStart w:id="${cid}"/><w:commentRangeEnd w:id="${cid}"/><w:r><w:commentReference w:id="${cid}"/></w:r>`;
+                    emittedAny = true;
+                }
+                lastIdx = m.index + tok.length;
+            }
+            if (lastIdx < src.length) {
+                out += buildWordInlineFormattedRuns(src.slice(lastIdx), extraBold, false);
+                emittedAny = true;
+            }
+            if (!emittedAny) {
+                out = buildWordInlineFormattedRuns("", extraBold, false);
+            }
+            return out;
+        }
+
+        function buildWordDocumentXml(rawInput, ctx = null) {
+            const state = ctx || {
+                nextRevId: 1,
+                nextCommentId: 0,
+                author: typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)",
+                date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+                comments: []
+            };
             const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
             const bodyXml = [];
             let i = 0;
@@ -12772,7 +13491,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         const rowsXml = tblLines.map((rowLine, rIdx) => {
                             const cells = rowLine.split("|").slice(1, -1).map((c) => c.trim());
                             const cellsXml = cells.map((cell) =>
-                                `<w:tc><w:p>${buildWordRunsXml(cell, rIdx === 0)}</w:p></w:tc>`
+                                `<w:tc><w:p>${buildWordRunsXml(cell, rIdx === 0, state)}</w:p></w:tc>`
                             ).join("");
                             return `<w:tr>${cellsXml}</w:tr>`;
                         }).join("");
@@ -12790,19 +13509,19 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     continue;
                 }
                 if (trimmed.startsWith("### ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr>${buildWordRunsXml(trimmed.slice(4))}</w:p>`);
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr>${buildWordRunsXml(trimmed.slice(4), false, state)}</w:p>`);
                 } else if (trimmed.startsWith("## ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${buildWordRunsXml(trimmed.slice(3))}</w:p>`);
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${buildWordRunsXml(trimmed.slice(3), false, state)}</w:p>`);
                 } else if (trimmed.startsWith("# ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${buildWordRunsXml(trimmed.slice(2))}</w:p>`);
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${buildWordRunsXml(trimmed.slice(2), false, state)}</w:p>`);
                 } else if (trimmed.startsWith("> ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="720"/></w:pPr>${buildWordRunsXml(trimmed.slice(2))}</w:p>`);
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="720"/></w:pPr>${buildWordRunsXml(trimmed.slice(2), false, state)}</w:p>`);
                 } else if (/^[-*]\s+/.test(trimmed)) {
-                    bodyXml.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${buildWordRunsXml("• " + trimmed.replace(/^[-*]\s+/, ""))}</w:p>`);
+                    bodyXml.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${buildWordRunsXml("• " + trimmed.replace(/^[-*]\s+/, ""), false, state)}</w:p>`);
                 } else if (/^\d+\.\s+/.test(trimmed)) {
-                    bodyXml.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${buildWordRunsXml(trimmed)}</w:p>`);
+                    bodyXml.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${buildWordRunsXml(trimmed, false, state)}</w:p>`);
                 } else {
-                    bodyXml.push(`<w:p>${buildWordRunsXml(trimmed)}</w:p>`);
+                    bodyXml.push(`<w:p>${buildWordRunsXml(trimmed, false, state)}</w:p>`);
                 }
                 i++;
             }
@@ -12818,15 +13537,42 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `</w:body></w:document>`;
         }
 
-        function buildWordExportDocxBytes(optionalRawText) {
+        function buildWordCommentsXml(comments) {
+            const itemsXml = (comments || []).map((c) =>
+                `<w:comment w:id="${c.id}" w:author="${escapeXml(c.author)}" w:date="${escapeXml(c.date)}" w:initials="${escapeXml(c.initials || "AU")}">` +
+                `<w:p><w:r><w:t xml:space="preserve">${escapeXml(c.text)}</w:t></w:r></w:p>` +
+                `</w:comment>`
+            ).join("");
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${itemsXml}</w:comments>`;
+        }
+
+        function buildWordExportDocxBytes(optionalRawText, options = {}) {
             const dxEl = document.getElementById("live-docx-input");
             const rawText = typeof optionalRawText === "string" ? optionalRawText : (dxEl ? dxEl.value : "");
+            const ctx = {
+                nextRevId: 1,
+                nextCommentId: 0,
+                author: (options && options.author) || (typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)"),
+                date: (options && options.date) || new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+                comments: []
+            };
+            const documentXml = buildWordDocumentXml(rawText, ctx);
+            const hasComments = ctx.comments.length > 0;
+            const commentsOverride = hasComments
+                ? `<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>`
+                : "";
+            const commentsRel = hasComments
+                ? `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>`
+                : "";
+
             const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
                 `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
                 `<Default Extension="xml" ContentType="application/xml"/>` +
                 `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
                 `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
+                `${commentsOverride}` +
                 `</Types>`;
             const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
@@ -12835,6 +13581,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
                 `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+                `${commentsRel}` +
                 `</Relationships>`;
             const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
@@ -12844,15 +13591,18 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:color w:val="2563EB"/><w:sz w:val="24"/></w:rPr></w:style>` +
                 `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:rPr><w:i/><w:color w:val="475569"/></w:rPr></w:style>` +
                 `</w:styles>`;
-            const documentXml = buildWordDocumentXml(rawText);
 
-            return buildStoreZipUint8Array([
+            const zipEntries = [
                 { name: "[Content_Types].xml", data: contentTypesXml },
                 { name: "_rels/.rels", data: rootRelsXml },
                 { name: "word/_rels/document.xml.rels", data: docRelsXml },
                 { name: "word/styles.xml", data: stylesXml },
                 { name: "word/document.xml", data: documentXml }
-            ]);
+            ];
+            if (hasComments) {
+                zipEntries.push({ name: "word/comments.xml", data: buildWordCommentsXml(ctx.comments) });
+            }
+            return buildStoreZipUint8Array(zipEntries);
         }
 
         async function exportWordDocxToDisk() {
@@ -12860,9 +13610,1595 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const spec = buildActiveTabExportSpec("docx");
             const ok = await writeTextToDisk(spec, (name) => `● Exported Genuine Word (${name})`);
             if (ok) {
-                showStudioToast("Genuine OOXML .docx Exported", `Generated standards-compliant PKZIP Word document (${spec.content.length.toLocaleString()} bytes) with [Content_Types].xml, _rels/.rels, word/styles.xml, and word/document.xml.`);
+                showStudioToast("Genuine OOXML .docx Exported", `Generated standards-compliant PKZIP Word document (${spec.content.length.toLocaleString()} bytes) with OOXML track changes (<w:ins>/<w:del>) and word/comments.xml when present.`);
             }
             return ok;
+        }
+
+        // =====================================================================
+        // Wave G: Track Changes & Margin Comments, Pure-JS ODF 1.2 (.odt),
+        //         Offline Mail Merge Studio & Zotero/Mendeley Upgrades
+        // =====================================================================
+        let wordTrackChangesEnabled = false;
+
+        function parseCriticCommentPayload(rawPayload, fallbackAuthor) {
+            const body = String(rawPayload || "").trim();
+            const defaultAuth = fallbackAuthor || (typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)");
+            const m = body.match(/^([^:\n]{1,60}):\s*([\s\S]+)$/);
+            if (m && m[1].trim()) {
+                return { author: m[1].trim(), text: m[2].trim() };
+            }
+            return { author: defaultAuth, text: body };
+        }
+
+        function parseCriticMarkupChanges(rawText) {
+            const src = String(rawText == null ? "" : rawText);
+            const changes = [];
+            const comments = [];
+            const rx = /\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}|\{~~([\s\S]*?)~>([\s\S]*?)~~\}|\{>>([\s\S]*?)<<\}/g;
+            const defaultAuthor = typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)";
+            let m;
+            while ((m = rx.exec(src)) !== null) {
+                const start = m.index;
+                const end = m.index + m[0].length;
+                if (m[1] !== undefined) {
+                    changes.push({ index: changes.length, type: "ins", start, end, oldText: "", newText: m[1], raw: m[0] });
+                } else if (m[2] !== undefined) {
+                    changes.push({ index: changes.length, type: "del", start, end, oldText: m[2], newText: "", raw: m[0] });
+                } else if (m[3] !== undefined) {
+                    changes.push({ index: changes.length, type: "sub", start, end, oldText: m[3], newText: m[4], raw: m[0] });
+                } else if (m[5] !== undefined) {
+                    const parsedC = parseCriticCommentPayload(m[5], defaultAuthor);
+                    comments.push({ index: comments.length, start, end, author: parsedC.author, text: parsedC.text, raw: m[0] });
+                }
+            }
+            return { changes, comments };
+        }
+
+        function acceptAllTrackChangesText(rawText, stripComments = false) {
+            let out = String(rawText == null ? "" : rawText)
+                .replace(/\{\+\+([\s\S]*?)\+\+\}/g, "$1")
+                .replace(/\{--([\s\S]*?)--\}/g, "")
+                .replace(/\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g, "$2");
+            if (stripComments) {
+                out = out.replace(/\{>>[\s\S]*?<<\}/g, "");
+            }
+            return out;
+        }
+
+        function rejectAllTrackChangesText(rawText, stripComments = false) {
+            let out = String(rawText == null ? "" : rawText)
+                .replace(/\{\+\+([\s\S]*?)\+\+\}/g, "")
+                .replace(/\{--([\s\S]*?)--\}/g, "$1")
+                .replace(/\{~~([\s\S]*?)~>([\s\S]*?)~~\}/g, "$1");
+            if (stripComments) {
+                out = out.replace(/\{>>[\s\S]*?<<\}/g, "");
+            }
+            return out;
+        }
+
+        function acceptSingleTrackChangeText(rawText, changeIdx) {
+            const src = String(rawText == null ? "" : rawText);
+            const parsed = parseCriticMarkupChanges(src);
+            const ch = parsed.changes[Number(changeIdx)];
+            if (!ch) return src;
+            const replacement = ch.type === "del" ? "" : ch.newText;
+            return src.slice(0, ch.start) + replacement + src.slice(ch.end);
+        }
+
+        function rejectSingleTrackChangeText(rawText, changeIdx) {
+            const src = String(rawText == null ? "" : rawText);
+            const parsed = parseCriticMarkupChanges(src);
+            const ch = parsed.changes[Number(changeIdx)];
+            if (!ch) return src;
+            const replacement = ch.type === "ins" ? "" : ch.oldText;
+            return src.slice(0, ch.start) + replacement + src.slice(ch.end);
+        }
+
+        function resolveMarginCommentText(rawText, commentIdx) {
+            const src = String(rawText == null ? "" : rawText);
+            const parsed = parseCriticMarkupChanges(src);
+            const cm = parsed.comments[Number(commentIdx)];
+            if (!cm) return src;
+            return src.slice(0, cm.start) + src.slice(cm.end);
+        }
+
+        function toggleWordTrackChanges(forceState) {
+            wordTrackChangesEnabled = forceState !== undefined ? !!forceState : !wordTrackChangesEnabled;
+            const btn = document.getElementById("btn-docx-track-changes");
+            if (btn) {
+                btn.textContent = wordTrackChangesEnabled ? "● Track Changes: ON" : "📝 Track Changes: OFF";
+                if (btn.classList && typeof btn.classList.toggle === "function") {
+                    btn.classList.toggle("tc-toggle-active", wordTrackChangesEnabled);
+                }
+            }
+            return wordTrackChangesEnabled;
+        }
+
+        function handleDocxTrackChangesKeydown(event, ta) {
+            if (!wordTrackChangesEnabled || !event || !ta) return false;
+            if (event.ctrlKey || event.metaKey || event.altKey) return false;
+            const key = event.key || "";
+            const val = ta.value || "";
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : val.length;
+            const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+            if (key === "Backspace") {
+                if (start < end) {
+                    if (typeof event.preventDefault === "function") event.preventDefault();
+                    const sel = val.slice(start, end);
+                    ta.value = val.slice(0, start) + `{--${sel}--}` + val.slice(end);
+                    ta.selectionStart = ta.selectionEnd = start + sel.length + 6;
+                    updateLiveDocxPreview();
+                    return true;
+                }
+                if (start > 0) {
+                    if (typeof event.preventDefault === "function") event.preventDefault();
+                    if (val.slice(start, start + 3) === "++}" && val.slice(start - 3, start) !== "{++") {
+                        ta.value = val.slice(0, start - 1) + val.slice(start);
+                        ta.selectionStart = ta.selectionEnd = start - 1;
+                    } else {
+                        const prevChar = val.slice(start - 1, start);
+                        ta.value = val.slice(0, start - 1) + `{--${prevChar}--}` + val.slice(start);
+                        ta.selectionStart = ta.selectionEnd = start - 1;
+                    }
+                    updateLiveDocxPreview();
+                    return true;
+                }
+            } else if (key.length === 1) {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                if (start < end) {
+                    const sel = val.slice(start, end);
+                    ta.value = val.slice(0, start) + `{~~${sel}~>${key}~~}` + val.slice(end);
+                    ta.selectionStart = ta.selectionEnd = start + sel.length + 6;
+                } else if (val.slice(start, start + 3) === "++}") {
+                    ta.value = val.slice(0, start) + key + val.slice(start);
+                    ta.selectionStart = ta.selectionEnd = start + 1;
+                } else {
+                    ta.value = val.slice(0, start) + `{++${key}++}` + val.slice(start);
+                    ta.selectionStart = ta.selectionEnd = start + 4;
+                }
+                updateLiveDocxPreview();
+                return true;
+            }
+            return false;
+        }
+
+        function insertWordTrackedInsertion(optionalText) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return;
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+            const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+            const sel = optionalText !== undefined ? String(optionalText) : (ta.value.substring(start, end) || "inserted text");
+            ta.value = ta.value.substring(0, start) + `{++${sel}++}` + ta.value.substring(end);
+            updateLiveDocxPreview();
+        }
+
+        function insertWordTrackedDeletion(optionalText) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return;
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+            const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+            const sel = optionalText !== undefined ? String(optionalText) : (ta.value.substring(start, end) || "deleted text");
+            ta.value = ta.value.substring(0, start) + `{--${sel}--}` + ta.value.substring(end);
+            updateLiveDocxPreview();
+        }
+
+        function insertWordTrackedSubstitution(oldText, newText) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return;
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+            const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+            const sel = oldText !== undefined ? String(oldText) : (ta.value.substring(start, end) || "original");
+            const rep = newText !== undefined ? String(newText) : "revised";
+            ta.value = ta.value.substring(0, start) + `{~~${sel}~>${rep}~~}` + ta.value.substring(end);
+            updateLiveDocxPreview();
+        }
+
+        function insertWordMarginComment(authorOverride, noteOverride) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return;
+            const author = authorOverride || (typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)");
+            const note = noteOverride || "Review note";
+            const start = typeof ta.selectionEnd === "number" ? ta.selectionEnd : ta.value.length;
+            ta.value = ta.value.substring(0, start) + ` {>>${author}: ${note}<<}` + ta.value.substring(start);
+            updateLiveDocxPreview();
+        }
+
+        function acceptAllWordTrackChanges() {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return "";
+            ta.value = acceptAllTrackChangesText(ta.value, false);
+            updateLiveDocxPreview();
+            showStudioToast("Track Changes Accepted", "Applied all tracked insertions, deletions, and substitutions.");
+            return ta.value;
+        }
+
+        function rejectAllWordTrackChanges() {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return "";
+            ta.value = rejectAllTrackChangesText(ta.value, false);
+            updateLiveDocxPreview();
+            showStudioToast("Track Changes Rejected", "Reverted all tracked insertions, deletions, and substitutions.");
+            return ta.value;
+        }
+
+        function acceptSingleWordTrackChange(idx) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return "";
+            ta.value = acceptSingleTrackChangeText(ta.value, idx);
+            updateLiveDocxPreview();
+            return ta.value;
+        }
+
+        function rejectSingleWordTrackChange(idx) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return "";
+            ta.value = rejectSingleTrackChangeText(ta.value, idx);
+            updateLiveDocxPreview();
+            return ta.value;
+        }
+
+        function resolveWordMarginComment(idx) {
+            const ta = document.getElementById("live-docx-input");
+            if (!ta) return "";
+            ta.value = resolveMarginCommentText(ta.value, idx);
+            updateLiveDocxPreview();
+            return ta.value;
+        }
+
+        function renderWordTrackChangesPanel(rawText) {
+            const listEl = document.getElementById("docx-tc-list");
+            const summaryEl = document.getElementById("docx-tc-summary");
+            if (!listEl && !summaryEl) return;
+            const parsed = parseCriticMarkupChanges(rawText);
+            if (summaryEl) {
+                summaryEl.textContent = `Track Changes: ${parsed.changes.length} edit(s) • ${parsed.comments.length} margin comment(s)`;
+            }
+            if (!listEl) return;
+            if (parsed.changes.length === 0 && parsed.comments.length === 0) {
+                listEl.innerHTML = `<div style="font-size:0.78rem; color:var(--text-subtle);">No active tracked changes or margin comments. Toggle Track Changes or use + Ins / − Del / ~ Sub / 💬 Comment.</div>`;
+                return;
+            }
+            const rows = [];
+            parsed.changes.forEach((ch) => {
+                let desc = "";
+                if (ch.type === "ins") {
+                    desc = `<span class="tc-ins">+ ${escapeHtml(ch.newText.slice(0, 80))}</span>`;
+                } else if (ch.type === "del") {
+                    desc = `<span class="tc-del">− ${escapeHtml(ch.oldText.slice(0, 80))}</span>`;
+                } else {
+                    desc = `<span class="tc-del">${escapeHtml(ch.oldText.slice(0, 40))}</span> → <span class="tc-ins">${escapeHtml(ch.newText.slice(0, 40))}</span>`;
+                }
+                rows.push(
+                    `<div class="tc-change-row" data-tc-row="${ch.index}">` +
+                    `<span><strong>#${ch.index + 1} (${ch.type.toUpperCase()}):</strong> ${desc}</span>` +
+                    `<span class="tc-change-actions">` +
+                    `<button type="button" class="tc-mini-btn accept" onclick="acceptSingleWordTrackChange(${ch.index})">✓ Accept</button>` +
+                    `<button type="button" class="tc-mini-btn reject" onclick="rejectSingleWordTrackChange(${ch.index})">✕ Reject</button>` +
+                    `</span></div>`
+                );
+            });
+            parsed.comments.forEach((cm) => {
+                rows.push(
+                    `<div class="tc-change-row" data-comment-row="${cm.index}">` +
+                    `<span><strong>💬 ${escapeHtml(cm.author)}:</strong> ${escapeHtml(cm.text.slice(0, 100))}</span>` +
+                    `<span class="tc-change-actions">` +
+                    `<button type="button" class="tc-mini-btn accept" onclick="resolveWordMarginComment(${cm.index})">✓ Resolve</button>` +
+                    `</span></div>`
+                );
+            });
+            listEl.innerHTML = rows.join("");
+        }
+
+        // ---------------------------------------------------------------------
+        // Pure-JS Native ODF 1.2 (.odt LibreOffice OpenDocument) Exporter
+        // ---------------------------------------------------------------------
+        function buildOdtInlineXml(text, isoDate) {
+            const src = String(text == null ? "" : text);
+            const defaultAuthor = typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)";
+            const rx = /(\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}|\{~~[\s\S]*?~>[\s\S]*?~~\}|\{>>[\s\S]*?<<\}|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
+            let lastIdx = 0;
+            let out = "";
+            let m;
+            while ((m = rx.exec(src)) !== null) {
+                if (m.index > lastIdx) {
+                    out += escapeXml(src.slice(lastIdx, m.index));
+                }
+                const tok = m[0];
+                if (tok.startsWith("{++")) {
+                    out += `<text:span text:style-name="T_Ins">${escapeXml(tok.slice(3, -3))}</text:span>`;
+                } else if (tok.startsWith("{--")) {
+                    out += `<text:span text:style-name="T_Del">${escapeXml(tok.slice(3, -3))}</text:span>`;
+                } else if (tok.startsWith("{~~")) {
+                    const inner = tok.slice(3, -3);
+                    const sep = inner.indexOf("~>");
+                    const oldT = sep >= 0 ? inner.slice(0, sep) : inner;
+                    const newT = sep >= 0 ? inner.slice(sep + 2) : "";
+                    out += `<text:span text:style-name="T_Del">${escapeXml(oldT)}</text:span><text:span text:style-name="T_Ins">${escapeXml(newT)}</text:span>`;
+                } else if (tok.startsWith("{>>")) {
+                    const parsedC = parseCriticCommentPayload(tok.slice(3, -3), defaultAuthor);
+                    out += `<office:annotation><dc:creator>${escapeXml(parsedC.author)}</dc:creator><dc:date>${escapeXml(isoDate)}</dc:date><text:p>${escapeXml(parsedC.text)}</text:p></office:annotation>`;
+                } else if (tok.startsWith("**")) {
+                    out += `<text:span text:style-name="T_Bold">${escapeXml(tok.slice(2, -2))}</text:span>`;
+                } else if (tok.startsWith("__")) {
+                    out += `<text:span text:style-name="T_Underline">${escapeXml(tok.slice(2, -2))}</text:span>`;
+                } else if (tok.startsWith("*")) {
+                    out += `<text:span text:style-name="T_Italic">${escapeXml(tok.slice(1, -1))}</text:span>`;
+                }
+                lastIdx = m.index + tok.length;
+            }
+            if (lastIdx < src.length) {
+                out += escapeXml(src.slice(lastIdx));
+            }
+            return out;
+        }
+
+        function buildWebOdtManifestXml() {
+            return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+                `<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">` +
+                `<manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="application/vnd.oasis.opendocument.text"/>` +
+                `<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>` +
+                `<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>` +
+                `<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>` +
+                `</manifest:manifest>`;
+        }
+
+        function buildWebOdtMetaXml(title, author, isoDate) {
+            return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+                `<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.2">` +
+                `<office:meta>` +
+                `<meta:generator>Multi-Writer Web Studio (Pure-JS ODF 1.2)</meta:generator>` +
+                `<dc:title>${escapeXml(title || "Multi-Writer Manuscript")}</dc:title>` +
+                `<dc:creator>${escapeXml(author || "Author (You)")}</dc:creator>` +
+                `<meta:creation-date>${escapeXml(isoDate)}</meta:creation-date>` +
+                `<dc:date>${escapeXml(isoDate)}</dc:date>` +
+                `</office:meta></office:document-meta>`;
+        }
+
+        function buildWebOdtStylesXml() {
+            return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+                `<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.2">` +
+                `<office:font-face-decls>` +
+                `<style:font-face style:name="Liberation Sans" svg:font-family="'Liberation Sans', Calibri, Arial, sans-serif"/>` +
+                `<style:font-face style:name="Liberation Serif" svg:font-family="'Liberation Serif', Georgia, serif"/>` +
+                `</office:font-face-decls>` +
+                `<office:styles>` +
+                `<style:style style:name="Standard" style:family="paragraph" style:class="text"><style:text-properties style:font-name="Liberation Sans" fo:font-size="11pt" fo:color="#1e293b"/></style:style>` +
+                `<style:style style:name="Text_20_body" style:display-name="Text body" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-top="0cm" fo:margin-bottom="0.25cm" fo:line-height="120%"/></style:style>` +
+                `<style:style style:name="Heading_20_1" style:display-name="Heading 1" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-top="0.45cm" fo:margin-bottom="0.2cm" fo:keep-with-next="always"/><style:text-properties fo:font-size="18pt" fo:font-weight="bold" fo:color="#1e3a8a"/></style:style>` +
+                `<style:style style:name="Heading_20_2" style:display-name="Heading 2" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-top="0.35cm" fo:margin-bottom="0.16cm" fo:keep-with-next="always"/><style:text-properties fo:font-size="14pt" fo:font-weight="bold" fo:color="#1e40af"/></style:style>` +
+                `<style:style style:name="Heading_20_3" style:display-name="Heading 3" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-top="0.28cm" fo:margin-bottom="0.12cm" fo:keep-with-next="always"/><style:text-properties fo:font-size="12pt" fo:font-weight="bold" fo:color="#2563eb"/></style:style>` +
+                `<style:style style:name="Quotations" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="1cm" fo:margin-right="0.5cm" fo:margin-bottom="0.25cm"/><style:text-properties fo:font-style="italic" fo:color="#475569"/></style:style>` +
+                `</office:styles>` +
+                `<office:automatic-styles>` +
+                `<style:page-layout style:name="pmPortrait"><style:page-layout-properties fo:page-width="210mm" fo:page-height="297mm" style:print-orientation="portrait" fo:margin-top="25.4mm" fo:margin-bottom="25.4mm" fo:margin-left="25.4mm" fo:margin-right="25.4mm"/></style:page-layout>` +
+                `<style:page-layout style:name="pmLandscape"><style:page-layout-properties fo:page-width="297mm" fo:page-height="210mm" style:print-orientation="landscape" fo:margin-top="20mm" fo:margin-bottom="20mm" fo:margin-left="20mm" fo:margin-right="20mm"/></style:page-layout>` +
+                `</office:automatic-styles>` +
+                `<office:master-styles>` +
+                `<style:master-page style:name="Standard" style:page-layout-name="pmPortrait"/>` +
+                `<style:master-page style:name="Landscape" style:page-layout-name="pmLandscape"/>` +
+                `</office:master-styles>` +
+                `</office:document-styles>`;
+        }
+
+        function buildWebOdtContentXml(rawInput, isoDate) {
+            const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
+            const bodyParts = [];
+            let i = 0;
+            let tableSeq = 0;
+            let currentOrientation = "portrait";
+            let pendingMasterSwitch = null;
+
+            const consumeParagraphStyle = (baseStyle) => {
+                if (pendingMasterSwitch === "landscape") {
+                    pendingMasterSwitch = null;
+                    if (baseStyle === "Heading_20_1") return "H1_Landscape";
+                    if (baseStyle === "Heading_20_2") return "H2_Landscape";
+                    if (baseStyle === "Heading_20_3") return "H3_Landscape";
+                    return "P_Landscape";
+                }
+                if (pendingMasterSwitch === "portrait") {
+                    pendingMasterSwitch = null;
+                    if (baseStyle === "Heading_20_1") return "H1_Portrait";
+                    if (baseStyle === "Heading_20_2") return "H2_Portrait";
+                    if (baseStyle === "Heading_20_3") return "H3_Portrait";
+                    return "P_Portrait";
+                }
+                return baseStyle;
+            };
+
+            while (i < lines.length) {
+                const trimmed = lines[i].trim();
+                if (!trimmed) {
+                    i++;
+                    continue;
+                }
+                const secBreakMatch = trimmed.match(/^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$/i);
+                if (secBreakMatch) {
+                    const nextOrient = secBreakMatch[1].toLowerCase();
+                    if (nextOrient !== currentOrientation) {
+                        currentOrientation = nextOrient;
+                        pendingMasterSwitch = nextOrient;
+                    }
+                    i++;
+                    continue;
+                }
+                if (trimmed === "---pagebreak---") {
+                    bodyParts.push('<text:p text:style-name="P_PageBreak"/>');
+                    i++;
+                    continue;
+                }
+                if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+                    const tblLines = [];
+                    while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+                        const rowLine = lines[i].trim();
+                        if (!/^\|\s*[:\-]+\s*(\|\s*[:\-]+\s*)+\|?$/.test(rowLine)) {
+                            tblLines.push(rowLine);
+                        }
+                        i++;
+                    }
+                    if (tblLines.length > 0) {
+                        tableSeq++;
+                        let tblStyle = "MWTable";
+                        if (pendingMasterSwitch === "landscape") {
+                            tblStyle = "MWTable_Landscape";
+                            pendingMasterSwitch = null;
+                        } else if (pendingMasterSwitch === "portrait") {
+                            tblStyle = "MWTable_Portrait";
+                            pendingMasterSwitch = null;
+                        }
+                        const parsedRows = tblLines.map((rl) => rl.split("|").slice(1, -1).map((c) => c.trim()));
+                        const colCount = Math.max(1, ...parsedRows.map((r) => r.length));
+                        const colDecls = `<table:table-column table:style-name="MWTableCol" table:number-columns-repeated="${colCount}"/>`;
+                        const renderRow = (cells, isHdr) => {
+                            const cellStyle = isHdr ? "MWTableHeaderCell" : "MWTableCell";
+                            const padded = [];
+                            for (let c = 0; c < colCount; c++) {
+                                const val = cells[c] !== undefined ? cells[c] : "";
+                                const contentXml = isHdr
+                                    ? `<text:span text:style-name="T_Bold">${buildOdtInlineXml(val, isoDate)}</text:span>`
+                                    : buildOdtInlineXml(val, isoDate);
+                                padded.push(`<table:table-cell table:style-name="${cellStyle}" office:value-type="string"><text:p text:style-name="Standard">${contentXml}</text:p></table:table-cell>`);
+                            }
+                            return `<table:table-row>${padded.join("")}</table:table-row>`;
+                        };
+                        const hdrXml = `<table:table-header-rows>${renderRow(parsedRows[0], true)}</table:table-header-rows>`;
+                        const bodyRowsXml = parsedRows.slice(1).map((r) => renderRow(r, false)).join("");
+                        bodyParts.push(`<table:table table:name="Table${tableSeq}" table:style-name="${tblStyle}">${colDecls}${hdrXml}${bodyRowsXml}</table:table>`);
+                    }
+                    continue;
+                }
+                if (/^[-*]\s+/.test(trimmed) || /^\d+\.\s+/.test(trimmed)) {
+                    const isOrdered = /^\d+\.\s+/.test(trimmed);
+                    const items = [];
+                    while (i < lines.length) {
+                        const lt = lines[i].trim();
+                        if (!isOrdered && /^[-*]\s+/.test(lt)) {
+                            items.push(lt.replace(/^[-*]\s+/, ""));
+                            i++;
+                        } else if (isOrdered && /^\d+\.\s+/.test(lt)) {
+                            items.push(lt.replace(/^\d+\.\s+/, ""));
+                            i++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (pendingMasterSwitch) {
+                        bodyParts.push(`<text:p text:style-name="${consumeParagraphStyle("Text_20_body")}"/>`);
+                    }
+                    const itemsXml = items.map((it) => `<text:list-item><text:p text:style-name="Text_20_body">${buildOdtInlineXml(it, isoDate)}</text:p></text:list-item>`).join("");
+                    bodyParts.push(`<text:list>${itemsXml}</text:list>`);
+                    continue;
+                }
+                if (trimmed.startsWith("### ")) {
+                    const st = consumeParagraphStyle("Heading_20_3");
+                    bodyParts.push(`<text:h text:style-name="${st}" text:outline-level="3">${buildOdtInlineXml(trimmed.slice(4), isoDate)}</text:h>`);
+                } else if (trimmed.startsWith("## ")) {
+                    const st = consumeParagraphStyle("Heading_20_2");
+                    bodyParts.push(`<text:h text:style-name="${st}" text:outline-level="2">${buildOdtInlineXml(trimmed.slice(3), isoDate)}</text:h>`);
+                } else if (trimmed.startsWith("# ")) {
+                    const st = consumeParagraphStyle("Heading_20_1");
+                    bodyParts.push(`<text:h text:style-name="${st}" text:outline-level="1">${buildOdtInlineXml(trimmed.slice(2), isoDate)}</text:h>`);
+                } else if (trimmed.startsWith("> ")) {
+                    const st = consumeParagraphStyle("Quotations");
+                    bodyParts.push(`<text:p text:style-name="${st}">${buildOdtInlineXml(trimmed.slice(2), isoDate)}</text:p>`);
+                } else {
+                    const st = consumeParagraphStyle("Text_20_body");
+                    bodyParts.push(`<text:p text:style-name="${st}">${buildOdtInlineXml(trimmed, isoDate)}</text:p>`);
+                }
+                i++;
+            }
+
+            if (bodyParts.length === 0) {
+                bodyParts.push('<text:p text:style-name="Text_20_body"/>');
+            }
+
+            return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+                `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.2">` +
+                `<office:automatic-styles>` +
+                `<style:style style:name="P_Portrait" style:family="paragraph" style:parent-style-name="Text_20_body" style:master-page-name="Standard"/>` +
+                `<style:style style:name="P_Landscape" style:family="paragraph" style:parent-style-name="Text_20_body" style:master-page-name="Landscape"/>` +
+                `<style:style style:name="H1_Landscape" style:family="paragraph" style:parent-style-name="Heading_20_1" style:master-page-name="Landscape"/>` +
+                `<style:style style:name="H2_Landscape" style:family="paragraph" style:parent-style-name="Heading_20_2" style:master-page-name="Landscape"/>` +
+                `<style:style style:name="H3_Landscape" style:family="paragraph" style:parent-style-name="Heading_20_3" style:master-page-name="Landscape"/>` +
+                `<style:style style:name="H1_Portrait" style:family="paragraph" style:parent-style-name="Heading_20_1" style:master-page-name="Standard"/>` +
+                `<style:style style:name="H2_Portrait" style:family="paragraph" style:parent-style-name="Heading_20_2" style:master-page-name="Standard"/>` +
+                `<style:style style:name="H3_Portrait" style:family="paragraph" style:parent-style-name="Heading_20_3" style:master-page-name="Standard"/>` +
+                `<style:style style:name="P_PageBreak" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:break-before="page"/></style:style>` +
+                `<style:style style:name="T_Bold" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>` +
+                `<style:style style:name="T_Italic" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>` +
+                `<style:style style:name="T_Underline" style:family="text"><style:text-properties style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style>` +
+                `<style:style style:name="T_Ins" style:family="text"><style:text-properties fo:color="#15803d" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="#15803d"/></style:style>` +
+                `<style:style style:name="T_Del" style:family="text"><style:text-properties fo:color="#b91c1c" style:text-line-through-style="solid" style:text-line-through-type="single"/></style:style>` +
+                `<style:style style:name="MWTable" style:family="table"><style:table-properties style:width="16cm" table:align="margins"/></style:style>` +
+                `<style:style style:name="MWTable_Landscape" style:family="table" style:master-page-name="Landscape"><style:table-properties style:width="25cm" table:align="margins"/></style:style>` +
+                `<style:style style:name="MWTable_Portrait" style:family="table" style:master-page-name="Standard"><style:table-properties style:width="16cm" table:align="margins"/></style:style>` +
+                `<style:style style:name="MWTableCol" style:family="table-column"><style:table-column-properties style:rel-column-width="1*"/></style:style>` +
+                `<style:style style:name="MWTableHeaderCell" style:family="table-cell"><style:table-cell-properties fo:background-color="#f1f5f9" fo:padding="0.14cm" fo:border="0.5pt solid #cbd5e1"/></style:style>` +
+                `<style:style style:name="MWTableCell" style:family="table-cell"><style:table-cell-properties fo:padding="0.14cm" fo:border="0.5pt solid #cbd5e1"/></style:style>` +
+                `</office:automatic-styles>` +
+                `<office:body><office:text>${bodyParts.join("")}</office:text></office:body>` +
+                `</office:document-content>`;
+        }
+
+        function buildWebOdtBytes(optionalRawText, options = {}) {
+            const dxEl = document.getElementById("live-docx-input");
+            const rawText = typeof optionalRawText === "string" ? optionalRawText : (dxEl ? dxEl.value : "");
+            const isoDate = (options && options.date) || new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+            const author = (options && options.author) || (typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)");
+            const firstHeading = rawText.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("# "));
+            const title = (options && options.title) || (firstHeading ? firstHeading.replace(/^#+\s*/, "") : "Multi-Writer Manuscript");
+
+            // ODF 1.2 spec: mimetype MUST be first entry, stored uncompressed (ZIP_STORED), zero extra field
+            return buildStoreZipUint8Array([
+                { name: "mimetype", data: "application/vnd.oasis.opendocument.text", noUtf8Flag: true },
+                { name: "META-INF/manifest.xml", data: buildWebOdtManifestXml() },
+                { name: "meta.xml", data: buildWebOdtMetaXml(title, author, isoDate) },
+                { name: "styles.xml", data: buildWebOdtStylesXml() },
+                { name: "content.xml", data: buildWebOdtContentXml(rawText, isoDate) }
+            ]);
+        }
+
+        async function exportWordOdtToDisk() {
+            savePlaygroundState();
+            const odtBytes = buildWebOdtBytes();
+            const spec = {
+                handleKey: "odt",
+                content: odtBytes,
+                suggestedName: "manuscript.odt",
+                mimeType: "application/vnd.oasis.opendocument.text",
+                pickerMime: "application/vnd.oasis.opendocument.text",
+                description: "LibreOffice OpenDocument Text (.odt)",
+                extensions: [".odt"]
+            };
+            const ok = await writeTextToDisk(spec, (name) => `● Exported LibreOffice ODT (${name})`);
+            if (ok) {
+                showStudioToast("Native ODF 1.2 .odt Exported", `Generated LibreOffice OpenDocument (${odtBytes.length.toLocaleString()} bytes) with uncompressed mimetype entry first, manifest.xml, meta.xml, styles.xml, and content.xml.`);
+            }
+            return ok;
+        }
+
+        // ---------------------------------------------------------------------
+        // Offline Mail Merge Studio (CSV/TSV {{field}} Substitution + Batch ZIP)
+        // ---------------------------------------------------------------------
+        let mailMergeRecordIdx = 0;
+        let mailMergeCustomDataset = null;
+
+        function sanitizeMailMergeSlug(rawName, fallbackIndex = 1) {
+            const cleaned = String(rawName == null ? "" : rawName)
+                .replace(/\.\./g, "")
+                .replace(/[\/\\:*?"<>|\x00-\x1F]+/g, "_")
+                .replace(/[^A-Za-z0-9_-]+/g, "_")
+                .replace(/^_+|_+$/g, "")
+                .replace(/_+/g, "_")
+                .slice(0, 48);
+            return cleaned || `record_${fallbackIndex}`;
+        }
+
+        function normalizeMailMergeDataset(datasetInput) {
+            if (!datasetInput) {
+                return (typeof getActiveDataset === "function" ? getActiveDataset() : null) || datasets.financials;
+            }
+            if (typeof datasetInput === "string") {
+                const delim = datasetInput.includes("\t") && !datasetInput.split(/\r?\n/)[0].includes(",") ? "\t" : ",";
+                const parsed = typeof parseDelimitedText === "function" ? parseDelimitedText(datasetInput, delim) : null;
+                if (parsed && parsed.headers && parsed.rows) return parsed;
+                return { headers: [], rows: [] };
+            }
+            if (Array.isArray(datasetInput)) {
+                const headers = Array.from(new Set(datasetInput.flatMap((obj) => Object.keys(obj || {}))));
+                const rows = datasetInput.map((obj) => headers.map((h) => (obj && obj[h] !== undefined ? obj[h] : "")));
+                return { headers, rows };
+            }
+            return {
+                headers: Array.isArray(datasetInput.headers) ? datasetInput.headers : [],
+                rows: Array.isArray(datasetInput.rows) ? datasetInput.rows : []
+            };
+        }
+
+        function substituteMailMergeTemplate(templateText, rowObj) {
+            const tpl = String(templateText == null ? "" : templateText);
+            const map = rowObj && typeof rowObj === "object" ? rowObj : {};
+            const ciLookup = {};
+            Object.keys(map).forEach((k) => {
+                ciLookup[String(k).trim().toLowerCase()] = map[k];
+            });
+            const missingFields = [];
+            let substitutedCount = 0;
+            const content = tpl.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (match, fieldRaw) => {
+                const key = String(fieldRaw || "").trim();
+                if (Object.prototype.hasOwnProperty.call(map, key)) {
+                    substitutedCount++;
+                    return String(map[key] == null ? "" : map[key]);
+                }
+                const low = key.toLowerCase();
+                if (Object.prototype.hasOwnProperty.call(ciLookup, low)) {
+                    substitutedCount++;
+                    return String(ciLookup[low] == null ? "" : ciLookup[low]);
+                }
+                if (!missingFields.includes(key)) missingFields.push(key);
+                return match;
+            });
+            return { content, substitutedCount, missingFields };
+        }
+
+        function generateMailMergeDocuments(templateText, datasetInput, options = {}) {
+            const ds = normalizeMailMergeDataset(datasetInput);
+            const fmt = (options && options.format) || "docx";
+            const ext = fmt === "odt" ? "odt" : (fmt === "md" ? "md" : "docx");
+            const headers = ds.headers || [];
+            const rows = ds.rows || [];
+            const usedNames = new Set();
+
+            return rows.map((rowArr, idx) => {
+                const rowObj = {};
+                headers.forEach((h, colIdx) => {
+                    rowObj[h] = rowArr[colIdx] !== undefined ? rowArr[colIdx] : "";
+                });
+                const sub = substituteMailMergeTemplate(templateText, rowObj);
+                const slug = sanitizeMailMergeSlug(rowArr[0], idx + 1);
+                const padNum = String(idx + 1).padStart(2, "0");
+                let filename = `record_${padNum}_${slug}.${ext}`;
+                let dedup = 2;
+                while (usedNames.has(filename)) {
+                    filename = `record_${padNum}_${slug}_${dedup++}.${ext}`;
+                }
+                usedNames.add(filename);
+                return {
+                    index: idx,
+                    filename,
+                    slug,
+                    row: rowObj,
+                    content: sub.content,
+                    substitutedCount: sub.substitutedCount,
+                    missingFields: sub.missingFields
+                };
+            });
+        }
+
+        function buildMailMergeBatchZipBytes(templateText, datasetInput, format = "docx") {
+            const docs = generateMailMergeDocuments(templateText, datasetInput, { format });
+            const entries = docs.map((doc) => {
+                let data;
+                if (format === "odt") {
+                    data = buildWebOdtBytes(doc.content, { title: doc.slug });
+                } else if (format === "md") {
+                    data = doc.content;
+                } else {
+                    data = buildWordExportDocxBytes(doc.content);
+                }
+                return { name: doc.filename, data };
+            });
+            if (entries.length === 0) {
+                entries.push({ name: "README.txt", data: "No dataset rows available for mail merge." });
+            }
+            return buildStoreZipUint8Array(entries);
+        }
+
+        function getActiveMailMergeDataset() {
+            const sel = document.getElementById("mm-dataset-select");
+            const mode = sel ? sel.value : "active";
+            if (mode === "custom") {
+                if (!mailMergeCustomDataset) {
+                    const csvEl = document.getElementById("mm-csv-input");
+                    mailMergeCustomDataset = normalizeMailMergeDataset(csvEl ? csvEl.value : "");
+                }
+                return mailMergeCustomDataset;
+            }
+            if (mode !== "active" && datasets[mode]) {
+                return datasets[mode];
+            }
+            return (typeof getActiveDataset === "function" ? getActiveDataset() : null) || datasets.financials;
+        }
+
+        function openMailMergeModal() {
+            const backdrop = document.getElementById("web-mail-merge-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.add("open");
+            mailMergeRecordIdx = 0;
+            renderMailMergeModal();
+            return true;
+        }
+
+        function closeMailMergeModal() {
+            const backdrop = document.getElementById("web-mail-merge-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.remove("open");
+        }
+
+        function onMailMergeDatasetChange(mode) {
+            const wrap = document.getElementById("mm-custom-csv-wrap");
+            if (wrap) wrap.style.display = mode === "custom" ? "block" : "none";
+            mailMergeRecordIdx = 0;
+            if (mode === "custom") applyMailMergeCsvInput();
+            else renderMailMergeModal();
+        }
+
+        function applyMailMergeCsvInput() {
+            const csvEl = document.getElementById("mm-csv-input");
+            const raw = csvEl ? csvEl.value : "";
+            mailMergeCustomDataset = normalizeMailMergeDataset(raw);
+            mailMergeRecordIdx = 0;
+            renderMailMergeModal();
+            return mailMergeCustomDataset;
+        }
+
+        function loadMailMergeTemplateSource(src) {
+            const tplEl = document.getElementById("mm-template-input");
+            if (!tplEl) return;
+            if (src === "docx") {
+                const dx = document.getElementById("live-docx-input");
+                tplEl.value = dx ? dx.value : "";
+            } else if (src === "markdown") {
+                const md = document.getElementById("live-markdown-input");
+                tplEl.value = md ? md.value : "";
+            } else {
+                const ds = getActiveMailMergeDataset();
+                const hdrs = (ds && ds.headers && ds.headers.length) ? ds.headers : ["Department", "Budget"];
+                const bullets = hdrs.slice(1).map((h) => `- **${h}:** {{${h}}}`).join("\n");
+                tplEl.value = `# Personalized Briefing: {{${hdrs[0]}}}\n\nPrepared for **{{${hdrs[0]}}}** using Multi-Writer Offline Mail Merge.\n\n${bullets}\n\n> Confidential — Generated 100% offline.`;
+            }
+            renderMailMergeModal();
+        }
+
+        function insertMailMergePlaceholder(field) {
+            const tplEl = document.getElementById("mm-template-input");
+            if (!tplEl) return;
+            const tok = `{{${field}}}`;
+            const start = typeof tplEl.selectionStart === "number" ? tplEl.selectionStart : tplEl.value.length;
+            const end = typeof tplEl.selectionEnd === "number" ? tplEl.selectionEnd : start;
+            tplEl.value = tplEl.value.slice(0, start) + tok + tplEl.value.slice(end);
+            renderMailMergeModal();
+        }
+
+        function stepMailMergeRecord(delta) {
+            const ds = getActiveMailMergeDataset();
+            const total = ds && ds.rows ? ds.rows.length : 0;
+            if (total <= 0) {
+                mailMergeRecordIdx = 0;
+            } else {
+                mailMergeRecordIdx = ((mailMergeRecordIdx + Number(delta || 0)) % total + total) % total;
+            }
+            renderMailMergeModal();
+            return mailMergeRecordIdx;
+        }
+
+        function renderMailMergeModal() {
+            const ds = getActiveMailMergeDataset();
+            const tplEl = document.getElementById("mm-template-input");
+            const chipsEl = document.getElementById("mm-field-chips");
+            const prevEl = document.getElementById("mm-live-preview");
+            const cntEl = document.getElementById("mm-record-counter");
+            const stEl = document.getElementById("mm-merge-status");
+
+            const headers = (ds && ds.headers) || [];
+            if (chipsEl) {
+                chipsEl.innerHTML = `<span style="font-size:0.76rem; font-weight:700; color:var(--text-muted);">Placeholders:</span>` +
+                    headers.map((h) => `<button type="button" class="web-mm-chip" onclick="insertMailMergePlaceholder(${JSON.stringify(String(h))})">{{${escapeHtml(h)}}}</button>`).join("");
+            }
+
+            const docs = generateMailMergeDocuments(tplEl ? tplEl.value : "", ds, { format: "docx" });
+            if (docs.length === 0) {
+                if (cntEl) cntEl.textContent = "Record 0 / 0";
+                if (prevEl) prevEl.textContent = "No rows loaded. Select a dataset or paste CSV/TSV rows.";
+                if (stEl) stEl.textContent = "";
+                return null;
+            }
+            if (mailMergeRecordIdx >= docs.length) mailMergeRecordIdx = 0;
+            const cur = docs[mailMergeRecordIdx];
+            if (cntEl) cntEl.textContent = `Record ${mailMergeRecordIdx + 1} / ${docs.length}`;
+            if (prevEl) prevEl.textContent = cur.content;
+            if (stEl) {
+                const missNote = cur.missingFields.length ? ` • Unmatched: ${cur.missingFields.join(", ")}` : " • All placeholders resolved";
+                stEl.textContent = `Output file: ${cur.filename} • Substituted ${cur.substitutedCount} field(s)${missNote}`;
+            }
+            return cur;
+        }
+
+        async function exportMailMergeBatchZip(formatOverride) {
+            const ds = getActiveMailMergeDataset();
+            const tplEl = document.getElementById("mm-template-input");
+            const fmtEl = document.getElementById("mm-export-format");
+            const fmt = formatOverride || (fmtEl ? fmtEl.value : "docx");
+            const zipBytes = buildMailMergeBatchZipBytes(tplEl ? tplEl.value : "", ds, fmt);
+            const docs = generateMailMergeDocuments(tplEl ? tplEl.value : "", ds, { format: fmt });
+            const spec = {
+                handleKey: "mailmerge_zip",
+                content: zipBytes,
+                suggestedName: `mail-merge-batch-${fmt}.zip`,
+                mimeType: "application/zip",
+                pickerMime: "application/zip",
+                description: "Mail Merge Multi-Document Archive (.zip)",
+                extensions: [".zip"]
+            };
+            const ok = await writeTextToDisk(spec, (name) => `● Exported Mail Merge Batch (${name})`);
+            if (ok) {
+                showStudioToast("Mail Merge Batch Exported", `Packaged ${docs.length} personalized .${fmt} document(s) into ${spec.suggestedName} (${zipBytes.length.toLocaleString()} bytes).`);
+            }
+            return ok;
+        }
+
+        async function exportMailMergeCombined(fmt) {
+            const ds = getActiveMailMergeDataset();
+            const tplEl = document.getElementById("mm-template-input");
+            const docs = generateMailMergeDocuments(tplEl ? tplEl.value : "", ds, { format: fmt });
+            const combined = docs.map((d) => d.content).join("\n\n---pagebreak---\n\n");
+            const isOdt = fmt === "odt";
+            const bytes = isOdt ? buildWebOdtBytes(combined, { title: "Mail Merge Combined" }) : buildWordExportDocxBytes(combined);
+            const spec = {
+                handleKey: isOdt ? "mailmerge_odt" : "mailmerge_docx",
+                content: bytes,
+                suggestedName: isOdt ? "mail-merge-combined.odt" : "mail-merge-combined.docx",
+                mimeType: isOdt ? "application/vnd.oasis.opendocument.text" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                pickerMime: isOdt ? "application/vnd.oasis.opendocument.text" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                description: isOdt ? "Combined Mail Merge (.odt)" : "Combined Mail Merge (.docx)",
+                extensions: [isOdt ? ".odt" : ".docx"]
+            };
+            return writeTextToDisk(spec, (name) => `● Exported Combined Mail Merge (${name})`);
+        }
+
+        function applyCurrentMailMergeToEditor() {
+            const cur = renderMailMergeModal();
+            if (!cur) return false;
+            const dxEl = document.getElementById("live-docx-input");
+            if (dxEl) {
+                dxEl.value = cur.content;
+                updateLiveDocxPreview();
+                showStudioTab("docx");
+            }
+            closeMailMergeModal();
+            showStudioToast("Mail Merge Applied", `Loaded Record #${cur.index + 1} (${cur.slug}) into Word Studio.`);
+            return true;
+        }
+
+        // ---------------------------------------------------------------------
+        // Zotero & Mendeley Reference Upgrades: Collections/Tags, Duplicates,
+        // Mendeley BibTeX Corruption Cleaner, RIS & CSL-JSON Exporters
+        // ---------------------------------------------------------------------
+        const DEFAULT_WEB_ZOTERO_REFS = [
+            {
+                key: "hawking1988",
+                type: "book",
+                title: "A Brief History of Time",
+                author: "Hawking, Stephen W.",
+                year: "1988",
+                journal: "",
+                publisher: "Bantam Books, New York",
+                volume: "",
+                issue: "",
+                pages: "1--256",
+                doi: "10.1063/1.2811637",
+                url: "",
+                collections: ["Physics", "Foundations"],
+                tags: ["classic", "cosmology", "quantum"]
+            },
+            {
+                key: "einstein1905",
+                type: "article",
+                title: "Zur Elektrodynamik bewegter Körper",
+                author: "Einstein, Albert",
+                year: "1905",
+                journal: "Annalen der Physik",
+                publisher: "",
+                volume: "17",
+                issue: "10",
+                pages: "891--921",
+                doi: "10.1002/andp.19053221004",
+                url: "",
+                collections: ["Physics", "Foundations"],
+                tags: ["classic", "relativity"]
+            },
+            {
+                key: "shannon1948",
+                type: "article",
+                title: "A Mathematical Theory of Communication",
+                author: "Shannon, Claude E.",
+                year: "1948",
+                journal: "Bell System Technical Journal",
+                publisher: "",
+                volume: "27",
+                issue: "3",
+                pages: "379--423",
+                doi: "10.1002/j.1538-7305.1948.tb01338.x",
+                url: "",
+                collections: ["Information Theory", "Methods"],
+                tags: ["classic", "entropy", "information"]
+            },
+            {
+                key: "krumm2012",
+                type: "article",
+                title: "Copy number variation detection and genotyping from exome sequence data",
+                author: "Krumm, Niklas and Sudmant, Peter H. and Ko, Arthur",
+                year: "2012",
+                journal: "Genome Research",
+                publisher: "",
+                volume: "22",
+                issue: "8",
+                pages: "1525--1532",
+                doi: "10.1101/gr.138115.112",
+                url: "",
+                collections: ["Genomics & CNV", "Methods"],
+                tags: ["cnv", "exome", "svd"]
+            },
+            {
+                key: "fromer2012",
+                type: "article",
+                title: "Discovery and statistical genotyping of copy-number variation from whole-exome sequencing depth",
+                author: "Fromer, Menachem and Moran, Jennifer L. and Chambert, Kimberly",
+                year: "2012",
+                journal: "The American Journal of Human Genetics",
+                publisher: "",
+                volume: "91",
+                issue: "4",
+                pages: "597--607",
+                doi: "10.1016/j.ajhg.2012.08.005",
+                url: "",
+                collections: ["Genomics & CNV", "Methods"],
+                tags: ["cnv", "xhmm", "exome"]
+            },
+            {
+                key: "krumm2012_mendeley",
+                type: "article",
+                title: "Copy number variation detection and genotyping from exome sequence data",
+                author: "Krumm, Niklas and Sudmant, Peter H.",
+                year: "2012",
+                journal: "Genome Research",
+                publisher: "",
+                volume: "22",
+                issue: "",
+                pages: "",
+                doi: "https://doi.org/10.1101/gr.138115.112",
+                url: "",
+                collections: ["Genomics & CNV", "Review"],
+                tags: ["cnv", "benchmarking"]
+            }
+        ];
+
+        let webZoteroRefs = JSON.parse(JSON.stringify(DEFAULT_WEB_ZOTERO_REFS));
+        let webZoteroActiveCollection = "All";
+        let webZoteroActiveTag = "All";
+
+        function normalizeDoi(rawDoi) {
+            return String(rawDoi == null ? "" : rawDoi)
+                .trim()
+                .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "")
+                .replace(/^doi:\s*/i, "")
+                .replace(/\\_/g, "_")
+                .replace(/\\%/g, "%")
+                .replace(/\{\\_\}/g, "_")
+                .replace(/\{\\%\}/g, "%")
+                .replace(/\{_\}/g, "_")
+                .replace(/\{%\}/g, "%")
+                .trim()
+                .toLowerCase();
+        }
+
+        function normalizeRefTitle(rawTitle) {
+            return String(rawTitle == null ? "" : rawTitle)
+                .replace(/[{}]/g, "")
+                .toLowerCase()
+                .replace(/[^a-z0-9\s]/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+        }
+
+        function titleJaccardSimilarity(a, b) {
+            const setA = new Set(normalizeRefTitle(a).split(" ").filter((w) => w.length > 2));
+            const setB = new Set(normalizeRefTitle(b).split(" ").filter((w) => w.length > 2));
+            if (setA.size === 0 || setB.size === 0) return 0;
+            let inter = 0;
+            setA.forEach((w) => { if (setB.has(w)) inter++; });
+            const union = setA.size + setB.size - inter;
+            return union > 0 ? inter / union : 0;
+        }
+
+        function filterZoteroReferences(refs, opts = {}) {
+            const list = Array.isArray(refs) ? refs : webZoteroRefs;
+            const col = opts.collection || "All";
+            const tag = opts.tag || "All";
+            const q = String(opts.query || "").trim().toLowerCase();
+
+            return list.filter((ref) => {
+                if (col !== "All" && !(ref.collections || []).includes(col)) return false;
+                if (tag !== "All" && !(ref.tags || []).includes(tag)) return false;
+                if (q) {
+                    const hay = [
+                        ref.key, ref.title, ref.author, ref.year, ref.journal,
+                        ref.publisher, ref.doi, ...(ref.collections || []), ...(ref.tags || [])
+                    ].join(" ").toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+        }
+
+        function findDuplicateReferences(refs) {
+            const list = Array.isArray(refs) ? refs : webZoteroRefs;
+            const visited = new Set();
+            const clusters = [];
+
+            for (let i = 0; i < list.length; i++) {
+                if (visited.has(i)) continue;
+                const a = list[i];
+                const doiA = normalizeDoi(a.doi);
+                const titleA = normalizeRefTitle(a.title);
+                const groupIndices = [i];
+                let reason = "";
+
+                for (let j = i + 1; j < list.length; j++) {
+                    if (visited.has(j)) continue;
+                    const b = list[j];
+                    const doiB = normalizeDoi(b.doi);
+                    const titleB = normalizeRefTitle(b.title);
+                    if (doiA && doiB && doiA === doiB) {
+                        groupIndices.push(j);
+                        reason = `Matching DOI (${doiA})`;
+                    } else if (titleA && titleB && titleA === titleB && String(a.year || "") === String(b.year || "")) {
+                        groupIndices.push(j);
+                        reason = `Matching Title + Year (${a.year || "n.d."})`;
+                    } else if (
+                        titleA && titleB &&
+                        String(a.year || "") === String(b.year || "") &&
+                        titleJaccardSimilarity(titleA, titleB) >= 0.85
+                    ) {
+                        groupIndices.push(j);
+                        reason = `High Title Similarity + Year (${a.year || "n.d."})`;
+                    }
+                }
+                if (groupIndices.length > 1) {
+                    groupIndices.forEach((idx) => visited.add(idx));
+                    const members = groupIndices.map((idx) => list[idx]);
+                    clusters.push({
+                        clusterId: clusters.length + 1,
+                        reason,
+                        refs: members,
+                        keys: members.map((r) => r.key)
+                    });
+                }
+            }
+            return clusters;
+        }
+
+        function mergeReferenceRecords(records) {
+            const list = Array.isArray(records) ? records.filter(Boolean) : [];
+            if (list.length === 0) return null;
+            const pickLongest = (field) => {
+                let best = "";
+                list.forEach((r) => {
+                    const v = String(r[field] || "").trim();
+                    if (v.length > best.length) best = v;
+                });
+                return best;
+            };
+            const mergedCollections = Array.from(new Set(list.flatMap((r) => r.collections || []).filter(Boolean)));
+            const mergedTags = Array.from(new Set(list.flatMap((r) => r.tags || []).filter(Boolean)));
+            const cleanDoi = list.map((r) => normalizeDoi(r.doi)).find(Boolean) || "";
+            const primary = list[0];
+            return {
+                key: primary.key,
+                type: primary.type || "article",
+                title: pickLongest("title"),
+                author: pickLongest("author"),
+                year: pickLongest("year"),
+                journal: pickLongest("journal"),
+                publisher: pickLongest("publisher"),
+                volume: pickLongest("volume"),
+                issue: pickLongest("issue"),
+                pages: pickLongest("pages"),
+                doi: cleanDoi,
+                url: pickLongest("url"),
+                collections: mergedCollections,
+                tags: mergedTags,
+                mergedKeys: Array.from(new Set(list.slice(1).map((r) => r.key).concat(list.flatMap((r) => r.mergedKeys || []))))
+            };
+        }
+
+        function mergeDuplicateCluster(refs, keysToMerge) {
+            const list = Array.isArray(refs) ? refs.slice() : webZoteroRefs.slice();
+            const keySet = new Set(keysToMerge || []);
+            if (keySet.size < 2) return { refs: list, mergedCount: 0 };
+            const targets = list.filter((r) => keySet.has(r.key));
+            if (targets.length < 2) return { refs: list, mergedCount: 0 };
+            const canonical = mergeReferenceRecords(targets);
+            let inserted = false;
+            const out = [];
+            list.forEach((r) => {
+                if (keySet.has(r.key)) {
+                    if (!inserted) {
+                        out.push(canonical);
+                        inserted = true;
+                    }
+                } else {
+                    out.push(r);
+                }
+            });
+            return { refs: out, mergedCount: targets.length - 1, canonical };
+        }
+
+        function mergeAllDuplicateReferences(refs) {
+            let current = Array.isArray(refs) ? refs.slice() : webZoteroRefs.slice();
+            const clusters = findDuplicateReferences(current);
+            let totalMerged = 0;
+            clusters.forEach((cl) => {
+                const res = mergeDuplicateCluster(current, cl.keys);
+                current = res.refs;
+                totalMerged += res.mergedCount;
+            });
+            return { refs: current, mergedCount: totalMerged, clustersMerged: clusters.length };
+        }
+
+        function parseBibtexEntriesSimple(bibText) {
+            const entries = [];
+            const src = String(bibText || "");
+            const entryRx = /@(\w+)\s*\{\s*([^,\s]+)\s*,([\s\S]*?)\n\s*\}(?=\s*(?:@|\s*$))/g;
+            let m;
+            while ((m = entryRx.exec(src + "\n")) !== null) {
+                const entryType = m[1].toLowerCase();
+                const key = m[2].trim();
+                const body = m[3];
+                const fields = {};
+                const fieldRx = /([a-zA-Z0-9_-]+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|(\d+))/g;
+                let fm;
+                while ((fm = fieldRx.exec(body)) !== null) {
+                    const fk = fm[1].toLowerCase();
+                    const fv = (fm[2] !== undefined ? fm[2] : (fm[3] !== undefined ? fm[3] : fm[4])) || "";
+                    fields[fk] = fv.replace(/^\{+|\}+$/g, "").trim();
+                }
+                const cols = fields["mendeley-groups"]
+                    ? fields["mendeley-groups"].split(/[;,]/).map((s) => s.trim()).filter(Boolean)
+                    : ["Imported"];
+                const tags = fields["mendeley-tags"]
+                    ? fields["mendeley-tags"].split(/[;,]/).map((s) => s.trim()).filter(Boolean)
+                    : (fields.keywords ? fields.keywords.split(/[;,]/).map((s) => s.trim()).filter(Boolean) : []);
+                entries.push({
+                    key,
+                    type: entryType,
+                    title: fields.title || key,
+                    author: fields.author || "Unknown Author",
+                    year: fields.year || "",
+                    journal: fields.journal || fields.booktitle || "",
+                    publisher: fields.publisher || "",
+                    volume: fields.volume || "",
+                    issue: fields.number || "",
+                    pages: fields.pages || "",
+                    doi: normalizeDoi(fields.doi || ""),
+                    url: fields.url || "",
+                    collections: cols,
+                    tags
+                });
+            }
+            return entries;
+        }
+
+        function cleanMendeleyBibtex(rawBibtex) {
+            const fixes = [];
+            let text = String(rawBibtex == null ? "" : rawBibtex);
+            if (text.charCodeAt(0) === 0xFEFF) {
+                text = text.slice(1);
+                fixes.push("Stripped UTF-8 BOM");
+            }
+            if (text.includes("\r\n")) {
+                text = text.replace(/\r\n/g, "\n");
+                fixes.push("Normalized CRLF line endings");
+            }
+            // Extract mendeley-groups/tags before stripping private Mendeley fields
+            const preParsed = parseBibtexEntriesSimple(
+                text.replace(/@(\w+)\s*\{\s*([^,\n]+?)\s*,/g, (_m, tp, k) => `@${tp}{${k.replace(/[^A-Za-z0-9_-]+/g, "")},`)
+            );
+
+            // 1. Sanitize invalid whitespace/colon characters inside BibTeX citekeys
+            text = text.replace(/@(\w+)\s*\{\s*([^,\n]+?)\s*,/g, (full, entryType, rawKey) => {
+                const cleanKey = rawKey.trim().replace(/[^A-Za-z0-9_.-]+/g, "");
+                if (cleanKey !== rawKey.trim()) {
+                    fixes.push(`Sanitized citekey "${rawKey.trim()}" -> "${cleanKey}"`);
+                    return `@${entryType}{${cleanKey},`;
+                }
+                return full;
+            });
+
+            // 2. Unwrap redundant triple title braces {{{...}}} -> {{...}}
+            const tripleTitleRx = /(title\s*=\s*)\{\{\{([\s\S]*?)\}\}\}/gi;
+            if (tripleTitleRx.test(text)) {
+                text = text.replace(tripleTitleRx, "$1{{$2}}");
+                fixes.push("Unwrapped redundant Mendeley triple braces on title");
+            }
+
+            // 3. Unescape Mendeley double-braced symbols {\%}, {\_}, {\&}, {\#} & {\textbackslash}
+            const doubleEscRx = /\{\\([%_&#$])\}/g;
+            if (doubleEscRx.test(text)) {
+                text = text.replace(doubleEscRx, "\\$1");
+                fixes.push("Repaired Mendeley double-braced LaTeX escapes ({\\%}, {\\_}, {\\&})");
+            }
+            if (/\{\\textbackslash\}/g.test(text)) {
+                text = text.replace(/\{\\textbackslash\}/g, "\\textbackslash{}");
+                fixes.push("Normalized Mendeley {\\textbackslash} sequence");
+            }
+
+            // 4. Repair corrupted DOIs & URLs (strip https://doi.org/ prefix and unescape \_ and \%)
+            text = text.replace(/(doi\s*=\s*\{)([^}]+)(\})/gi, (full, pre, val, post) => {
+                const clean = normalizeDoi(val);
+                if (clean && clean !== val.trim()) {
+                    fixes.push(`Normalized corrupted DOI "${val.trim()}" -> "${clean}"`);
+                    return `${pre}${clean}${post}`;
+                }
+                return full;
+            });
+            text = text.replace(/(url\s*=\s*\{)([^}]+)(\})/gi, (full, pre, val, post) => {
+                const cleanUrl = val.trim().replace(/\\_/g, "_").replace(/\\%/g, "%");
+                if (cleanUrl !== val.trim()) {
+                    fixes.push("Unescaped Mendeley LaTeX escapes in URL field");
+                    return `${pre}${cleanUrl}${post}`;
+                }
+                return full;
+            });
+
+            // 5. Normalize page ranges single hyphen -> en-dash (100-120 -> 100--120)
+            text = text.replace(/(pages\s*=\s*\{)(\d+)\s*-\s*(\d+)(\})/gi, (_m, pre, p1, p2, post) => {
+                fixes.push(`Normalized page range ${p1}-${p2} -> ${p1}--${p2}`);
+                return `${pre}${p1}--${p2}${post}`;
+            });
+
+            // 6. Strip broken local Mendeley file paths & private mendeley-* bloat fields
+            const fileFieldRx = /^[ \t]*file\s*=\s*\{[^}]*\},?[ \t]*\n?/gim;
+            if (fileFieldRx.test(text)) {
+                text = text.replace(fileFieldRx, "");
+                fixes.push("Stripped broken local Mendeley file={:...} path field");
+            }
+            const mendeleyMetaRx = /^[ \t]*mendeley-(?:groups|tags)\s*=\s*\{[^}]*\},?[ \t]*\n?/gim;
+            if (mendeleyMetaRx.test(text)) {
+                text = text.replace(mendeleyMetaRx, "");
+                fixes.push("Extracted & removed non-standard mendeley-groups/mendeley-tags fields");
+            }
+
+            // 7. Remove trailing comma before closing brace
+            const trailingCommaRx = /,(\s*\n\s*\})/g;
+            if (trailingCommaRx.test(text)) {
+                text = text.replace(trailingCommaRx, "$1");
+                fixes.push("Removed stray trailing comma before entry closing brace");
+            }
+
+            const cleanedEntries = parseBibtexEntriesSimple(text).map((entry, idx) => {
+                const meta = preParsed[idx];
+                if (meta) {
+                    if (meta.collections && meta.collections.length) entry.collections = meta.collections;
+                    if (meta.tags && meta.tags.length) entry.tags = meta.tags;
+                }
+                return entry;
+            });
+
+            return {
+                cleaned: text.trim(),
+                fixes,
+                fixCount: fixes.length,
+                entries: cleanedEntries
+            };
+        }
+
+        function exportReferencesToRis(refs) {
+            const list = Array.isArray(refs) ? refs : webZoteroRefs;
+            const typeMap = {
+                article: "JOUR",
+                book: "BOOK",
+                inproceedings: "CONF",
+                conference: "CONF",
+                incollection: "CHAP",
+                phdthesis: "THES"
+            };
+            return list.map((r) => {
+                const lines = [];
+                lines.push(`TY  - ${typeMap[String(r.type || "article").toLowerCase()] || "GEN"}`);
+                if (r.key) lines.push(`ID  - ${r.key}`);
+                if (r.title) lines.push(`TI  - ${r.title}`);
+                const authors = String(r.author || "").split(/\s+and\s+/i).map((a) => a.trim()).filter(Boolean);
+                authors.forEach((a) => lines.push(`AU  - ${a}`));
+                if (r.year) lines.push(`PY  - ${r.year}`);
+                if (r.journal) lines.push(`JO  - ${r.journal}`);
+                if (r.publisher) lines.push(`PB  - ${r.publisher}`);
+                if (r.volume) lines.push(`VL  - ${r.volume}`);
+                if (r.issue) lines.push(`IS  - ${r.issue}`);
+                if (r.pages) {
+                    const pm = String(r.pages).split(/--|-/);
+                    if (pm[0]) lines.push(`SP  - ${pm[0].trim()}`);
+                    if (pm[1]) lines.push(`EP  - ${pm[1].trim()}`);
+                }
+                const doi = normalizeDoi(r.doi);
+                if (doi) lines.push(`DO  - ${doi}`);
+                if (r.url) lines.push(`UR  - ${r.url}`);
+                (r.tags || []).forEach((t) => lines.push(`KW  - ${t}`));
+                (r.collections || []).forEach((c) => lines.push(`N1  - Collection: ${c}`));
+                lines.push("ER  - ");
+                return lines.join("\n");
+            }).join("\n\n") + "\n";
+        }
+
+        function parseAuthorToCsl(authorStr) {
+            return String(authorStr || "").split(/\s+and\s+/i).map((raw) => raw.trim()).filter(Boolean).map((name) => {
+                if (name.includes(",")) {
+                    const parts = name.split(",");
+                    return { family: parts[0].trim(), given: parts.slice(1).join(",").trim() };
+                }
+                const tokens = name.split(/\s+/);
+                if (tokens.length === 1) return { family: tokens[0] };
+                return { family: tokens[tokens.length - 1], given: tokens.slice(0, -1).join(" ") };
+            });
+        }
+
+        function exportReferencesToCslJson(refs) {
+            const list = Array.isArray(refs) ? refs : webZoteroRefs;
+            const cslTypeMap = {
+                article: "article-journal",
+                book: "book",
+                inproceedings: "paper-conference",
+                conference: "paper-conference",
+                incollection: "chapter",
+                phdthesis: "thesis"
+            };
+            const items = list.map((r) => {
+                const item = {
+                    id: r.key,
+                    type: cslTypeMap[String(r.type || "article").toLowerCase()] || "article-journal",
+                    title: r.title || "",
+                    author: parseAuthorToCsl(r.author)
+                };
+                const yrNum = parseInt(r.year, 10);
+                if (!isNaN(yrNum)) {
+                    item.issued = { "date-parts": [[yrNum]] };
+                }
+                if (r.journal) item["container-title"] = r.journal;
+                if (r.publisher) item.publisher = r.publisher;
+                if (r.volume) item.volume = String(r.volume);
+                if (r.issue) item.issue = String(r.issue);
+                if (r.pages) item.page = String(r.pages).replace(/--/g, "-");
+                const doi = normalizeDoi(r.doi);
+                if (doi) item.DOI = doi;
+                if (r.url) item.URL = r.url;
+                if (r.tags && r.tags.length) item.keyword = r.tags.join(", ");
+                if (r.collections && r.collections.length) item.note = `Collections: ${r.collections.join("; ")}`;
+                return item;
+            });
+            return JSON.stringify(items, null, 2);
+        }
+
+        function exportReferencesToBibtex(refs) {
+            const list = Array.isArray(refs) ? refs : webZoteroRefs;
+            return list.map((r) => {
+                const lines = [`@${r.type || "article"}{${r.key},`];
+                if (r.title) lines.push(`  title = {{${r.title}}},`);
+                if (r.author) lines.push(`  author = {${r.author}},`);
+                if (r.journal) lines.push(`  journal = {${r.journal}},`);
+                if (r.publisher) lines.push(`  publisher = {${r.publisher}},`);
+                if (r.year) lines.push(`  year = {${r.year}},`);
+                if (r.volume) lines.push(`  volume = {${r.volume}},`);
+                if (r.issue) lines.push(`  number = {${r.issue}},`);
+                if (r.pages) lines.push(`  pages = {${r.pages}},`);
+                const doi = normalizeDoi(r.doi);
+                if (doi) lines.push(`  doi = {${doi}},`);
+                if (r.tags && r.tags.length) lines.push(`  keywords = {${r.tags.join(", ")}},`);
+                const lastIdx = lines.length - 1;
+                if (lastIdx > 0 && lines[lastIdx].endsWith(",")) {
+                    lines[lastIdx] = lines[lastIdx].slice(0, -1);
+                }
+                lines.push("}");
+                return lines.join("\n");
+            }).join("\n\n") + "\n";
+        }
+
+        function setZoteroCollectionFilter(col) {
+            webZoteroActiveCollection = col || "All";
+            renderZoteroStudio();
+        }
+
+        function setZoteroTagFilter(tag) {
+            webZoteroActiveTag = tag || "All";
+            renderZoteroStudio();
+        }
+
+        function renderZoteroStudio() {
+            const colEl = document.getElementById("zotero-collection-chips");
+            const tagEl = document.getElementById("zotero-tag-chips");
+            const listEl = document.getElementById("ref-list-container");
+            const statsEl = document.getElementById("zotero-lib-stats");
+            const searchEl = document.getElementById("ref-search-input");
+            if (!colEl && !tagEl && !listEl) return [];
+
+            const collections = ["All", ...Array.from(new Set(webZoteroRefs.flatMap((r) => r.collections || []).filter(Boolean))).sort()];
+            const tags = ["All", ...Array.from(new Set(webZoteroRefs.flatMap((r) => r.tags || []).filter(Boolean))).sort()];
+
+            if (!collections.includes(webZoteroActiveCollection)) webZoteroActiveCollection = "All";
+            if (!tags.includes(webZoteroActiveTag)) webZoteroActiveTag = "All";
+
+            if (colEl) {
+                colEl.innerHTML = `<span class="zotero-chip-label">Collections:</span>` +
+                    collections.map((c) => {
+                        const cls = c === webZoteroActiveCollection ? "zotero-chip active" : "zotero-chip";
+                        return `<button type="button" class="${cls}" data-collection="${escapeHtml(c)}" onclick="setZoteroCollectionFilter(${JSON.stringify(c)})">${escapeHtml(c)}</button>`;
+                    }).join("");
+            }
+            if (tagEl) {
+                tagEl.innerHTML = `<span class="zotero-chip-label">Tags:</span>` +
+                    tags.map((t) => {
+                        const cls = t === webZoteroActiveTag ? "zotero-chip active" : "zotero-chip";
+                        const lbl = t === "All" ? "All Tags" : `#${t}`;
+                        return `<button type="button" class="${cls}" data-tag="${escapeHtml(t)}" onclick="setZoteroTagFilter(${JSON.stringify(t)})">${escapeHtml(lbl)}</button>`;
+                    }).join("");
+            }
+
+            const query = searchEl ? searchEl.value : "";
+            const filtered = filterZoteroReferences(webZoteroRefs, {
+                collection: webZoteroActiveCollection,
+                tag: webZoteroActiveTag,
+                query
+            });
+
+            if (statsEl) {
+                const dups = findDuplicateReferences(webZoteroRefs);
+                statsEl.textContent = `${filtered.length}/${webZoteroRefs.length} references • ${collections.length - 1} collections • ${dups.length} duplicate cluster(s)`;
+            }
+
+            if (listEl) {
+                if (filtered.length === 0) {
+                    listEl.innerHTML = `<div class="ref-item"><div class="ref-meta"><h4>No matching references</h4><p>Adjust your search query, collection filter, or tag filter.</p></div></div>`;
+                } else {
+                    listEl.innerHTML = filtered.map((r) => {
+                        const venue = r.journal || r.publisher || "Academic Reference";
+                        const doiClean = normalizeDoi(r.doi);
+                        const doiFrag = doiClean ? ` • DOI: <code>${escapeHtml(doiClean)}</code>` : "";
+                        const colBadges = (r.collections || []).map((c) => `<span class="zotero-badge">📁 ${escapeHtml(c)}</span>`).join("");
+                        const tagBadges = (r.tags || []).map((t) => `<span class="zotero-badge">#${escapeHtml(t)}</span>`).join("");
+                        return `<div class="ref-item" data-ref="${escapeHtml(r.key)}">` +
+                            `<div class="ref-meta">` +
+                            `<h4>${escapeHtml(r.author)} (${escapeHtml(r.year || "n.d.")}) — ${escapeHtml(r.title)}</h4>` +
+                            `<p>Citation Key: <code>[@${escapeHtml(r.key)}]</code> • ${escapeHtml(venue)}${doiFrag}</p>` +
+                            `<div style="margin-top:5px;">${colBadges}${tagBadges}</div>` +
+                            `</div>` +
+                            `<button type="button" class="copy-btn" onclick="copyCitation(${JSON.stringify(`[@${r.key}]`)})">Insert Citation</button>` +
+                            `</div>`;
+                    }).join("");
+                }
+            }
+            return filtered;
+        }
+
+        function scanZoteroDuplicates() {
+            const panel = document.getElementById("zotero-duplicates-panel");
+            const clusters = findDuplicateReferences(webZoteroRefs);
+            if (panel) {
+                panel.style.display = "block";
+                if (clusters.length === 0) {
+                    panel.innerHTML = `<div style="font-size:0.84rem; color:var(--emerald); font-weight:600;">✓ Zero duplicate references detected across ${webZoteroRefs.length} entries.</div>`;
+                } else {
+                    const cards = clusters.map((cl) =>
+                        `<div class="zotero-dup-card" data-dup-cluster="${cl.clusterId}">` +
+                        `<div><strong>Duplicate Cluster #${cl.clusterId}</strong> (${escapeHtml(cl.reason)})<br>` +
+                        `<span style="color:var(--text-muted);">Keys: ${cl.keys.map((k) => `<code>${escapeHtml(k)}</code>`).join(" + ")}</span></div>` +
+                        `<button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="mergeZoteroClusterUi(${JSON.stringify(cl.keys)})">🔀 Merge Cluster</button>` +
+                        `</div>`
+                    ).join("");
+                    panel.innerHTML = `<div style="font-size:0.84rem; font-weight:700; color:var(--amber);">⚠ Found ${clusters.length} duplicate cluster(s) ready to merge:</div>${cards}`;
+                }
+            }
+            return clusters;
+        }
+
+        function mergeZoteroClusterUi(keys) {
+            const res = mergeDuplicateCluster(webZoteroRefs, keys);
+            webZoteroRefs = res.refs;
+            renderZoteroStudio();
+            scanZoteroDuplicates();
+            showStudioToast("Duplicates Merged", `Merged ${res.mergedCount} duplicate reference(s) into canonical entry [@${res.canonical ? res.canonical.key : ""}].`);
+            return res;
+        }
+
+        function mergeAllZoteroDuplicatesUi() {
+            const res = mergeAllDuplicateReferences(webZoteroRefs);
+            webZoteroRefs = res.refs;
+            renderZoteroStudio();
+            scanZoteroDuplicates();
+            showStudioToast("Library Deduplicated", `Merged ${res.mergedCount} duplicate record(s) across ${res.clustersMerged} cluster(s).`);
+            return res;
+        }
+
+        function toggleMendeleyCleanerPanel(forceOpen) {
+            const panel = document.getElementById("zotero-mendeley-panel");
+            if (!panel) return false;
+            const nextOpen = forceOpen !== undefined ? !!forceOpen : (panel.style.display === "none" || !panel.style.display);
+            panel.style.display = nextOpen ? "block" : "none";
+            return nextOpen;
+        }
+
+        function runMendeleyCleanerUi() {
+            const inputEl = document.getElementById("zotero-mendeley-input");
+            const reportEl = document.getElementById("zotero-mendeley-report");
+            const res = cleanMendeleyBibtex(inputEl ? inputEl.value : "");
+            if (inputEl) inputEl.value = res.cleaned;
+            if (reportEl) {
+                reportEl.innerHTML = res.fixCount > 0
+                    ? `<strong style="color:var(--emerald);">✓ Applied ${res.fixCount} Mendeley repair(s):</strong> ${res.fixes.map((f) => escapeHtml(f)).join(" • ")}`
+                    : `<span style="color:var(--emerald);">✓ BibTeX is already clean (0 corruptions detected).</span>`;
+            }
+            return res;
+        }
+
+        function importCleanedMendeleyUi() {
+            const res = runMendeleyCleanerUi();
+            let added = 0;
+            res.entries.forEach((entry) => {
+                if (!webZoteroRefs.some((r) => r.key === entry.key)) {
+                    webZoteroRefs.push(entry);
+                    added++;
+                }
+            });
+            renderZoteroStudio();
+            showStudioToast("Mendeley BibTeX Imported", `Cleaned (${res.fixCount} fixes) and imported ${added} reference(s) into your library.`);
+            return { added, fixCount: res.fixCount };
+        }
+
+        async function exportZoteroRisToDisk() {
+            const ris = exportReferencesToRis(webZoteroRefs);
+            const spec = {
+                handleKey: "zotero_ris",
+                content: ris,
+                suggestedName: "references.ris",
+                mimeType: "application/x-research-info-systems;charset=utf-8",
+                pickerMime: "text/plain",
+                description: "RIS Bibliographic Export (.ris)",
+                extensions: [".ris"]
+            };
+            const ok = await writeTextToDisk(spec, (name) => `● Exported RIS (${name})`);
+            if (ok) {
+                showStudioToast("RIS Exported", `Exported ${webZoteroRefs.length} reference(s) in standard RIS format (${ris.length.toLocaleString()} chars).`);
+            }
+            return ok;
+        }
+
+        async function exportZoteroCslJsonToDisk() {
+            const csl = exportReferencesToCslJson(webZoteroRefs);
+            const spec = {
+                handleKey: "zotero_csljson",
+                content: csl,
+                suggestedName: "references.csl.json",
+                mimeType: "application/vnd.citationstyles.csl+json;charset=utf-8",
+                pickerMime: "application/json",
+                description: "CSL-JSON Bibliographic Export (.json)",
+                extensions: [".json"]
+            };
+            const ok = await writeTextToDisk(spec, (name) => `● Exported CSL-JSON (${name})`);
+            if (ok) {
+                showStudioToast("CSL-JSON Exported", `Exported ${webZoteroRefs.length} reference(s) in CSL-JSON 1.0 format (${csl.length.toLocaleString()} chars).`);
+            }
+            return ok;
+        }
+
+        async function exportZoteroBibtexToDisk() {
+            const bib = exportReferencesToBibtex(webZoteroRefs);
+            const spec = {
+                handleKey: "zotero_bib",
+                content: bib,
+                suggestedName: "references.bib",
+                mimeType: "application/x-bibtex;charset=utf-8",
+                pickerMime: "text/plain",
+                description: "Clean BibTeX Library (.bib)",
+                extensions: [".bib"]
+            };
+            return writeTextToDisk(spec, (name) => `● Exported Clean BibTeX (${name})`);
         }
 
         // =====================================================================
@@ -15343,6 +17679,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof runWebSqlQueryUi === "function") runWebSqlQueryUi();
             if (typeof syncSlidesFromMarkdown === "function") syncSlidesFromMarkdown(true);
             if (typeof renderWebNotebookStudio === "function") renderWebNotebookStudio();
+            if (typeof renderZoteroStudio === "function") renderZoteroStudio();
         });
 
     </script>
