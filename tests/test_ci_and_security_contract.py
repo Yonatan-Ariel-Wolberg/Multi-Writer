@@ -170,6 +170,8 @@ class TestWorkflowSecurityAndCIContract(unittest.TestCase):
             "clamav",
             "freshclam",
             "clamscan",
+            "--alert-exceeds-max=yes",
+            "allow_overwrite_prerelease",
             "actions/attest-build-provenance@v4",
             "subject-path:",
             "Multi-Writer-sbom.spdx.json",
@@ -254,6 +256,8 @@ class TestFailClosedInstallersAndMirrors(unittest.TestCase):
         for rel in ("install.ps1", "docs/install.ps1"):
             ps1 = _read(rel)
             self.assertIn("[switch]$SkipChecksum", ps1, rel)
+            self.assertIn("[switch]$FromSource", ps1, rel)
+            self.assertIn("Assert-NativeSuccess", ps1, rel)
             self.assertIn("Refusing to install unverified binary", ps1, rel)
             self.assertIn("SHA-256 verified ($artifact): $actualHash", ps1, rel)
             self.assertIn('if ($_.Exception.Message -like "SHA-256*")', ps1, rel)
@@ -263,6 +267,8 @@ class TestFailClosedInstallersAndMirrors(unittest.TestCase):
         for rel in ("install.sh", "docs/install.sh"):
             sh = _read(rel)
             self.assertIn("--skip-checksum", sh, rel)
+            self.assertIn("--source", sh, rel)
+            self.assertIn("check_binary_arch_compat", sh, rel)
             self.assertIn("Refusing to install unverified binary", sh, rel)
             self.assertIn("SHA-256 verified (${artifact_name}): ${actual}", sh, rel)
             self.assertNotIn("skipping checksum verification", sh.lower(), rel)

@@ -19,11 +19,21 @@ Key Invariants & Design Notes:
       PDF so vector figure-axis labels rasterized into PNGs do not mask real drift.
 """
 
+import logging
 import os
 import re
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Set
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.auditor.pdf_docx_parity")
+except Exception:
+    _logger = logging.getLogger("multiwriter.auditor.pdf_docx_parity")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
 
 
 W_URI = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -65,7 +75,33 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
     table_texts: List[str] = []
     headings: List[str] = []
     omml_count = len(root.findall(".//m:oMath", NS))
-    tables_count = len(root.findall(".//w:tbl", NS))
+    all_tbls = root.findall(".//w:tbl", NS)
+    tables_count = len(all_tbls)
+    data_tables_count = 0
+    for tbl in all_tbls:
+        t_rows = tbl.findall("./w:tr", NS) or tbl.findall(".//w:tr", NS)
+        if not t_rows:
+            continue
+        tblPr = tbl.find("w:tblPr", NS)
+        tblBorders = tblPr.find("w:tblBorders", NS) if tblPr is not None else None
+        explicitly_borderless = False
+        has_visible_borders = False
+        if tblBorders is not None:
+            b_els = list(tblBorders)
+            if b_els:
+                vis = [b for b in b_els if (b.get(W + "val") or "").strip().lower() not in ("", "none", "nil")]
+                has_visible_borders = len(vis) > 0
+                explicitly_borderless = not has_visible_borders
+        is_layout = False
+        if len(t_rows) == 1:
+            if explicitly_borderless:
+                is_layout = True
+            elif not has_visible_borders and (len(t_rows[0].findall("./w:tc", NS)) == 1 or tbl.find(".//m:oMath", NS) is not None):
+                is_layout = True
+        elif explicitly_borderless and all(r.find(".//m:oMath", NS) is not None for r in t_rows):
+            is_layout = True
+        if not is_layout:
+            data_tables_count += 1
 
     # Track object IDs of paragraphs nested inside <w:tbl> to separate prose vs table metrics
     table_para_ids: Set[int] = set()
@@ -103,8 +139,8 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
                 docx_geometry["page_height_in"] = h_in
                 docx_geometry["page_width_mm"] = round(w_in * 25.4, 2)
                 docx_geometry["page_height_mm"] = round(h_in * 25.4, 2)
-            except ValueError:
-                pass
+            except ValueError as exc:
+                log_suppressed(_logger, "Failed parsing DOCX pgSz dimensions", exc)
         pg_mar = sect_pr.find("w:pgMar", NS)
         if pg_mar is not None:
             margins_in: Dict[str, float] = {}
@@ -113,8 +149,8 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
                 if raw_v is not None:
                     try:
                         margins_in[side] = round(int(raw_v) / 1440.0, 4)
-                    except ValueError:
-                        pass
+                    except ValueError as exc:
+                        log_suppressed(_logger, f"Failed parsing DOCX margin {side!r}", exc)
             if margins_in:
                 docx_geometry["margins_in"] = margins_in
 
@@ -124,10 +160,39 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
         "table_text": "\n".join(table_texts),
         "headings": headings,
         "tables": tables_count,
+        "data_tables": data_tables_count,
         "media": media_count,
         "omml_blocks": omml_count,
         "geometry": docx_geometry,
     }
+
+
+def _count_pdf_images(reader) -> int:
+    """Count real embedded `/Subtype /Image` XObjects across all pages of a `pypdf.PdfReader`."""
+    total_imgs = 0
+    for page in reader.pages:
+        page_imgs = 0
+        try:
+            resources = page.get("/Resources")
+            if resources is not None:
+                res_obj = resources.get_object() if hasattr(resources, "get_object") else resources
+                xobjects = res_obj.get("/XObject") if isinstance(res_obj, dict) else None
+                if xobjects is not None:
+                    x_obj = xobjects.get_object() if hasattr(xobjects, "get_object") else xobjects
+                    if isinstance(x_obj, dict):
+                        for _name, ref in x_obj.items():
+                            item = ref.get_object() if hasattr(ref, "get_object") else ref
+                            if isinstance(item, dict) and str(item.get("/Subtype", "")) == "/Image":
+                                page_imgs += 1
+        except Exception as exc:
+            log_suppressed(_logger, "Failed inspecting PDF page XObject resources for image count", exc)
+        if page_imgs == 0:
+            try:
+                page_imgs = len(getattr(page, "images", []) or [])
+            except Exception as exc:
+                log_suppressed(_logger, "Failed querying pypdf page.images count", exc)
+        total_imgs += page_imgs
+    return total_imgs
 
 
 def _extract_pdf_full(pdf_path: str) -> Dict[str, Any]:
@@ -135,6 +200,7 @@ def _extract_pdf_full(pdf_path: str) -> Dict[str, Any]:
 
     reader = PdfReader(pdf_path)
     pages_txt = [(p.extract_text() or "") for p in reader.pages]
+    pdf_images = _count_pdf_images(reader)
     pdf_geometry: Dict[str, Any] = {}
     if reader.pages:
         try:
@@ -147,10 +213,11 @@ def _extract_pdf_full(pdf_path: str) -> Dict[str, Any]:
                 "page_width_mm": round(w_in * 25.4, 2),
                 "page_height_mm": round(h_in * 25.4, 2),
             }
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Failed extracting PDF mediabox geometry", exc)
     return {
         "pages": len(reader.pages),
+        "images": pdf_images,
         "text": "\n".join(pages_txt),
         "geometry": pdf_geometry,
     }
@@ -185,12 +252,17 @@ def audit_pdf_docx_parity(
         "pdf_path": pdf_path,
         "docx_path": docx_path,
         "pdf_engine_used": pdf_engine_used,
+        "parity_tier": "text_only_fallback" if pdf_engine_used == "builtin" else "full",
+        "degraded_features": [],
+        "certification_reason": "",
         "layout_geometry": dict(layout_geometry) if layout_geometry else {},
         "pdf_pages": 0,
+        "pdf_images": 0,
         "pdf_word_count": 0,
         "docx_word_count": 0,
         "word_count_ratio": 0.0,
         "docx_tables": 0,
+        "docx_data_tables": 0,
         "docx_images": 0,
         "docx_headings": 0,
         "docx_omml_blocks": 0,
@@ -247,9 +319,11 @@ def audit_pdf_docx_parity(
     docx_words = re.findall(r"\b[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*\b", docx_norm)
 
     results["pdf_pages"] = pdf_data["pages"]
+    results["pdf_images"] = pdf_data["images"]
     results["pdf_word_count"] = len(pdf_words)
     results["docx_word_count"] = len(docx_words)
     results["docx_tables"] = docx_data["tables"]
+    results["docx_data_tables"] = docx_data.get("data_tables", docx_data["tables"])
     results["docx_images"] = docx_data["media"]
     results["docx_headings"] = len(docx_data["headings"])
     results["docx_omml_blocks"] = docx_data["omml_blocks"]
@@ -381,14 +455,56 @@ def audit_pdf_docx_parity(
             results["findings"].append(f"CRITICAL: Leaked raw LaTeX syntax in DOCX: '{pat}' ({cnt} occurrences)")
 
     # 5. Strict unresolved citation/cross-reference marker gate
-    unresolved_bracket = re.findall(r"\[(?:ch|sec|subsec|fig|tab|eq|app|lst):[A-Za-z0-9_:\-]+\]", docx_data["text"])
-    unresolved_qmark = re.findall(r"\b(?:Figure|Table|Section|Chapter|Appendix|Equation)\s+\?\?", docx_data["text"])
-    unresolved = sorted(set(unresolved_bracket + unresolved_qmark))
+    unresolved_bracket = re.findall(
+        r"\[(?:ch|chap|chapter|sec|subsec|subsubsec|fig|figure|tab|table|eq|eqn|equation|app|appendix|lst|listing|ref):[A-Za-z0-9_:\-]+\]",
+        docx_data["text"],
+    )
+    unresolved_qmark = re.findall(r"\b(?:Figure|Table|Section|Chapter|Appendix|Equation|Listing)\s+\?\?", docx_data["text"])
+    unresolved_eq_qmark = re.findall(r"\(\?\?\)", docx_data["text"])
+    unresolved = sorted(set(unresolved_bracket + unresolved_qmark + unresolved_eq_qmark))
     if unresolved:
         results["unresolved_markers"] = unresolved[:20]
         results["passed"] = False
         results["findings"].append(
             f"CRITICAL: {len(unresolved)} unresolved cross-reference markers in DOCX: {results['unresolved_markers'][:5]}"
         )
+
+    # 6. Honest built-in PDF fallback visual/structural parity gate (P0 #18)
+    # Never certify full parity when pure-Python builtin PDF drops images or flattens OMML math / tables!
+    if pdf_engine_used == "builtin":
+        results["parity_tier"] = "text_only_fallback"
+        degraded: List[str] = []
+        if results["docx_images"] > 0 and results["pdf_images"] < results["docx_images"]:
+            degraded.append("dropped_images")
+            results["findings"].append(
+                f"CRITICAL: Built-in PDF fallback dropped images (DOCX has {results['docx_images']}, PDF embedded {results['pdf_images']})."
+            )
+        elif results["docx_images"] > 0:
+            degraded.append("builtin_self_derived_images")
+            results["findings"].append(
+                f"NOTICE: Built-in PDF fallback embedded {results['pdf_images']} raster image(s) from DOCX without native TeX layout certification."
+            )
+        if results["docx_omml_blocks"] > 0:
+            degraded.append("flattened_omml_math")
+            results["findings"].append(
+                f"CRITICAL: Built-in PDF fallback flattened {results['docx_omml_blocks']} native OMML math block(s) to plain text."
+            )
+        if results["docx_data_tables"] > 0:
+            degraded.append("flattened_tables")
+            results["findings"].append(
+                f"CRITICAL: Built-in PDF fallback flattened {results['docx_data_tables']} structured table(s) to plain text."
+            )
+        results["degraded_features"] = degraded
+        if degraded:
+            results["passed"] = False
+            results["certification_reason"] = (
+                "Built-in pure-Python PDF fallback cannot certify full visual/structural parity ("
+                + ", ".join(degraded)
+                + "); install native TeX/Tectonic or LibreOffice for full certification."
+            )
+        else:
+            results["certification_reason"] = (
+                "Text-only fallback parity verified (no images, tables, or OMML equations present)."
+            )
 
     return results

@@ -21,11 +21,15 @@ Key Invariants & Design Notes:
 
 import os
 import re
+import shutil
+import tempfile
 import threading
+import zipfile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.project import MultiWriterProject, BinderItem
+from ..core.recovery import atomic_write
 from ..export.exporter import ManuscriptExporter
 from ..export.epub_fountain import Epub3Exporter, FountainParser, FountainExporter
 from ..export.quarto_slides import execute_code_chunks, SlideDeckExporter, TypstExporter
@@ -507,6 +511,238 @@ def _safe_audit_openxml(docx_path: str) -> Dict[str, Any]:
         return {"passed": False, "error": str(exc), "findings": [str(exc)]}
 
 
+def _is_valid_docx_archive(docx_path: str) -> bool:
+    """Verify `docx_path` is a non-empty valid ZIP containing `word/document.xml`."""
+    if not docx_path or not os.path.isfile(docx_path) or os.path.getsize(docx_path) < 100:
+        return False
+    try:
+        with zipfile.ZipFile(docx_path, "r") as zf:
+            return "word/document.xml" in zf.namelist()
+    except Exception as exc:
+        log_suppressed(_logger, f"Invalid DOCX archive at {docx_path!r}", exc)
+        return False
+
+
+def _looks_like_latex(text: str) -> bool:
+    """Return True if `text` is a standalone LaTeX document or LaTeX chapter/section fragment."""
+    if not text:
+        return False
+    if r"\documentclass" in text and r"\begin{document}" in text:
+        return True
+    has_latex_struct = bool(re.search(r"\\(?:chapter|section|subsection|documentclass|usepackage)\*?(?:\[[^\]]*\])?\{", text))
+    has_md_headings = bool(re.search(r"^#{1,6}\s+", text, re.MULTILINE))
+    return has_latex_struct and not has_md_headings
+
+
+def _to_markdown_if_latex(text: str) -> str:
+    """Convert LaTeX content to Markdown via `ManuscriptExporter.import_latex()` so raw TeX never leaks."""
+    if not text or not _looks_like_latex(text):
+        return text
+    return ManuscriptExporter.import_latex(text).get("content", text)
+
+
+def _assemble_latex_chunks(chunks: List[str], title: str, author: str) -> str:
+    """Safely assemble 1+ LaTeX items into a single valid LaTeX document with zero double `\\documentclass`."""
+    non_empty = [c.strip() for c in chunks if c and c.strip()]
+    if not non_empty:
+        return ""
+    if len(non_empty) == 1 and r"\documentclass" in non_empty[0] and r"\begin{document}" in non_empty[0]:
+        return non_empty[0]
+
+    # Identify first full LaTeX preamble (if any), and extract bodies from all items cleanly
+    preamble = ""
+    bodies: List[str] = []
+    bib_tail_lines: List[str] = []
+    bib_re = re.compile(
+        r"^[ \t]*\\(?:bibliographystyle|bibliography|printbibliography)(?:\[[^\]]*\])?(?:\{[^}]*\})?[ \t]*$",
+        re.MULTILINE,
+    )
+
+    for chunk in non_empty:
+        m_doc = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", chunk, flags=re.DOTALL)
+        if m_doc:
+            if not preamble:
+                preamble = chunk[: m_doc.start()].rstrip()
+            body_part = m_doc.group(1)
+            # Strip duplicate \maketitle on subsequent items
+            if bodies:
+                body_part = re.sub(r"\\maketitle\b\s*", "", body_part)
+            for bm in bib_re.finditer(body_part):
+                bl = bm.group(0).strip()
+                if bl and bl not in bib_tail_lines:
+                    bib_tail_lines.append(bl)
+            body_part = bib_re.sub("", body_part).strip()
+            if body_part:
+                bodies.append(body_part)
+        else:
+            body_part = chunk
+            for bm in bib_re.finditer(body_part):
+                bl = bm.group(0).strip()
+                if bl and bl not in bib_tail_lines:
+                    bib_tail_lines.append(bl)
+            body_part = bib_re.sub("", body_part).strip()
+            if body_part:
+                bodies.append(body_part)
+
+    joined_body = "\n\n".join(bodies)
+    if not preamble:
+        doc_cls = "report" if re.search(r"\\chapter\*?(?:\[[^\]]*\])?\{", joined_body) else "article"
+        safe_title = (title or "Manuscript").replace("{", "").replace("}", "")
+        safe_author = (author or "Author").replace("{", "").replace("}", "")
+        preamble = "\n".join([
+            f"\\documentclass[11pt,a4paper]{{{doc_cls}}}",
+            "\\usepackage[utf8]{inputenc}",
+            "\\usepackage{amsmath,amssymb}",
+            "\\usepackage{graphicx}",
+            "\\usepackage{booktabs}",
+            "\\usepackage{hyperref}",
+            f"\\title{{{safe_title}}}",
+            f"\\author{{{safe_author}}}",
+        ])
+
+    tail = ("\n\n" + "\n".join(bib_tail_lines)) if bib_tail_lines else ""
+    return f"{preamble}\n\\begin{{document}}\n\n{joined_body}{tail}\n\n\\end{{document}}\n"
+
+
+_LATEX_STAGE_ALLOWED_EXTS = frozenset({
+    ".tex", ".bib", ".cls", ".sty", ".bst", ".def", ".cfg", ".ist",
+    ".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps", ".tif", ".tiff", ".bmp",
+})
+_LATEX_STAGE_SKIP_DIRS = frozenset({
+    ".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules",
+    "exports", "snapshots", "backups", ".multiwriter_cache",
+})
+
+
+def _is_within_project_root(candidate: str, root_dir: str) -> bool:
+    try:
+        real_root = os.path.realpath(os.path.abspath(root_dir))
+        real_cand = os.path.realpath(os.path.abspath(candidate))
+        return os.path.commonpath([real_root, real_cand]) == real_root
+    except (ValueError, OSError):
+        return False
+
+
+def _stage_latex_project_assets(project_root: Optional[str], stage_dir: str) -> int:
+    """Copy project-contained LaTeX assets (`figures/`, `\\input{}` subfiles, `.bib`, `.cls`, `.sty`)
+    into `stage_dir` while strictly enforcing `os.path.realpath` containment inside `project_root`.
+    """
+    if not project_root or not os.path.isdir(project_root):
+        return 0
+    real_root = os.path.realpath(os.path.abspath(project_root))
+    real_stage = os.path.realpath(os.path.abspath(stage_dir))
+    copied = 0
+
+    for dirpath, dirnames, filenames in os.walk(real_root, followlinks=False):
+        # Prune skipped/internal dirs and any symlink directories escaping real_root
+        pruned: List[str] = []
+        for d in sorted(dirnames):
+            if d.startswith(".") or d in _LATEX_STAGE_SKIP_DIRS:
+                continue
+            cand_dir = os.path.join(dirpath, d)
+            if os.path.islink(cand_dir) or not _is_within_project_root(cand_dir, real_root):
+                _logger.warning("Skipped unsafe/symlink directory during LaTeX asset staging: %r", cand_dir)
+                continue
+            if os.path.realpath(cand_dir) == real_stage:
+                continue
+            pruned.append(d)
+        dirnames[:] = pruned
+
+        for fn in sorted(filenames):
+            if fn.startswith("."):
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in _LATEX_STAGE_ALLOWED_EXTS:
+                continue
+            src_path = os.path.join(dirpath, fn)
+            if os.path.islink(src_path) or not _is_within_project_root(src_path, real_root):
+                _logger.warning("Blocked symlink or out-of-root asset during LaTeX staging: %r", src_path)
+                continue
+            rel_path = os.path.relpath(src_path, real_root)
+            if rel_path == "main.tex":
+                continue
+            dest_path = os.path.join(real_stage, rel_path)
+            if not _is_within_project_root(dest_path, real_stage):
+                continue
+            os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+            try:
+                shutil.copy2(src_path, dest_path)
+                copied += 1
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed staging project asset {rel_path!r}", exc)
+    return copied
+
+
+def _resolve_markdown_citations_and_bibliography(
+    md_text: str,
+    ref_manager: Any,
+    style: str = "apa",
+) -> Tuple[str, Optional[str]]:
+    """Resolve Markdown `[@citekey]` / `[@k1; @k2]` citations using `ref_manager` and build a formatted bibliography."""
+    if ref_manager is None or not getattr(ref_manager, "references", None):
+        return md_text, None
+
+    # Protect fenced code blocks and inline code spans before substituting citations
+    stashed: List[str] = []
+
+    def _stash(m: re.Match) -> str:
+        idx = len(stashed)
+        stashed.append(m.group(0))
+        return f"\uE000MWCITEPROT{idx}\uE001"
+
+    work = re.sub(r"```.*?```", _stash, md_text, flags=re.DOTALL)
+    work = re.sub(r"`[^`\n]+`", _stash, work)
+
+    cited_keys: List[str] = []
+    cite_pat = re.compile(r"\[([^\[\]\n]*@[A-Za-z0-9_\-:]+[^\[\]\n]*)\]")
+
+    def _replace_cite(m: re.Match) -> str:
+        inner = m.group(1)
+        keys = re.findall(r"@([A-Za-z0-9_\-:]+)", inner)
+        if not keys:
+            return m.group(0)
+        resolved_parts: List[str] = []
+        any_found = False
+        for k in keys:
+            ref = ref_manager.get(k) if hasattr(ref_manager, "get") else ref_manager.references.get(k)
+            if ref is not None:
+                any_found = True
+                if k not in cited_keys:
+                    cited_keys.append(k)
+                formatted = (
+                    ref_manager.format_citation(k, style=style)
+                    if hasattr(ref_manager, "format_citation")
+                    else f"({ref.authors_display}, {ref.year})"
+                )
+                resolved_parts.append(formatted)
+            else:
+                resolved_parts.append(f"[@{k}]")
+        if not any_found:
+            return m.group(0)
+        if len(resolved_parts) == 1:
+            return resolved_parts[0]
+        if all(p.startswith("(") and p.endswith(")") for p in resolved_parts):
+            return "(" + "; ".join(p[1:-1] for p in resolved_parts) + ")"
+        return " ".join(resolved_parts)
+
+    resolved_md = cite_pat.sub(_replace_cite, work)
+    for idx in range(len(stashed) - 1, -1, -1):
+        resolved_md = resolved_md.replace(f"\uE000MWCITEPROT{idx}\uE001", stashed[idx])
+
+    bib_str: Optional[str] = None
+    if cited_keys:
+        if hasattr(ref_manager, "generate_bibliography"):
+            bib_str = ref_manager.generate_bibliography(cited_keys, style=style)
+        else:
+            bib_lines = []
+            for k in cited_keys:
+                v = ref_manager.references.get(k)
+                if v is not None:
+                    bib_lines.append(f"{v.authors_display} ({v.year}). {v.title}.")
+            bib_str = "\n".join(bib_lines) if bib_lines else None
+    return resolved_md, bib_str
+
+
 def compile_project(
     project: MultiWriterProject,
     selected_item_ids: Sequence[str],
@@ -536,9 +772,20 @@ def compile_project(
         raise ValueError("Output path must not be empty.")
 
     valid_ids = [iid for iid in selected_item_ids if project and iid in project.items]
-    assembled = assemble_manuscript(project, valid_ids)
+    raw_chunks = [((project.get_text(iid) or "").strip()) for iid in valid_ids]
+    raw_chunks = [c for c in raw_chunks if c]
     title = (getattr(project, "title", None) or "Manuscript") if project else "Manuscript"
     author = (getattr(project, "author", None) or "Author") if project else "Author"
+    project_root = getattr(project, "root_dir", None) if project else None
+
+    is_latex_doc = bool(raw_chunks) and (
+        any(r"\documentclass" in c and r"\begin{document}" in c for c in raw_chunks)
+        or all(_looks_like_latex(c) for c in raw_chunks)
+    )
+    if is_latex_doc:
+        assembled = _assemble_latex_chunks(raw_chunks, title=title, author=author)
+    else:
+        assembled = assemble_manuscript(project, valid_ids)
 
     abs_out = os.path.abspath(os.path.expanduser(str(output_path)))
     parent_dir = os.path.dirname(abs_out)
@@ -546,18 +793,26 @@ def compile_project(
         os.makedirs(parent_dir, exist_ok=True)
 
     # Opt-in Quarto {python}/{r} executable code-chunk pre-pass (STRICTLY allow_execute=False by default!)
+    # For `epub`, execute chunks per chapter ONCE inside the epub branch to prevent double execution!
     allow_exec = bool(execute_quarto_chunks)
     chunk_work = quarto_work_dir or (os.path.join(parent_dir or os.getcwd(), "_quarto_chunks") if allow_exec else None)
-    chunk_res = execute_code_chunks(assembled, allow_execute=allow_exec, work_dir=chunk_work)
-    if allow_exec and chunk_res.executed:
-        assembled = chunk_res.markdown
-
-    quarto_meta: Dict[str, Any] = {
-        "quarto_chunks_executed": bool(chunk_res.executed),
-        "quarto_chunks_blocked": bool(chunk_res.blocked),
-        "quarto_chunk_count": len(chunk_res.chunks),
-        "quarto_figures": list(chunk_res.figures),
-    }
+    if fmt_key != "epub":
+        chunk_res = execute_code_chunks(assembled, allow_execute=allow_exec, work_dir=chunk_work)
+        if allow_exec and chunk_res.executed:
+            assembled = chunk_res.markdown
+        quarto_meta: Dict[str, Any] = {
+            "quarto_chunks_executed": bool(chunk_res.executed),
+            "quarto_chunks_blocked": bool(chunk_res.blocked),
+            "quarto_chunk_count": len(chunk_res.chunks),
+            "quarto_figures": list(chunk_res.figures),
+        }
+    else:
+        quarto_meta = {
+            "quarto_chunks_executed": False,
+            "quarto_chunks_blocked": False,
+            "quarto_chunk_count": 0,
+            "quarto_figures": [],
+        }
 
     word_count = len(assembled.split()) if assembled else 0
 
@@ -568,10 +823,8 @@ def compile_project(
             for k, v in ref_manager.references.items()
         }
 
-    is_latex_doc = (r"\documentclass" in assembled and r"\begin{document}" in assembled)
-
     if fmt_key == "markdown":
-        content_md = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
+        content_md = _to_markdown_if_latex(assembled)
         ManuscriptExporter.export_markdown(content_md, abs_out)
         return {
             **quarto_meta,
@@ -584,15 +837,14 @@ def compile_project(
         }
 
     if fmt_key == "html":
-        content_md = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
+        content_md = _to_markdown_if_latex(assembled)
         rendered_html = PreviewRenderer.render(
             content_md,
             title=title,
             references=refs_dict,
             dark_mode=False,
         )
-        with open(abs_out, "w", encoding="utf-8") as fh:
-            fh.write(rendered_html)
+        atomic_write(abs_out, rendered_html)
         return {
             **quarto_meta,
             "format": "html",
@@ -605,21 +857,37 @@ def compile_project(
 
     if fmt_key == "epub":
         chapters_payload: List[Dict[str, str]] = []
-        if allow_exec and chunk_res.executed:
-            for iid in valid_ids:
-                item = project.items[iid]
-                raw_ch = (project.get_text(iid) or "").strip()
-                if raw_ch:
-                    ch_chunk = execute_code_chunks(raw_ch, allow_execute=True, work_dir=chunk_work)
-                    chapters_payload.append({"title": item.title, "content": ch_chunk.markdown})
-        else:
-            for iid in valid_ids:
-                item = project.items[iid]
-                raw_ch = (project.get_text(iid) or "").strip()
-                if raw_ch:
-                    chapters_payload.append({"title": item.title, "content": raw_ch})
+        any_exec = False
+        any_blocked = False
+        total_chunks = 0
+        all_figs: List[str] = []
+        for iid in valid_ids:
+            item = project.items[iid]
+            raw_ch = (project.get_text(iid) or "").strip()
+            if not raw_ch:
+                continue
+            # Convert LaTeX chapters cleanly to Markdown before Quarto/EPUB so raw \documentclass never leaks
+            ch_md = _to_markdown_if_latex(raw_ch)
+            # Execute Quarto chunks strictly ONCE per chapter
+            ch_chunk = execute_code_chunks(ch_md, allow_execute=allow_exec, work_dir=chunk_work)
+            if ch_chunk.executed:
+                any_exec = True
+                ch_md = ch_chunk.markdown
+            if ch_chunk.blocked:
+                any_blocked = True
+            total_chunks += len(ch_chunk.chunks)
+            all_figs.extend(ch_chunk.figures)
+            chapters_payload.append({"title": item.title, "content": ch_md})
+
+        quarto_meta = {
+            "quarto_chunks_executed": any_exec,
+            "quarto_chunks_blocked": any_blocked,
+            "quarto_chunk_count": total_chunks,
+            "quarto_figures": all_figs,
+        }
+        epub_fallback_md = _to_markdown_if_latex(assembled)
         epub_path = Epub3Exporter.export_epub(
-            chapters_payload or assembled,
+            chapters_payload or epub_fallback_md,
             abs_out,
             title=title,
             author=author,
@@ -637,7 +905,8 @@ def compile_project(
         }
 
     if fmt_key == "fountain_pdf":
-        fountain_doc = FountainParser.parse(assembled)
+        fountain_src = _to_markdown_if_latex(assembled)
+        fountain_doc = FountainParser.parse(fountain_src)
         if not fountain_doc.title_page.get("title"):
             fountain_doc.title_page["title"] = title
         if not (fountain_doc.title_page.get("author") or fountain_doc.title_page.get("authors")):
@@ -665,8 +934,9 @@ def compile_project(
 
     if fmt_key == "beamer":
         beamer_theme = slide_theme if slide_theme and slide_theme.lower() not in ("dark", "light") else "Madrid"
+        slides_md = _to_markdown_if_latex(assembled)
         SlideDeckExporter.export_beamer(
-            assembled,
+            slides_md,
             output_path=abs_out,
             title=title,
             author=author,
@@ -688,8 +958,9 @@ def compile_project(
 
     if fmt_key == "reveal_html":
         reveal_theme = "light" if str(slide_theme or "").lower() == "light" else "dark"
+        slides_md = _to_markdown_if_latex(assembled)
         SlideDeckExporter.export_reveal_html(
-            assembled,
+            slides_md,
             output_path=abs_out,
             title=title,
             author=author,
@@ -710,7 +981,7 @@ def compile_project(
         }
 
     if fmt_key == "typst":
-        content_md = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
+        content_md = _to_markdown_if_latex(assembled)
         bib_rel: Optional[str] = None
         if ref_manager is not None and getattr(ref_manager, "references", None):
             try:
@@ -729,11 +1000,16 @@ def compile_project(
             compile_pdf=typst_compile_pdf,
         )
         pdf_note = ""
+        typ_rc = typ_res.get("returncode")
+        typ_err = typ_res.get("error")
         if typst_compile_pdf:
             if typ_res.get("compiled"):
                 pdf_note = f"\n  • Typst PDF: {typ_res.get('pdf_path')}"
             else:
                 pdf_note = "\n  • Typst PDF: Not compiled (local `typst` CLI unavailable or returned error)"
+        typ_file_ok = os.path.isfile(abs_out) and os.path.getsize(abs_out) > 0
+        typ_compile_failed = bool(typst_compile_pdf and (typ_err or (typ_rc is not None and typ_rc != 0)))
+        typ_passed = bool(typ_file_ok and not typ_compile_failed)
         return {
             **quarto_meta,
             "format": "typst",
@@ -744,30 +1020,35 @@ def compile_project(
             "typst_compile_pdf": bool(typst_compile_pdf),
             "items_compiled": len(valid_ids),
             "words": word_count,
-            "passed": os.path.isfile(abs_out),
+            "passed": typ_passed,
             "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Typst: {abs_out}{pdf_note}",
         }
 
     if fmt_key == "latex":
         if is_latex_doc:
-            with open(abs_out, "w", encoding="utf-8") as fh:
-                fh.write(assembled)
+            atomic_write(abs_out, assembled)
             if ref_manager is not None and getattr(ref_manager, "references", None):
                 try:
                     ref_manager.export_bibtex(os.path.join(os.path.dirname(abs_out), "references.bib"))
                 except Exception as exc:
                     log_suppressed(_logger, "Failed exporting companion references.bib alongside LaTeX compile", exc)
         else:
-            ManuscriptExporter.export_latex(
-                assembled, abs_out, title=title, author=author, ref_manager=ref_manager
+            tex_str = ManuscriptExporter.export_latex(
+                assembled, None, title=title, author=author, ref_manager=ref_manager
             )
+            atomic_write(abs_out, tex_str)
+            if ref_manager is not None and getattr(ref_manager, "references", None):
+                try:
+                    ref_manager.export_bibtex(os.path.join(os.path.dirname(abs_out), "references.bib"))
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed exporting companion references.bib alongside LaTeX compile", exc)
         return {
             **quarto_meta,
             "format": "latex",
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
             "words": word_count,
-            "passed": os.path.isfile(abs_out),
+            "passed": os.path.isfile(abs_out) and os.path.getsize(abs_out) > 0,
             "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to LaTeX: {abs_out}",
         }
 
@@ -788,12 +1069,14 @@ def compile_project(
     if fmt_key == "docx":
         degraded_fallback = False
         fallback_reason = ""
+        staged_assets_count = 0
+        latex_compile_res: Optional[Dict[str, Any]] = None
         if is_latex_doc:
             try:
                 from ..export.dual_engine import compile_overleaf_docx
-                import tempfile
 
                 with tempfile.TemporaryDirectory(prefix="mw_compile_docx_") as tmp_dir:
+                    staged_assets_count = _stage_latex_project_assets(project_root, tmp_dir)
                     tex_p = os.path.join(tmp_dir, "main.tex")
                     with open(tex_p, "w", encoding="utf-8") as fh:
                         fh.write(assembled)
@@ -805,7 +1088,7 @@ def compile_project(
                         except Exception as exc:
                             log_suppressed(_logger, "Failed exporting temporary BibTeX for LaTeX->DOCX compile", exc)
                             bib_p = None
-                    compile_overleaf_docx(tex_p, abs_out, extra_bib=bib_p, title_override=title)
+                    latex_compile_res = compile_overleaf_docx(tex_p, abs_out, extra_bib=bib_p, title_override=title)
             except Exception as exc:
                 degraded_fallback = True
                 fallback_reason = str(exc)
@@ -815,11 +1098,29 @@ def compile_project(
                     exc,
                 )
                 md_fallback = ManuscriptExporter.import_latex(assembled).get("content", assembled)
-                ManuscriptExporter.export_docx(md_fallback, abs_out, title=title, author=author)
+                md_resolved, bib_text = _resolve_markdown_citations_and_bibliography(md_fallback, ref_manager)
+                ManuscriptExporter.export_docx(
+                    md_resolved, abs_out, title=title, author=author, bibliography=bib_text
+                )
         else:
-            ManuscriptExporter.export_docx(assembled, abs_out, title=title, author=author)
+            md_resolved, bib_text = _resolve_markdown_citations_and_bibliography(assembled, ref_manager)
+            ManuscriptExporter.export_docx(
+                md_resolved, abs_out, title=title, author=author, bibliography=bib_text
+            )
 
-        openxml_audit = _safe_audit_openxml(abs_out) if os.path.isfile(abs_out) else {"passed": False}
+        docx_valid = _is_valid_docx_archive(abs_out)
+        openxml_audit = _safe_audit_openxml(abs_out) if docx_valid else {"passed": False}
+        ooxml_passed = bool(openxml_audit.get("passed", False))
+        # For full LaTeX->DOCX builds (non-degraded), require strict OpenXML compliance + valid archive
+        docx_passed = bool(
+            docx_valid
+            and (
+                (not is_latex_doc)
+                or degraded_fallback
+                or (ooxml_passed and bool((latex_compile_res or {}).get("passed", True)))
+            )
+        )
+
         warnings: List[str] = []
         if degraded_fallback:
             warn_msg = (
@@ -831,12 +1132,12 @@ def compile_project(
             summary_str = (
                 f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Word (.docx): {abs_out}\n"
                 f"⚠ {warn_msg}\n"
-                f"OpenXML Compliance: {'DEGRADED (fallback structural check PASS)' if openxml_audit.get('passed') else 'DEGRADED / CHECK FINDINGS'}"
+                f"OpenXML Compliance: {'DEGRADED (fallback structural check PASS)' if ooxml_passed else 'DEGRADED / CHECK FINDINGS'}"
             )
         else:
             summary_str = (
                 f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Word (.docx): {abs_out}\n"
-                f"OpenXML Compliance: {'PASS' if openxml_audit.get('passed') else 'CHECK FINDINGS'}"
+                f"OpenXML Compliance: {'PASS' if ooxml_passed else 'CHECK FINDINGS'}"
             )
         return {
             **quarto_meta,
@@ -844,11 +1145,13 @@ def compile_project(
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
             "words": word_count,
+            "staged_assets": staged_assets_count,
             "openxml_audit": openxml_audit,
+            "openxml_passed": ooxml_passed,
             "degraded_fallback": degraded_fallback,
             "fallback_reason": fallback_reason,
             "warnings": warnings,
-            "passed": os.path.isfile(abs_out),
+            "passed": docx_passed,
             "summary": summary_str,
         }
 
@@ -868,6 +1171,22 @@ def compile_project(
     ManuscriptExporter.export_overleaf_package(
         assembled, zip_path, title=title, author=author, ref_manager=ref_manager
     )
+    # Also pack project-contained LaTeX assets (figures/, \input{} subfiles, .cls/.sty) into Overleaf ZIP
+    if is_latex_doc and project_root and os.path.isdir(project_root) and os.path.isfile(zip_path):
+        with tempfile.TemporaryDirectory(prefix="mw_dual_stage_") as asset_stage:
+            if _stage_latex_project_assets(project_root, asset_stage) > 0:
+                try:
+                    with zipfile.ZipFile(zip_path, "a", compression=zipfile.ZIP_DEFLATED) as zf_app:
+                        existing = set(zf_app.namelist())
+                        for dp, _, fns in os.walk(asset_stage):
+                            for fn in sorted(fns):
+                                full_a = os.path.join(dp, fn)
+                                arc_rel = os.path.relpath(full_a, asset_stage).replace("\\", "/")
+                                if arc_rel not in existing:
+                                    zf_app.write(full_a, arc_rel)
+                                    existing.add(arc_rel)
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed appending project assets into Overleaf dual_parity ZIP", exc)
 
     dual_report: Dict[str, Any] = {}
     openxml_audit: Dict[str, Any] = {}
@@ -884,33 +1203,51 @@ def compile_project(
         used_dual_engine = True
     except Exception as exc:
         log_suppressed(_logger, "dual_compile_and_certify failed; falling back to export_docx", exc)
-        dual_report = {"fallback_reason": str(exc)}
+        dual_report = {"fallback_reason": str(exc), "certified": False}
 
     degraded_dual = False
     if not os.path.isfile(docx_path):
         degraded_dual = True
-        md_fallback = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
-        ManuscriptExporter.export_docx(md_fallback, docx_path, title=title, author=author)
+        md_fallback = _to_markdown_if_latex(assembled)
+        md_resolved, bib_text = _resolve_markdown_citations_and_bibliography(md_fallback, ref_manager)
+        ManuscriptExporter.export_docx(md_resolved, docx_path, title=title, author=author, bibliography=bib_text)
         openxml_audit = _safe_audit_openxml(docx_path)
     elif not openxml_audit:
         openxml_audit = _safe_audit_openxml(docx_path)
 
     ooxml_passed = bool(openxml_audit.get("passed", False))
+    pdf_passed = bool(dual_report.get("pdf_compile", {}).get("passed", False))
+    parity_passed = bool(dual_report.get("parity_audit", {}).get("passed", False))
+    certified = bool(dual_report.get("certified", False))
+    dual_passed = bool(
+        os.path.isfile(zip_path)
+        and _is_valid_docx_archive(docx_path)
+        and used_dual_engine
+        and not degraded_dual
+        and ooxml_passed
+        and pdf_passed
+        and parity_passed
+        and certified
+    )
+
     findings = openxml_audit.get("findings") or openxml_audit.get("violations") or []
     summary_lines = [
-        f"Dual-Engine Parity Export complete ({len(valid_ids)} section(s), {word_count:,} words):",
+        f"Dual-Engine Parity Export {'CERTIFIED' if dual_passed else 'NOT CERTIFIED'} ({len(valid_ids)} section(s), {word_count:,} words):",
         f"  • Overleaf Package: {zip_path}",
         f"  • Native Word (.docx): {docx_path}",
     ]
     if pdf_path and os.path.isfile(pdf_path):
         summary_lines.append(f"  • Overleaf PDF: {pdf_path}")
     else:
-        summary_lines.append("  • Overleaf PDF: Skipped (local pdflatex/latexmk not available; Overleaf .zip ready)")
+        summary_lines.append("  • Overleaf PDF: FAILED / Unavailable (Overleaf .zip ready)")
     if degraded_dual or not used_dual_engine:
         reason = dual_report.get("fallback_reason", "dual_engine unavailable")
         summary_lines.append(
             f"  • ⚠ WARNING (DEGRADED FALLBACK): Dual-engine certification fell back to lossy Markdown→DOCX ({reason})."
         )
+    elif not certified:
+        cert_reason = dual_report.get("certification_reason") or "Parity certification failed."
+        summary_lines.append(f"  • ⚠ CERTIFICATION BLOCKED: {cert_reason}")
     summary_lines.append(
         f"  • ISO/IEC 29500 OpenXML Audit: {'PASS' if ooxml_passed else f'ISSUES ({len(findings)})'}"
     )
@@ -924,11 +1261,15 @@ def compile_project(
         "pdf_path": pdf_path,
         "used_dual_engine": used_dual_engine,
         "degraded_fallback": bool(degraded_dual or not used_dual_engine),
+        "certified": certified,
+        "pdf_passed": pdf_passed,
+        "openxml_passed": ooxml_passed,
+        "parity_passed": parity_passed,
         "openxml_audit": openxml_audit,
         "dual_report": dual_report,
         "items_compiled": len(valid_ids),
         "words": word_count,
-        "passed": bool(os.path.isfile(zip_path) and os.path.isfile(docx_path)),
+        "passed": dual_passed,
         "summary": "\n".join(summary_lines),
     }
 

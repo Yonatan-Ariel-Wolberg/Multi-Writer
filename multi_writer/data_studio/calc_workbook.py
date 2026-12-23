@@ -41,7 +41,15 @@ from collections import deque
 from decimal import Decimal, ROUND_UP, ROUND_DOWN
 from typing import List, Dict, Any, Optional, Tuple, Union, Callable, Set
 
+from ..core.logging_utils import get_logger, log_suppressed
 from .dataset import TabularDataset, safe_eval_arithmetic
+
+_logger = get_logger("data_studio.calc_workbook")
+_EXCEL_ERROR_CODES = frozenset({
+    "#CYCLE!", "#ERROR!", "#DIV/0!", "#NUM!", "#VALUE!", "#REF!", "#NAME?", "#N/A",
+})
+_MAX_POWER_EXPONENT = 1000.0
+_MAX_POWER_LOG10 = 308.0
 
 
 def col_to_index(col_str: str) -> int:
@@ -480,7 +488,7 @@ class CalcWorkbook:
                 r_i = int(m.group(3)) - 1
                 v = tgt_sheet.get_value(r_i, c_i)
                 # Propagate upstream error/cycle markers instead of coercing them to 0.0.
-                if isinstance(v, str) and v in ("#CYCLE!", "#ERROR!"):
+                if isinstance(v, str) and v in _EXCEL_ERROR_CODES:
                     return "", v
                 # Exclude bool explicitly because Python's bool subclasses int;
                 # wrap numeric literals in parens so unary minus on negative cells stays valid.
@@ -548,7 +556,7 @@ class CalcWorkbook:
                     break
                 start_i, end_i, fn_name, args_str = call_info
                 val = self._call_function(fn_name, self._split_arguments(args_str), current_sheet)
-                if isinstance(val, str) and val in ("#CYCLE!", "#ERROR!"):
+                if isinstance(val, str) and val in _EXCEL_ERROR_CODES:
                     return val
                 if val is None or isinstance(val, bool):
                     num_str = "(0.0)"
@@ -634,7 +642,27 @@ class CalcWorkbook:
         return vals
 
     def _call_function(self, fn: str, args: List[str], sheet: CalcSheet) -> Any:
-        """Executes one of 40+ spreadsheet functions."""
+        """Executes one of 40+ spreadsheet functions with Excel error-code trapping."""
+        try:
+            return self._call_function_inner(fn, args, sheet)
+        except ZeroDivisionError as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() division by zero", exc)
+            return "#DIV/0!"
+        except OverflowError as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() numeric overflow", exc)
+            return "#NUM!"
+        except ValueError as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() domain/value error", exc)
+            msg = str(exc).lower()
+            if any(k in msg for k in ("domain", "range", "negative", "positive", "overflow", "finite", "exponent")):
+                return "#NUM!"
+            return "#VALUE!"
+        except (TypeError, IndexError) as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() argument/type error", exc)
+            return "#VALUE!"
+
+    def _call_function_inner(self, fn: str, args: List[str], sheet: CalcSheet) -> Any:
+        """Inner dispatcher for 40+ spreadsheet functions."""
         # 1. Math & Aggregation
         if fn in ("SUM", "AVERAGE", "MIN", "MAX", "MEDIAN", "STDEV", "VAR"):
             flat_vals = []
@@ -649,8 +677,10 @@ class CalcWorkbook:
                         flat_vals.append(v)
             num_vals = []
             for v in flat_vals:
-                try: num_vals.append(float(v))
-                except (ValueError, TypeError): pass
+                try:
+                    num_vals.append(float(v))
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, f"Ignoring non-numeric value in {fn}()", exc)
 
             if not num_vals:
                 return 0.0
@@ -677,7 +707,8 @@ class CalcWorkbook:
                     try:
                         float(v)
                         cnt += 1
-                    except (ValueError, TypeError): pass
+                    except (ValueError, TypeError) as exc:
+                        log_suppressed(_logger, "Ignoring non-numeric value in COUNT()", exc)
             return cnt
 
         if fn == "COUNTA":
@@ -722,8 +753,10 @@ class CalcWorkbook:
                 if v is not None and self._matches_criteria(v, crit):
                     target_v = sum_vals[idx] if idx < len(sum_vals) else None
                     if target_v is not None and not isinstance(target_v, bool):
-                        try: total += float(target_v)
-                        except (ValueError, TypeError): pass
+                        try:
+                            total += float(target_v)
+                        except (ValueError, TypeError) as exc:
+                            log_suppressed(_logger, "Ignoring non-numeric target in SUMIF()", exc)
             return total
 
         # 3. Lookups
@@ -823,36 +856,89 @@ class CalcWorkbook:
             scale = Decimal(10) ** (-digits)
             return float((d_val / scale).quantize(Decimal("1"), rounding=ROUND_DOWN) * scale)
         if fn == "ABS": return abs(float(self.evaluate_formula(args[0], sheet)))
-        if fn == "SQRT": return math.sqrt(float(self.evaluate_formula(args[0], sheet)))
+        if fn == "SQRT":
+            val = float(self.evaluate_formula(args[0], sheet))
+            if val < 0.0:
+                return "#NUM!"
+            return math.sqrt(val)
         if fn == "POWER":
             base = float(self.evaluate_formula(args[0], sheet))
             exp = float(self.evaluate_formula(args[1], sheet))
-            return base ** exp
-        if fn == "EXP": return math.exp(float(self.evaluate_formula(args[0], sheet)))
-        if fn == "LN": return math.log(float(self.evaluate_formula(args[0], sheet)))
-        if fn == "LOG10": return math.log10(float(self.evaluate_formula(args[0], sheet)))
+            if not (math.isfinite(base) and math.isfinite(exp)):
+                return "#NUM!"
+            # Enforce exponent DoS & IEEE-754 overflow cap matching safe_eval_arithmetic.
+            if abs(exp) > _MAX_POWER_EXPONENT:
+                return "#NUM!"
+            if base == 0.0:
+                if exp < 0.0:
+                    return "#DIV/0!"
+                if exp == 0.0:
+                    return "#NUM!"
+                return 0.0
+            if base < 0.0 and not exp.is_integer():
+                return "#NUM!"
+            abs_base = abs(base)
+            if abs_base > 1.0 and exp > 0.0 and (exp * math.log10(abs_base)) > _MAX_POWER_LOG10:
+                return "#NUM!"
+            if 0.0 < abs_base < 1.0 and exp < 0.0 and (abs(exp) * abs(math.log10(abs_base))) > _MAX_POWER_LOG10:
+                return "#NUM!"
+            res = math.pow(abs_base, exp)
+            if base < 0.0 and int(exp) % 2 != 0:
+                res = -res
+            return res if math.isfinite(res) else "#NUM!"
+        if fn == "EXP":
+            val = float(self.evaluate_formula(args[0], sheet))
+            if not math.isfinite(val) or val > 709.0:
+                return "#NUM!"
+            return math.exp(val)
+        if fn == "LN":
+            val = float(self.evaluate_formula(args[0], sheet))
+            if val <= 0.0:
+                return "#NUM!"
+            return math.log(val)
+        if fn == "LOG10":
+            val = float(self.evaluate_formula(args[0], sheet))
+            if val <= 0.0:
+                return "#NUM!"
+            return math.log10(val)
         if fn == "MOD":
             n = float(self.evaluate_formula(args[0], sheet))
             d = float(self.evaluate_formula(args[1], sheet))
+            if d == 0.0:
+                return "#DIV/0!"
             return n % d
 
         if fn == "PMT":
             rate = float(self.evaluate_formula(args[0], sheet))
             nper = float(self.evaluate_formula(args[1], sheet))
             pv = float(self.evaluate_formula(args[2], sheet))
-            if rate == 0: return -pv / nper
-            return -(pv * rate * ((1 + rate) ** nper)) / (((1 + rate) ** nper) - 1)
+            if nper == 0.0:
+                return "#DIV/0!" if rate == 0.0 else "#NUM!"
+            if nper < 0.0 or rate <= -1.0 or abs(nper) > _MAX_POWER_EXPONENT:
+                return "#NUM!"
+            if rate == 0.0:
+                return -pv / nper
+            factor = (1.0 + rate) ** nper
+            if not math.isfinite(factor) or factor == 1.0:
+                return "#NUM!"
+            return -(pv * rate * factor) / (factor - 1.0)
 
         if fn == "NPV":
             rate = float(self.evaluate_formula(args[0], sheet))
+            if rate == -1.0:
+                return "#DIV/0!"
+            if rate < -1.0:
+                return "#NUM!"
             cf_vals = []
             for a in args[1:]:
                 if ":" in a: cf_vals.extend(self._resolve_range(a, sheet))
                 else: cf_vals.append(self.evaluate_formula(a, sheet))
             npv = 0.0
             for t, cf in enumerate(cf_vals, 1):
-                try: npv += float(cf) / ((1 + rate) ** t)
-                except (ValueError, TypeError): pass
+                try:
+                    npv += float(cf) / ((1 + rate) ** t)
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, "Ignoring non-numeric cashflow in NPV()", exc)
             return npv
 
         if fn == "IRR":
@@ -929,8 +1015,8 @@ class CalcWorkbook:
                     continue
                 try:
                     total += float(v1) * float(v2)
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, "Ignoring non-numeric pair in SUMPRODUCT()", exc)
             return total
 
         if fn == "CORREL":
@@ -963,11 +1049,15 @@ class CalcWorkbook:
         if fn == "CEILING":
             v = float(self.evaluate_formula(args[0], sheet))
             sig = float(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1.0
+            if sig == 0.0:
+                return "#DIV/0!"
             return math.ceil(v / sig) * sig
 
         if fn == "FLOOR":
             v = float(self.evaluate_formula(args[0], sheet))
             sig = float(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1.0
+            if sig == 0.0:
+                return "#DIV/0!"
             return math.floor(v / sig) * sig
 
         # 8. Additional Text & Logic

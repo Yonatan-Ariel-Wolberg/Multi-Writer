@@ -1259,7 +1259,8 @@ class TestCompileDialogV130FormatsAndOptInQuarto(unittest.TestCase):
         with open(typ_out, "r", encoding="utf-8") as fh:
             typ_src = fh.read()
         self.assertIn("#set document(", typ_src)
-        self.assertIn("#table(", typ_src)
+        self.assertIn("  table(", typ_src)
+        self.assertNotIn("#table(", typ_src)
         self.assertIn("@smith2025", typ_src)
         self.assertIn('#bibliography("references.bib")', typ_src)
 

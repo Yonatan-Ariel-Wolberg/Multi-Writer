@@ -148,7 +148,17 @@ _LATEX_LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
 _LATEX_REF_RE = re.compile(r"\\(?:ref|eqref|autoref|cref|Cref|pageref)\{([^}]+)\}")
 _LATEX_ENV_RE = re.compile(r"\\(begin|end)\{([A-Za-z0-9*]+)\}")
 _LATEX_TABULAR_BLOCK_RE = re.compile(
-    r"\\begin\{(tabular\*?|tabularx|longtable)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?\{([^}]*)\}([\s\S]*?)\\end\{\1\}"
+    r"\\begin\{(tabular\*?|tabularx|xltabular|longtable|tabulary)\}"
+    r"(?:\[[^\]]*\])?(?:\{(?:[^{}]|\{[^{}]*\})*\})?\{((?:[^{}]|\{[^{}]*\})*)\}"
+    r"([\s\S]*?)\\end\{\1\}"
+)
+_VERBATIM_ENV_RE = re.compile(
+    r"\\begin\{(verbatim\*?|lstlisting|minted)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?[\s\S]*?\\end\{\1\}"
+)
+_INLINE_VERB_RE = re.compile(r"\\verb\*?([^A-Za-z\s])[^\n]*?\1")
+_BIB_ENTRY_KEY_RE = re.compile(
+    r"@(?!comment\b|preamble\b|string\b)[A-Za-z]+\s*[{(]\s*([^,\s}]+)\s*,",
+    re.IGNORECASE,
 )
 _FIG_TAB_MENTION_RE = re.compile(r"\b(Figure|Fig\.|Table|Tab\.)\s+(\d+[A-Za-z]?)\b")
 _NUMBER_UNIT_RE = re.compile(
@@ -311,12 +321,158 @@ def _edit_distance_is_one(a: str, b: str) -> bool:
 
 
 def _strip_latex_comments(text: str) -> str:
-    """Removes unescaped `%` LaTeX comments line-by-line."""
+    """Removes unescaped `%` LaTeX comments line-by-line (correctly handling `\\\\%`)."""
     out_lines: List[str] = []
-    # Negative lookbehind preserves literal escaped percentages (\%) while stripping LaTeX comments.
     for line in (text or "").splitlines():
-        out_lines.append(re.sub(r"(?<!\\)%.*$", "", line))
+        cut: Optional[int] = None
+        for idx, ch in enumerate(line):
+            if ch == "%":
+                bs = 0
+                j = idx - 1
+                while j >= 0 and line[j] == "\\":
+                    bs += 1
+                    j -= 1
+                # Even number of preceding backslashes (0, 2, 4...) means '%' begins a comment;
+                # odd number (1, 3...) means '\%' is a literal escaped percent sign.
+                if bs % 2 == 0:
+                    cut = idx
+                    break
+        out_lines.append(line if cut is None else line[:cut])
     return "\n".join(out_lines)
+
+
+def _strip_verbatim_blocks(text: str) -> str:
+    """Replaces closed verbatim/lstlisting/minted environments and inline \\verb snippets with spaces."""
+    if not text:
+        return ""
+    cleaned = _VERBATIM_ENV_RE.sub(" ", text)
+    cleaned = _INLINE_VERB_RE.sub(" ", cleaned)
+    return cleaned
+
+
+def _consume_balanced_braces(text: str, pos: int) -> Tuple[Optional[str], int]:
+    """Consumes a balanced `{...}` group starting at `pos` (skipping leading spaces)."""
+    n = len(text)
+    while pos < n and text[pos].isspace():
+        pos += 1
+    if pos >= n or text[pos] != "{":
+        return None, pos
+    depth = 0
+    start = pos + 1
+    idx = pos
+    while idx < n:
+        ch = text[idx]
+        if ch == "\\" and idx + 1 < n:
+            idx += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:idx], idx + 1
+        idx += 1
+    return None, pos
+
+
+def _extract_tabular_blocks(clean_tex: str) -> List[Tuple[str, str, str]]:
+    """
+    Extracts `(env_name, col_spec, body)` across `tabular`, `tabular*`, `tabularx`,
+    `xltabular`, `longtable`, and `tabulary` with full balanced-brace column specs
+    (supporting `p{3cm}`, `m{2cm}`, `>{\\raggedright\\arraybackslash}X`, `@{}`).
+    """
+    blocks: List[Tuple[str, str, str]] = []
+    begin_re = re.compile(r"\\begin\{(tabular\*?|tabularx|xltabular|longtable|tabulary)\}")
+    width_envs = frozenset({"tabular*", "tabularx", "xltabular", "tabulary"})
+    n = len(clean_tex)
+    for m in begin_re.finditer(clean_tex):
+        env_name = m.group(1)
+        pos = m.end()
+        # Skip optional placement argument [t]/[b]/[c]
+        while pos < n and clean_tex[pos].isspace():
+            pos += 1
+        if pos < n and clean_tex[pos] == "[":
+            close_br = clean_tex.find("]", pos + 1)
+            if close_br != -1:
+                pos = close_br + 1
+        # Width-taking environments have {width} before {colspec}
+        if env_name in width_envs:
+            _width_arg, pos = _consume_balanced_braces(clean_tex, pos)
+            # Optional placement after width in some macros (e.g. xltabular{\textwidth}[c]{...})
+            while pos < n and clean_tex[pos].isspace():
+                pos += 1
+            if pos < n and clean_tex[pos] == "[":
+                close_br = clean_tex.find("]", pos + 1)
+                if close_br != -1:
+                    pos = close_br + 1
+        col_spec, pos_after_spec = _consume_balanced_braces(clean_tex, pos)
+        if col_spec is None:
+            continue
+        end_token = f"\\end{{{env_name}}}"
+        end_idx = clean_tex.find(end_token, pos_after_spec)
+        if end_idx == -1:
+            continue
+        body = clean_tex[pos_after_spec:end_idx]
+        blocks.append((env_name, col_spec, body))
+    return blocks
+
+
+def _has_top_level_vertical_rule(col_spec: str) -> bool:
+    """Returns True if `|` appears at brace depth 0 in a LaTeX tabular column spec."""
+    depth = 0
+    idx = 0
+    n = len(col_spec)
+    while idx < n:
+        ch = col_spec[idx]
+        if ch == "\\" and idx + 1 < n:
+            idx += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth = max(0, depth - 1)
+        elif ch == "|" and depth == 0:
+            return True
+        idx += 1
+    return False
+
+
+def _extract_bib_keys_from_project(bundle: Dict[str, Any]) -> Tuple[set, int]:
+    """Scans project `.bib` files safely (no symlinks, confined inside project_root) for BibTeX/BibLaTeX keys."""
+    project_root = bundle.get("project_root")
+    if not project_root:
+        proj = bundle.get("project")
+        project_root = getattr(proj, "root_dir", None) if proj is not None else None
+    if not project_root or not os.path.isdir(str(project_root)):
+        return set(), 0
+
+    root_abs = os.path.abspath(str(project_root))
+    keys: set = set()
+    bib_files = 0
+    skip_dirs = {".git", "__pycache__", "node_modules", ".venv", "venv"}
+    for cur_root, dirs, files in os.walk(root_abs, followlinks=False):
+        dirs[:] = [
+            d for d in dirs
+            if d not in skip_dirs and not d.startswith(".") and not os.path.islink(os.path.join(cur_root, d))
+        ]
+        for fname in sorted(files):
+            if not fname.lower().endswith(".bib"):
+                continue
+            full_p = os.path.join(cur_root, fname)
+            if os.path.islink(full_p) or not os.path.isfile(full_p):
+                continue
+            try:
+                safe_p = PathSecurity.safe_join(root_abs, os.path.relpath(full_p, root_abs))
+                with open(safe_p, "r", encoding="utf-8", errors="replace") as fh:
+                    raw = fh.read()
+                bib_files += 1
+                for bm in _BIB_ENTRY_KEY_RE.finditer(raw):
+                    k = bm.group(1).strip()
+                    if k:
+                        keys.add(k)
+            except (SecurityError, OSError):
+                continue
+    return keys, bib_files
 
 
 def _format_precheck_markdown(title: str, findings: List[Dict[str, Any]], stats_lines: List[str]) -> str:
@@ -477,15 +633,19 @@ def _precheck_academic_rigor_style(bundle: Dict[str, Any]) -> Dict[str, Any]:
 
 def _precheck_latex_biblatex_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
     target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
-    clean_tex = _strip_latex_comments(text)
+    clean_tex = _strip_verbatim_blocks(_strip_latex_comments(text))
     references = bundle.get("references") or []
     shelf_assets = bundle.get("shelf_assets") or []
 
     findings: List[Dict[str, Any]] = []
 
-    # 1. Citations vs Reference Library (including \parencites / \textcites)
+    # 1. Citations vs Reference Library (+ fallback/supplement from project `.bib` files!)
     cited_keys = _extract_all_citations(clean_tex)
     known_keys = {str(r.get("citekey", "")).strip() for r in references if r.get("citekey")}
+    bib_files_scanned = 0
+    if not known_keys:
+        bib_keys, bib_files_scanned = _extract_bib_keys_from_project(bundle)
+        known_keys |= bib_keys
     undefined_cites = sorted(set(cited_keys) - known_keys)
     uncited_refs = sorted(known_keys - set(cited_keys))
     if undefined_cites:
@@ -524,15 +684,13 @@ def _precheck_latex_biblatex_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
             "message": "Unresolved `\\ref{}` target(s): " + ", ".join(f"`{r}`" for r in unresolved_refs[:8]),
         })
 
-    # 3. Booktabs compliance inside tabular environments
-    tabular_count = 0
+    # 3. Booktabs compliance inside tabular / tabularx / xltabular / longtable environments
+    tabular_blocks = _extract_tabular_blocks(clean_tex)
+    tabular_count = len(tabular_blocks)
     non_booktabs_tables = 0
     vertical_rule_tables = 0
-    for m in _LATEX_TABULAR_BLOCK_RE.finditer(clean_tex):
-        tabular_count += 1
-        col_spec = m.group(2) or ""
-        body = m.group(3) or ""
-        if "|" in col_spec:
+    for _env_name, col_spec, body in tabular_blocks:
+        if _has_top_level_vertical_rule(col_spec):
             vertical_rule_tables += 1
         if r"\hline" in body or not (r"\toprule" in body and r"\bottomrule" in body):
             non_booktabs_tables += 1
@@ -550,7 +708,7 @@ def _precheck_latex_biblatex_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
             "message": f"{vertical_rule_tables}/{tabular_count} table(s) contain vertical rules `|` in column specs.",
         })
 
-    # 4. Environment & equation balance
+    # 4. Environment & equation balance (verbatim/lstlisting/minted already stripped above)
     env_stack: List[str] = []
     env_errors: List[str] = []
     for m in _LATEX_ENV_RE.finditer(clean_tex):
@@ -594,6 +752,7 @@ def _precheck_latex_biblatex_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "cited_keys": cited_keys,
         "undefined_citations": undefined_cites,
         "uncited_references": uncited_refs,
+        "bib_files_scanned": bib_files_scanned,
         "label_count": len(labels),
         "duplicate_labels": duplicate_labels,
         "unresolved_refs": unresolved_refs,

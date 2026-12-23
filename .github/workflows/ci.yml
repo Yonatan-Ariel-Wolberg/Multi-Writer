@@ -46,6 +46,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml
 
+      - name: Verify Reproducible Lockfile Parity (requirements.lock)
+        run: |
+          python scripts/verify_lockfile.py
+
       - name: Bytecode Compile All Python Sources (py_compile)
         shell: bash
         run: |
@@ -133,9 +137,14 @@ jobs:
           assert not any(r.lower().startswith("pyqt6") for r in active_reqs), "PyQt6 must NOT be in requirements.txt"
 
           notices = pathlib.Path("THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-          for tok in ("LGPLv3", "PySide6", "Apache-2.0", "smollm2:1.7b", "MIT"):
+          for tok in ("LGPLv3", "PySide6", "Apache-2.0", "smollm2:1.7b", "MIT", "KaTeX"):
               assert tok in notices, f"THIRD_PARTY_NOTICES.md missing {tok}"
           assert pathlib.Path("SECURITY.md").is_file(), "SECURITY.md missing"
+          assert pathlib.Path("LICENSE").is_file(), "LICENSE missing"
+          assert pathlib.Path(".github/dependabot.yml").is_file(), ".github/dependabot.yml missing"
+          for lic_rel in ("licenses/LGPL-3.0.txt", "licenses/GPL-3.0.txt", "licenses/APACHE-2.0.txt"):
+              lic_path = pathlib.Path(lic_rel)
+              assert lic_path.is_file() and lic_path.stat().st_size > 1000, f"Missing or truncated license text: {lic_rel}"
 
           offline_ai = pathlib.Path("multi_writer/ai/offline_ai.py").read_text(encoding="utf-8")
           assert 'DEFAULT_OFFLINE_MODEL = "smollm2:1.7b"' in offline_ai, "Default model must be smollm2:1.7b (Apache-2.0)"
@@ -196,11 +205,12 @@ jobs:
             libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
             libdrm2 libgbm1 libasound2
 
-      - name: Install Official LGPLv3 PySide6 Requirements
+      - name: Install Official LGPLv3 PySide6 Locked Requirements
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -e . pyyaml
+          pip install -r requirements.lock
+          pip install --no-deps -e .
+          pip install pyyaml
 
       - name: Confirm PySide6 (LGPLv3) Active and PyQt6 Absent
         run: |
@@ -238,7 +248,8 @@ jobs:
             tests/test_waveA_shell_safety.py \
             tests/test_waveA_sync_roundtrip.py \
             tests/test_waveB_widgets_and_theme.py \
-            tests/test_waveB_shell_wiring_and_dialogs.py -v
+            tests/test_waveB_shell_wiring_and_dialogs.py \
+            tests/test_waveC_ops_packaging_and_security.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -347,30 +358,38 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Install Core Dependencies & Security Auditors
+      - name: Install Locked Dependencies (incl. PySide6 & plotly) & Security Auditors
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[security]" pypdf lxml pybtex markdown pyyaml bandit pip-audit
+          pip install -r requirements.lock
+          pip install --no-deps -e .
+          pip install pyyaml bandit pip-audit pyinstaller
 
       - name: Verify Reproducible Lockfile Parity (requirements.lock)
         run: |
           python scripts/verify_lockfile.py
 
-      - name: Run Bandit High-Severity SAST Check
+      - name: Run Bandit SAST Check (multi_writer, multiwriter, scripts & installer_gui.py)
         run: |
-          # High-severity, medium/high-confidence SAST gate on multi_writer/ & multiwriter/
+          # High-severity, medium/high-confidence SAST gate across all application, script & installer trees
           # (B324 skipped solely for non-cryptographic 8-char OOXML bookmark suffix in latex_ast.py)
-          bandit -r multi_writer multiwriter -lll -ii -s B324
+          bandit -r multi_writer multiwriter scripts installer_gui.py -lll -ii -s B324
+          # Medium+ severity gate on packaging scripts & installer_gui.py
+          # (B310 skipped for scheme-validated HTTPS/loopback urllib calls in bundle_offline_ollama.py)
+          bandit -r scripts installer_gui.py -ll -ii -s B310
 
-      - name: Run Dependency CVE Audit (pip-audit)
+      - name: Run Dependency CVE Audit (pip-audit on Installed Locked Env + requirements.lock)
         shell: bash
         run: |
           set -euo pipefail
           set +e
-          pip-audit --local --skip-editable --progress-spinner off --format json --output /tmp/pip_audit.json
-          AUDIT_RC=$?
+          pip-audit --local --skip-editable --progress-spinner off --format json --output /tmp/pip_audit_local.json
+          LOCAL_RC=$?
+          pip-audit -r requirements.lock --progress-spinner off --format json --output /tmp/pip_audit_lock.json
+          LOCK_RC=$?
           set -e
-          test -s /tmp/pip_audit.json
+          test -s /tmp/pip_audit_local.json
+          test -s /tmp/pip_audit_lock.json
           python - <<'PYEOF'
           import json, os, pathlib, sys
 
@@ -381,32 +400,49 @@ jobs:
               "CVE-2026-137940": ("pillow", "ImageMath"),
           }
 
-          report = json.loads(pathlib.Path("/tmp/pip_audit.json").read_text(encoding="utf-8"))
           blocking = []
           advisories = []
+          seen_advisories = set()
+          audited_pkgs = set()
 
-          for dep in report.get("dependencies", []):
-              pkg = dep.get("name", "")
-              ver = dep.get("version", "")
-              for vuln in dep.get("vulns", []):
-                  vid = vuln.get("id", "")
-                  fixes = vuln.get("fix_versions") or []
-                  if fixes:
-                      blocking.append(f"{pkg}=={ver} {vid} (PATCH AVAILABLE: {', '.join(fixes)})")
-                      continue
-                  if vid in AUDITED_UNPATCHED and AUDITED_UNPATCHED[vid][0] == pkg.lower():
-                      forbidden_sym = AUDITED_UNPATCHED[vid][1]
-                      # Actively prove zero reachability in Multi-Writer source trees
-                      for root_dir in ("multi_writer", "multiwriter"):
-                          for py_file in pathlib.Path(root_dir).rglob("*.py"):
-                              txt = py_file.read_text(encoding="utf-8", errors="ignore")
-                              if forbidden_sym in txt:
-                                  blocking.append(
-                                      f"{pkg}=={ver} {vid}: forbidden symbol {forbidden_sym} referenced in {py_file}"
-                                  )
-                      advisories.append((pkg, ver, vid, f"No upstream fix yet; verified {forbidden_sym} unused"))
-                  else:
-                      blocking.append(f"{pkg}=={ver} {vid} (unpatched & unreviewed)")
+          for label, rpath in (
+              ("local-env", pathlib.Path("/tmp/pip_audit_local.json")),
+              ("requirements.lock", pathlib.Path("/tmp/pip_audit_lock.json")),
+          ):
+              report = json.loads(rpath.read_text(encoding="utf-8"))
+              for dep in report.get("dependencies", []):
+                  pkg = dep.get("name", "")
+                  ver = dep.get("version", "")
+                  audited_pkgs.add(pkg.lower())
+                  for vuln in dep.get("vulns", []):
+                      vid = vuln.get("id", "")
+                      fixes = vuln.get("fix_versions") or []
+                      if fixes:
+                          blocking.append(f"[{label}] {pkg}=={ver} {vid} (PATCH AVAILABLE: {', '.join(fixes)})")
+                          continue
+                      if vid in AUDITED_UNPATCHED and AUDITED_UNPATCHED[vid][0] == pkg.lower():
+                          forbidden_sym = AUDITED_UNPATCHED[vid][1]
+                          # Actively prove zero reachability across all Multi-Writer Python sources
+                          for root_target in ("multi_writer", "multiwriter", "scripts", "installer_gui.py"):
+                              p = pathlib.Path(root_target)
+                              files = [p] if p.is_file() else list(p.rglob("*.py"))
+                              for py_file in files:
+                                  txt = py_file.read_text(encoding="utf-8", errors="ignore")
+                                  if forbidden_sym in txt:
+                                      blocking.append(
+                                          f"[{label}] {pkg}=={ver} {vid}: forbidden symbol {forbidden_sym} referenced in {py_file}"
+                                      )
+                          key = (pkg.lower(), ver, vid)
+                          if key not in seen_advisories:
+                              seen_advisories.add(key)
+                              advisories.append((pkg, ver, vid, f"No upstream fix yet; verified {forbidden_sym} unused"))
+                      else:
+                          blocking.append(f"[{label}] {pkg}=={ver} {vid} (unpatched & unreviewed)")
+
+          # Confirm PySide6 & plotly were actually audited (not silently absent)
+          for must_audit in ("pyside6", "pyside6-addons", "plotly"):
+              if must_audit not in audited_pkgs:
+                  blocking.append(f"Expected locked package '{must_audit}' was not audited by pip-audit!")
 
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if advisories:
@@ -429,7 +465,10 @@ jobs:
                   print("  -", b)
               sys.exit(1)
 
-          print(f"pip-audit policy gate PASSED (0 fixable CVEs, {len(advisories)} audited non-reachable upstream advisory).")
+          print(
+              f"pip-audit policy gate PASSED across {len(audited_pkgs)} packages "
+              f"(incl. PySide6/plotly + requirements.lock; 0 fixable CVEs, {len(advisories)} audited non-reachable advisory)."
+          )
           PYEOF
 
       - name: Scan Repository for Leaked Secrets, API Keys & Private Keys
@@ -467,4 +506,4 @@ jobs:
 
       - name: Run CI & Supply-Chain Security Contract Tests
         run: |
-          python -m unittest tests/test_ci_and_security_contract.py -v
+          python -m unittest tests/test_ci_and_security_contract.py tests/test_waveC_ops_packaging_and_security.py -v

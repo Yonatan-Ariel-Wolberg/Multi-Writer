@@ -22,7 +22,9 @@ Key Invariants & Design Notes:
       + `threading.Event` and tracks retired workers until completion.
 """
 
+import os
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
@@ -947,6 +949,12 @@ class LocalOfflineReviewWorker(QThread):
             if self._is_cancelled():
                 return
 
+            if res is not None and (
+                getattr(res, "source", "") == "cancelled"
+                or (isinstance(getattr(res, "data", None), dict) and res.data.get("cancelled"))
+            ):
+                return
+
             feedback = ""
             rag_sources: List[Dict[str, Any]] = []
             if res is not None and isinstance(getattr(res, "data", None), dict):
@@ -961,9 +969,18 @@ class LocalOfflineReviewWorker(QThread):
                 model_used = res.data.get("model", self.config.model)
                 threads = res.data.get("threads", self.config.max_threads)
                 eco_tag = "Eco CPU-Only" if res.data.get("eco_mode", self.config.cpu_eco_mode) else "GPU-Assisted"
-                header = (
-                    f"**🟢 Offline AI ({model_used} • Air-Gapped • {threads} CPU cores • {eco_tag} • {scope_label})**\n\n"
+                is_external = bool(
+                    self.runtime is not None
+                    and getattr(self.runtime, "is_external_daemon", False)
                 )
+                if is_external:
+                    header = (
+                        f"**🟢 External Local Ollama (unmanaged) ({model_used} • {scope_label})**\n\n"
+                    )
+                else:
+                    header = (
+                        f"**🟢 Offline AI ({model_used} • Air-Gapped • {threads} CPU cores • {eco_tag} • {scope_label})**\n\n"
+                    )
             else:
                 header = f"**🔵 Offline Heuristic Mode (0% extra RAM • No internet • {scope_label})**\n\n"
 
@@ -1022,7 +1039,11 @@ class OllamaActionWorker(QThread):
                     if not self._is_cancelled():
                         self.progress.emit(str(line))
 
-                ok, msg = self.runtime.pull_model_once(self.model_name, progress_callback=_on_prog)
+                ok, msg = self.runtime.pull_model_once(
+                    self.model_name,
+                    progress_callback=_on_prog,
+                    allow_remote=True,
+                )
             else:
                 ok, msg = False, f"Unknown offline runtime action: {self.action}"
 
@@ -1112,7 +1133,13 @@ class OfflineSkillWorker(QThread):
                 on_token=_emit_token,
                 cancel_event=self._cancel_event,
             )
-            if not self._is_cancelled():
+            if not self._is_cancelled() and not (
+                res is not None
+                and (
+                    getattr(res, "source", "") == "cancelled"
+                    or (isinstance(getattr(res, "data", None), dict) and res.data.get("cancelled"))
+                )
+            ):
                 self.finished.emit(res)
         except Exception as exc:
             if not self._is_cancelled():
@@ -1394,6 +1421,7 @@ class AntigravityDock(QDockWidget):
         self._session_api_key: str = ""
         self._is_dark_theme: bool = True
         self._project_provider: Optional[Callable[[], Dict[str, Any]]] = None
+        self._active_project_key: Optional[str] = None
         self._last_project_summary: Dict[str, Any] = {}
         self._status_kind: str = "heuristic"  # "ready", "standby", "heuristic"
         self._skills_cache: List[OfflineAISkill] = []
@@ -1403,6 +1431,25 @@ class AntigravityDock(QDockWidget):
         self._action_worker: Optional[OllamaActionWorker] = None
         # Hold references to cancelled workers until finished so Qt never destroys an active QThread
         self._retired_workers: List[Any] = []
+        self._stream_dirty: bool = False
+        self._last_stream_flush_ts: float = 0.0
+        self._stream_flush_interval_ms: int = 50
+        self._stream_flush_timer: Any = None
+        if QT_AVAILABLE and QtCore is not None and hasattr(QtCore, "QTimer"):
+            tmr = QtCore.QTimer(self)
+            if (
+                hasattr(tmr, "setSingleShot")
+                and hasattr(tmr, "setInterval")
+                and hasattr(tmr, "timeout")
+                and hasattr(tmr.timeout, "connect")
+                and hasattr(tmr, "start")
+                and hasattr(tmr, "stop")
+                and hasattr(tmr, "isActive")
+            ):
+                tmr.setSingleShot(True)
+                tmr.setInterval(self._stream_flush_interval_ms)
+                tmr.timeout.connect(self._flush_stream_buffer)
+                self._stream_flush_timer = tmr
 
         widget = QWidget()
         layout = QVBoxLayout(widget)
@@ -1721,6 +1768,7 @@ class AntigravityDock(QDockWidget):
         except Exception:
             daemon_running = False
 
+        is_managed_daemon = False
         if daemon_running:
             try:
                 status = OfflineAIEngine(self.build_config()).check_local_model_status()
@@ -1734,9 +1782,18 @@ class AntigravityDock(QDockWidget):
             except Exception as exc:
                 log_suppressed(_logger, "Failed checking local Ollama model status", exc)
             self._status_kind = "ready"
-            self.lbl_ai_status.setText(
-                f"🟢 Offline AI Ready ({active_model} • Air-Gapped • {threads} CPU cores)"
+            is_managed_daemon = bool(
+                hasattr(self.ollama_runtime, "is_managed_running")
+                and self.ollama_runtime.is_managed_running()
             )
+            if is_managed_daemon:
+                self.lbl_ai_status.setText(
+                    f"🟢 Offline AI Ready ({active_model} • Air-Gapped • {threads} CPU cores)"
+                )
+            else:
+                self.lbl_ai_status.setText(
+                    f"🟢 External Local Ollama (unmanaged) ({active_model})"
+                )
             state_name = "ready"
         else:
             has_bin = False
@@ -1764,6 +1821,8 @@ class AntigravityDock(QDockWidget):
         return {
             "state": state_name,
             "daemon_running": daemon_running,
+            "managed_daemon": is_managed_daemon,
+            "external_daemon": bool(daemon_running and not is_managed_daemon),
             "model": active_model,
             "threads": threads,
             "installed_models": installed_models,
@@ -1963,17 +2022,24 @@ class AntigravityDock(QDockWidget):
         feedback = str(data.get("feedback", "")).strip() or getattr(res, "error_message", None) or "No skill output."
         source = getattr(res, "source", "heuristic_engine")
         skill_name = data.get("skill_name") or data.get("skill_id") or self.selected_skill_id()
+        if source == "cancelled" or data.get("cancelled"):
+            return f"**⏹ Offline Skill Cancelled: {skill_name}**\n\n{feedback}"
         if source == "ollama":
             model_used = data.get("model", self.selected_model())
             threads = data.get("threads", int(self.spin_threads.value()))
-            header = f"**🟢 Offline Skill: {skill_name} ({model_used} • Air-Gapped • {threads} CPU cores)**\n\n"
+            if getattr(self.ollama_runtime, "is_external_daemon", False):
+                header = f"**🟢 Offline Skill: {skill_name} (External Local Ollama (unmanaged) • {model_used})**\n\n"
+            else:
+                header = f"**🟢 Offline Skill: {skill_name} ({model_used} • Air-Gapped • {threads} CPU cores)**\n\n"
         else:
             header = f"**🔵 Offline Skill Pre-Check: {skill_name} (0% extra RAM • No internet)**\n\n"
         return header + feedback
 
     def _on_skill_finished(self, res: Any) -> None:
+        self._stop_stream_timer()
         self.last_skill_result = res
         self._stream_buffer.clear()
+        self._stream_dirty = False
         rendered_md = self._format_skill_result_markdown(res)
         clean_body = self._strip_status_chrome(rendered_md)
         self.last_assistant_response = clean_body
@@ -1988,7 +2054,9 @@ class AntigravityDock(QDockWidget):
         self.refresh_status()
 
     def _on_skill_error(self, err: str) -> None:
+        self._stop_stream_timer()
         self._stream_buffer.clear()
+        self._stream_dirty = False
         self.chat_display.setText(f"Offline Skill Error: {err}")
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
@@ -2091,6 +2159,24 @@ class AntigravityDock(QDockWidget):
     # Full Project-Wide Context Wiring
     # ------------------------------------------------------------------
 
+    def _sync_project_switch_history(self, project: Any) -> None:
+        """Clears multi-turn conversation history automatically when switching projects."""
+        root = getattr(project, "root_dir", None) if project is not None else None
+        if root:
+            new_key: Optional[str] = os.path.realpath(str(root))
+        elif project is not None:
+            new_key = f"mem:{id(project)}"
+        else:
+            new_key = None
+
+        if self._active_project_key is not None and new_key != self._active_project_key:
+            self.conversation_history.clear()
+            self.last_assistant_response = ""
+            self._pending_user_prompt = ""
+            if hasattr(self, "btn_insert_ai"):
+                self.btn_insert_ai.setEnabled(False)
+        self._active_project_key = new_key
+
     def set_project_provider(self, provider_fn: Optional[Callable[[], Dict[str, Any]]]) -> None:
         """Registers a callback returning live project modules for whole-project Offline AI access."""
         self._project_provider = provider_fn
@@ -2110,6 +2196,7 @@ class AntigravityDock(QDockWidget):
         """Updates the live Project Context badge across Binder, Bible, Timeline, Refs, Data & Figures."""
         snap = self._collect_project_snapshot()
         project = snap.get("project")
+        self._sync_project_switch_history(project)
         if project is None:
             self._last_project_summary = {}
             self.lbl_project_index.setText("📚 Project Context: Active draft only")
@@ -2589,15 +2676,43 @@ class AntigravityDock(QDockWidget):
         self.worker = worker
         worker.start()
 
+    def _stop_stream_timer(self) -> None:
+        tmr = getattr(self, "_stream_flush_timer", None)
+        if tmr is not None and hasattr(tmr, "isActive") and tmr.isActive():
+            tmr.stop()
+
+    def _flush_stream_buffer(self) -> None:
+        """Flushes accumulated streamed tokens to chat_display in one Markdown pass."""
+        self._stop_stream_timer()
+        if not getattr(self, "_stream_dirty", False):
+            return
+        self._stream_dirty = False
+        self._last_stream_flush_ts = time.monotonic()
+        if self._stream_buffer:
+            self.chat_display.setMarkdown(self._stream_header + "".join(self._stream_buffer))
+
     def _on_stream_token(self, delta: str) -> None:
-        """Render streamed offline AI tokens incrementally into the chat display."""
+        """
+        Batches streamed offline AI tokens onto a ~50 ms QTimer/time-gated throttle so
+        1,000 streamed tokens do not reparse full Markdown 1,000 times (O(N^2) UI freeze),
+        while keeping first-token latency instant and synchronous tests compatible.
+        """
         if not delta:
             return
         self._stream_buffer.append(str(delta))
-        self.chat_display.setMarkdown(self._stream_header + "".join(self._stream_buffer))
+        self._stream_dirty = True
+        now = time.monotonic()
+        interval_sec = float(getattr(self, "_stream_flush_interval_ms", 50)) / 1000.0
+        if len(self._stream_buffer) <= 3 or (now - self._last_stream_flush_ts) >= interval_sec:
+            self._flush_stream_buffer()
+        else:
+            tmr = getattr(self, "_stream_flush_timer", None)
+            if tmr is not None and hasattr(tmr, "isActive") and not tmr.isActive():
+                tmr.start(int(getattr(self, "_stream_flush_interval_ms", 50)))
 
     def _on_stop_ai_clicked(self, *_args) -> None:
         """Cooperatively halt active offline generation while preserving streamed output."""
+        self._stop_stream_timer()
         self._cancel_active_workers()
         partial = "".join(self._stream_buffer).strip()
         if partial:
@@ -2605,6 +2720,7 @@ class AntigravityDock(QDockWidget):
         else:
             self.chat_display.setMarkdown("*(Offline AI generation stopped by author.)*")
         self._stream_buffer.clear()
+        self._stream_dirty = False
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
         if hasattr(self, "btn_run_skill"):
@@ -2636,16 +2752,20 @@ class AntigravityDock(QDockWidget):
 
     def clear_conversation_history(self, *_args) -> None:
         """Reset multi-turn conversation history and clear the assistant display."""
+        self._stop_stream_timer()
         self.conversation_history.clear()
         self.last_assistant_response = ""
         self._pending_user_prompt = ""
         self._stream_buffer.clear()
+        self._stream_dirty = False
         self.chat_display.setMarkdown("")
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(False)
 
     def _on_finished(self, result: str):
+        self._stop_stream_timer()
         self._stream_buffer.clear()
+        self._stream_dirty = False
         clean_body = self._strip_status_chrome(result)
         self.last_assistant_response = clean_body
         if self._pending_user_prompt:
@@ -2665,7 +2785,9 @@ class AntigravityDock(QDockWidget):
         self.refresh_status()
 
     def _on_error(self, err: str):
+        self._stop_stream_timer()
         self._stream_buffer.clear()
+        self._stream_dirty = False
         self.chat_display.setText(f"AI Assistant Error: {err}")
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
@@ -2674,6 +2796,7 @@ class AntigravityDock(QDockWidget):
 
     def shutdown(self, timeout_ms: int = 2000) -> None:
         """Cooperatively cancels and waits for all active/retired QThreads, then stops managed Ollama."""
+        self._stop_stream_timer()
         self._cancel_active_workers()
         candidates = [self.worker, self._action_worker, *list(self._retired_workers)]
         still_running: List[Any] = []

@@ -2063,6 +2063,11 @@ class DataStudioWidget(QWidget):
                 dataset = TabularDataLoader.load_file(file_path)
 
             self.load_dataset(dataset, file_path=file_path)
+        except ValueError as exc:
+            log_suppressed(logger, f"Unsupported or invalid dataset file {file_path}", exc)
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.setText(f"<b>Unsupported file:</b> {html_lib.escape(str(exc))}")
+            QMessageBox.warning(self, "Unsupported Format", str(exc))
         except Exception as exc:
             log_suppressed(logger, f"Failed to load dataset file {file_path}", exc)
             QMessageBox.critical(self, "Load Error", f"Failed to load dataset:\n{exc}")
@@ -2332,7 +2337,7 @@ class DataStudioWidget(QWidget):
             self,
             "Open Dataset File",
             "",
-            "Spreadsheets & Data (*.csv *.tsv *.xlsx *.xls *.txt);;CSV Files (*.csv);;Excel Files (*.xlsx *.xls);;All Files (*)"
+            "Spreadsheets & Data (*.csv *.tsv *.xlsx *.txt);;CSV Files (*.csv);;Excel Workbooks (*.xlsx);;All Files (*)"
         )
         if file_path:
             self.load_file(file_path)
@@ -2356,22 +2361,42 @@ class DataStudioWidget(QWidget):
             return
 
         # Determine target assets directory
-        assets_dir = os.path.join(self.project_path or ".", "figures")
-        filename = f"plot_{self.cb_chart_type.currentText().lower().replace(' ', '_')}.svg"
-        full_path = os.path.join(assets_dir, filename)
+        base_dir = self.project_path or "."
+        assets_dir = os.path.join(base_dir, "figures")
+        slug = self.cb_chart_type.currentText().lower().replace(' ', '_')
+        svg_filename = f"plot_{slug}.svg"
+        png_filename = f"plot_{slug}.png"
+        svg_full_path = os.path.join(assets_dir, svg_filename)
+        png_full_path = os.path.join(assets_dir, png_filename)
         try:
             os.makedirs(assets_dir, exist_ok=True)
-            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
+            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, svg_full_path)
         except Exception as exc:
-            log_suppressed(logger, f"Failed saving plot SVG before editor insert to {full_path}", exc)
+            log_suppressed(logger, f"Failed saving plot SVG before editor insert to {svg_full_path}", exc)
             QMessageBox.critical(self, "Plot Export Error", f"Failed to save plot SVG:\n{exc}")
             return
 
-        caption = self.txt_title.text().strip() or "Visual Analytics Plot"
-        label = f"fig:{filename.replace('.svg', '')}"
+        # Also export a real 600-DPI PNG alongside the SVG so LaTeX \includegraphics
+        # ALWAYS references an existing pdflatex/Overleaf-compatible file (never a missing .pdf).
+        latex_rel_path = f"figures/{svg_filename}"
+        try:
+            TableauPlotterEngine.export_png_600dpi(self._last_rendered_svg, png_full_path, dpi=600)
+            if os.path.isfile(png_full_path):
+                latex_rel_path = f"figures/{png_filename}"
+        except Exception as exc:
+            log_suppressed(logger, f"600-DPI companion PNG export failed for {png_full_path}", exc)
 
-        md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{filename}", caption, label)
-        latex_fig = TableauPlotterEngine.to_latex_figure(f"figures/{filename}", caption, label, prefer_pdf=True)
+        caption = self.txt_title.text().strip() or "Visual Analytics Plot"
+        label = f"fig:plot_{slug}"
+
+        md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{svg_filename}", caption, label)
+        latex_fig = TableauPlotterEngine.to_latex_figure(
+            latex_rel_path,
+            caption,
+            label,
+            prefer_pdf=False,
+            base_dir=base_dir,
+        )
 
         # Unified insert seam: when MainWindow binds insert_plot_requested, emit ONCE so active
         # editor receives the right format without double-inserting or hijacking Markdown users to LaTeX.
@@ -2822,11 +2847,35 @@ class DataStudioWidget(QWidget):
                     chosen = [str(v).strip() for v in raw_vars if str(v).strip() in self.dataset.columns]
                 else:
                     chosen = [v.strip() for v in str(raw_vars).split(",") if v.strip() in self.dataset.columns]
-                matrix = [[float(r[self.dataset.columns.index(c)]) for c in chosen] for r in self.dataset.rows]
+                if len(chosen) < 2:
+                    raise ValueError("PCA requires at least 2 valid numeric columns.")
+                col_indices = [self.dataset.columns.index(c) for c in chosen]
+                matrix = []
+                skipped_rows = 0
+                for r in self.dataset.rows:
+                    parsed_row = []
+                    row_ok = True
+                    for ci in col_indices:
+                        raw_v = r[ci] if ci < len(r) else None
+                        fv = TabularDataset._to_float_or_none(raw_v)
+                        if fv is None:
+                            row_ok = False
+                            break
+                        parsed_row.append(fv)
+                    if row_ok:
+                        matrix.append(parsed_row)
+                    else:
+                        skipped_rows += 1
+                if len(matrix) < 2:
+                    raise ValueError(
+                        f"PCA requires at least 2 complete numeric rows across {', '.join(chosen)} "
+                        f"(found {len(matrix)} complete, skipped {skipped_rows} with blank/non-numeric cells)."
+                    )
                 pca_res = StatisticaEngine.pca(matrix, var_names=chosen)
+                skip_note = f" | Skipped {skipped_rows} incomplete row(s)" if skipped_rows else ""
                 report_lines = [
                     "================================================================================",
-                    f"Statistica Principal Component Analysis (PCA): {len(chosen)} Variables",
+                    f"Statistica Principal Component Analysis (PCA): {len(chosen)} Variables (n={len(matrix)}{skip_note})",
                     "================================================================================",
                     f"{'Component':<12} {'Eigenvalue':>12} {'% Variance':>14} {'Cumulative %':>14}",
                     "--------------------------------------------------------------------------------"
@@ -3262,15 +3311,21 @@ class DataStudioWidget(QWidget):
             self.add_workbook_sheet(name.strip())
 
     def _on_wb_apply_formula_bar(self):
-        raw = self.txt_wb_formula.text().strip()
-        if not raw:
-            return
-        parts = raw.split(None, 1)
-        if len(parts) < 2:
-            return
-        ref, expr = parts[0].strip(), parts[1].strip()
-        sheet = self.workbook.get_sheet(self.workbook.active_sheet_name)
         try:
+            raw = self.txt_wb_formula.text().strip()
+            if not raw:
+                return
+            parts = raw.split(None, 1)
+            if len(parts) < 2:
+                if "=" in raw:
+                    left, right = raw.split("=", 1)
+                    ref = left.strip()
+                    expr = "=" + right.strip()
+                else:
+                    return
+            else:
+                ref, expr = parts[0].strip(), parts[1].strip()
+            sheet = self.workbook.get_sheet(self.workbook.active_sheet_name)
             if expr.startswith("="):
                 sheet.set_cell_by_ref(ref, None, formula=expr)
             else:
@@ -3278,7 +3333,7 @@ class DataStudioWidget(QWidget):
             self.recalculate_workbook()
             self._mark_dirty()
         except Exception as exc:
-            log_suppressed(logger, f"Workbook formula bar edit failed for '{raw}'", exc)
+            log_suppressed(logger, "Workbook formula bar edit failed", exc)
             QMessageBox.warning(self, "Formula Error", str(exc))
 
     def _on_wb_export_ods(self):
@@ -3420,33 +3475,39 @@ class DataStudioWidget(QWidget):
             "ColumnFilter": ColumnFilterNode,
         }
 
-        pipe = KnimePipeline(f"DAG: {self.dataset.name}")
-        src = CSVReaderNode("source", name="Active Dataset", config={"dataset": self.dataset})
-        pipe.add_node(src)
-        prev_id = "source"
+        try:
+            pipe = KnimePipeline(f"DAG: {self.dataset.name}")
+            src = CSVReaderNode("source", name="Active Dataset", config={"dataset": self.dataset})
+            pipe.add_node(src)
+            prev_id = "source"
 
-        for st in self._knime_steps:
-            cls = node_cls_map.get(st["type"])
-            if cls is None:
-                continue
-            node = cls(st["id"], name=st["type"], config=st["config"])
-            pipe.add_node(node)
-            pipe.connect(prev_id, st["id"])
-            prev_id = st["id"]
+            for st in self._knime_steps:
+                cls = node_cls_map.get(st["type"])
+                if cls is None:
+                    continue
+                node = cls(st["id"], name=st["type"], config=st["config"])
+                pipe.add_node(node)
+                pipe.connect(prev_id, st["id"])
+                prev_id = st["id"]
 
-        self.knime_pipeline = pipe
-        outputs = pipe.execute()
-        final_ds = outputs.get(prev_id, self.dataset)
-        self._last_knime_output = final_ds
+            self.knime_pipeline = pipe
+            outputs = pipe.execute()
+            final_ds = outputs.get(prev_id, self.dataset)
+            self._last_knime_output = final_ds
 
-        summary = [
-            f"=== KNIME DAG Executed ({len(pipe.nodes)} nodes) ===",
-            f"Output Dataset: {final_ds.name} ({final_ds.row_count} rows x {final_ds.col_count} cols)",
-            f"Columns: {', '.join(final_ds.columns)}",
-        ]
-        if hasattr(self, "txt_knime_output"):
-            self.txt_knime_output.setPlainText("\n".join(summary))
-        return final_ds
+            summary = [
+                f"=== KNIME DAG Executed ({len(pipe.nodes)} nodes) ===",
+                f"Output Dataset: {final_ds.name} ({final_ds.row_count} rows x {final_ds.col_count} cols)",
+                f"Columns: {', '.join(final_ds.columns)}",
+            ]
+            if hasattr(self, "txt_knime_output"):
+                self.txt_knime_output.setPlainText("\n".join(summary))
+            return final_ds
+        except Exception as exc:
+            log_suppressed(logger, "KNIME DAG pipeline execution failed", exc)
+            if hasattr(self, "txt_knime_output"):
+                self.txt_knime_output.setPlainText(f"❌ KNIME DAG Execution Error: {exc}")
+            return None
 
     def _on_knime_load_output(self):
         if self._last_knime_output is not None:

@@ -22,7 +22,9 @@ Key Invariants & Design Notes:
 """
 
 import glob
+import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -43,8 +46,10 @@ from multiwriter.parser.overleaf_project import (
 )
 from multiwriter.parser.latex_ast import (
     TikzBlock,
+    clean_plain_text,
     expand_user_macros,
     extract_document_layout,
+    extract_latex_caption,
     extract_user_macros,
     parse_latex_document,
     parse_latex_table_block_rich,
@@ -52,8 +57,18 @@ from multiwriter.parser.latex_ast import (
 )
 from multiwriter.parser.tikz_renderer import extract_tikz_preamble_extras
 from multiwriter.docx_engine.builder import DocxBuilder
+from multiwriter.docx_engine.omml_converter import extract_equation_tag
 from multiwriter.auditor.openxml_compliance import audit_openxml_compliance
 from multiwriter.auditor.pdf_docx_parity import audit_pdf_docx_parity
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.compiler")
+except Exception:
+    _logger = logging.getLogger("multiwriter.compiler")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
 
 
 _VALID_PDF_ENGINES = ("auto", "latex", "tectonic", "docx-exact", "builtin")
@@ -144,15 +159,19 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
             return None
         return shutil.which(bin_name, path=effective_path)
 
-    # Check rootless bundled / user-space Tectonic locations
-    app_roots: List[str] = [
-        os.path.abspath(os.path.join(os.path.dirname(__file__), "..")),
-    ]
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        app_roots.insert(0, os.path.abspath(meipass))
-    if getattr(sys, "frozen", False):
-        app_roots.insert(0, os.path.dirname(os.path.abspath(sys.executable)))
+    # Check rootless bundled / user-space Tectonic & Typst locations.
+    # When caller passes explicit isolated `search_path=""`, respect explicit env overrides
+    # (`MULTIWRITER_TEX_BUNDLE`, `LOCALAPPDATA`) without leaking host `~/.local/share/multi-writer/tex_bundle`
+    # or repo-local `tex_bundle/`.
+    isolated_empty_path = (search_path is not None and not str(search_path).strip())
+    app_roots: List[str] = []
+    if not isolated_empty_path:
+        app_roots.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            app_roots.insert(0, os.path.abspath(meipass))
+        if getattr(sys, "frozen", False):
+            app_roots.insert(0, os.path.dirname(os.path.abspath(sys.executable)))
 
     tectonic_candidates: List[str] = []
     typst_candidates: List[str] = []
@@ -173,11 +192,12 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
         tectonic_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "tectonic"))
         typst_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "typst.exe"))
         typst_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "typst"))
-    user_share_bundle = os.path.expanduser("~/.local/share/multi-writer/tex_bundle")
-    tectonic_candidates.append(os.path.join(user_share_bundle, "tectonic"))
-    tectonic_candidates.append(os.path.join(user_share_bundle, "tectonic.exe"))
-    typst_candidates.append(os.path.join(user_share_bundle, "typst"))
-    typst_candidates.append(os.path.join(user_share_bundle, "typst.exe"))
+    if not isolated_empty_path:
+        user_share_bundle = os.path.expanduser("~/.local/share/multi-writer/tex_bundle")
+        tectonic_candidates.append(os.path.join(user_share_bundle, "tectonic"))
+        tectonic_candidates.append(os.path.join(user_share_bundle, "tectonic.exe"))
+        typst_candidates.append(os.path.join(user_share_bundle, "typst"))
+        typst_candidates.append(os.path.join(user_share_bundle, "typst.exe"))
 
     bundled_tectonic: Optional[str] = None
     for cand in tectonic_candidates:
@@ -199,6 +219,7 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
     tectonic_bin = bundled_tectonic or path_tectonic
     path_typst = _which("typst")
     typst_bin = bundled_typst or path_typst
+    bibtex_bin = _which("bibtex")
     biber_bin = _which("biber")
     makeindex_bin = _which("makeindex")
     libreoffice_bin = _which("soffice") or _which("libreoffice")
@@ -239,6 +260,7 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
         "pdflatex": pdflatex_bin,
         "xelatex": xelatex_bin,
         "lualatex": lualatex_bin,
+        "bibtex": bibtex_bin,
         "biber": biber_bin,
         "makeindex": makeindex_bin,
         "libreoffice": libreoffice_bin,
@@ -321,16 +343,24 @@ def render_docx_to_builtin_pdf(
     docx_path: str,
     output_pdf: str,
     layout: Optional[Dict[str, Any]] = None,
+    embed_images: bool = True,
 ) -> Dict[str, Any]:
     """Generate a real, standards-compliant multi-page PDF-1.4 directly from a `.docx` using pure Python.
 
     Produces a genuine `pypdf.PdfReader`-readable multi-page PDF honoring page dimensions, margins,
-    headings, page breaks, body paragraphs, tables, captions, and equation text with ZERO external binaries.
+    headings, page breaks, body paragraphs, tables, captions, embedded PNG/JPEG images (as real
+    PDF `/XObject` `/Subtype /Image` streams), and equation text with ZERO external binaries.
+    Honestly reports `parity_tier="text_only_fallback"` and tracks any flattened tables, flattened
+    OMML math, or dropped images so callers NEVER mistake a fallback PDF for full certified parity.
     """
     W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+    A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     W = f"{{{W_NS}}}"
     M = f"{{{M_NS}}}"
+    A = f"{{{A_NS}}}"
+    R = f"{{{R_NS}}}"
 
     # Determine page dimensions & margins in PostScript points (72 pt = 1 in)
     w_pt = 595.28
@@ -359,8 +389,56 @@ def render_docx_to_builtin_pdf(
             m_right = float(m_mm["right"]) * 72.0 / 25.4
 
     blocks: List[Dict[str, Any]] = []
+    docx_images_total = 0
+    embedded_image_payloads: List[Dict[str, Any]] = []
+    flattened_tables_count = 0
+    flattened_omml_count = 0
+
+    def _prepare_pdf_image(raw_bytes: bytes) -> Optional[Dict[str, Any]]:
+        if not embed_images or not raw_bytes:
+            return None
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                rgb = im.convert("RGB")
+                iw, ih = rgb.size
+                if iw <= 0 or ih <= 0:
+                    return None
+                # Cap extreme dimensions cleanly to keep pure-Python PDF size bounded
+                max_dim = 1200
+                if max(iw, ih) > max_dim:
+                    scale_f = max_dim / float(max(iw, ih))
+                    iw = max(1, int(round(iw * scale_f)))
+                    ih = max(1, int(round(ih * scale_f)))
+                    rgb = rgb.resize((iw, ih))
+                comp = zlib.compress(rgb.tobytes(), level=6)
+                return {"width": iw, "height": ih, "data": comp}
+        except Exception as exc:
+            log_suppressed(_logger, "Failed preparing raster image for built-in PDF XObject", exc)
+            return None
+
     with zipfile.ZipFile(docx_path, "r") as zf:
+        namelist = set(zf.namelist())
         root = ET.fromstring(zf.read("word/document.xml"))
+        flattened_omml_count = len(root.findall(f".//{M}oMath"))
+
+        # Map relationship IDs -> word/media/* zip paths for embedded drawing extraction
+        rel_map: Dict[str, str] = {}
+        if "word/_rels/document.xml.rels" in namelist:
+            try:
+                rels_root = ET.fromstring(zf.read("word/_rels/document.xml.rels"))
+                for rel_el in rels_root:
+                    rid = rel_el.get("Id")
+                    target = (rel_el.get("Target") or "").replace("\\", "/")
+                    if rid and target:
+                        norm_target = target.lstrip("/")
+                        if not norm_target.startswith("word/"):
+                            norm_target = "word/" + norm_target
+                        rel_map[rid] = norm_target
+            except Exception as exc:
+                log_suppressed(_logger, "Failed parsing word/_rels/document.xml.rels in built-in PDF writer", exc)
+
         # Read actual section dimensions from DOCX when layout wasn't explicitly passed
         sectPr = root.find(f".//{W}sectPr")
         if sectPr is not None and not layout:
@@ -371,8 +449,8 @@ def render_docx_to_builtin_pdf(
                     h_tw = int(pgSz.get(f"{W}h", "16838"))
                     w_pt = w_tw / 20.0
                     h_pt = h_tw / 20.0
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    log_suppressed(_logger, "Failed parsing DOCX pgSz in built-in PDF writer", exc)
             pgMar = sectPr.find(f"{W}pgMar")
             if pgMar is not None:
                 try:
@@ -380,8 +458,8 @@ def render_docx_to_builtin_pdf(
                     m_bot = int(pgMar.get(f"{W}bottom", "1440")) / 20.0
                     m_left = int(pgMar.get(f"{W}left", "1728")) / 20.0
                     m_right = int(pgMar.get(f"{W}right", "1440")) / 20.0
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    log_suppressed(_logger, "Failed parsing DOCX pgMar in built-in PDF writer", exc)
 
         def _extract_p_text(p_el: ET.Element) -> str:
             parts: List[str] = []
@@ -389,6 +467,29 @@ def render_docx_to_builtin_pdf(
                 if el.tag in (f"{W}t", f"{M}t") and el.text:
                     parts.append(el.text)
             return "".join(parts).strip()
+
+        def _is_data_table_el(tbl_el: ET.Element) -> bool:
+            rows_el = tbl_el.findall(f"./{W}tr")
+            if not rows_el:
+                return False
+            tblPr = tbl_el.find(f"{W}tblPr")
+            tblBorders = tblPr.find(f"{W}tblBorders") if tblPr is not None else None
+            explicitly_borderless = False
+            has_visible = False
+            if tblBorders is not None:
+                b_els = list(tblBorders)
+                if b_els:
+                    vis = [b for b in b_els if (b.get(f"{W}val") or "").strip().lower() not in ("", "none", "nil")]
+                    has_visible = len(vis) > 0
+                    explicitly_borderless = not has_visible
+            if len(rows_el) == 1:
+                if explicitly_borderless:
+                    return False
+                if not has_visible and (len(rows_el[0].findall(f"./{W}tc")) == 1 or tbl_el.find(f".//{M}oMath") is not None):
+                    return False
+            elif explicitly_borderless and all(r.find(f".//{M}oMath") is not None for r in rows_el):
+                return False
+            return True
 
         body = root.find(f"{W}body")
         if body is not None:
@@ -406,9 +507,23 @@ def render_docx_to_builtin_pdf(
                     has_br_page = any(
                         br.get(f"{W}type") == "page" for br in child.findall(f".//{W}br")
                     )
-                    txt = _extract_p_text(child)
                     if pbb:
                         blocks.append({"kind": "pagebreak"})
+
+                    # Detect embedded drawings/images (<a:blip r:embed="...">)
+                    for blip in child.findall(f".//{A}blip"):
+                        rid = blip.get(f"{R}embed")
+                        if rid and rid in rel_map:
+                            media_member = rel_map[rid]
+                            if media_member in namelist:
+                                docx_images_total += 1
+                                img_payload = _prepare_pdf_image(zf.read(media_member))
+                                if img_payload is not None:
+                                    img_idx = len(embedded_image_payloads)
+                                    embedded_image_payloads.append(img_payload)
+                                    blocks.append({"kind": "image", "img_idx": img_idx})
+
+                    txt = _extract_p_text(child)
                     if txt:
                         sl = style_id.lower()
                         if "heading1" in sl or sl == "title":
@@ -428,6 +543,8 @@ def render_docx_to_builtin_pdf(
                     if has_br_page:
                         blocks.append({"kind": "pagebreak"})
                 elif child.tag == f"{W}tbl":
+                    if _is_data_table_el(child):
+                        flattened_tables_count += 1
                     for tr in child.findall(f"./{W}tr"):
                         cell_strs: List[str] = []
                         for tc in tr.findall(f"./{W}tc"):
@@ -441,15 +558,18 @@ def render_docx_to_builtin_pdf(
     if not blocks:
         blocks.append({"kind": "body", "text": "Empty document."})
 
-    # Layout into pages of PDF drawing commands
+    # Layout into pages of PDF drawing commands + per-page XObject image references
     usable_w = max(180.0, w_pt - m_left - m_right)
+    usable_h = max(180.0, h_pt - m_top - m_bot - 24.0)
     pages_ops: List[List[bytes]] = [[]]
+    pages_images: List[List[int]] = [[]]
     y = h_pt - m_top
     page_has_content = False
 
     def _new_page() -> None:
         nonlocal y, page_has_content
         pages_ops.append([])
+        pages_images.append([])
         y = h_pt - m_top
         page_has_content = False
 
@@ -470,6 +590,33 @@ def render_docx_to_builtin_pdf(
         if kind == "pagebreak":
             if page_has_content:
                 _new_page()
+            continue
+
+        if kind == "image":
+            img_idx = int(blk["img_idx"])
+            payload = embedded_image_payloads[img_idx]
+            iw = float(payload["width"])
+            ih = float(payload["height"])
+            max_draw_w = min(usable_w, 420.0)
+            max_draw_h = min(usable_h * 0.55, 320.0)
+            aspect = ih / max(1.0, iw)
+            draw_w = min(max_draw_w, iw * 0.72)
+            draw_h = draw_w * aspect
+            if draw_h > max_draw_h:
+                draw_h = max_draw_h
+                draw_w = draw_h / max(1e-6, aspect)
+            if y - draw_h - 12.0 < m_bot + 16.0 and page_has_content:
+                _new_page()
+            y -= draw_h
+            x_img = m_left + max(0.0, (usable_w - draw_w) / 2.0)
+            im_name = f"Im{img_idx + 1}"
+            pages_ops[-1].append(
+                f"q {draw_w:.2f} 0 0 {draw_h:.2f} {x_img:.2f} {y:.2f} cm /{im_name} Do Q".encode("ascii")
+            )
+            if img_idx not in pages_images[-1]:
+                pages_images[-1].append(img_idx)
+            y -= 10.0
+            page_has_content = True
             continue
 
         txt = blk.get("text", "")
@@ -513,6 +660,7 @@ def render_docx_to_builtin_pdf(
     # Drop trailing empty page if an explicit pagebreak ended the document
     if len(pages_ops) > 1 and not pages_ops[-1]:
         pages_ops.pop()
+        pages_images.pop()
 
     total_pages = len(pages_ops)
     for p_idx, ops in enumerate(pages_ops, start=1):
@@ -535,8 +683,20 @@ def render_docx_to_builtin_pdf(
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
     objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>")
 
+    # Emit Image XObjects (Obj 6+)
+    image_obj_ids: Dict[int, int] = {}
+    for idx_im, payload in enumerate(embedded_image_payloads):
+        im_obj_id = len(objects) + 1
+        image_obj_ids[idx_im] = im_obj_id
+        comp_bytes = payload["data"]
+        hdr = (
+            f"<< /Type /XObject /Subtype /Image /Width {payload['width']} /Height {payload['height']} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {len(comp_bytes)} >>\nstream\n"
+        ).encode("ascii")
+        objects.append(hdr + comp_bytes + b"\nendstream")
+
     page_obj_ids: List[int] = []
-    for ops in pages_ops:
+    for ops, pg_imgs in zip(pages_ops, pages_images):
         stream_data = b"\n".join(ops) + b"\n"
         content_obj_id = len(objects) + 1
         objects.append(
@@ -544,11 +704,15 @@ def render_docx_to_builtin_pdf(
             + stream_data
             + b"endstream"
         )
+        xobj_res = ""
+        if pg_imgs:
+            xobj_entries = " ".join(f"/Im{im_i + 1} {image_obj_ids[im_i]} 0 R" for im_i in pg_imgs)
+            xobj_res = f" /XObject << {xobj_entries} >>"
         page_obj_id = len(objects) + 1
         page_obj_ids.append(page_obj_id)
         objects.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w_pt:.2f} {h_pt:.2f}] "
-            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> "
+            f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>{xobj_res} >> "
             f"/Contents {content_obj_id} 0 R >>".encode("ascii")
         )
 
@@ -580,8 +744,20 @@ def render_docx_to_builtin_pdf(
     try:
         from pypdf import PdfReader
         pages_verified = len(PdfReader(output_pdf).pages)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "Failed verifying built-in PDF page count via pypdf", exc)
+
+    pdf_images_embedded = len(embedded_image_payloads)
+    dropped_images = max(0, docx_images_total - pdf_images_embedded)
+    degraded: List[str] = []
+    if dropped_images > 0:
+        degraded.append("dropped_images")
+    elif docx_images_total > 0:
+        degraded.append("builtin_self_derived_images")
+    if flattened_omml_count > 0:
+        degraded.append("flattened_omml_math")
+    if flattened_tables_count > 0:
+        degraded.append("flattened_tables")
 
     return {
         "passed": os.path.isfile(output_pdf) and os.path.getsize(output_pdf) > 200,
@@ -589,6 +765,13 @@ def render_docx_to_builtin_pdf(
         "pages": pages_verified,
         "engine": "builtin",
         "pdf_engine_used": "builtin",
+        "parity_tier": "text_only_fallback",
+        "docx_images": docx_images_total,
+        "pdf_images": pdf_images_embedded,
+        "dropped_images": dropped_images,
+        "flattened_tables": flattened_tables_count,
+        "flattened_omml_math": flattened_omml_count,
+        "degraded_features": degraded,
         "returncode": 0,
         "latex_errors": 0,
         "undefined_refs": 0,
@@ -659,8 +842,8 @@ def convert_docx_to_pdf_libreoffice(
             try:
                 from pypdf import PdfReader
                 res["pages"] = len(PdfReader(output_pdf).pages)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed reading LibreOffice PDF page count", exc)
             res["passed"] = True
         else:
             res["error"] = f"LibreOffice exited with code {proc.returncode}"
@@ -677,26 +860,51 @@ def _strip_untrusted_latexmkrc(root_dir: str) -> List[str]:
                 try:
                     os.remove(full_p)
                     stripped.append(os.path.relpath(full_p, root_dir))
-                except OSError:
-                    pass
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed removing untrusted latexmkrc {full_p!r}", exc)
     return stripped
 
 
-def _build_latexmk_cmd(latexmk_bin: str, tex_name: str, allow_trusted_rc: bool = False) -> List[str]:
-    """Build hardened `latexmk` command with `-norc`, `-no-shell-escape`, and `--` forwarded to pdflatex."""
+def _build_latexmk_cmd(
+    latexmk_bin: str,
+    tex_name: str,
+    allow_trusted_rc: bool = False,
+    tex_driver: str = "pdflatex",
+) -> List[str]:
+    """Build hardened `latexmk` command with `-norc`, `-no-shell-escape`, and `--` forwarded to the TeX engine."""
     _validate_safe_tex_filename(tex_name)
     safe_tex = tex_name if tex_name.startswith("./") else f"./{tex_name}"
+    drv = tex_driver if tex_driver in ("pdflatex", "xelatex", "lualatex") else "pdflatex"
     cmd = [latexmk_bin]
     if not allow_trusted_rc:
         cmd.append("-norc")
-    cmd.extend([
-        "-pdf",
-        "-no-shell-escape",
-        "-interaction=nonstopmode",
-        "-file-line-error",
-        "-pdflatex=pdflatex -no-shell-escape %O -- %S",
-        safe_tex,
-    ])
+    if drv == "xelatex":
+        cmd.extend([
+            "-xelatex",
+            "-no-shell-escape",
+            "-interaction=nonstopmode",
+            "-file-line-error",
+            "-pdflatex=xelatex -no-shell-escape %O -- %S",
+            safe_tex,
+        ])
+    elif drv == "lualatex":
+        cmd.extend([
+            "-lualatex",
+            "-no-shell-escape",
+            "-interaction=nonstopmode",
+            "-file-line-error",
+            "-pdflatex=lualatex -no-shell-escape %O -- %S",
+            safe_tex,
+        ])
+    else:
+        cmd.extend([
+            "-pdf",
+            "-no-shell-escape",
+            "-interaction=nonstopmode",
+            "-file-line-error",
+            "-pdflatex=pdflatex -no-shell-escape %O -- %S",
+            safe_tex,
+        ])
     return cmd
 
 
@@ -738,8 +946,8 @@ def _run_nomencl_makeindex(
     if not os.path.isfile(local_ist) and os.path.isfile(texmf_ist):
         try:
             shutil.copy2(texmf_ist, local_ist)
-        except OSError:
-            pass
+        except OSError as exc:
+            log_suppressed(_logger, "Failed staging .texmf/nomencl.ist for makeindex", exc)
 
     idx_cmd = [makeindex_bin, "-s", "nomencl.ist", "-o", f"{stem}.nls", f"{stem}.nlo"]
     proc = subprocess.run(
@@ -825,6 +1033,7 @@ def compile_overleaf_pdf(
     pdf_engine: str = "auto",
     docx_path: Optional[str] = None,
     layout: Optional[Dict[str, Any]] = None,
+    air_gapped: bool = False,
 ) -> Dict[str, Any]:
     """Compile an Overleaf .zip / directory / .tex into PDF via hardened TeX, Tectonic, docx-exact, or builtin.
 
@@ -936,8 +1145,24 @@ def compile_overleaf_pdf(
         xelatex_bin = engines.get("xelatex")
         lualatex_bin = engines.get("lualatex")
         tectonic_bin = engines.get("tectonic")
+        bibtex_bin = engines.get("bibtex")
         biber_bin = engines.get("biber")
         makeindex_bin = engines.get("makeindex")
+
+        eff_air_gapped = bool(air_gapped or os.environ.get("MULTIWRITER_AIR_GAPPED", "").strip() == "1")
+
+        # Detect whether document explicitly requires XeLaTeX/LuaLaTeX (fontspec/unicode-math/polyglossia)
+        preferred_latex_driver = "pdflatex"
+        try:
+            with open(main_tex, "r", encoding="utf-8", errors="ignore") as fh_m:
+                head_src = fh_m.read(16384)
+            if re.search(r"\\usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:fontspec|unicode-math|polyglossia)\b", head_src):
+                if xelatex_bin:
+                    preferred_latex_driver = "xelatex"
+                elif lualatex_bin:
+                    preferred_latex_driver = "lualatex"
+        except OSError as exc:
+            log_suppressed(_logger, f"Failed scanning {main_tex!r} for Unicode TeX packages", exc)
 
         # Select native TeX driver according to requested mode
         if req_engine == "tectonic" or (req_engine == "auto" and not (latexmk_bin or pdflatex_bin or xelatex_bin or lualatex_bin) and tectonic_bin):
@@ -946,14 +1171,22 @@ def compile_overleaf_pdf(
                 return result
             result["engine"] = "tectonic"
             result["pdf_engine_used"] = "tectonic"
-            cmd = [tectonic_bin, "--keep-logs", "--outdir", tex_dir, os.path.join(tex_dir, tex_name)]
+            cmd = [tectonic_bin]
+            if eff_air_gapped:
+                cmd.append("--only-cached")
+            cmd.extend(["--keep-logs", "--outdir", tex_dir, os.path.join(tex_dir, tex_name)])
             result["command"] = cmd
             proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
             result["returncode"] = proc.returncode
         elif latexmk_bin:
             result["engine"] = "latexmk"
             result["pdf_engine_used"] = "latexmk"
-            cmd = _build_latexmk_cmd(latexmk_bin, tex_name, allow_trusted_rc=allow_trusted_rc)
+            cmd = _build_latexmk_cmd(
+                latexmk_bin,
+                tex_name,
+                allow_trusted_rc=allow_trusted_rc,
+                tex_driver=preferred_latex_driver,
+            )
             result["command"] = cmd
             proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
 
@@ -970,18 +1203,33 @@ def compile_overleaf_pdf(
 
             result["returncode"] = proc.returncode
         elif pdflatex_bin or xelatex_bin or lualatex_bin:
-            driver_name, driver_bin = (
-                ("pdflatex", pdflatex_bin)
-                if pdflatex_bin
-                else (("xelatex", xelatex_bin) if xelatex_bin else ("lualatex", lualatex_bin))
-            )
+            if preferred_latex_driver == "xelatex" and xelatex_bin:
+                driver_name, driver_bin = ("xelatex", xelatex_bin)
+            elif preferred_latex_driver == "lualatex" and lualatex_bin:
+                driver_name, driver_bin = ("lualatex", lualatex_bin)
+            else:
+                driver_name, driver_bin = (
+                    ("pdflatex", pdflatex_bin)
+                    if pdflatex_bin
+                    else (("xelatex", xelatex_bin) if xelatex_bin else ("lualatex", lualatex_bin))
+                )
             result["engine"] = driver_name
             result["pdf_engine_used"] = driver_name
             base_cmd = _build_pdflatex_cmd(driver_bin, tex_name)
             result["command"] = base_cmd
             proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-            if biber_bin and os.path.isfile(os.path.join(tex_dir, f"{stem}.bcf")):
+            bcf_path = os.path.join(tex_dir, f"{stem}.bcf")
+            aux_file = os.path.join(tex_dir, f"{stem}.aux")
+            if biber_bin and os.path.isfile(bcf_path):
                 subprocess.run([biber_bin, "--", stem], cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+            elif bibtex_bin and os.path.isfile(aux_file):
+                try:
+                    with open(aux_file, "r", encoding="utf-8", errors="ignore") as afh:
+                        aux_txt = afh.read()
+                    if r"\citation{" in aux_txt or r"\bibdata{" in aux_txt:
+                        subprocess.run([bibtex_bin, stem], cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed reading {aux_file!r} for bibtex check", exc)
             _run_nomencl_makeindex(makeindex_bin, tex_dir, stem, env, timeout_sec)
             subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
             proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
@@ -998,8 +1246,14 @@ def compile_overleaf_pdf(
             with open(built_log, "r", encoding="utf-8", errors="ignore") as fh:
                 log_txt = fh.read()
             result["latex_errors"] = count_latex_log_errors(log_txt)
-            result["undefined_refs"] = len(re.findall(r"Reference `[^']+' on page .* undefined", log_txt))
-            result["undefined_cites"] = len(re.findall(r"Citation '[^']+' on page .* undefined", log_txt))
+            undef_refs = len(re.findall(r"Reference [`'][^']+' on page .* undefined", log_txt))
+            if undef_refs == 0 and "There were undefined references" in log_txt:
+                undef_refs = 1
+            undef_cites = len(re.findall(r"Citation [`'][^']+' on page .* undefined", log_txt))
+            if undef_cites == 0 and "There were undefined citations" in log_txt:
+                undef_cites = 1
+            result["undefined_refs"] = undef_refs
+            result["undefined_cites"] = undef_cites
             if work_dir:
                 result["log_path"] = built_log
 
@@ -1009,11 +1263,16 @@ def compile_overleaf_pdf(
             try:
                 from pypdf import PdfReader
                 result["pages"] = len(PdfReader(output_pdf).pages)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed reading compiled PDF page count via pypdf", exc)
             if work_dir and os.path.isfile(built_aux):
                 result["aux_path"] = built_aux
-            result["passed"] = (result["returncode"] == 0 and result["latex_errors"] == 0)
+            result["passed"] = (
+                result["returncode"] == 0
+                and result["latex_errors"] == 0
+                and result["undefined_refs"] == 0
+                and result["undefined_cites"] == 0
+            )
 
         return result
     finally:
@@ -1030,6 +1289,7 @@ def compile_tex_to_pdf(
     pdf_engine: str = "auto",
     docx_path: Optional[str] = None,
     layout: Optional[Dict[str, Any]] = None,
+    air_gapped: bool = False,
 ) -> Dict[str, Any]:
     """Compile a LaTeX `.tex` file, project directory, or Overleaf `.zip` to PDF with `pdf_engine` selection."""
     return compile_overleaf_pdf(
@@ -1041,6 +1301,7 @@ def compile_tex_to_pdf(
         pdf_engine=pdf_engine,
         docx_path=docx_path,
         layout=layout,
+        air_gapped=air_gapped,
     )
 
 
@@ -1109,6 +1370,78 @@ def compile_overleaf_docx(
         all_cited_keys: List[str] = []
         segment_cited_keys: Optional[List[str]] = None
 
+        # Pre-populate fallback LOF/LOT entries directly from post-macro-expansion parsed AST elements
+        # so \listoffigures / \listoftables ALWAYS populate even without native TeX .aux/.lof/.lot files.
+        def _derive_lof_lot_from_elements() -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
+            der_lof: List[Dict[str, str]] = []
+            der_lot: List[Dict[str, str]] = []
+            d_app = False
+            d_ch = 0
+            d_ap = 0
+            d_fig = 0
+            d_tab = 0
+
+            def _d_ch_s() -> str:
+                if d_app and chapter_based:
+                    return chr(ord("A") + max(0, d_ap - 1))
+                return str(d_ch) if d_ch > 0 else ""
+
+            for elm in elements:
+                et = elm["type"]
+                if et == "appendix":
+                    d_app = True
+                    d_ap = 0
+                elif et == "heading" and elm.get("command") == "chapter" and not elm.get("starred"):
+                    if d_app:
+                        d_ap += 1
+                    else:
+                        d_ch += 1
+                    d_fig = d_tab = 0
+                elif et == "setcounter":
+                    if elm.get("counter") == "figure":
+                        d_fig = int(elm.get("value", 0))
+                    elif elm.get("counter") == "table":
+                        d_tab = int(elm.get("value", 0))
+                elif et == "tikz" and elm.get("is_figure"):
+                    d_fig += 1
+                    tb_o = elm.get("tikz_block")
+                    raw_c = tb_o.raw_caption if isinstance(tb_o, TikzBlock) else ""
+                    lbls = tb_o.labels if isinstance(tb_o, TikzBlock) else []
+                    chs = _d_ch_s()
+                    fnum = next((label_map[lb] for lb in lbls if lb in label_map), f"{chs}.{d_fig}" if chs else str(d_fig))
+                    cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
+                    if cc:
+                        der_lof.append({"number": f"Figure {fnum}", "caption": cc})
+                elif et == "figure":
+                    d_fig += 1
+                    ec = elm.get("content", "")
+                    raw_c = extract_latex_caption(ec)
+                    pfb = strip_nested_subfloats(ec)
+                    lbls = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", pfb)]
+                    chs = _d_ch_s()
+                    fnum = next((label_map[lb] for lb in lbls if lb in label_map), f"{chs}.{d_fig}" if chs else str(d_fig))
+                    cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
+                    if cc:
+                        der_lof.append({"number": f"Figure {fnum}", "caption": cc})
+                elif et == "table" and not elm.get("standalone_tabular"):
+                    d_tab += 1
+                    ec = elm.get("content", "")
+                    raw_c = extract_latex_caption(ec)
+                    pfb = strip_nested_subfloats(ec)
+                    lbls = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", pfb)]
+                    chs = _d_ch_s()
+                    tnum = next((label_map[lb] for lb in lbls if lb in label_map), f"{chs}.{d_tab}" if chs else str(d_tab))
+                    cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
+                    if cc:
+                        der_lot.append({"number": f"Table {tnum}", "caption": cc})
+            return der_lof, der_lot
+
+        derived_lof, derived_lot = _derive_lof_lot_from_elements()
+        effective_lof_entries = project.lof_entries if len(project.lof_entries) >= len(derived_lof) else derived_lof
+        effective_lot_entries = project.lot_entries if len(project.lot_entries) >= len(derived_lot) else derived_lot
+
+        thm_counters: Dict[str, int] = {}
+
         is_appendix = False
         ch_idx = 0
         app_idx = 0
@@ -1161,6 +1494,27 @@ def compile_overleaf_docx(
                 builder.add_titlepage(c, bib_db=bib_db, cited_keys=step_keys, label_map=label_map, nameref_map=nameref_map)
                 _merge_cited(step_keys)
 
+            elif t == "maketitle":
+                if project.title:
+                    builder.add_paragraph(
+                        project.title,
+                        style="Title",
+                        bib_db=bib_db,
+                        cited_keys=step_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                    )
+                if project.author:
+                    builder.add_paragraph(
+                        project.author,
+                        style="Subtitle",
+                        bib_db=bib_db,
+                        cited_keys=step_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                    )
+                _merge_cited(step_keys)
+
             elif t == "appendix":
                 is_appendix = True
                 app_idx = 0
@@ -1195,12 +1549,10 @@ def compile_overleaf_docx(
                 builder.add_toc_section("Table of Contents", project.toc_entries)
 
             elif t == "listoffigures":
-                if project.lof_entries:
-                    builder.add_toc_section("List of Figures", project.lof_entries)
+                builder.add_toc_section("List of Figures", effective_lof_entries)
 
             elif t == "listoftables":
-                if project.lot_entries:
-                    builder.add_toc_section("List of Tables", project.lot_entries)
+                builder.add_toc_section("List of Tables", effective_lot_entries)
 
             elif t == "printnomenclature":
                 builder.add_nomenclature_table(
@@ -1369,6 +1721,7 @@ def compile_overleaf_docx(
                     raw_caption=tb.raw_caption if tb.raw_caption else None,
                     force_landscape=tb.is_landscape,
                     labels=tb.labels,
+                    header_row_count=tb.header_row_count,
                 )
                 if tb.rows:
                     stats["tables"] += 1
@@ -1377,9 +1730,12 @@ def compile_overleaf_docx(
             elif t == "equation":
                 starred = bool(el.get("starred", False))
                 eq_lbls = [m.group(1).strip() for m in re.finditer(r"\\label\{([^}]+)\}", c)]
+                explicit_tag, _is_tag_star = extract_equation_tag(c)
                 eq_num = None
                 is_subeq = r"\begin{subequations}" in c
-                if not starred:
+                if explicit_tag is not None:
+                    eq_num = explicit_tag
+                elif not starred:
                     eq_idx += 1
                     ch_s = _cur_ch_str()
                     fallback_num = f"{ch_s}.{eq_idx}" if ch_s else str(eq_idx)
@@ -1398,6 +1754,67 @@ def compile_overleaf_docx(
                         eq_num = next((label_map[lb] for lb in eq_lbls if lb in label_map), fallback_num)
                 builder.add_equation(c, eq_num=eq_num, label_map=label_map, labels=eq_lbls)
                 stats["equations"] += 1
+
+            elif t == "abstract":
+                builder.add_heading("Abstract", level=2 if chapter_based else 1)
+                for para in re.split(r"\n\s*\n", c):
+                    para_s = para.strip()
+                    if para_s:
+                        builder.add_paragraph(
+                            para_s,
+                            bib_db=bib_db,
+                            cited_keys=step_keys,
+                            label_map=label_map,
+                            nameref_map=nameref_map,
+                        )
+                        _merge_cited(step_keys)
+
+            elif t == "quote":
+                for para in re.split(r"\n\s*\n", c):
+                    para_s = para.strip()
+                    if para_s:
+                        builder.add_paragraph(
+                            para_s,
+                            style="CalloutQuote",
+                            bib_db=bib_db,
+                            cited_keys=step_keys,
+                            label_map=label_map,
+                            nameref_map=nameref_map,
+                        )
+                        _merge_cited(step_keys)
+
+            elif t == "theorem_block":
+                env_nm = str(el.get("env", "theorem")).strip()
+                thm_starred = bool(el.get("starred", False))
+                opt_title = (el.get("title") or "").strip()
+                thm_lbls = list(el.get("labels") or [])
+                if env_nm == "proof":
+                    hdr_prefix = f"\\textit{{{opt_title or 'Proof'}.}} "
+                else:
+                    disp_name = env_nm.capitalize()
+                    if not thm_starred:
+                        thm_counters[env_nm] = thm_counters.get(env_nm, 0) + 1
+                        num_s = str(thm_counters[env_nm])
+                        title_part = f" ({opt_title})" if opt_title else ""
+                        hdr_prefix = f"\\textbf{{{disp_name} {num_s}{title_part}.}} "
+                    else:
+                        title_part = f" ({opt_title})" if opt_title else ""
+                        hdr_prefix = f"\\textbf{{{disp_name}{title_part}.}} "
+                paras = [p.strip() for p in re.split(r"\n\s*\n", c) if p.strip()]
+                for p_idx, para_s in enumerate(paras):
+                    text_in = f"{hdr_prefix}{para_s}" if p_idx == 0 else para_s
+                    if env_nm == "proof" and p_idx == len(paras) - 1:
+                        text_in = f"{text_in} ∎"
+                    builder.add_paragraph(
+                        text_in,
+                        style="CalloutQuote",
+                        bib_db=bib_db,
+                        cited_keys=step_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                        labels=thm_lbls if p_idx == 0 else None,
+                    )
+                    _merge_cited(step_keys)
 
             elif t == "callout_box":
                 builder.add_callout_box(
@@ -1435,26 +1852,49 @@ def compile_overleaf_docx(
 
             elif t == "text":
                 cleaned_chunk = re.sub(r"\\(?:begin|end)\{(?:center|flushright|flushleft|minipage)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?", "", c)
+                inc_pat = re.compile(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}")
                 for para in re.split(r"\n\s*\n", cleaned_chunk):
                     para = para.strip()
                     if not para:
                         continue
-                    inc_m = re.search(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}", para)
-                    if inc_m:
-                        img_p = builder.resolve_figure_path(inc_m.group(2).strip(), inc_m.group(1) or "")
-                        if img_p:
-                            builder.add_image(img_p)
-                            stats["figures"] += 1
-                        para = (para[: inc_m.start()] + " " + para[inc_m.end() :]).strip()
-                    if para:
-                        builder.add_paragraph(
-                            para,
-                            bib_db=bib_db,
-                            cited_keys=step_keys,
-                            label_map=label_map,
-                            nameref_map=nameref_map,
-                        )
-                        _merge_cited(step_keys)
+                    inc_matches = list(inc_pat.finditer(para))
+                    if inc_matches:
+                        last_end = 0
+                        for inc_m in inc_matches:
+                            before_txt = para[last_end : inc_m.start()].strip()
+                            if before_txt:
+                                builder.add_paragraph(
+                                    before_txt,
+                                    bib_db=bib_db,
+                                    cited_keys=step_keys,
+                                    label_map=label_map,
+                                    nameref_map=nameref_map,
+                                )
+                                _merge_cited(step_keys)
+                            img_p = builder.resolve_figure_path(inc_m.group(2).strip(), inc_m.group(1) or "")
+                            if img_p:
+                                builder.add_image(img_p)
+                                stats["figures"] += 1
+                            last_end = inc_m.end()
+                        tail_txt = para[last_end:].strip()
+                        if tail_txt:
+                            builder.add_paragraph(
+                                tail_txt,
+                                bib_db=bib_db,
+                                cited_keys=step_keys,
+                                label_map=label_map,
+                                nameref_map=nameref_map,
+                            )
+                            _merge_cited(step_keys)
+                        continue
+                    builder.add_paragraph(
+                        para,
+                        bib_db=bib_db,
+                        cited_keys=step_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                    )
+                    _merge_cited(step_keys)
 
         stats["omml_equations"] = builder.omml_equations_rendered
         stats["embedded_images"] = len(builder.images)
@@ -1482,6 +1922,7 @@ def dual_compile_and_certify(
     timeout_sec: int = 300,
     allow_trusted_rc: bool = False,
     pdf_engine: str = "auto",
+    air_gapped: bool = False,
 ) -> Dict[str, Any]:
     """Compile a single Overleaf .zip / LaTeX project into BOTH PDF and DOCX and certify parity."""
     req_engine = (pdf_engine or "auto").strip().lower()
@@ -1517,6 +1958,7 @@ def dual_compile_and_certify(
                 pdf_engine=req_engine,
                 docx_path=docx_out,
                 layout=docx_res.get("layout_geometry"),
+                air_gapped=air_gapped,
             )
         else:
             pdf_res = compile_overleaf_pdf(
@@ -1526,6 +1968,7 @@ def dual_compile_and_certify(
                 timeout_sec=timeout_sec,
                 allow_trusted_rc=allow_trusted_rc,
                 pdf_engine=req_engine,
+                air_gapped=air_gapped,
             )
             docx_res = compile_overleaf_docx(
                 source_path,
@@ -1545,13 +1988,75 @@ def dual_compile_and_certify(
             pdf_engine_used=pdf_engine_used,
             layout_geometry=layout_geometry,
         )
-        if pdf_res.get("passed")
+        if os.path.isfile(pdf_out) and os.path.getsize(pdf_out) > 200
         else {
             "passed": False,
             "pdf_engine_used": pdf_engine_used,
+            "parity_tier": "text_only_fallback" if pdf_engine_used == "builtin" else "failed",
+            "degraded_features": [],
+            "certification_reason": "PDF compilation failed.",
             "layout_geometry": layout_geometry,
             "findings": ["PDF compilation failed"],
         }
+    )
+
+    parity_tier = parity_res.get("parity_tier") or (
+        "text_only_fallback" if pdf_engine_used == "builtin" else "full"
+    )
+    degraded_features = list(parity_res.get("degraded_features") or [])
+    if pdf_engine_used == "builtin":
+        for feat in (pdf_res.get("degraded_features") or []):
+            if feat not in degraded_features:
+                degraded_features.append(feat)
+
+    undef_refs = int(pdf_res.get("undefined_refs", 0) or 0)
+    undef_cites = int(pdf_res.get("undefined_cites", 0) or 0)
+
+    cert_reasons: List[str] = []
+    if not pdf_res.get("passed"):
+        if undef_refs > 0 or undef_cites > 0:
+            cert_reasons.append(
+                f"LaTeX PDF has unresolved diagnostics (undefined_refs={undef_refs}, undefined_cites={undef_cites})"
+            )
+        else:
+            cert_reasons.append(pdf_res.get("error") or "PDF compilation did not pass")
+    if undef_refs > 0 and not any("undefined_refs" in r for r in cert_reasons):
+        cert_reasons.append(f"Undefined LaTeX references ({undef_refs})")
+    if undef_cites > 0 and not any("undefined_cites" in r for r in cert_reasons):
+        cert_reasons.append(f"Undefined LaTeX citations ({undef_cites})")
+    if not docx_res.get("passed"):
+        cert_reasons.append("DOCX compilation failed")
+    if not openxml_res.get("passed"):
+        cert_reasons.append("OpenXML ISO/IEC 29500 compliance audit failed")
+    if pdf_engine_used == "builtin" and degraded_features:
+        cert_reasons.append(
+            parity_res.get("certification_reason")
+            or f"Built-in PDF fallback degraded visual/structural fidelity ({', '.join(degraded_features)})"
+        )
+    elif not parity_res.get("passed"):
+        cert_reasons.append(
+            parity_res.get("certification_reason")
+            or "; ".join((parity_res.get("findings") or [])[:2])
+            or "PDF <-> DOCX parity audit failed"
+        )
+
+    is_certified = bool(
+        pdf_res.get("passed")
+        and docx_res.get("passed")
+        and openxml_res.get("passed")
+        and parity_res.get("passed")
+        and undef_refs == 0
+        and undef_cites == 0
+        and not (pdf_engine_used == "builtin" and degraded_features)
+    )
+    certification_reason = (
+        "Full visual and structural PDF <-> DOCX parity certified."
+        if (is_certified and parity_tier != "text_only_fallback")
+        else (
+            "Text-only fallback parity verified (no images, tables, or OMML equations present)."
+            if is_certified
+            else "; ".join(cert_reasons)
+        )
     )
 
     summary = {
@@ -1559,17 +2064,15 @@ def dual_compile_and_certify(
         "output_dir": os.path.abspath(output_dir),
         "pdf_engine_requested": req_engine,
         "pdf_engine_used": pdf_engine_used,
+        "parity_tier": parity_tier,
+        "degraded_features": degraded_features,
+        "certification_reason": certification_reason,
         "layout_geometry": layout_geometry,
         "pdf_compile": pdf_res,
         "docx_build": docx_res,
         "openxml_audit": openxml_res,
         "parity_audit": parity_res,
-        "certified": bool(
-            pdf_res.get("passed")
-            and docx_res.get("passed")
-            and openxml_res.get("passed")
-            and parity_res.get("passed")
-        ),
+        "certified": is_certified,
     }
 
     with open(report_json, "w", encoding="utf-8") as fh:

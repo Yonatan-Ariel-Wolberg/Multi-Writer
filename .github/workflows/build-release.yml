@@ -7,6 +7,17 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Target release tag (e.g. v1.4.1 or v1.4.1-rc1)'
+        required: false
+        default: 'v1.4.0'
+        type: string
+      allow_overwrite_prerelease:
+        description: 'Allow overwriting an existing prerelease tag (-rc/-beta/-alpha only). Never overwrites stable tags.'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -44,22 +55,51 @@ jobs:
           python -m unittest discover -s tests -v
 
   prepare-release:
-    name: Prepare GitHub Release
+    name: Prepare Immutable GitHub Release
     needs: [ test ]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      release_tag: ${{ steps.release-guard.outputs.release_tag }}
+      allow_clobber: ${{ steps.release-guard.outputs.allow_clobber }}
     steps:
-      - name: Ensure GitHub Release Exists
+      - name: Enforce Immutable Release Guard & Ensure Release Exists
+        id: release-guard
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v1.4.0' }}
+          ALLOW_OVERWRITE_PRERELEASE: ${{ inputs.allow_overwrite_prerelease || false }}
         run: |
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --title "Multi-Writer $RELEASE_TAG" --generate-notes
+          set -euo pipefail
+          IS_PRERELEASE=0
+          if [[ "$RELEASE_TAG" =~ -(rc|beta|alpha)([.0-9-]*)$ ]]; then
+            IS_PRERELEASE=1
           fi
+
+          ALLOW_CLOBBER="false"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_OVERWRITE_PRERELEASE" = "true" ] && [ "$IS_PRERELEASE" -eq 1 ]; then
+              echo "Authorized prerelease overwrite enabled for $RELEASE_TAG."
+              ALLOW_CLOBBER="true"
+            else
+              echo "ERROR: Release $RELEASE_TAG already exists! Refusing to overwrite an immutable published release." >&2
+              echo "Create a new release tag, or set allow_overwrite_prerelease=true strictly for -rc/-beta/-alpha prerelease tags." >&2
+              exit 1
+            fi
+          else
+            if [ "$IS_PRERELEASE" -eq 1 ]; then
+              gh release create "$RELEASE_TAG" --title "Multi-Writer $RELEASE_TAG" --prerelease --generate-notes
+            else
+              gh release create "$RELEASE_TAG" --title "Multi-Writer $RELEASE_TAG" --generate-notes
+            fi
+          fi
+
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "allow_clobber=$ALLOW_CLOBBER" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build on ${{ matrix.os }}
@@ -97,29 +137,37 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Install dependencies
+      - name: Install locked dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -e . pyinstaller pypdf lxml pyyaml
+          pip install -r requirements.lock
+          pip install --no-deps -e .
+          pip install pyinstaller pyyaml
 
       - name: Install Linux Qt6/WebEngine Headless Runtime Libraries, zstd & ClamAV
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            zstd clamav \
+            xvfb zstd clamav \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 \
             libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
             libdrm2 libgbm1 libasound2t64 || \
           sudo apt-get install -y --no-install-recommends \
-            zstd clamav \
+            xvfb zstd clamav \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 \
             libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
             libdrm2 libgbm1 libasound2
           sudo systemctl stop clamav-freshclam 2>/dev/null || true
-          sudo freshclam || true
+          if ! sudo freshclam; then
+            echo "WARNING: freshclam returned non-zero; verifying local ClamAV signature DB..."
+            if ! ls /var/lib/clamav/*.cvd /var/lib/clamav/*.cld >/dev/null 2>&1; then
+              echo "ERROR: freshclam failed AND no valid ClamAV signature database exists in /var/lib/clamav/!" >&2
+              exit 1
+            fi
+          fi
 
       - name: Run Platform Unit Test Suite
         env:
@@ -143,9 +191,13 @@ jobs:
           if not exist "multi_writer\ui\assets" exit /b 1
           if not exist "icon.png" exit /b 1
           if not exist "icon.ico" exit /b 1
+          if not exist "LICENSE" exit /b 1
           if not exist "THIRD_PARTY_NOTICES.md" exit /b 1
           if not exist "SECURITY.md" exit /b 1
-          pyinstaller --clean --noconfirm --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer\ui\assets;multi_writer\ui\assets" --add-data "icon.png;." --add-data "THIRD_PARTY_NOTICES.md;." --add-data "SECURITY.md;." --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import PySide6.QtNetwork --hidden-import PySide6.QtPrintSupport --hidden-import PySide6.QtSvg --hidden-import PySide6.QtSvgWidgets --hidden-import PySide6.QtWebChannel --hidden-import PySide6.QtWebEngineCore --hidden-import PySide6.QtWebEngineWidgets --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --exclude-module PySide6.QtBluetooth --exclude-module PySide6.QtSensors --exclude-module PySide6.QtNfc --exclude-module PySide6.QtTest --exclude-module PyQt6 run.py || exit /b 1
+          if not exist "licenses" exit /b 1
+          if exist "build" rmdir /s /q "build"
+          if exist "dist" rmdir /s /q "dist"
+          pyinstaller --clean --noconfirm --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer\ui\assets;multi_writer\ui\assets" --add-data "icon.png;." --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." --add-data "SECURITY.md;." --add-data "licenses;licenses" --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import PySide6.QtNetwork --hidden-import PySide6.QtPrintSupport --hidden-import PySide6.QtSvg --hidden-import PySide6.QtSvgWidgets --hidden-import PySide6.QtWebChannel --hidden-import PySide6.QtWebEngineCore --hidden-import PySide6.QtWebEngineWidgets --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --hidden-import markdown --hidden-import markdown.extensions --hidden-import markdown.extensions.tables --hidden-import markdown.extensions.fenced_code --hidden-import markdown.extensions.toc --collect-submodules markdown.extensions --hidden-import pybtex --hidden-import pybtex.database --hidden-import pybtex.database.input.bibtex --hidden-import pybtex.database.output.bibtex --collect-submodules pybtex.database --collect-data pybtex --hidden-import plotly --hidden-import plotly.graph_objects --collect-data plotly --exclude-module PySide6.QtBluetooth --exclude-module PySide6.QtSensors --exclude-module PySide6.QtNfc --exclude-module PySide6.QtTest --exclude-module PyQt6 run.py || exit /b 1
 
       - name: Build Standalone App Bundle (macOS)
         if: matrix.os == 'macos-latest'
@@ -162,6 +214,7 @@ jobs:
       - name: Verify Standalone Binary
         shell: bash
         run: |
+          set -euo pipefail
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             test -s "dist/Multi-Writer/Multi-Writer.exe"
             ls -lh "dist/Multi-Writer/Multi-Writer.exe"
@@ -174,6 +227,79 @@ jobs:
             test -x "dist/Multi-Writer/Multi-Writer"
             ls -lh "dist/Multi-Writer/Multi-Writer"
           fi
+
+      - name: Frozen Binary Launch Smoke Test
+        shell: bash
+        env:
+          RUNNER_OS_MATRIX: ${{ matrix.os }}
+          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+          PYTHONUTF8: "1"
+        run: |
+          set -euo pipefail
+          PY_BIN="$(command -v python || command -v python3 || command -v py)"
+          "$PY_BIN" - <<'PYEOF'
+          import os, pathlib, shutil, subprocess, sys, tempfile, time
+
+          runner_os = os.environ["RUNNER_OS_MATRIX"]
+          if runner_os == "windows-latest":
+              exe = pathlib.Path("dist/Multi-Writer/Multi-Writer.exe").resolve()
+          elif runner_os == "macos-latest":
+              exe = pathlib.Path("dist/Multi-Writer.app/Contents/MacOS/Multi-Writer").resolve()
+          else:
+              exe = pathlib.Path("dist/Multi-Writer/Multi-Writer").resolve()
+
+          if not exe.is_file():
+              raise SystemExit(f"ERROR: Frozen binary missing at {exe}")
+
+          with tempfile.TemporaryDirectory(prefix="mw_frozen_smoke_") as tmp_proj:
+              proj_json = pathlib.Path(tmp_proj) / "project.json"
+              cmd = [str(exe), tmp_proj]
+              if runner_os == "ubuntu-latest" and shutil.which("xvfb-run"):
+                  cmd = ["xvfb-run", "-a", *cmd]
+
+              env = os.environ.copy()
+              env.setdefault("QT_QPA_PLATFORM", "offscreen")
+              env.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+              env.setdefault("PYTHONUTF8", "1")
+
+              proc = subprocess.Popen(
+                  cmd,
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+              )
+              booted = False
+              deadline = time.monotonic() + 25.0
+              while time.monotonic() < deadline:
+                  rc = proc.poll()
+                  if rc is not None:
+                      out, err = proc.communicate(timeout=5)
+                      raise SystemExit(
+                          f"ERROR: Frozen binary exited prematurely with code {rc} during smoke launch!\n"
+                          f"STDOUT:\n{out[-2000:]}\nSTDERR:\n{err[-2000:]}"
+                      )
+                  if proj_json.is_file():
+                      booted = True
+                      break
+                  time.sleep(0.5)
+
+              if proc.poll() is None:
+                  proc.terminate()
+                  try:
+                      proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired:
+                      proc.kill()
+                      proc.wait(timeout=5)
+
+              if not booted:
+                  raise SystemExit(
+                      f"ERROR: Frozen binary launched ({exe}) but failed to initialize project.json within 25s!"
+                  )
+              print(f"Frozen binary launch smoke test PASSED: {exe} initialized {proj_json}")
+          PYEOF
 
       - name: Build Windows Install Wizard with Inno Setup
         if: matrix.os == 'windows-latest'
@@ -198,25 +324,42 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test -f LICENSE
           test -f THIRD_PARTY_NOTICES.md
           test -f SECURITY.md
+          test -d licenses
+          test -f licenses/LGPL-3.0.txt
+          test -f licenses/GPL-3.0.txt
+          test -f licenses/APACHE-2.0.txt
           if [ "${{ matrix.os }}" = "macos-latest" ]; then
             cp uninstall.sh dist/uninstall.sh
+            cp LICENSE dist/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
             cp SECURITY.md dist/SECURITY.md
+            rm -rf dist/licenses
+            cp -R licenses dist/licenses
             chmod +x dist/uninstall.sh
-            (cd dist && zip -r "../${{ matrix.artifact_name }}.zip" "Multi-Writer.app" "uninstall.sh" "THIRD_PARTY_NOTICES.md" "SECURITY.md")
+            # Preserve macOS .framework symlinks with -y so Qt frameworks are never duplicated or corrupted
+            (cd dist && zip -y -r "../${{ matrix.artifact_name }}.zip" "Multi-Writer.app" "uninstall.sh" "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses")
           elif [ "${{ matrix.os }}" = "windows-latest" ]; then
             cp uninstall.ps1 dist/Multi-Writer/uninstall.ps1
+            cp LICENSE dist/Multi-Writer/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/Multi-Writer/THIRD_PARTY_NOTICES.md
             cp SECURITY.md dist/Multi-Writer/SECURITY.md
+            rm -rf dist/Multi-Writer/licenses
+            cp -R licenses dist/Multi-Writer/licenses
             PY_BIN="$(command -v python || command -v python3 || command -v py)"
             (cd dist && "$PY_BIN" -m zipfile -c "../${{ matrix.artifact_name }}.zip" "Multi-Writer")
           else
             cp uninstall.sh dist/Multi-Writer/uninstall.sh
+            cp LICENSE dist/Multi-Writer/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/Multi-Writer/THIRD_PARTY_NOTICES.md
             cp SECURITY.md dist/Multi-Writer/SECURITY.md
+            rm -rf dist/Multi-Writer/licenses
+            cp -R licenses dist/Multi-Writer/licenses
             chmod +x dist/Multi-Writer/uninstall.sh
+            echo "Running ClamAV scan on uncompressed Linux lean staging tree..."
+            clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M dist/Multi-Writer/
             (cd dist && tar -czf "../${{ matrix.artifact_name }}.tar.gz" "Multi-Writer")
           fi
           test -s "${{ matrix.artifact_name }}.${{ matrix.archive_ext }}"
@@ -226,7 +369,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          clamscan --infected --max-filesize=500M --max-scansize=500M "${{ matrix.artifact_name }}.${{ matrix.archive_ext }}"
+          clamscan --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M "${{ matrix.artifact_name }}.${{ matrix.archive_ext }}"
 
       - name: Upload Release Assets Directly to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -234,10 +377,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          ALLOW_CLOBBER: ${{ needs.prepare-release.outputs.allow_clobber }}
           PLATFORM_ID: ${{ matrix.platform_id }}
           ARCHIVE_FILE: ${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
         run: |
+          set -euo pipefail
           PY_BIN="$(command -v python || command -v python3 || command -v py)"
           UPLOAD_FILES=("$ARCHIVE_FILE")
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
@@ -262,7 +407,11 @@ jobs:
           PYEOF
           UPLOAD_FILES+=("$CHECKSUM_FILE")
           for attempt in 1 2 3; do
-            if gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" --clobber; then
+            CLOBBER_FLAG=()
+            if [ "$ALLOW_CLOBBER" = "true" ] || [ "$attempt" -gt 1 ]; then
+              CLOBBER_FLAG+=(--clobber)
+            fi
+            if gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" "${CLOBBER_FLAG[@]}"; then
               exit 0
             fi
             echo "Upload attempt $attempt failed; retrying in 5s..."
@@ -270,13 +419,14 @@ jobs:
           done
           exit 1
 
-      - name: Package & Upload All-in-One Offline-AI Bundle (Portable Ollama + smollm2:1.7b Apache-2.0)
+      - name: Package & Upload All-in-One Offline-AI Bundle (Pinned Portable Ollama + smollm2:1.7b Apache-2.0)
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           RELEASE_GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          ALLOW_CLOBBER: ${{ needs.prepare-release.outputs.allow_clobber }}
           RUNNER_OS_MATRIX: ${{ matrix.os }}
           PLATFORM_ID: ${{ matrix.platform_id }}
           OFFLINE_ARCHIVE: ${{ matrix.artifact_name }}-OfflineAI.${{ matrix.archive_ext }}
@@ -308,8 +458,11 @@ jobs:
           if [ "$RUNNER_OS_MATRIX" = "windows-latest" ]; then
             cp -R dist/Multi-Writer dist/offline_stage/Multi-Writer
             cp uninstall.ps1 dist/offline_stage/Multi-Writer/uninstall.ps1
+            cp LICENSE dist/offline_stage/Multi-Writer/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/offline_stage/Multi-Writer/THIRD_PARTY_NOTICES.md
             cp SECURITY.md dist/offline_stage/Multi-Writer/SECURITY.md
+            rm -rf dist/offline_stage/Multi-Writer/licenses
+            cp -R licenses dist/offline_stage/Multi-Writer/licenses
             mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer/ollama_bundle
             "$PY_BIN" - "dist/offline_stage" "$OFFLINE_ARCHIVE" <<'PYEOF'
           import os, sys, zipfile
@@ -323,28 +476,36 @@ jobs:
                       zf.write(fpath, arcname)
           PYEOF
           elif [ "$RUNNER_OS_MATRIX" = "macos-latest" ]; then
-            cp -R dist/Multi-Writer.app dist/offline_stage/Multi-Writer.app
+            cp -a dist/Multi-Writer.app dist/offline_stage/Multi-Writer.app
             mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer.app/Contents/MacOS/ollama_bundle
+            # Re-sign macOS .app ad-hoc AFTER staging ollama_bundle so the arm64 bundle seal remains valid
+            codesign --force --deep --sign - dist/offline_stage/Multi-Writer.app
+            codesign --verify --deep --strict dist/offline_stage/Multi-Writer.app
             cp uninstall.sh dist/offline_stage/uninstall.sh
+            cp LICENSE dist/offline_stage/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/offline_stage/THIRD_PARTY_NOTICES.md
             cp SECURITY.md dist/offline_stage/SECURITY.md
+            rm -rf dist/offline_stage/licenses
+            cp -R licenses dist/offline_stage/licenses
             chmod +x dist/offline_stage/uninstall.sh
-            (cd dist/offline_stage && zip -y -1 -r "../../${OFFLINE_ARCHIVE}" "Multi-Writer.app" "uninstall.sh" "THIRD_PARTY_NOTICES.md" "SECURITY.md")
+            (cd dist/offline_stage && zip -y -1 -r "../../${OFFLINE_ARCHIVE}" "Multi-Writer.app" "uninstall.sh" "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses")
           else
             cp -a dist/Multi-Writer dist/offline_stage/Multi-Writer
             cp uninstall.sh dist/offline_stage/Multi-Writer/uninstall.sh
+            cp LICENSE dist/offline_stage/Multi-Writer/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/offline_stage/Multi-Writer/THIRD_PARTY_NOTICES.md
             cp SECURITY.md dist/offline_stage/Multi-Writer/SECURITY.md
+            rm -rf dist/offline_stage/Multi-Writer/licenses
+            cp -R licenses dist/offline_stage/Multi-Writer/licenses
             chmod +x dist/offline_stage/Multi-Writer/uninstall.sh
             mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer/ollama_bundle
+            # Scan uncompressed staging tree BEFORE building 1.25 GB archive (never silently skip!)
+            echo "Running ClamAV scan on uncompressed Linux Offline-AI staging tree..."
+            clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M dist/offline_stage/Multi-Writer/
             (cd dist/offline_stage && GZIP=-1 tar -czf "../../${OFFLINE_ARCHIVE}" "Multi-Writer")
           fi
 
           rm -rf dist/offline_stage
-
-          if [ "$RUNNER_OS_MATRIX" = "ubuntu-latest" ]; then
-            clamscan --infected --max-filesize=500M --max-scansize=500M "$OFFLINE_ARCHIVE"
-          fi
 
           OFFLINE_CHECKSUM_FILE="SHA256SUMS-${PLATFORM_ID}-offlineai.txt"
           "$PY_BIN" - "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" <<'PYEOF'
@@ -370,7 +531,11 @@ jobs:
           PYEOF
 
           for attempt in 1 2 3; do
-            if GH_TOKEN="$RELEASE_GH_TOKEN" gh release upload "$RELEASE_TAG" "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" --clobber; then
+            CLOBBER_FLAG=()
+            if [ "$ALLOW_CLOBBER" = "true" ] || [ "$attempt" -gt 1 ]; then
+              CLOBBER_FLAG+=(--clobber)
+            fi
+            if GH_TOKEN="$RELEASE_GH_TOKEN" gh release upload "$RELEASE_TAG" "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" "${CLOBBER_FLAG[@]}"; then
               exit 0
             fi
             echo "Offline-AI upload attempt $attempt failed; retrying in 5s..."
@@ -402,7 +567,7 @@ jobs:
 
   publish-checksums:
     name: Malware Scan Gate, SPDX SBOM, Checksums & Attestation
-    needs: [ build ]
+    needs: [ prepare-release, build ]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
@@ -419,49 +584,119 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
 
-      - name: Install Core Packages for SBOM Metadata Extraction
+      - name: Install Exact Locked Runtime Packages for Accurate SPDX SBOM Extraction
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[security]" pypdf lxml pybtex markdown
+          pip install -r requirements.lock
+          pip install --no-deps -e .
 
       - name: Install ClamAV & zstd for Cross-Platform Release Malware Scan
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clamav zstd
           sudo systemctl stop clamav-freshclam 2>/dev/null || true
-          sudo freshclam || true
+          if ! sudo freshclam; then
+            echo "WARNING: freshclam returned non-zero; verifying local ClamAV signature DB..."
+            if ! ls /var/lib/clamav/*.cvd /var/lib/clamav/*.cld >/dev/null 2>&1; then
+              echo "ERROR: freshclam failed AND no valid ClamAV signature database exists in /var/lib/clamav/!" >&2
+              exit 1
+            fi
+          fi
 
-      - name: Download All Built Release Assets & Run ClamAV Malware Scan Gate
+      - name: Download All Built Release Assets & Run Honest Unpacked ClamAV Malware Scan Gate
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
         run: |
           set -euo pipefail
-          mkdir -p release_scan checksums
+          mkdir -p release_scan release_scan_unpacked checksums
           gh release download "$RELEASE_TAG" \
             --pattern "Multi-Writer-*.zip" \
             --pattern "Multi-Writer-*.tar.gz" \
             --pattern "Multi-Writer-Setup.exe" \
             --dir release_scan
           ls -lh release_scan/
-          echo "Running ClamAV antivirus scan across all cross-platform release assets..."
-          clamscan --recursive --infected --max-filesize=500M --max-scansize=500M release_scan/
-          echo "ClamAV Malware Scan Gate PASSED (0 infected files across all platforms)."
 
-      - name: Generate SPDX 2.3 SBOM (Multi-Writer-sbom.spdx.json)
+          # Unpack archives safely so ClamAV scans every individual payload file across
+          # Windows, macOS, and Linux (preventing silent skip on >500 MB Offline-AI archives!)
+          python - <<'PYEOF'
+          import os, pathlib, shutil, tarfile, zipfile
+
+          scan_root = pathlib.Path("release_scan")
+          unpack_root = pathlib.Path("release_scan_unpacked").resolve()
+
+          def _safe_target(base: pathlib.Path, member: str) -> pathlib.Path:
+              norm = member.replace("\\", "/")
+              if norm.startswith("/") or ".." in pathlib.PurePosixPath(norm).parts:
+                  raise ValueError(f"Unsafe archive path: {member!r}")
+              dst = (base / norm).resolve()
+              if base not in dst.parents and dst != base:
+                  raise ValueError(f"Archive path escapes unpack root: {member!r}")
+              return dst
+
+          for asset in sorted(scan_root.iterdir()):
+              if not asset.is_file():
+                  continue
+              dest = (unpack_root / asset.name.replace(".", "_")).resolve()
+              if asset.name.endswith(".zip"):
+                  dest.mkdir(parents=True, exist_ok=True)
+                  with zipfile.ZipFile(asset, "r") as zf:
+                      for info in zf.infolist():
+                          if info.is_dir():
+                              continue
+                          # Skip symlink entries during antivirus payload extraction
+                          if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                              continue
+                          target = _safe_target(dest, info.filename)
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          with zf.open(info, "r") as src, target.open("wb") as out:
+                              shutil.copyfileobj(src, out, length=1024 * 1024)
+              elif asset.name.endswith(".tar.gz"):
+                  dest.mkdir(parents=True, exist_ok=True)
+                  with tarfile.open(asset, "r:gz") as tf:
+                      for member in tf:
+                          if not member.isfile():
+                              continue
+                          target = _safe_target(dest, member.name)
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          src = tf.extractfile(member)
+                          if src is not None:
+                              with src, target.open("wb") as out:
+                                  shutil.copyfileobj(src, out, length=1024 * 1024)
+              else:
+                  shutil.copy2(asset, unpack_root / asset.name)
+          print("Unpacked all release archives for honest component-level ClamAV scanning.")
+          PYEOF
+
+          echo "Running ClamAV antivirus scan across all unpacked cross-platform release payloads..."
+          clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M release_scan_unpacked/
+          rm -rf release_scan_unpacked
+          echo "ClamAV Malware Scan Gate PASSED (0 infected files and 0 exceeded-size skips across all platforms)."
+
+      - name: Generate Accurate SPDX 2.3 SBOM (Multi-Writer-sbom.spdx.json)
         env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           python - <<'PYEOF'
-          import datetime, hashlib, importlib.metadata, json, os, pathlib, re, uuid
+          import datetime, hashlib, importlib.metadata, importlib.util, json, os, pathlib, re, uuid
 
           release_tag = os.environ.get("RELEASE_TAG", "v1.4.0")
           repo = os.environ.get("GITHUB_REPOSITORY", "Yonatan-Ariel-Wolberg/Multi-Writer")
           sha = os.environ.get("GITHUB_SHA", "unknown")
           created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          # Read real pinned Ollama version directly from scripts/bundle_offline_ollama.py
+          spec = importlib.util.spec_from_file_location(
+              "bundle_offline_ollama",
+              str(pathlib.Path("scripts/bundle_offline_ollama.py").resolve()),
+          )
+          bundle_mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(bundle_mod)
+          pinned_ollama_version = str(bundle_mod.PINNED_OLLAMA_VERSION)
 
           def spdx_id(prefix: str, raw: str) -> str:
               clean = re.sub(r"[^A-Za-z0-9.-]", "-", raw)
@@ -473,6 +708,63 @@ jobs:
                   for chunk in iter(lambda: fh.read(1024 * 1024), b""):
                       h.update(chunk)
               return h.hexdigest()
+
+          # Deterministic SPDX license expression mapper (never emits raw prose into licenseDeclared)
+          KNOWN_SPDX_BY_PKG = {
+              "pyside6": "LGPL-3.0-only",
+              "pyside6-addons": "LGPL-3.0-only",
+              "pyside6-essentials": "LGPL-3.0-only",
+              "shiboken6": "LGPL-3.0-only",
+              "python-docx": "MIT",
+              "pybtex": "MIT",
+              "plotly": "MIT",
+              "pypdf": "BSD-3-Clause",
+              "lxml": "BSD-3-Clause",
+              "markdown": "BSD-3-Clause",
+              "cryptography": "Apache-2.0 OR BSD-3-Clause",
+              "defusedxml": "PSF-2.0",
+              "pillow": "MIT-CMU",
+              "cffi": "MIT",
+              "pycparser": "BSD-3-Clause",
+              "latexcodec": "MIT",
+              "narwhals": "MIT",
+              "packaging": "Apache-2.0 OR BSD-2-Clause",
+              "pyyaml": "MIT",
+              "typing-extensions": "PSF-2.0",
+          }
+
+          VALID_SPDX_EXACT = {
+              "MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC",
+              "LGPL-3.0-only", "LGPL-3.0-or-later", "PSF-2.0", "HPND", "MIT-CMU",
+              "MPL-2.0", "CC0-1.0", "Zlib", "Apache-2.0 OR BSD-3-Clause",
+              "Apache-2.0 OR BSD-2-Clause", "NOASSERTION",
+          }
+
+          def normalize_spdx_license(dist_name: str, metadata) -> str:
+              norm_name = re.sub(r"[-_.]+", "-", dist_name.strip().lower())
+              if norm_name in KNOWN_SPDX_BY_PKG:
+                  return KNOWN_SPDX_BY_PKG[norm_name]
+              expr = (metadata.get("License-Expression") or "").strip()
+              if expr in VALID_SPDX_EXACT:
+                  return expr
+              raw = (metadata.get("License") or "").strip()
+              if raw in VALID_SPDX_EXACT:
+                  return raw
+              classifiers = metadata.get_all("Classifier") or []
+              cls_joined = " ".join(classifiers)
+              if "MIT License" in cls_joined:
+                  return "MIT"
+              if "Apache Software License" in cls_joined:
+                  return "Apache-2.0"
+              if "LGPLv3" in cls_joined or "Lesser General Public License v3" in cls_joined:
+                  return "LGPL-3.0-only"
+              if "Python Software Foundation License" in cls_joined:
+                  return "PSF-2.0"
+              if "BSD License" in cls_joined:
+                  return "BSD-3-Clause"
+              return "NOASSERTION"
+
+          pyside6_ver = importlib.metadata.version("PySide6")
 
           packages = [
               {
@@ -496,8 +788,8 @@ jobs:
               {
                   "SPDXID": "SPDXRef-Package-PySide6",
                   "name": "PySide6",
-                  "versionInfo": "6.6+",
-                  "downloadLocation": "https://pypi.org/project/PySide6/",
+                  "versionInfo": pyside6_ver,
+                  "downloadLocation": f"https://pypi.org/project/PySide6/{pyside6_ver}/",
                   "filesAnalyzed": False,
                   "licenseConcluded": "LGPL-3.0-only",
                   "licenseDeclared": "LGPL-3.0-only",
@@ -507,19 +799,26 @@ jobs:
                       {
                           "referenceCategory": "PACKAGE-MANAGER",
                           "referenceType": "purl",
-                          "referenceLocator": "pkg:pypi/pyside6",
+                          "referenceLocator": f"pkg:pypi/pyside6@{pyside6_ver}",
                       }
                   ],
               },
               {
                   "SPDXID": "SPDXRef-Package-Ollama-Portable",
                   "name": "Ollama",
-                  "versionInfo": "portable-cpu-eco",
-                  "downloadLocation": "https://github.com/ollama/ollama/releases",
+                  "versionInfo": pinned_ollama_version,
+                  "downloadLocation": f"https://github.com/ollama/ollama/releases/tag/{pinned_ollama_version}",
                   "filesAnalyzed": False,
                   "licenseConcluded": "MIT",
                   "licenseDeclared": "MIT",
                   "copyrightText": "Copyright (c) Ollama",
+                  "externalRefs": [
+                      {
+                          "referenceCategory": "PACKAGE-MANAGER",
+                          "referenceType": "purl",
+                          "referenceLocator": f"pkg:github/ollama/ollama@{pinned_ollama_version}",
+                      }
+                  ],
               },
               {
                   "SPDXID": "SPDXRef-Package-SmolLM2-1.7B",
@@ -555,7 +854,7 @@ jobs:
                   continue
               seen.add(name.lower())
               ver = dist.version or "unknown"
-              lic = (dist.metadata.get("License") or "NOASSERTION").strip().splitlines()[0][:120]
+              spdx_lic = normalize_spdx_license(name, dist.metadata)
               pid = spdx_id("PyPI", f"{name}-{ver}")
               packages.append({
                   "SPDXID": pid,
@@ -563,8 +862,8 @@ jobs:
                   "versionInfo": ver,
                   "downloadLocation": f"https://pypi.org/project/{name}/{ver}/",
                   "filesAnalyzed": False,
-                  "licenseConcluded": "NOASSERTION",
-                  "licenseDeclared": lic if lic else "NOASSERTION",
+                  "licenseConcluded": spdx_lic,
+                  "licenseDeclared": spdx_lic,
                   "copyrightText": "NOASSERTION",
                   "externalRefs": [
                       {
@@ -598,9 +897,14 @@ jobs:
                       "checksums": [{"algorithm": "SHA256", "checksumValue": file_sha256(asset)}],
                   })
                   relationships.append({
-                      "spdxElementId": "SPDXRef-Package-Multi-Writer",
-                      "relationshipType": "GENERATED_FROM",
+                      "spdxElementId": "SPDXRef-DOCUMENT",
+                      "relationshipType": "DESCRIBES",
                       "relatedSpdxElement": aid,
+                  })
+                  relationships.append({
+                      "spdxElementId": aid,
+                      "relationshipType": "GENERATED_FROM",
+                      "relatedSpdxElement": "SPDXRef-Package-Multi-Writer",
                   })
 
           sbom = {
@@ -615,35 +919,41 @@ jobs:
                       "Tool: Multi-Writer-CI-SPDX-Generator-1.4.0",
                       "Person: Yonatan Ariel Wolberg",
                   ],
-                  "comment": f"Source commit: {sha}. Verified clean by ClamAV prior to release publication.",
+                  "comment": f"Source commit: {sha}. Verified clean by component-level ClamAV (--alert-exceeds-max=yes) prior to release publication.",
               },
               "packages": packages,
               "relationships": relationships,
           }
           out_path = pathlib.Path("Multi-Writer-sbom.spdx.json")
           out_path.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
-          print(f"Generated {out_path} ({len(packages)} packages, {out_path.stat().st_size} bytes)")
+          print(f"Generated {out_path} ({len(packages)} packages, PySide6=={pyside6_ver}, Ollama=={pinned_ollama_version})")
           PYEOF
 
       - name: Merge Per-Platform Checksums, Upload SBOM, Notices & Final SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          ALLOW_CLOBBER: ${{ needs.prepare-release.outputs.allow_clobber }}
         run: |
           set -euo pipefail
           mkdir -p checksums
           gh release download "$RELEASE_TAG" --pattern "SHA256SUMS-*.txt" --dir checksums
-          sha256sum Multi-Writer-sbom.spdx.json THIRD_PARTY_NOTICES.md SECURITY.md > checksums/SHA256SUMS-metadata.txt
+          sha256sum Multi-Writer-sbom.spdx.json LICENSE THIRD_PARTY_NOTICES.md SECURITY.md > checksums/SHA256SUMS-metadata.txt
           LC_ALL=C sort -k2 checksums/SHA256SUMS-*.txt > SHA256SUMS.txt
           test -s SHA256SUMS.txt
           cat SHA256SUMS.txt
+          CLOBBER_FLAG=()
+          if [ "$ALLOW_CLOBBER" = "true" ]; then
+            CLOBBER_FLAG+=(--clobber)
+          fi
           gh release upload "$RELEASE_TAG" \
             Multi-Writer-sbom.spdx.json \
+            LICENSE \
             THIRD_PARTY_NOTICES.md \
             SECURITY.md \
             SHA256SUMS.txt \
-            --clobber
+            "${CLOBBER_FLAG[@]}"
           for f in checksums/SHA256SUMS-*.txt; do
             base="$(basename "$f")"
             if [ "$base" != "SHA256SUMS-metadata.txt" ]; then

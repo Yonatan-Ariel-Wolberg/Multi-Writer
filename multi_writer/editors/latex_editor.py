@@ -46,9 +46,12 @@ from .markdown_editor import (
 from .spellcheck import OfflineSpellChecker, SpellCheckHighlighter
 from .typewriter_mode import center_cursor_in_viewport
 from ..analysis.readability_linter import ReadabilityStyleLinter, HIGHLIGHT_COLORS
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.review_comments import ReviewManager, ReviewComment
-from ..core.security import PathSecurity, SecurityError
+from ..core.security import PathSecurity, SecurityError, StrictAirGapPolicy
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+
+_logger = get_logger("editors.latex_editor")
 
 
 # BibLaTeX & Natbib citation parsing / normalization patterns (including plural multi-brace commands)
@@ -611,6 +614,15 @@ class LaTeXDiagnosticsEngine:
     - Missing package declarations for commands used
     """
 
+    _VERBATIM_ENVS = frozenset({
+        "verbatim", "verbatim*", "Verbatim",
+        "lstlisting", "lstlisting*",
+        "minted", "minted*",
+    })
+    _VERB_BEGIN_RE = re.compile(
+        r"\\begin\{(verbatim\*?|Verbatim|lstlisting\*?|minted\*?)\}"
+    )
+
     @staticmethod
     def _strip_comments(line: str) -> str:
         """Strips TeX comments (% ...) respecting escaped \\% signs."""
@@ -628,16 +640,134 @@ class LaTeXDiagnosticsEngine:
         return "".join(res)
 
     @classmethod
+    def _mask_inline_verb(cls, line: str) -> str:
+        """Mask inline `\\verb<d>...<d>` and `\\lstinline[...]<d>...<d>` payloads with spaces,
+        preserving exact column offsets and keeping `\\lstinline` visible for missing-package checks.
+        """
+        if r"\verb" not in line and r"\lstinline" not in line:
+            return line
+        chars = list(line)
+        n = len(chars)
+        i = 0
+        while i < n:
+            if chars[i] != "\\":
+                i += 1
+                continue
+            m_v = re.match(r"\\verb\*?(?![a-zA-Z])", line[i:])
+            if m_v:
+                d_idx = i + m_v.end()
+                if d_idx < n and not line[d_idx].isspace():
+                    delim = line[d_idx]
+                    end_d = line.find(delim, d_idx + 1)
+                    stop = (end_d + 1) if end_d != -1 else n
+                    for k in range(i, stop):
+                        chars[k] = " "
+                    i = stop
+                    continue
+                i = d_idx
+                continue
+            m_l = re.match(r"\\lstinline(?![a-zA-Z])", line[i:])
+            if m_l:
+                cur = i + m_l.end()
+                while cur < n and line[cur].isspace():
+                    cur += 1
+                if cur < n and line[cur] == "[":
+                    end_sq = line.find("]", cur + 1)
+                    if end_sq != -1:
+                        cur = end_sq + 1
+                    while cur < n and line[cur].isspace():
+                        cur += 1
+                if cur < n and not line[cur].isspace():
+                    delim = line[cur]
+                    close_delim = "}" if delim == "{" else delim
+                    end_d = line.find(close_delim, cur + 1)
+                    stop = (end_d + 1) if end_d != -1 else n
+                    # Keep \lstinline visible for missing-package rule, mask only its delimited body
+                    for k in range(cur, stop):
+                        chars[k] = " "
+                    i = stop
+                    continue
+                i = cur
+                continue
+            i += 1
+        return "".join(chars)
+
+    @classmethod
+    def _mask_verbatim_and_comments(cls, latex_text: str) -> List[str]:
+        """Return comment-stripped, verbatim-masked lines preserving exact 1:1 line and column numbers.
+
+        Keeps `\\begin{<env>}` and `\\end{<env>}` tags visible so mismatched/unclosed environments
+        and missing `listings` package checks remain accurate while ignoring all code payload inside
+        `verbatim`, `lstlisting`, `minted`, and inline `\\verb`/`\\lstinline`.
+        """
+        raw_lines = latex_text.splitlines()
+        masked_lines: List[str] = []
+        in_verb_env: Optional[str] = None
+
+        for raw_line in raw_lines:
+            if in_verb_env is not None:
+                end_tag = f"\\end{{{in_verb_env}}}"
+                end_idx = raw_line.find(end_tag)
+                if end_idx == -1:
+                    masked_lines.append(" " * len(raw_line))
+                    continue
+                # Mask everything before \end{...}, keep \end{...}, then process remainder normally
+                prefix = " " * end_idx + end_tag
+                tail = raw_line[end_idx + len(end_tag):]
+                in_verb_env = None
+                tail_clean = cls._mask_inline_verb(cls._strip_comments(tail))
+                masked_lines.append(prefix + tail_clean)
+                continue
+
+            # Outside verbatim env: scan for \begin{verbatim|lstlisting|minted} before comments
+            stripped = cls._strip_comments(raw_line)
+            out_parts: List[str] = []
+            pos = 0
+            n = len(stripped)
+            while pos < n:
+                m_beg = cls._VERB_BEGIN_RE.search(stripped, pos)
+                if not m_beg:
+                    out_parts.append(cls._mask_inline_verb(stripped[pos:]))
+                    break
+                # Keep code before \begin{...} masked for inline \verb
+                out_parts.append(cls._mask_inline_verb(stripped[pos:m_beg.start()]))
+                env_nm = m_beg.group(1)
+                tag_str = m_beg.group(0)
+                out_parts.append(tag_str)
+                after_beg = m_beg.end()
+
+                # Check if \end{env_nm} appears on the SAME line (in raw_line so % inside verbatim works!)
+                end_tag = f"\\end{{{env_nm}}}"
+                same_end = raw_line.find(end_tag, after_beg)
+                if same_end != -1:
+                    out_parts.append(" " * (same_end - after_beg))
+                    out_parts.append(end_tag)
+                    rest_raw = raw_line[same_end + len(end_tag):]
+                    rest_clean = cls._mask_inline_verb(cls._strip_comments(rest_raw))
+                    out_parts.append(rest_clean)
+                    pos = n
+                    break
+                else:
+                    # Remainder of this line is verbatim payload
+                    out_parts.append(" " * max(0, len(raw_line) - after_beg))
+                    in_verb_env = env_nm
+                    pos = n
+                    break
+
+            masked_lines.append("".join(out_parts))
+
+        return masked_lines
+
+    @classmethod
     def diagnose(cls, latex_text: str, bib_keys: Optional[List[str]] = None) -> List[DiagnosticIssue]:
         issues: List[DiagnosticIssue] = []
-        lines = latex_text.splitlines()
+        clean_lines = cls._mask_verbatim_and_comments(latex_text)
 
         # -------------------------------------------------------------
         # 1. Curly Braces Balancing
         # -------------------------------------------------------------
         brace_stack: List[Tuple[int, int]] = []
-        for line_no, raw_line in enumerate(lines, start=1):
-            clean_line = cls._strip_comments(raw_line)
+        for line_no, clean_line in enumerate(clean_lines, start=1):
             escaped = False
             for col_no, ch in enumerate(clean_line, start=1):
                 if ch == '\\':
@@ -677,8 +807,7 @@ class LaTeXDiagnosticsEngine:
         env_stack: List[Tuple[str, int]] = []
         env_regex = re.compile(r'\\(begin|end)\{([a-zA-Z0-9*_-]+)\}')
 
-        for line_no, raw_line in enumerate(lines, start=1):
-            clean_line = cls._strip_comments(raw_line)
+        for line_no, clean_line in enumerate(clean_lines, start=1):
             for m in env_regex.finditer(clean_line):
                 action = m.group(1)
                 env_name = m.group(2)
@@ -722,8 +851,7 @@ class LaTeXDiagnosticsEngine:
         # 3. Math Delimiters (\[ \], $$, $)
         # -------------------------------------------------------------
         disp_stack: List[int] = []
-        for line_no, raw_line in enumerate(lines, start=1):
-            clean_line = cls._strip_comments(raw_line)
+        for line_no, clean_line in enumerate(clean_lines, start=1):
             for m in re.finditer(r'\\(\[|\])', clean_line):
                 delim = m.group(1)
                 if delim == '[':
@@ -753,8 +881,7 @@ class LaTeXDiagnosticsEngine:
 
         # Display math $$ pairs
         dollar_pairs = []
-        for line_no, raw_line in enumerate(lines, start=1):
-            clean_line = cls._strip_comments(raw_line)
+        for line_no, clean_line in enumerate(clean_lines, start=1):
             for m in re.finditer(r'\$\$', clean_line):
                 dollar_pairs.append(line_no)
         if len(dollar_pairs) % 2 != 0:
@@ -773,8 +900,7 @@ class LaTeXDiagnosticsEngine:
         # -------------------------------------------------------------
         if bib_keys is not None:
             bib_set = set(bib_keys)
-            for line_no, raw_line in enumerate(lines, start=1):
-                clean_line = cls._strip_comments(raw_line)
+            for line_no, clean_line in enumerate(clean_lines, start=1):
                 for col_no, k in extract_latex_citation_keys(clean_line):
                     if k not in bib_set:
                         issues.append(DiagnosticIssue(
@@ -791,8 +917,7 @@ class LaTeXDiagnosticsEngine:
         label_regex = re.compile(r'\\label\{([^}]+)\}')
         ref_regex = re.compile(r'\\(?:ref|pageref|eqref|cref|Cref)\{([^}]+)\}')
 
-        for line_no, raw_line in enumerate(lines, start=1):
-            clean_line = cls._strip_comments(raw_line)
+        for line_no, clean_line in enumerate(clean_lines, start=1):
             for m in label_regex.finditer(clean_line):
                 lbl = m.group(1).strip()
                 if lbl in defined_labels:
@@ -807,8 +932,7 @@ class LaTeXDiagnosticsEngine:
                 else:
                     defined_labels[lbl] = line_no
 
-        for line_no, raw_line in enumerate(lines, start=1):
-            clean_line = cls._strip_comments(raw_line)
+        for line_no, clean_line in enumerate(clean_lines, start=1):
             for m in ref_regex.finditer(clean_line):
                 refs_str = m.group(1)
                 for r in [r.strip() for r in refs_str.split(",") if r.strip()]:
@@ -840,8 +964,7 @@ class LaTeXDiagnosticsEngine:
         for pattern, pkg, desc in package_rules:
             if not LaTeXLibraryCatalog.has_package(latex_text, pkg):
                 reg = re.compile(pattern)
-                for line_no, raw_line in enumerate(lines, start=1):
-                    clean_line = cls._strip_comments(raw_line)
+                for line_no, clean_line in enumerate(clean_lines, start=1):
                     m = reg.search(clean_line)
                     if m:
                         issues.append(DiagnosticIssue(
@@ -1232,9 +1355,18 @@ class CompileResult:
 
 
 class OfflinePDFCompiler:
-    """Coordinates local offline LaTeX compilers (pdflatex, xelatex, tectonic)."""
+    """Coordinates local offline LaTeX compilers (pdflatex, xelatex, lualatex, tectonic)."""
 
-    SUPPORTED_ENGINES = ["tectonic", "pdflatex", "xelatex", "lualatex"]
+    # Aligned with multiwriter.compiler priority: native LaTeX family before Tectonic
+    SUPPORTED_ENGINES = ["pdflatex", "xelatex", "lualatex", "tectonic"]
+    _STAGE_EXTS = frozenset({
+        ".tex", ".bib", ".cls", ".sty", ".bst", ".def", ".cfg", ".ist",
+        ".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps", ".tif", ".tiff",
+    })
+    _STAGE_SKIP_DIRS = frozenset({
+        ".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules",
+        "exports", "snapshots", "backups",
+    })
 
     @classmethod
     def resolve_engine_path(cls, engine: str) -> Optional[str]:
@@ -1249,9 +1381,56 @@ class OfflinePDFCompiler:
             resolved = discovered.get(eng)
             if resolved and os.path.isfile(str(resolved)):
                 return str(resolved)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, f"discover_tex_engines lookup failed for {eng!r}", exc)
         return shutil.which(eng)
+
+    @classmethod
+    def _stage_project_dir_assets(cls, project_dir: str, work_dir: str, main_tex_name: str) -> None:
+        """Stage project subfiles, figures, and bibliography assets into `work_dir` with realpath containment."""
+        real_proj = os.path.realpath(os.path.abspath(project_dir))
+        real_work = os.path.realpath(os.path.abspath(work_dir))
+        if real_proj == real_work or not os.path.isdir(real_proj):
+            return
+        for dp, dnames, fnames in os.walk(real_proj, followlinks=False):
+            pruned = []
+            for d in sorted(dnames):
+                if d.startswith(".") or d in cls._STAGE_SKIP_DIRS:
+                    continue
+                cand_d = os.path.join(dp, d)
+                if os.path.islink(cand_d):
+                    continue
+                try:
+                    if os.path.commonpath([real_proj, os.path.realpath(cand_d)]) != real_proj:
+                        continue
+                except ValueError:
+                    continue
+                if os.path.realpath(cand_d) == real_work:
+                    continue
+                pruned.append(d)
+            dnames[:] = pruned
+            for fn in sorted(fnames):
+                if fn.startswith("."):
+                    continue
+                if os.path.splitext(fn)[1].lower() not in cls._STAGE_EXTS:
+                    continue
+                src_p = os.path.join(dp, fn)
+                if os.path.islink(src_p):
+                    continue
+                try:
+                    if os.path.commonpath([real_proj, os.path.realpath(src_p)]) != real_proj:
+                        continue
+                except ValueError:
+                    continue
+                rel = os.path.relpath(src_p, real_proj)
+                if rel == main_tex_name:
+                    continue
+                dst_p = os.path.join(real_work, rel)
+                os.makedirs(os.path.dirname(dst_p), exist_ok=True)
+                try:
+                    shutil.copy2(src_p, dst_p)
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed staging LaTeX project asset {rel!r}", exc)
 
     @classmethod
     def detect_available_engines(cls) -> List[str]:
@@ -1297,8 +1476,16 @@ class OfflinePDFCompiler:
         return issues
 
     @classmethod
-    def compile(cls, latex_text: str, engine: Optional[str] = None,
-                output_dir: Optional[str] = None, job_name: str = "manuscript") -> CompileResult:
+    def compile(
+        cls,
+        latex_text: str,
+        engine: Optional[str] = None,
+        output_dir: Optional[str] = None,
+        job_name: str = "manuscript",
+        project_dir: Optional[str] = None,
+        timeout: int = 120,
+        air_gapped: Optional[bool] = None,
+    ) -> CompileResult:
         start_time = time.time()
         available = cls.detect_available_engines()
         engine_map = {
@@ -1331,9 +1518,14 @@ class OfflinePDFCompiler:
 
         created_tmp = output_dir is None
         work_dir = output_dir or tempfile.mkdtemp(prefix="multiwriter_tex_")
-        tex_path = os.path.join(work_dir, f"{safe_job}.tex")
+        os.makedirs(work_dir, exist_ok=True)
+        tex_filename = f"{safe_job}.tex"
+        tex_path = os.path.join(work_dir, tex_filename)
         pdf_path = os.path.join(work_dir, f"{safe_job}.pdf")
         log_path = os.path.join(work_dir, f"{safe_job}.log")
+
+        if project_dir and os.path.isdir(project_dir):
+            cls._stage_project_dir_assets(project_dir, work_dir, tex_filename)
 
         with open(tex_path, "w", encoding="utf-8") as f:
             f.write(latex_text)
@@ -1343,7 +1535,13 @@ class OfflinePDFCompiler:
         env["openin_any"] = "p"
         env["openout_any"] = "p"
 
-        tex_filename = f"{safe_job}.tex"
+        eff_air_gapped = (
+            StrictAirGapPolicy.is_enabled() or os.environ.get("MULTIWRITER_AIR_GAPPED", "").strip() == "1"
+            if air_gapped is None
+            else bool(air_gapped)
+        )
+        eff_timeout = max(10, int(timeout))
+
         resolved_bin = cls.resolve_engine_path(target_engine)
         # Preserve bare executable name when on PATH (backward-compatible CLI invocation),
         # and use the absolute path for rootless bundled `tex_bundle/` or non-PATH MiKTeX/TeX Live binaries.
@@ -1352,7 +1550,10 @@ class OfflinePDFCompiler:
         else:
             engine_bin = target_engine
         if target_engine == "tectonic":
-            cmd = [engine_bin, "--synctex", "--outdir", ".", "--", tex_filename]
+            cmd = [engine_bin]
+            if eff_air_gapped:
+                cmd.append("--only-cached")
+            cmd.extend(["--synctex", "--outdir", ".", "--", tex_filename])
         else:
             cmd = [
                 engine_bin,
@@ -1366,7 +1567,35 @@ class OfflinePDFCompiler:
             ]
 
         try:
-            res = subprocess.run(cmd, cwd=work_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45, text=True)
+            res = subprocess.run(cmd, cwd=work_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=eff_timeout, text=True)
+            pass1_failed = isinstance(getattr(res, "returncode", 0), int) and res.returncode != 0
+
+            # Native LaTeX engines require a bibliography pass (if cited) + 2nd pass so \ref/\cite resolve
+            if target_engine != "tectonic" and not pass1_failed:
+                ran_bib = False
+                bcf_path = os.path.join(work_dir, f"{safe_job}.bcf")
+                aux_path = os.path.join(work_dir, f"{safe_job}.aux")
+                if os.path.isfile(bcf_path):
+                    biber_bin = shutil.which("biber")
+                    if biber_bin:
+                        subprocess.run([biber_bin, "--", safe_job], cwd=work_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=eff_timeout, text=True)
+                        ran_bib = True
+                elif os.path.isfile(aux_path):
+                    try:
+                        with open(aux_path, "r", encoding="utf-8", errors="ignore") as afh:
+                            aux_txt = afh.read()
+                        if r"\citation{" in aux_txt and r"\bibdata{" in aux_txt:
+                            bibtex_bin = shutil.which("bibtex")
+                            if bibtex_bin:
+                                subprocess.run([bibtex_bin, safe_job], cwd=work_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=eff_timeout, text=True)
+                                ran_bib = True
+                    except OSError as exc:
+                        log_suppressed(_logger, f"Failed inspecting .aux file {aux_path!r} for bibtex pass", exc)
+
+                extra_passes = 2 if ran_bib else 1
+                for _ in range(extra_passes):
+                    res = subprocess.run(cmd, cwd=work_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=eff_timeout, text=True)
+
             log_content = res.stdout or ""
             if os.path.exists(log_path):
                 with open(log_path, "r", encoding="utf-8", errors="replace") as f_log:
@@ -1534,78 +1763,330 @@ class LaTeXPreambleManager:
 class TableCorrectionEngine:
     """Engine for creating, correcting, and normalizing publication-grade LaTeX tables."""
 
+    @staticmethod
+    def _extract_balanced(s: str, start: int, open_c: str = "{", close_c: str = "}") -> Tuple[Optional[str], int]:
+        if start < 0 or start >= len(s) or s[start] != open_c:
+            return None, start
+        depth = 0
+        i = start
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == open_c:
+                depth += 1
+            elif ch == close_c:
+                depth -= 1
+                if depth == 0:
+                    return s[start + 1 : i], i + 1
+            i += 1
+        return None, start
+
+    @classmethod
+    def _count_colspec_cols(cls, col_spec: str) -> int:
+        """Accurately count logical columns in a LaTeX tabular/tabularx/longtable column spec."""
+        if not col_spec:
+            return 0
+        s = col_spec
+        count = 0
+        i = 0
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if ch.isspace() or ch in "|!:":
+                i += 1
+                continue
+            if ch in (">", "<", "@"):
+                i += 1
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "{":
+                    _, i = cls._extract_balanced(s, i)
+                continue
+            if ch == "*":
+                i += 1
+                while i < n and s[i].isspace():
+                    i += 1
+                rep_s, i = cls._extract_balanced(s, i)
+                while i < n and s[i].isspace():
+                    i += 1
+                sub_s, i = cls._extract_balanced(s, i)
+                if rep_s and rep_s.strip().isdigit() and sub_s is not None:
+                    count += int(rep_s.strip()) * cls._count_colspec_cols(sub_s)
+                continue
+            if ch in ("p", "m", "b"):
+                count += 1
+                i += 1
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "{":
+                    _, i = cls._extract_balanced(s, i)
+                continue
+            if ch in ("l", "c", "r", "X", "S", "L", "C", "R"):
+                count += 1
+                i += 1
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = cls._extract_balanced(s, i, "[", "]")
+                continue
+            i += 1
+        return count
+
+    @classmethod
+    def _split_rows_top_level(cls, body: str) -> List[str]:
+        """Split table rows on `\\\\` strictly at brace depth 0 (preserving `\\makecell{a \\\\ b}`)."""
+        rows: List[str] = []
+        buf: List[str] = []
+        depth = 0
+        i = 0
+        n = len(body)
+        while i < n:
+            ch = body[i]
+            if ch == "\\" and i + 1 < n and body[i + 1] in ("{", "}"):
+                buf.append(body[i : i + 2])
+                i += 2
+                continue
+            if ch == "{":
+                depth += 1
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "}":
+                depth = max(0, depth - 1)
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n and body[i + 1] == "\\" and depth == 0:
+                rows.append("".join(buf).strip())
+                buf = []
+                i += 2
+                if i < n and body[i] == "*":
+                    i += 1
+                while i < n and body[i].isspace():
+                    i += 1
+                if i < n and body[i] == "[":
+                    _, next_i = cls._extract_balanced(body, i, "[", "]")
+                    i = next_i if next_i > i else i + 1
+                continue
+            buf.append(ch)
+            i += 1
+        tail = "".join(buf).strip()
+        if tail:
+            rows.append(tail)
+        return [r for r in rows if r]
+
+    @staticmethod
+    def _split_cells_top_level(row: str) -> List[str]:
+        """Split a table row on unescaped `&` strictly at brace depth 0 (never splitting `\\&`)."""
+        cells: List[str] = []
+        buf: List[str] = []
+        depth = 0
+        i = 0
+        n = len(row)
+        while i < n:
+            ch = row[i]
+            if ch == "\\" and i + 1 < n and row[i + 1] in ("&", "{", "}"):
+                buf.append(row[i : i + 2])
+                i += 2
+                continue
+            if ch == "{":
+                depth += 1
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "}":
+                depth = max(0, depth - 1)
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "&" and depth == 0:
+                cells.append("".join(buf).strip())
+                buf = []
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+        cells.append("".join(buf).strip())
+        return cells
+
+    @staticmethod
+    def _row_effective_width(cells: List[str]) -> int:
+        """Compute logical column count of a row accounting for `\\multicolumn{N}{...}{...}` spans."""
+        width = 0
+        for cell in cells:
+            m = re.search(r"\\multicolumn\s*\{\s*(\d+)\s*\}", cell)
+            if m:
+                width += max(1, int(m.group(1)))
+            else:
+                width += 1
+        return width
+
     @classmethod
     def correct_table(cls, raw_latex: str, use_booktabs: bool = True,
                       caption: Optional[str] = None, label: Optional[str] = None) -> str:
         text = raw_latex.strip()
 
-        m_cap = re.search(r'\\caption\{([^}]+)\}', text)
+        m_cap = re.search(r'\\caption(?:\[[^\]]*\])?\{', text)
         if m_cap and not caption:
-            caption = m_cap.group(1)
+            cap_in, _ = cls._extract_balanced(text, m_cap.end() - 1)
+            if cap_in is not None:
+                caption = cap_in
         m_lbl = re.search(r'\\label\{([^}]+)\}', text)
         if m_lbl and not label:
             label = m_lbl.group(1)
 
-        m_tab = re.search(r'\\begin\{tabular\}\s*\{([^}]+)\}(.*?)\\end\{tabular\}', text, flags=re.DOTALL)
-        if m_tab:
-            col_spec = m_tab.group(1).strip()
-            tab_body = m_tab.group(2).strip()
-        else:
-            col_spec = ""
-            tab_body = text
+        tab_env = "tabular"
+        width_arg = ""
+        col_spec = ""
+        tab_body = text
 
-        cleaned_body = re.sub(r'\\(toprule|midrule|bottomrule|hline)\s*', '', tab_body)
-        raw_rows = [r.strip() for r in re.split(r'\\\\', cleaned_body) if r.strip()]
+        m_tab = re.search(
+            r'\\begin\{(tabularx|tabular\*|tabular|longtable|xltabular)\}',
+            text,
+        )
+        if m_tab:
+            tab_env = m_tab.group(1)
+            end_tag = f"\\end{{{tab_env}}}"
+            end_idx = text.rfind(end_tag)
+            inner = text[m_tab.end() : end_idx if end_idx != -1 else len(text)]
+            pos = 0
+            n_in = len(inner)
+            while pos < n_in and inner[pos].isspace():
+                pos += 1
+            if pos < n_in and inner[pos] == "[":
+                _, pos = cls._extract_balanced(inner, pos, "[", "]")
+                while pos < n_in and inner[pos].isspace():
+                    pos += 1
+            if tab_env in ("tabularx", "xltabular", "tabular*"):
+                w_val, pos = cls._extract_balanced(inner, pos)
+                width_arg = f"{{{w_val}}}" if w_val is not None else r"{\textwidth}"
+                while pos < n_in and inner[pos].isspace():
+                    pos += 1
+            cs_val, pos = cls._extract_balanced(inner, pos)
+            if cs_val is not None:
+                col_spec = cs_val.strip()
+            tab_body = inner[pos:].strip()
+
+        # Strip \caption / \label lines inside longtable/xltabular body and booktabs/hline rules
+        cleaned_body = re.sub(r'\\(toprule|midrule|bottomrule|hline)(?![a-zA-Z])\s*', '', tab_body)
+        raw_rows = cls._split_rows_top_level(cleaned_body)
         if not raw_rows:
             return raw_latex
 
-        parsed_rows = []
+        rule_only_re = re.compile(
+            r'^(?:\s*\\(?:cmidrule(?:\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|addlinespace(?:\[[^\]]*\])?))+\s*$'
+        )
+        leading_rule_re = re.compile(
+            r'^((?:\s*\\(?:cmidrule(?:\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|addlinespace(?:\[[^\]]*\])?))+)\s*'
+        )
+
+        # Each entry is ("rule", rule_str) or ("row", cells_list)
+        structured_rows: List[Tuple[str, Any]] = []
         max_cols = 1
         for r in raw_rows:
-            cells = [c.strip() for c in r.split('&')]
-            max_cols = max(max_cols, len(cells))
-            parsed_rows.append(cells)
+            if r"\caption" in r and tab_env in ("longtable", "xltabular"):
+                continue
+            if rule_only_re.match(r):
+                structured_rows.append(("rule", r.strip()))
+                continue
+            m_lead = leading_rule_re.match(r)
+            row_body = r
+            if m_lead:
+                structured_rows.append(("rule", m_lead.group(1).strip()))
+                row_body = r[m_lead.end():].strip()
+                if not row_body:
+                    continue
+            cells = cls._split_cells_top_level(row_body)
+            eff_w = cls._row_effective_width(cells)
+            max_cols = max(max_cols, eff_w)
+            structured_rows.append(("row", cells))
 
-        balanced_rows = []
-        for cells in parsed_rows:
-            while len(cells) < max_cols:
-                cells.append("")
-            balanced_rows.append(cells)
+        if not any(kind == "row" for kind, _ in structured_rows):
+            return raw_latex
 
-        if not col_spec or len(re.findall(r'[lcrpmb]', col_spec)) != max_cols:
-            col_spec = " ".join(["c"] * max_cols)
+        # Pad ONLY rows whose effective width (respecting \multicolumn) is below max_cols
+        formatted_entries: List[Tuple[str, str]] = []
+        for kind, payload in structured_rows:
+            if kind == "rule":
+                formatted_entries.append(("rule", payload))
+            else:
+                cells = list(payload)
+                missing = max_cols - cls._row_effective_width(cells)
+                if missing > 0:
+                    cells.extend([""] * missing)
+                formatted_entries.append(("row", " & ".join(cells) + " \\\\"))
 
-        formatted_rows = []
-        for cells in balanced_rows:
-            row_str = " & ".join(cells) + " \\\\"
-            formatted_rows.append(f"  {row_str}")
+        if not col_spec or cls._count_colspec_cols(col_spec) != max_cols:
+            if tab_env in ("tabularx", "xltabular"):
+                col_spec = " ".join(["l"] + ["X"] * max(0, max_cols - 1)) if max_cols > 1 else "X"
+            else:
+                col_spec = " ".join(["c"] * max_cols)
 
-        lines = [
-            "\\begin{table}[htbp]",
-            "  \\centering"
-        ]
-        if caption:
-            lines.append(f"  \\caption{{{caption}}}")
-        if label:
-            lines.append(f"  \\label{{{label}}}")
+        is_long = tab_env in ("longtable", "xltabular")
+        open_env = f"\\begin{{{tab_env}}}{width_arg}{{{col_spec}}}"
+        close_env = f"\\end{{{tab_env}}}"
 
-        lines.append(f"  \\begin{{tabular}}{{{col_spec}}}")
-        if use_booktabs:
-            lines.append("    \\toprule")
-            if formatted_rows:
-                lines.append(f"  {formatted_rows[0].strip()}")
-                lines.append("    \\midrule")
-                for r in formatted_rows[1:]:
-                    lines.append(f"  {r.strip()}")
-            lines.append("    \\bottomrule")
+        lines: List[str] = []
+        if is_long:
+            lines.append(open_env)
+            if caption:
+                lbl_part = f" \\label{{{label}}}" if label else ""
+                lines.append(f"  \\caption{{{caption}}}{lbl_part} \\\\")
+            indent = "  "
         else:
-            lines.append("    \\hline")
-            for r in formatted_rows:
-                lines.append(f"  {r.strip()}")
-                lines.append("    \\hline")
+            lines.extend([
+                "\\begin{table}[htbp]",
+                "  \\centering",
+            ])
+            if caption:
+                lines.append(f"  \\caption{{{caption}}}")
+            if label:
+                lines.append(f"  \\label{{{label}}}")
+            lines.append(f"  {open_env}")
+            indent = "    "
 
-        lines.append("  \\end{tabular}")
-        lines.append("\\end{table}")
+        if use_booktabs:
+            lines.append(f"{indent}\\toprule")
+            emitted_midrule = False
+            first_row_idx = next((idx for idx, (k, _) in enumerate(formatted_entries) if k == "row"), -1)
+            for idx, (kind, line_str) in enumerate(formatted_entries):
+                if kind == "rule":
+                    lines.append(f"{indent}{line_str}")
+                else:
+                    lines.append(f"  {line_str}")
+                    # Place \midrule after the header block without splitting a \multirow data row
+                    if not emitted_midrule:
+                        next_is_rule = (idx + 1 < len(formatted_entries) and formatted_entries[idx + 1][0] == "rule")
+                        next_after_rule_is_multirow = (
+                            next_is_rule
+                            and idx + 2 < len(formatted_entries)
+                            and r"\multirow" in formatted_entries[idx + 2][1]
+                        )
+                        if idx == first_row_idx and (not next_is_rule or next_after_rule_is_multirow):
+                            if not next_is_rule:
+                                lines.append(f"{indent}\\midrule")
+                                emitted_midrule = True
+                        elif idx > first_row_idx and not next_is_rule and r"\multirow" not in line_str:
+                            lines.append(f"{indent}\\midrule")
+                            emitted_midrule = True
+            lines.append(f"{indent}\\bottomrule")
+        else:
+            lines.append(f"{indent}\\hline")
+            for kind, line_str in formatted_entries:
+                if kind == "rule":
+                    lines.append(f"{indent}{line_str}")
+                else:
+                    lines.append(f"  {line_str}")
+                    lines.append(f"{indent}\\hline")
+
+        if is_long:
+            lines.append(close_env)
+        else:
+            lines.append(f"  {close_env}")
+            lines.append("\\end{table}")
 
         return "\n".join(lines)
 
@@ -3810,8 +4291,8 @@ if PYQT_AVAILABLE:
             self._apply_editor_font()
             try:
                 self.editor.document().setDocumentMargin(10)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed setting LaTeX editor document margin", exc)
             self.editor.setPlaceholderText("Write your complete Overleaf-compatible LaTeX manuscript here (type / for slash commands)...")
             self.highlighter = LaTeXSyntaxHighlighter(self.editor.document(), dark=self._is_dark_theme)
             self.editor.textChanged.connect(self._on_text_modified)
@@ -4042,8 +4523,8 @@ if PYQT_AVAILABLE:
             if hasattr(self.header_scroll, "viewport"):
                 try:
                     self.header_scroll.viewport().setStyleSheet(f"background-color: {hdr_bg};")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed styling LaTeX header scroll viewport", exc)
             self.header_bar.setStyleSheet(
                 f"QWidget#LatexHeaderBar {{ background-color: {hdr_bg}; color: {hdr_fg}; }}"
             )
@@ -4090,8 +4571,8 @@ if PYQT_AVAILABLE:
             if hasattr(self.ribbon_scroll, "viewport"):
                 try:
                     self.ribbon_scroll.viewport().setStyleSheet(f"background-color: {rib_bg};")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed styling LaTeX ribbon scroll viewport", exc)
             self.ribbon_bar.setStyleSheet(
                 f"QWidget#LatexRibbonBar {{ background-color: {rib_bg}; color: {rib_fg}; }}"
                 f"QWidget#LatexRibbonBar QPushButton {{ background-color: transparent; color: {muted_fg}; "
@@ -4141,8 +4622,8 @@ if PYQT_AVAILABLE:
                     self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
                 except TypeError:
                     self.find_bar.apply_theme(self._is_dark_theme)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed applying theme to LaTeX find bar", exc)
 
             self._update_preview()
             self._refresh_editor_decorations()
@@ -4218,8 +4699,8 @@ if PYQT_AVAILABLE:
             if hasattr(self.editor, "setCenterOnScroll"):
                 try:
                     self.editor.setCenterOnScroll(self._typewriter_mode)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed toggling centerOnScroll for LaTeX typewriter mode", exc)
             if self._typewriter_mode:
                 self._on_typewriter_cursor_moved()
 
@@ -4525,15 +5006,15 @@ if PYQT_AVAILABLE:
                 if cursor.hasSelection():
                     quote = cursor.selectedText().replace("\u2029", "\n")
                 line_no = full_text[:cursor.position()].count("\n") + 1
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed reading cursor selection for LaTeX margin comment", exc)
             self.request_add_comment.emit(quote, line_no)
             try:
                 note, ok = QInputDialog.getText(self, "Add Margin Comment", f"Comment for line {line_no}:")
                 if ok and note.strip():
                     self.add_margin_comment(note.strip(), quote=quote, line_no=line_no)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed prompting for LaTeX margin comment", exc)
 
         def _refresh_editor_decorations(self) -> None:
             """Apply Focus Dimming + Readability Overlay + Spellcheck wavy underlines via ExtraSelections (preserving LaTeXSyntaxHighlighter)."""
@@ -4610,8 +5091,8 @@ if PYQT_AVAILABLE:
                         selections.append(sel)
 
                 self.editor.setExtraSelections(selections)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed updating LaTeX editor extra selections", exc)
 
         def trigger_autocomplete(self) -> List[str]:
             """Compute citation, cross-ref, \\begin{}, \\includegraphics{}, \\cmd, and slash completions."""
@@ -4643,8 +5124,8 @@ if PYQT_AVAILABLE:
                         rect = self.editor.cursorRect()
                         rect.setWidth(240)
                         self._completer.complete(rect)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed showing LaTeX autocomplete popup", exc)
             return matches
 
         def apply_completion(self, candidate: str) -> bool:
@@ -4891,7 +5372,13 @@ if PYQT_AVAILABLE:
             selected_engine = self.cb_engine.currentText().strip().lower() if hasattr(self, "cb_engine") else None
             if selected_engine and selected_engine not in engines:
                 selected_engine = engines[0]
-            res = OfflinePDFCompiler.compile(self.get_text(), engine=selected_engine, output_dir=out_dir, job_name=stem)
+            res = OfflinePDFCompiler.compile(
+                self.get_text(),
+                engine=selected_engine,
+                output_dir=out_dir,
+                job_name=stem,
+                project_dir=getattr(self, "_project_dir", None),
+            )
             self.set_compiled_artifacts(pdf_path=res.pdf_path, log_text=res.log, synctex_path=res.synctex_path)
             if res.success:
                 QMessageBox.information(self, "Compilation Successful", f"PDF compiled successfully via {res.engine} in {res.duration:.2f}s:\n{path}")
@@ -5086,8 +5573,8 @@ if PYQT_AVAILABLE:
                 old_scroll = vbar.value()
                 self.preview_view.setHtml(rendered_html)
                 vbar.setValue(old_scroll)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed updating LaTeX HTML live preview", exc)
 
         def _on_view_changed(self, mode_text: str):
             left_w = 190 if (hasattr(self, "file_explorer_panel") and self.file_explorer_panel.isVisible()) else 0
@@ -5415,8 +5902,8 @@ else:
                     self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
                 except TypeError:
                     self.find_bar.apply_theme(self._is_dark_theme)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed applying theme to LaTeX find bar", exc)
 
         def open_find(self, show_replace: bool = False) -> None:
             if self.find_bar is None:

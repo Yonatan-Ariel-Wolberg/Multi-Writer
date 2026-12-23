@@ -1,6 +1,7 @@
 # Multi-Writer — Reproducible Exact-Pinned Runtime Lockfile
 # ======================================================================
-# Generated against verified CI resolution (Python 3.10–3.12, Linux/macOS/Windows)
+# Verified against real PyPI Requires-Python metadata across Python 3.9–3.12
+# (Linux/macOS/Windows) using PEP 508 environment markers.
 # Commercial License Policy: Strictly MIT / Apache-2.0 / BSD / PSF-2.0 + LGPLv3 PySide6
 # Verification: `python scripts/verify_lockfile.py`
 #
@@ -10,10 +11,13 @@
 
 # Core Dual-Engine & Document Processing (MIT / BSD / HPND)
 python-docx==1.2.0
-pypdf==7.4.2
-Pillow==13.0.0
+pypdf==6.9.0 ; python_version < "3.10"
+pypdf==7.4.2 ; python_version >= "3.10"
+Pillow==11.3.0 ; python_version < "3.11"
+Pillow==13.0.0 ; python_version >= "3.11"
 lxml==6.2.1
-markdown==3.11.4
+markdown==3.9 ; python_version < "3.11"
+markdown==3.11.4 ; python_version >= "3.11"
 
 # Bibliographic & Citations (MIT)
 pybtex==0.26.1
@@ -28,4 +32,5 @@ PySide6==6.10.2
 PySide6-Addons==6.10.2
 
 # Optional Interactive Analytics & Plotting (MIT)
-plotly==7.2.0
+plotly==5.24.1 ; python_version < "3.10"
+plotly==7.2.0 ; python_version >= "3.10"

@@ -298,8 +298,18 @@ _ACCENTS = {
     "vec": "\u20d7", "overrightarrow": "\u20d7",
     "dot": "\u0307", "ddot": "\u0308",
 }
-_BB = {"E": "𝔼", "I": "𝕀", "R": "ℝ", "N": "ℕ", "Z": "ℤ", "P": "ℙ", "C": "ℂ", "Q": "ℚ", "1": "𝟙"}
-_CAL = {"N": "𝒩", "R": "ℛ", "S": "𝒮", "O": "𝒪", "L": "ℒ", "C": "𝒞", "D": "𝒟", "F": "ℱ", "P": "𝒫"}
+_BB = {
+    "A": "𝔸", "B": "𝔹", "C": "ℂ", "D": "𝔻", "E": "𝔼", "F": "𝔽", "G": "𝔾",
+    "H": "ℍ", "I": "𝕀", "J": "𝕁", "K": "𝕂", "L": "𝕃", "M": "𝕄", "N": "ℕ",
+    "O": "𝕆", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "S": "𝕊", "T": "𝕋", "U": "𝕌",
+    "V": "𝕍", "W": "𝕎", "X": "𝕏", "Y": "𝕐", "Z": "ℤ", "1": "𝟙",
+}
+_CAL = {
+    "A": "𝒜", "B": "ℬ", "C": "𝒞", "D": "𝒟", "E": "ℰ", "F": "ℱ", "G": "𝒢",
+    "H": "ℋ", "I": "ℐ", "J": "𝒥", "K": "𝒦", "L": "ℒ", "M": "ℳ", "N": "𝒩",
+    "O": "𝒪", "P": "𝒫", "Q": "𝒬", "R": "ℛ", "S": "𝒮", "T": "𝒯", "U": "𝒰",
+    "V": "𝒱", "W": "𝒲", "X": "𝒳", "Y": "𝒴", "Z": "𝒵",
+}
 _SIZE_PREFIXES = {
     "left", "right", "bigl", "bigr", "Bigl", "Bigr",
     "biggl", "biggr", "Biggl", "Biggr", "big", "Big", "bigg", "Bigg",
@@ -957,6 +967,10 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 continue
 
             if cmd in ("text", "mathrm", "textrm", "operatorname", "mbox"):
+                is_op_limits = False
+                if cmd == "operatorname" and i < n and s[i] == "*":
+                    is_op_limits = True
+                    i += 1
                 while i < n and s[i].isspace():
                     i += 1
                 inner, i2 = extract_balanced_arg(s, i)
@@ -964,7 +978,17 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                     i = i2
                     txt_clean = _clean_text_arg(inner)
                     if txt_clean:
-                        nodes.append(_om_run(txt_clean, upright=True, bold=bold_ctx))
+                        op_run = _om_run(txt_clean, upright=True, bold=bold_ctx)
+                        if is_op_limits:
+                            look = i
+                            while look < n and s[look].isspace():
+                                look += 1
+                            if look < n and s[look] == "_":
+                                lim_nodes, i = _read_script_arg(s, look + 1)
+                                nodes.append(_om_lim_low(op_run, lim_nodes))
+                                expect_unary = False
+                                continue
+                        nodes.append(op_run)
                 expect_unary = False
                 continue
 
@@ -1140,6 +1164,37 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
     return nodes
 
 
+def extract_equation_tag(eq_content: str) -> Tuple[Optional[str], bool]:
+    """Extract an explicit `\\tag{...}` or `\\tag*{...}` label from a display equation block.
+
+    Returns `(tag_text, is_starred)` where `is_starred=True` means `\\tag*{...}` (no outer parentheses).
+    """
+    src = str(eq_content or "")
+    m = re.search(r"\\tag(\*?)\s*\{", src)
+    if not m:
+        return None, False
+    is_starred = bool(m.group(1))
+    inner, _ = extract_balanced_arg(src, m.end() - 1)
+    if inner is None:
+        return None, False
+    cleaned = _clean_text_arg(inner).strip()
+    return (cleaned if cleaned else None), is_starred
+
+
+def _strip_tag_commands(eq_str: str) -> str:
+    """Remove balanced `\\tag{...}` and `\\tag*{...}` commands cleanly from equation math body."""
+    out = eq_str
+    while True:
+        m = re.search(r"\\tag\*?\s*\{", out)
+        if not m:
+            break
+        _, end_p = extract_balanced_arg(out, m.end() - 1)
+        if end_p <= m.end() - 1:
+            break
+        out = out[: m.start()] + out[end_p:]
+    return out
+
+
 def _normalize_eq_str(eq_str: str) -> str:
     s = eq_str.replace("{,}", ",").replace("{:}", ":")
     s = re.sub(r"\\(?:dfrac|tfrac)(?![a-zA-Z])", r"\\frac", s)
@@ -1255,11 +1310,11 @@ def latex_equation_to_omml_paras(eq_content: str):
         return []
 
     eq_str = re.sub(r"\\label\{[^}]*\}", "", eq_str)
-    eq_str = re.sub(r"\\tag\{[^}]*\}", "", eq_str)
+    eq_str = _strip_tag_commands(eq_str)
     eq_str = re.sub(r"\\(?:nonumber|notag)(?![a-zA-Z])", "", eq_str)
 
     env_outer = re.compile(
-        r"^\s*\\begin\{(subequations|equation\*?|align\*?|aligned|gather\*?|gathered|split|displaymath)\}(.*)\\end\{\1\}\s*$",
+        r"^\s*\\begin\{(subequations|equation\*?|align\*?|aligned|gather\*?|gathered|multline\*?|flalign\*?|eqnarray\*?|alignat\*?|split|displaymath)\}(.*)\\end\{\1\}\s*$",
         re.DOTALL,
     )
     outer_envs: List[str] = []
@@ -1273,8 +1328,13 @@ def latex_equation_to_omml_paras(eq_content: str):
             continue
         m_env = env_outer.match(eq_str)
         if m_env:
-            outer_envs.append(m_env.group(1))
+            env_nm = m_env.group(1)
+            outer_envs.append(env_nm)
             eq_str = m_env.group(2).strip()
+            # alignat{N} starts with a required column-count brace arg
+            if env_nm.rstrip("*") == "alignat" and eq_str.startswith("{"):
+                _, after_n = extract_balanced_arg(eq_str, 0)
+                eq_str = eq_str[after_n:].strip()
             continue
         break
 
@@ -1286,7 +1346,7 @@ def latex_equation_to_omml_paras(eq_content: str):
     if not raw_lines:
         raw_lines = [eq_str]
 
-    use_align = any(e.rstrip("*") in ("align", "aligned", "split") for e in outer_envs) or any("&" in ln for ln in raw_lines)
+    use_align = any(e.rstrip("*") in ("align", "aligned", "flalign", "eqnarray", "alignat", "split") for e in outer_envs) or any("&" in ln for ln in raw_lines)
 
     # Multi-line align/aligned/gather/gathered/split -> single unified <m:eqArr> inside <m:oMathPara>
     if len(raw_lines) > 1:

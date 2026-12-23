@@ -20,7 +20,7 @@
 | **Shared UI** | `nextgen/ui` (TS/React) | Same single codebase | Same single codebase | Same (adaptive tablet/stylus/IME) | Same (Stage Manager, safe areas) | Same (zero external CDNs) |
 | **Shared Core** | `libmultiwriter_core.a` | `multiwriter_core.lib` | `libmultiwriter_core.a` | NDK `libmultiwriter_core.so` (16 KB aligned) | Static `multiwriter_core.xcframework` | Emscripten `multiwriter_core.mjs` + `.wasm` |
 | **Storage** | SQLite 3 WAL + FTS5 | SQLite 3 WAL + FTS5 | SQLite 3 WAL + FTS5 | SQLite 3 WAL + SAF `DocumentFile` | SQLite 3 WAL + Security Bookmarks | OPFS + IndexedDB |
-| **Typesetting** | In-process Typst + LaTeX + OOXML | In-process Typst + LaTeX + OOXML | In-process Typst + LaTeX + OOXML | In-process Typst + BusyTeX-WASM + OOXML | In-process Typst + BusyTeX-WASM + OOXML | Typst-WASM + BusyTeX-WASM + OOXML |
+| **Typesetting** | In-process Typst (Apache-2.0) + Tectonic (MIT) / IR LaTeX + OOXML | In-process Typst (Apache-2.0) + Tectonic (MIT) / IR LaTeX + OOXML | In-process Typst (Apache-2.0) + Tectonic (MIT) / IR LaTeX + OOXML | In-process Typst (Apache-2.0) + IR LaTeX + OOXML | In-process Typst (Apache-2.0) + IR LaTeX + OOXML | Pure-Rust Typst-WASM (Apache-2.0) + C++20 IR LaTeX + OOXML |
 
 ---
 

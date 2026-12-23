@@ -31,8 +31,10 @@ Key Invariants & Design Notes:
 """
 
 import hashlib
+import logging
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -55,11 +57,36 @@ from multiwriter.docx_engine.page_layout import (
     start_landscape_section,
     end_landscape_section,
 )
-from multiwriter.docx_engine.table_formatter import format_docx_table
+from multiwriter.docx_engine.table_formatter import (
+    append_seq_caption_prefix,
+    format_docx_table,
+)
 from multiwriter.docx_engine.omml_converter import (
+    extract_equation_tag,
     latex_equation_to_omml_paras,
     latex_subequations_to_omml_rows,
 )
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.docx_engine.builder")
+except Exception:
+    _logger = logging.getLogger("multiwriter.docx_engine.builder")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+def _is_within_root(candidate_path: str, root_dir: str) -> bool:
+    """Return True iff `candidate_path` resolves (following symlinks) inside `root_dir`."""
+    if not candidate_path or not root_dir or "\x00" in candidate_path:
+        return False
+    try:
+        real_root = os.path.realpath(os.path.abspath(root_dir))
+        real_cand = os.path.realpath(os.path.abspath(candidate_path))
+        return os.path.commonpath([real_root, real_cand]) == real_root
+    except (ValueError, OSError):
+        return False
 from multiwriter.parser.bib_resolver import (
     bibliography_sort_key,
     extract_balanced_arg,
@@ -98,8 +125,20 @@ def _resolve_syntax_highlighter():
         )
 
 
+def _discover_pdf_rasterizer() -> Tuple[Optional[str], Optional[str]]:
+    """Locate an available PDF-to-PNG rasterizer (`gs`, `gswin64c`, `gswin32c`, or `pdftoppm`)."""
+    path_env = os.environ.get("PATH", "")
+    if not path_env:
+        return None, None
+    for cand in ("gs", "gswin64c", "gswin32c", "pdftoppm"):
+        found = shutil.which(cand, path=path_env)
+        if found:
+            return cand, found
+    return None, None
+
+
 def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: int = 300) -> Optional[str]:
-    """Render a single PDF page to a crisp lossless PNG using Ghostscript."""
+    """Render a single PDF page to a crisp lossless PNG using Ghostscript (`gs`/`gswin64c`/`gswin32c`) or `pdftoppm`."""
     if not os.path.isfile(pdf_path):
         return None
     os.makedirs(cache_dir, exist_ok=True)
@@ -109,25 +148,53 @@ def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: i
     if os.path.isfile(out_png) and os.path.getsize(out_png) > 512:
         return out_png
 
-    cmd = [
-        "gs",
-        "-dSAFER",
-        "-dBATCH",
-        "-dNOPAUSE",
-        "-sDEVICE=png16m",
-        f"-r{dpi}",
-        "-dTextAlphaBits=4",
-        "-dGraphicsAlphaBits=4",
-        f"-dFirstPage={page}",
-        f"-dLastPage={page}",
-        f"-sOutputFile={out_png}",
-        pdf_path,
-    ]
+    rast_name, rast_bin = _discover_pdf_rasterizer()
+    if not rast_name or not rast_bin:
+        return None
+
     try:
+        if rast_name == "pdftoppm":
+            prefix = os.path.splitext(out_png)[0]
+            cmd = [
+                rast_bin,
+                "-png",
+                "-r",
+                str(dpi),
+                "-singlefile",
+                "-f",
+                str(page),
+                "-l",
+                str(page),
+                pdf_path,
+                prefix,
+            ]
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            expected = prefix + ".png"
+            if res.returncode == 0 and os.path.isfile(expected) and os.path.getsize(expected) > 100:
+                if os.path.abspath(expected) != os.path.abspath(out_png):
+                    shutil.copy2(expected, out_png)
+                return out_png
+            return None
+
+        cmd = [
+            rast_bin,
+            "-dSAFER",
+            "-dBATCH",
+            "-dNOPAUSE",
+            "-sDEVICE=png16m",
+            f"-r{dpi}",
+            "-dTextAlphaBits=4",
+            "-dGraphicsAlphaBits=4",
+            f"-dFirstPage={page}",
+            f"-dLastPage={page}",
+            f"-sOutputFile={out_png}",
+            pdf_path,
+        ]
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         if res.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 100:
             return out_png
-    except Exception:
+    except Exception as exc:
+        log_suppressed(_logger, f"PDF figure rasterization via {rast_name} failed for {pdf_path!r}", exc)
         return None
     return None
 
@@ -216,15 +283,15 @@ class DocxBuilder:
             avail = sec.page_width.inches - sec.left_margin.inches - sec.right_margin.inches
             if 3.0 <= avail <= 12.0:
                 return avail
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Failed reading active section geometry width; using default", exc)
         return 9.0 if self.is_landscape else 6.2
 
     def cleanup(self) -> None:
         try:
             self._cache_tmp.cleanup()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Failed cleaning up temporary figure cache directory", exc)
 
     def _apply_runs(
         self,
@@ -285,9 +352,12 @@ class DocxBuilder:
             self._at_fresh_page = True
 
     def resolve_figure_path(self, rel_img: str, inc_opts: str = "") -> Optional[str]:
-        """Resolve a LaTeX `\\includegraphics` path using project root and `\\graphicspath`."""
+        """Resolve a LaTeX `\\includegraphics` path strictly within `self.project_root`."""
         rel_clean = (rel_img or "").strip()
         if not rel_clean:
+            return None
+        if "\x00" in rel_clean:
+            _logger.warning("Blocked figure path containing NUL byte: %r", rel_clean)
             return None
 
         page_num = 1
@@ -295,38 +365,85 @@ class DocxBuilder:
         if pm:
             page_num = int(pm.group(1))
 
+        # Strictly contain \graphicspath search bases inside project_root
         search_bases: List[str] = [self.project_root]
         for gp in self.graphics_paths:
             gp_abs = gp if os.path.isabs(gp) else os.path.join(self.project_root, gp)
+            if not _is_within_root(gp_abs, self.project_root):
+                _logger.warning("Blocked out-of-root \\graphicspath entry: %r", gp)
+                continue
             if gp_abs not in search_bases:
                 search_bases.append(gp_abs)
 
+        has_pdf_rasterizer = _discover_pdf_rasterizer()[0] is not None
+        raster_exts = [".png", ".jpg", ".jpeg"]
+        norm_gexts = [ge if ge.startswith(".") else f".{ge}" for ge in self.graphics_extensions]
+        # Prefer raster siblings over .pdf when no PDF rasterizer (gs/gswin*/pdftoppm) is installed
+        if not has_pdf_rasterizer:
+            ordered_exts = [e for e in norm_gexts if e.lower() != ".pdf"] + [
+                e for e in norm_gexts if e.lower() == ".pdf"
+            ]
+        else:
+            ordered_exts = list(norm_gexts)
+
         candidates: List[str] = []
-        if os.path.isabs(rel_clean):
-            candidates.append(rel_clean)
+        if os.path.isabs(rel_clean) or re.match(r"^[A-Za-z]:", rel_clean):
+            if not _is_within_root(rel_clean, self.project_root):
+                _logger.warning(
+                    "Blocked out-of-root absolute figure path (LFI protection): %r",
+                    rel_clean,
+                )
+                return None
+            base_no_ext, ext = os.path.splitext(rel_clean)
+            if ext.lower() == ".pdf" and not has_pdf_rasterizer:
+                for rext in raster_exts:
+                    candidates.append(base_no_ext + rext)
+                candidates.append(rel_clean)
+            else:
+                candidates.append(rel_clean)
+                if ext.lower() == ".pdf":
+                    for rext in raster_exts:
+                        candidates.append(base_no_ext + rext)
         else:
             base_no_ext, ext = os.path.splitext(rel_clean)
             for base_dir in search_bases:
-                candidates.append(os.path.join(base_dir, rel_clean))
-                if not ext:
-                    for gext in self.graphics_extensions:
-                        if not gext.startswith("."):
-                            gext = "." + gext
-                        candidates.append(os.path.join(base_dir, rel_clean + gext))
-                elif ext.lower() == ".pdf":
-                    candidates.append(os.path.join(base_dir, base_no_ext + ".png"))
+                if ext.lower() == ".pdf" and not has_pdf_rasterizer:
+                    for rext in raster_exts:
+                        candidates.append(os.path.join(base_dir, base_no_ext + rext))
+                    candidates.append(os.path.join(base_dir, rel_clean))
+                else:
+                    candidates.append(os.path.join(base_dir, rel_clean))
+                    if not ext:
+                        for gext in ordered_exts:
+                            candidates.append(os.path.join(base_dir, rel_clean + gext))
+                    elif ext.lower() == ".pdf":
+                        for rext in raster_exts:
+                            candidates.append(os.path.join(base_dir, base_no_ext + rext))
 
-        resolved = None
+        blocked_escape = False
+        seen_cands = set()
         for cand in candidates:
-            if os.path.isfile(cand):
-                resolved = cand
-                break
-        if not resolved:
-            return None
+            if cand in seen_cands:
+                continue
+            seen_cands.add(cand)
+            if not _is_within_root(cand, self.project_root):
+                blocked_escape = True
+                continue
+            if not os.path.isfile(cand):
+                continue
+            if cand.lower().endswith(".pdf"):
+                rendered = _render_pdf_page_to_png(cand, self._cache_tmp.name, page=page_num, dpi=self.render_dpi)
+                if rendered:
+                    return rendered
+                continue
+            return cand
 
-        if resolved.lower().endswith(".pdf"):
-            return _render_pdf_page_to_png(resolved, self._cache_tmp.name, page=page_num, dpi=self.render_dpi)
-        return resolved
+        if blocked_escape:
+            _logger.warning(
+                "Blocked out-of-root figure path outside project root (LFI protection): %r",
+                rel_clean,
+            )
+        return None
 
     def _fit_image_dimensions(self, img_path: str, max_w_in: float, max_h_in: float) -> Tuple[float, Optional[float]]:
         """Compute aspect-preserving `(width_in, height_in)` guaranteed to fit within A4 margins."""
@@ -603,6 +720,7 @@ class DocxBuilder:
         raw_caption: Optional[str] = None,
         force_landscape: bool = False,
         labels: Optional[List[str]] = None,
+        header_row_count: Optional[int] = None,
     ) -> None:
         """Add a styled OpenXML table, auto-rotating to landscape when wide (>= 6 cols)."""
         if not rows:
@@ -638,6 +756,7 @@ class DocxBuilder:
                 raw_caption=raw_caption,
                 labels=labels,
                 bookmark_state=self._bookmark_state,
+                header_row_count=header_row_count,
             )
             self.end_landscape()
         else:
@@ -655,6 +774,7 @@ class DocxBuilder:
                 raw_caption=raw_caption,
                 labels=labels,
                 bookmark_state=self._bookmark_state,
+                header_row_count=header_row_count,
             )
 
     def _render_single_equation_row(
@@ -665,6 +785,7 @@ class DocxBuilder:
         labels: Optional[List[str]] = None,
         trailing_space_pt: float = 4.0,
         keep_with_next: bool = False,
+        tag_bare: bool = False,
     ) -> None:
         # Borderless 2-column <w:cantSplit/> layout: centered native OMML (avail - 0.85 in) + right-aligned (X.Y) number
         tbl = self.doc.add_table(rows=1, cols=2)
@@ -726,7 +847,7 @@ class DocxBuilder:
         p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         _harden_eq_para(p_num, kwn=keep_with_next)
         if eq_num:
-            rn = p_num.add_run(f"({eq_num})")
+            rn = p_num.add_run(eq_num if tag_bare else f"({eq_num})")
             rn.font.name = "Calibri"
             rn.font.size = Pt(10.0)
             rn.font.color.rgb = RGBColor(71, 85, 105)
@@ -771,15 +892,19 @@ class DocxBuilder:
                     )
                 return
 
+        explicit_tag, is_tag_starred = extract_equation_tag(eq_latex)
+        eff_eq_num = explicit_tag if explicit_tag is not None else eq_num
+
         omml_paras = latex_equation_to_omml_paras(eq_latex)
         if omml_paras:
             self.omml_equations_rendered += 1
         self._render_single_equation_row(
             omml_paras,
             fallback_latex=eq_latex,
-            eq_num=eq_num,
+            eq_num=eff_eq_num,
             labels=labels,
             trailing_space_pt=4.0,
+            tag_bare=bool(explicit_tag is not None and is_tag_starred),
         )
 
     def add_callout_box(
@@ -1084,6 +1209,8 @@ class DocxBuilder:
         nameref_map: Optional[Dict[str, str]] = None,
         labels: Optional[List[str]] = None,
         keep_with_next: bool = False,
+        seq_label: Optional[str] = None,
+        seq_num: Optional[str] = None,
     ) -> None:
         p_cap = self.doc.add_paragraph(style="Caption")
         p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1094,7 +1221,27 @@ class DocxBuilder:
             p_cap.paragraph_format.keep_with_next = True
         pPr = p_cap._p.get_or_add_pPr()
         pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
-        if prefix_label:
+
+        # Emit genuine Word SEQ Figure / SEQ Table field codes so TOC \c "Figure"/"Table" never wipes LOF/LOT on open
+        eff_seq_label = seq_label
+        eff_seq_num = seq_num
+        if not eff_seq_label and prefix_label:
+            m_seq = re.match(r"^\s*(Figure|Table)\s+([A-Za-z0-9.]+)\s*:\s*$", prefix_label)
+            if m_seq:
+                eff_seq_label = m_seq.group(1)
+                eff_seq_num = m_seq.group(2)
+
+        if eff_seq_label and eff_seq_num:
+            append_seq_caption_prefix(
+                p_cap,
+                eff_seq_label,
+                eff_seq_num,
+                font_name="Calibri",
+                font_size_pt=9.5,
+                color_rgb=(30, 58, 138),
+                suffix=": ",
+            )
+        elif prefix_label:
             r_pre = p_cap.add_run(prefix_label)
             r_pre.bold = True
             r_pre.font.name = "Calibri"
@@ -1315,7 +1462,19 @@ class DocxBuilder:
 
         if not inc_matches:
             if r"\begin{tcolorbox}" in figure_block:
-                self.add_callout_box(figure_block, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+                tc_m = re.search(r"\\begin\{tcolorbox\}.*?\\end\{tcolorbox\}", figure_block, re.DOTALL)
+                tc_src = tc_m.group(0) if tc_m else figure_block
+                self.add_callout_box(tc_src, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
+                if raw_cap:
+                    self._add_caption_paragraph(
+                        raw_cap,
+                        prefix_label=f"Figure {fig_num}: " if fig_num else None,
+                        bib_db=bib_db,
+                        cited_keys=cited_keys,
+                        label_map=label_map,
+                        nameref_map=nameref_map,
+                        labels=labels,
+                    )
             elif raw_cap:
                 self.add_image(
                     "",

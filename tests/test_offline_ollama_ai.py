@@ -355,12 +355,33 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
             return pull_proc
 
         progress_msgs = []
-        with mock.patch.object(ManagedOllamaRuntime, "get_user_models_dir", return_value=user_models), \
-             mock.patch.object(rt, "is_daemon_running", return_value=True), \
-             mock.patch("subprocess.Popen", side_effect=fake_popen), \
-             mock.patch.object(rt, "start_managed_daemon", return_value=(True, "ok")) as mock_restart, \
-             mock.patch.dict(os.environ, {"HTTP_PROXY": AIRGAP_DISCARD_PROXY, "HTTPS_PROXY": AIRGAP_DISCARD_PROXY}):
-            ok, msg = rt.pull_model_once("smollm2:1.7b", progress_callback=progress_msgs.append)
+        from multi_writer.core.security import AirGapBlockedError, StrictAirGapPolicy
+
+        prev_airgap = StrictAirGapPolicy.is_enabled()
+        try:
+            # Default StrictAirGapPolicy=True MUST block model downloads even with allow_remote=True
+            StrictAirGapPolicy.set_enabled(True)
+            with self.assertRaises(AirGapBlockedError):
+                rt.pull_model_once("smollm2:1.7b", allow_remote=True)
+
+            # Unlocking StrictAirGapPolicy without allow_remote=True still blocks cleanly
+            StrictAirGapPolicy.set_enabled(False)
+            no_opt_ok, no_opt_msg = rt.pull_model_once("smollm2:1.7b")
+            self.assertFalse(no_opt_ok)
+            self.assertIn("allow_remote=True", no_opt_msg)
+
+            with mock.patch.object(ManagedOllamaRuntime, "get_user_models_dir", return_value=user_models), \
+                 mock.patch.object(rt, "is_daemon_running", return_value=True), \
+                 mock.patch("subprocess.Popen", side_effect=fake_popen), \
+                 mock.patch.object(rt, "start_managed_daemon", return_value=(True, "ok")) as mock_restart, \
+                 mock.patch.dict(os.environ, {"HTTP_PROXY": AIRGAP_DISCARD_PROXY, "HTTPS_PROXY": AIRGAP_DISCARD_PROXY}):
+                ok, msg = rt.pull_model_once(
+                    "smollm2:1.7b",
+                    progress_callback=progress_msgs.append,
+                    allow_remote=True,
+                )
+        finally:
+            StrictAirGapPolicy.set_enabled(prev_airgap)
 
         self.assertTrue(ok)
         self.assertIn("smollm2:1.7b", msg)

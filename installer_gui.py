@@ -26,13 +26,26 @@ Key Invariants & Design Notes:
 
 import base64
 import glob
+import logging
 import os
 import platform
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from typing import Any, Dict, List, Optional
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+except ImportError:
+    def get_logger(name: str = "installer_gui") -> logging.Logger:
+        return logging.getLogger(name)
+
+    def log_suppressed(logger: logging.Logger, context: str, exc: BaseException, *, level: int = logging.DEBUG) -> None:
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+_logger = get_logger("installer_gui")
 
 try:
     from multi_writer.core.project import get_default_user_projects_dir
@@ -322,7 +335,11 @@ INSTALL_FILES = (
     "pyproject.toml",
     "setup.py",
     "requirements.txt",
+    "requirements.lock",
     "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "SECURITY.md",
+    "licenses",
     "icon.png",
     "icon.ico",
     "icon.icns",
@@ -383,6 +400,12 @@ def estimate_required_space_bytes(src_dir: str) -> int:
         fpath = os.path.join(src_dir, fname)
         if os.path.isfile(fpath):
             total += os.path.getsize(fpath)
+        elif os.path.isdir(fpath):
+            for root, _dirs, files in os.walk(fpath):
+                for subname in files:
+                    subpath = os.path.join(root, subname)
+                    if os.path.isfile(subpath) and not os.path.islink(subpath):
+                        total += os.path.getsize(subpath)
 
     dist_bin = os.path.join(src_dir, "dist", "Multi-Writer")
     if os.path.isdir(dist_bin):
@@ -733,12 +756,16 @@ def perform_installation(
                 shutil.rmtree(pkg_dst)
             shutil.copytree(pkg_src, pkg_dst, ignore=ignore_pyc)
 
-    notify(45, "Copying packaging metadata and launcher files...")
+    notify(45, "Copying packaging metadata, licenses, and launcher files...")
     for fname in INSTALL_FILES:
-        src_file = os.path.join(src_dir, fname)
-        dst_file = os.path.join(target_dir, fname)
-        if os.path.isfile(src_file):
-            shutil.copy2(src_file, dst_file)
+        src_item = os.path.join(src_dir, fname)
+        dst_item = os.path.join(target_dir, fname)
+        if os.path.isfile(src_item):
+            shutil.copy2(src_item, dst_item)
+        elif os.path.isdir(src_item):
+            if os.path.exists(dst_item):
+                shutil.rmtree(dst_item)
+            shutil.copytree(src_item, dst_item)
 
     notify(60, "Configuring bundled executable (if present)...")
     dist_bin = os.path.join(src_dir, "dist", "Multi-Writer")
@@ -788,6 +815,157 @@ def _has_existing_installation(install_dir: str) -> bool:
     return any(os.path.exists(marker) for marker in markers)
 
 
+def _stop_running_multi_writer_processes(system_name: Optional[str] = None) -> List[int]:
+    """Gracefully terminate running Multi-Writer or bundled ollama processes (never self/parent)."""
+    stopped: List[int] = []
+    sys_name = system_name or platform.system()
+    self_pid = os.getpid()
+    parent_pid = os.getppid() if hasattr(os, "getppid") else 0
+
+    if sys_name == "Windows":
+        ps_exe = shutil.which("powershell.exe") or shutil.which("powershell")
+        if ps_exe:
+            stop_script = (
+                "$ErrorActionPreference = 'SilentlyContinue'\n"
+                "Get-Process -Name 'Multi-Writer' | ForEach-Object {\n"
+                "    Stop-Process -Id $_.Id -Force\n"
+                "    Write-Output $_.Id\n"
+                "}\n"
+                "Get-CimInstance Win32_Process | Where-Object {\n"
+                "    $_.ProcessId -ne $PID -and $_.CommandLine -and (\n"
+                "        (($_.Name -match '^pythonw?(\\.exe)?$') -and ($_.CommandLine -match 'Multi-Writer[\\\\/]+run\\.py')) -or\n"
+                "        (($_.Name -match '^ollama(\\.exe)?$') -and (($_.ExecutablePath -match 'Multi-Writer|ollama_bundle') -or ($_.CommandLine -match 'Multi-Writer|ollama_bundle')))\n"
+                "    )\n"
+                "} | ForEach-Object {\n"
+                "    Stop-Process -Id $_.ProcessId -Force\n"
+                "    Write-Output $_.ProcessId\n"
+                "}\n"
+            )
+            encoded = _encode_powershell_command(stop_script)
+            try:
+                res = subprocess.run(
+                    [ps_exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                for line in (res.stdout or "").splitlines():
+                    if line.strip().isdigit():
+                        pid_val = int(line.strip())
+                        if pid_val not in (self_pid, parent_pid):
+                            stopped.append(pid_val)
+            except Exception as exc:
+                log_suppressed(_logger, "Windows process stop sweep failed during uninstall", exc)
+        return stopped
+
+    # POSIX (Linux / macOS)
+    ps_bin = shutil.which("ps")
+    if not ps_bin:
+        return stopped
+    try:
+        proc = subprocess.run(
+            [ps_bin, "-eo", "pid=,args="],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            return stopped
+        for line in (proc.stdout or "").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            parts = stripped.split(None, 1)
+            if len(parts) < 2 or not parts[0].isdigit():
+                continue
+            pid = int(parts[0])
+            cmd_line = parts[1]
+            if pid in (self_pid, parent_pid):
+                continue
+            low_cmd = cmd_line.lower()
+            if "uninstall" in low_cmd or "installer_gui.py" in low_cmd:
+                continue
+            is_mw = (
+                "multi-writer/run.py" in low_cmd
+                or "multi_writer/run.py" in low_cmd
+                or low_cmd.endswith("/multi-writer")
+                or "/multi-writer " in low_cmd
+                or ("ollama_bundle" in low_cmd and "ollama" in low_cmd)
+            )
+            if is_mw:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    stopped.append(pid)
+                except OSError as kill_exc:
+                    log_suppressed(_logger, f"Failed sending SIGTERM to PID {pid} during uninstall", kill_exc)
+    except Exception as exc:
+        log_suppressed(_logger, "POSIX process inspection failed during uninstall", exc)
+    return stopped
+
+
+def _delete_windows_hkcu_subkey_tree(winreg_mod: Any, root_key: Any, subkey: str) -> bool:
+    """Recursively delete a per-user HKCU subkey tree via `winreg`; returns True if deleted."""
+    try:
+        with winreg_mod.OpenKey(root_key, subkey, 0, winreg_mod.KEY_ALL_ACCESS) as handle:
+            while True:
+                try:
+                    child_name = winreg_mod.EnumKey(handle, 0)
+                except OSError:
+                    break
+                _delete_windows_hkcu_subkey_tree(winreg_mod, root_key, f"{subkey}\\{child_name}")
+        winreg_mod.DeleteKey(root_key, subkey)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        log_suppressed(_logger, f"Failed deleting HKCU\\{subkey} via winreg", exc)
+        return False
+
+
+def _clean_windows_hkcu_registry_keys(system_name: Optional[str] = None) -> List[str]:
+    """Delete per-user Multi-Writer HKCU uninstall and QSettings registry keys on Windows."""
+    removed_keys: List[str] = []
+    sys_name = system_name or platform.system()
+    if sys_name != "Windows":
+        return removed_keys
+
+    subkeys = (
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer",
+        r"Software\MultiWriterStudio\Multi-Writer",
+        r"Software\MultiWriterStudio",
+    )
+    try:
+        import winreg  # type: ignore[import-not-found]
+    except ImportError:
+        winreg = None
+
+    if winreg is not None:
+        for subkey in subkeys:
+            if _delete_windows_hkcu_subkey_tree(winreg, winreg.HKEY_CURRENT_USER, subkey):
+                removed_keys.append(f"HKCU\\{subkey}")
+        return removed_keys
+
+    reg_exe = shutil.which("reg.exe") or shutil.which("reg")
+    if reg_exe:
+        for subkey in subkeys:
+            full_key = f"HKCU\\{subkey}"
+            try:
+                res = subprocess.run(
+                    [reg_exe, "delete", full_key, "/f"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if res.returncode == 0:
+                    removed_keys.append(full_key)
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed deleting registry key {full_key} via reg.exe", exc)
+    return removed_keys
+
+
 def perform_clean_uninstall(
     install_dir: str,
     *,
@@ -796,9 +974,12 @@ def perform_clean_uninstall(
     home_dir: Optional[str] = None,
     appdata_dir: Optional[str] = None,
     localappdata_dir: Optional[str] = None,
+    stop_processes: Optional[bool] = None,
+    clean_registry: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
-    Cleanly uninstall Multi-Writer application files, shortcuts, and caches while
+    Cleanly uninstall Multi-Writer application files, shortcuts, tex_bundle,
+    Ollama caches, running processes, and Windows HKCU registry keys while
     preserving user manuscripts in Documents/Multi-Writer Projects unless
     `purge_user_data=True`.
 
@@ -808,6 +989,13 @@ def perform_clean_uninstall(
     removed: List[str] = []
     preserved: List[str] = []
     errors: List[str] = []
+
+    is_hermetic = home_dir is not None
+    should_stop_procs = (not is_hermetic) if stop_processes is None else bool(stop_processes)
+    should_clean_reg = (not is_hermetic) if clean_registry is None else bool(clean_registry)
+
+    stopped_pids: List[int] = _stop_running_multi_writer_processes() if should_stop_procs else []
+    registry_removed: List[str] = []
 
     effective_home = (
         os.path.abspath(os.path.expanduser(home_dir))
@@ -900,13 +1088,17 @@ def perform_clean_uninstall(
             os.path.join(effective_home, ".local", "share", "MultiWriterStudio"),
             os.path.join(effective_home, ".local", "share", "multi-writer", "ollama_models"),
             os.path.join(effective_home, ".local", "share", "multi-writer", "ollama_bundle"),
+            os.path.join(effective_home, ".local", "share", "multi-writer", "tex_bundle"),
             os.path.join(effective_home, ".local", "share", "Multi-Writer", "ollama_models"),
             os.path.join(effective_home, ".local", "share", "Multi-Writer", "ollama_bundle"),
+            os.path.join(effective_home, ".local", "share", "Multi-Writer", "tex_bundle"),
             os.path.join(effective_home, ".local", "share", "Multi-Writer"),
             os.path.join(effective_home, "Applications", "Multi-Writer", "ollama_bundle"),
+            os.path.join(effective_home, "Applications", "Multi-Writer", "tex_bundle"),
             os.path.join(effective_home, "Library", "Application Support", "MultiWriterStudio"),
             os.path.join(effective_home, "Library", "Application Support", "Multi-Writer", "ollama_models"),
             os.path.join(effective_home, "Library", "Application Support", "Multi-Writer", "ollama_bundle"),
+            os.path.join(effective_home, "Library", "Application Support", "Multi-Writer", "tex_bundle"),
             os.path.join(effective_home, "Library", "Application Support", "Multi-Writer"),
             os.path.join(effective_home, "Library", "Caches", "MultiWriterStudio"),
             os.path.join(effective_home, "Library", "Caches", "Multi-Writer"),
@@ -931,8 +1123,10 @@ def perform_clean_uninstall(
                     os.path.join(effective_localappdata, "MultiWriterStudio"),
                     os.path.join(effective_localappdata, "Multi-Writer", "ollama_models"),
                     os.path.join(effective_localappdata, "Multi-Writer", "ollama_bundle"),
+                    os.path.join(effective_localappdata, "Multi-Writer", "tex_bundle"),
                     os.path.join(effective_localappdata, "Programs", "Multi-Writer", "ollama_bundle"),
                     os.path.join(effective_localappdata, "Programs", "Multi-Writer", "ollama_models"),
+                    os.path.join(effective_localappdata, "Programs", "Multi-Writer", "tex_bundle"),
                 ]
             )
         if effective_appdata:
@@ -945,7 +1139,11 @@ def perform_clean_uninstall(
         for target in cache_targets:
             _safe_delete(target)
 
-    # 4. Handle user manuscript directories (preserved by default; deleted only if purge_user_data=True)
+    # 4. Clean per-user Windows HKCU registry entries (Uninstall & Qt QSettings)
+    if should_clean_reg:
+        registry_removed = _clean_windows_hkcu_registry_keys()
+
+    # 5. Handle user manuscript directories (preserved by default; deleted only if purge_user_data=True)
     user_data_dirs = [
         os.path.join(effective_home, "Documents", "Multi-Writer Projects"),
         os.path.join(effective_home, "Multi-Writer Projects"),
@@ -962,7 +1160,13 @@ def perform_clean_uninstall(
             elif abs_data not in preserved:
                 preserved.append(abs_data)
 
-    return {"removed": removed, "preserved": preserved, "errors": errors}
+    return {
+        "removed": removed,
+        "preserved": preserved,
+        "errors": errors,
+        "registry_removed": registry_removed,
+        "stopped_pids": stopped_pids,
+    }
 
 
 class InstallWorker(QThread):
@@ -1408,7 +1612,7 @@ def tk_gui_installer(setup_venv: bool = True) -> int:
         root.update_idletasks()
         try:
             perform_installation(
-                source_dir=os.path.dirname(os.path.abspath(__file__)),
+                src_dir=os.path.dirname(os.path.abspath(__file__)),
                 target_dir=target,
                 create_desktop=desktop_var.get(),
                 create_menu=menu_var.get(),
@@ -1473,8 +1677,8 @@ def main() -> None:
         if HAS_TKINTER and has_display:
             try:
                 sys.exit(tk_gui_installer(setup_venv=setup_venv))
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Tkinter fallback wizard failed; falling back to CLI installer", exc)
         print("[INFO] PySide6/PyQt6 GUI environment not detected.")
         print("[INFO] Starting interactive Command-Line Setup Wizard...\n")
         sys.exit(cli_installer(setup_venv=setup_venv))

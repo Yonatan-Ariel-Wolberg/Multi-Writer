@@ -344,7 +344,8 @@ class TestQuartoSlidesAndTypst(unittest.TestCase):
             self.assertIn("= Introduction", typ)
             self.assertIn("@wolberg2026", typ)
             self.assertIn("#figure(", typ)
-            self.assertIn("#table(", typ)
+            self.assertIn("  table(", typ)
+            self.assertNotIn("#table(", typ)
             self.assertIn("$E = mc^2$", typ)
             self.assertIn("(a) / (b) = alpha + beta", typ)
             self.assertIn('#bibliography("references.bib")', typ)
@@ -600,13 +601,12 @@ class TestBiostatisticsDataWranglingAndCharts(unittest.TestCase):
         lev = levene_test(tight, wide)
         self.assertGreater(lev["f_statistic"], 10.0)
         self.assertLess(lev["p_value"], 0.01)
-        try:
+        import importlib.util
+        if importlib.util.find_spec("scipy") is not None:
             from scipy import stats as sp_stats
             sp_f, sp_p = sp_stats.levene(tight, wide, center="median")
             self.assertAlmostEqual(lev["f_statistic"], float(sp_f), places=5)
             self.assertAlmostEqual(lev["p_value"], float(sp_p), places=5)
-        except ImportError:
-            pass
 
         # VIF multicollinearity diagnostic (x2 = 2*x1 + orthogonal tiny noise; x3 orthogonal -> low VIF!)
         X_vif = [

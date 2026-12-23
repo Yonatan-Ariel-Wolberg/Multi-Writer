@@ -74,10 +74,10 @@ class TestReferences(unittest.TestCase):
         ))
 
         apa_cite = mgr.format_citation("knuth1984", style="apa")
-        self.assertEqual(apa_cite, "(Donald E. Knuth, 1984)")
+        self.assertEqual(apa_cite, "(Knuth, 1984)")
 
         ieee_cite = mgr.format_citation("knuth1984", style="ieee")
-        self.assertEqual(ieee_cite, "[knuth1984]")
+        self.assertEqual(ieee_cite, "[1]")
 
         apa_bib = mgr.format_bibliography_entry("knuth1984", style="apa")
         self.assertIn("Literate Programming", apa_bib)
@@ -197,11 +197,11 @@ class TestReferences(unittest.TestCase):
         ))
 
         # Citations
-        self.assertEqual(mgr.format_citation("feynman1965", style="chicago"), "(Richard Feynman 1965)")
-        self.assertEqual(mgr.format_citation("feynman1965", style="harvard"), "(Richard Feynman, 1965)")
-        self.assertEqual(mgr.format_citation("feynman1965", style="nature"), "[feynman1965]")
-        self.assertEqual(mgr.format_citation("feynman1965", style="vancouver"), "[feynman1965]")
-        self.assertEqual(mgr.format_citation("feynman1965", style="mla"), "(Richard Feynman)")
+        self.assertEqual(mgr.format_citation("feynman1965", style="chicago"), "(Feynman 1965)")
+        self.assertEqual(mgr.format_citation("feynman1965", style="harvard"), "(Feynman, 1965)")
+        self.assertEqual(mgr.format_citation("feynman1965", style="nature"), "[1]")
+        self.assertEqual(mgr.format_citation("feynman1965", style="vancouver"), "[1]")
+        self.assertEqual(mgr.format_citation("feynman1965", style="mla"), "(Feynman)")
 
         # Bibliography
         chicago_bib = mgr.format_bibliography_entry("feynman1965", style="chicago")

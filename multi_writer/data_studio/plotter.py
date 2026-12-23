@@ -36,9 +36,27 @@ import tempfile
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write, atomic_write_bytes
 from .dataset import TabularDataset
 from .table_exporter import TableExporter
+
+_logger = get_logger("data_studio.plotter")
+_SVG_PATH_TOKEN_RE = re.compile(
+    r"[MmLlHhVvAaCcSsQqTtZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+)
+_NAMED_SVG_COLORS: Dict[str, Tuple[int, int, int]] = {
+    "white": (255, 255, 255),
+    "black": (0, 0, 0),
+    "red": (220, 38, 38),
+    "blue": (37, 99, 235),
+    "green": (22, 163, 74),
+    "gray": (100, 116, 139),
+    "grey": (100, 116, 139),
+    "orange": (234, 88, 12),
+    "yellow": (234, 179, 8),
+    "purple": (147, 51, 234),
+}
 
 
 @dataclass
@@ -1866,6 +1884,556 @@ class TableauPlotterEngine:
 
     export_svg = save_plot_svg
 
+    @staticmethod
+    def _parse_svg_color(
+        col_str: Optional[str],
+        opacity: float = 1.0,
+        fallback: Optional[Tuple[int, int, int, int]] = (30, 41, 59, 255),
+    ) -> Optional[Tuple[int, int, int, int]]:
+        if not col_str:
+            return None
+        c = col_str.strip()
+        low = c.lower()
+        if low in ("none", "transparent") or low.startswith("url("):
+            return None
+        alpha_scale = max(0.0, min(1.0, float(opacity)))
+        if c.startswith("#"):
+            hx = c[1:]
+            try:
+                if len(hx) == 3:
+                    r, g, b = int(hx[0] * 2, 16), int(hx[1] * 2, 16), int(hx[2] * 2, 16)
+                    return (r, g, b, int(round(255 * alpha_scale)))
+                if len(hx) == 6:
+                    r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+                    return (r, g, b, int(round(255 * alpha_scale)))
+            except ValueError as exc:
+                log_suppressed(_logger, f"Invalid hex SVG color '{c}'", exc)
+                return fallback
+        if low.startswith("rgb(") or low.startswith("rgba("):
+            m = re.match(r"rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)", low)
+            if m:
+                r = max(0, min(255, int(round(float(m.group(1))))))
+                g = max(0, min(255, int(round(float(m.group(2))))))
+                b = max(0, min(255, int(round(float(m.group(3))))))
+                a = float(m.group(4)) if m.group(4) is not None else 1.0
+                return (r, g, b, int(round(255 * max(0.0, min(1.0, a * alpha_scale)))))
+        if low in _NAMED_SVG_COLORS:
+            r, g, b = _NAMED_SVG_COLORS[low]
+            return (r, g, b, int(round(255 * alpha_scale)))
+        if fallback is None:
+            return None
+        return (fallback[0], fallback[1], fallback[2], int(round(fallback[3] * alpha_scale)))
+
+    @staticmethod
+    def _sample_svg_arc(
+        x1: float,
+        y1: float,
+        rx: float,
+        ry: float,
+        phi_deg: float,
+        large_arc: int,
+        sweep: int,
+        x2: float,
+        y2: float,
+    ) -> List[Tuple[float, float]]:
+        """W3C SVG F.6.5/F.6.6 endpoint-to-center elliptical arc tessellation."""
+        if (abs(x1 - x2) < 1e-9 and abs(y1 - y2) < 1e-9) or rx == 0.0 or ry == 0.0:
+            return [(x2, y2)]
+        rx, ry = abs(rx), abs(ry)
+        phi = math.radians(phi_deg)
+        cos_p, sin_p = math.cos(phi), math.sin(phi)
+
+        dx2 = (x1 - x2) * 0.5
+        dy2 = (y1 - y2) * 0.5
+        x1p = cos_p * dx2 + sin_p * dy2
+        y1p = -sin_p * dx2 + cos_p * dy2
+
+        lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+        if lam > 1.0:
+            root_l = math.sqrt(lam)
+            rx *= root_l
+            ry *= root_l
+
+        rx2, ry2 = rx * rx, ry * ry
+        x1p2, y1p2 = x1p * x1p, y1p * y1p
+        den = rx2 * y1p2 + ry2 * x1p2
+        num = max(0.0, rx2 * ry2 - den)
+        coef = math.sqrt(num / den) if den > 1e-12 else 0.0
+        if bool(large_arc) == bool(sweep):
+            coef = -coef
+
+        cxp = coef * (rx * y1p / ry)
+        cyp = coef * (-ry * x1p / rx)
+        cx = cos_p * cxp - sin_p * cyp + (x1 + x2) * 0.5
+        cy = sin_p * cxp + cos_p * cyp + (y1 + y2) * 0.5
+
+        def _vec_angle(ux: float, uy: float, vx: float, vy: float) -> float:
+            return math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+
+        ux, uy = (x1p - cxp) / rx, (y1p - cyp) / ry
+        vx, vy = (-x1p - cxp) / rx, (-y1p - cyp) / ry
+        theta1 = math.atan2(uy, ux)
+        dtheta = _vec_angle(ux, uy, vx, vy)
+        if not sweep and dtheta > 0:
+            dtheta -= 2.0 * math.pi
+        elif sweep and dtheta < 0:
+            dtheta += 2.0 * math.pi
+
+        steps = max(12, int(math.ceil(abs(dtheta) / (math.pi / 24.0))))
+        pts: List[Tuple[float, float]] = []
+        for k in range(1, steps + 1):
+            t = theta1 + dtheta * (k / float(steps))
+            ct, st = math.cos(t), math.sin(t)
+            px = cx + cos_p * rx * ct - sin_p * ry * st
+            py = cy + sin_p * rx * ct + cos_p * ry * st
+            pts.append((px, py))
+        return pts
+
+    @classmethod
+    def _parse_svg_path_subpaths(cls, d_str: str) -> List[Tuple[List[Tuple[float, float]], bool]]:
+        """Parses SVG <path d='...'> into tessellated polylines supporting M/L/H/V/A/C/S/Q/T/Z."""
+        tokens = _SVG_PATH_TOKEN_RE.findall(d_str or "")
+        if not tokens:
+            return []
+
+        subpaths: List[Tuple[List[Tuple[float, float]], bool]] = []
+        curr_pts: List[Tuple[float, float]] = []
+        cx = cy = sx = sy = 0.0
+        last_ctrl_c: Optional[Tuple[float, float]] = None
+        last_ctrl_q: Optional[Tuple[float, float]] = None
+        cmd = ""
+        idx = 0
+        n = len(tokens)
+
+        def _is_cmd(tok: str) -> bool:
+            return len(tok) == 1 and tok.isalpha()
+
+        def _next_float() -> float:
+            nonlocal idx
+            val = float(tokens[idx])
+            idx += 1
+            return val
+
+        while idx < n:
+            if _is_cmd(tokens[idx]):
+                cmd = tokens[idx]
+                idx += 1
+            if not cmd:
+                break
+
+            if cmd in ("M", "m"):
+                if curr_pts:
+                    subpaths.append((curr_pts, False))
+                    curr_pts = []
+                first = True
+                while idx + 1 < n and not _is_cmd(tokens[idx]):
+                    nx, ny = _next_float(), _next_float()
+                    if cmd == "m":
+                        nx += cx
+                        ny += cy
+                    cx, cy = nx, ny
+                    if first:
+                        sx, sy = cx, cy
+                        curr_pts.append((cx, cy))
+                        first = False
+                    else:
+                        curr_pts.append((cx, cy))
+                last_ctrl_c = last_ctrl_q = None
+
+            elif cmd in ("L", "l"):
+                while idx + 1 < n and not _is_cmd(tokens[idx]):
+                    nx, ny = _next_float(), _next_float()
+                    if cmd == "l":
+                        nx += cx
+                        ny += cy
+                    cx, cy = nx, ny
+                    curr_pts.append((cx, cy))
+                last_ctrl_c = last_ctrl_q = None
+
+            elif cmd in ("H", "h"):
+                while idx < n and not _is_cmd(tokens[idx]):
+                    nx = _next_float()
+                    cx = (cx + nx) if cmd == "h" else nx
+                    curr_pts.append((cx, cy))
+                last_ctrl_c = last_ctrl_q = None
+
+            elif cmd in ("V", "v"):
+                while idx < n and not _is_cmd(tokens[idx]):
+                    ny = _next_float()
+                    cy = (cy + ny) if cmd == "v" else ny
+                    curr_pts.append((cx, cy))
+                last_ctrl_c = last_ctrl_q = None
+
+            elif cmd in ("A", "a"):
+                while idx + 6 < n and not _is_cmd(tokens[idx]):
+                    rx = _next_float()
+                    ry = _next_float()
+                    rot = _next_float()
+                    large_arc = int(round(_next_float()))
+                    sweep = int(round(_next_float()))
+                    ex, ey = _next_float(), _next_float()
+                    if cmd == "a":
+                        ex += cx
+                        ey += cy
+                    arc_pts = cls._sample_svg_arc(cx, cy, rx, ry, rot, large_arc, sweep, ex, ey)
+                    curr_pts.extend(arc_pts)
+                    cx, cy = ex, ey
+                last_ctrl_c = last_ctrl_q = None
+
+            elif cmd in ("C", "c"):
+                while idx + 5 < n and not _is_cmd(tokens[idx]):
+                    x1, y1 = _next_float(), _next_float()
+                    x2, y2 = _next_float(), _next_float()
+                    ex, ey = _next_float(), _next_float()
+                    if cmd == "c":
+                        x1, y1 = cx + x1, cy + y1
+                        x2, y2 = cx + x2, cy + y2
+                        ex, ey = cx + ex, cy + ey
+                    steps = 18
+                    for k in range(1, steps + 1):
+                        t = k / float(steps)
+                        u = 1.0 - t
+                        px = (u ** 3) * cx + 3 * (u ** 2) * t * x1 + 3 * u * (t ** 2) * x2 + (t ** 3) * ex
+                        py = (u ** 3) * cy + 3 * (u ** 2) * t * y1 + 3 * u * (t ** 2) * y2 + (t ** 3) * ey
+                        curr_pts.append((px, py))
+                    last_ctrl_c = (x2, y2)
+                    last_ctrl_q = None
+                    cx, cy = ex, ey
+
+            elif cmd in ("S", "s"):
+                while idx + 3 < n and not _is_cmd(tokens[idx]):
+                    x1, y1 = (2 * cx - last_ctrl_c[0], 2 * cy - last_ctrl_c[1]) if last_ctrl_c else (cx, cy)
+                    x2, y2 = _next_float(), _next_float()
+                    ex, ey = _next_float(), _next_float()
+                    if cmd == "s":
+                        x2, y2 = cx + x2, cy + y2
+                        ex, ey = cx + ex, cy + ey
+                    steps = 18
+                    for k in range(1, steps + 1):
+                        t = k / float(steps)
+                        u = 1.0 - t
+                        px = (u ** 3) * cx + 3 * (u ** 2) * t * x1 + 3 * u * (t ** 2) * x2 + (t ** 3) * ex
+                        py = (u ** 3) * cy + 3 * (u ** 2) * t * y1 + 3 * u * (t ** 2) * y2 + (t ** 3) * ey
+                        curr_pts.append((px, py))
+                    last_ctrl_c = (x2, y2)
+                    last_ctrl_q = None
+                    cx, cy = ex, ey
+
+            elif cmd in ("Q", "q"):
+                while idx + 3 < n and not _is_cmd(tokens[idx]):
+                    qx, qy = _next_float(), _next_float()
+                    ex, ey = _next_float(), _next_float()
+                    if cmd == "q":
+                        qx, qy = cx + qx, cy + qy
+                        ex, ey = cx + ex, cy + ey
+                    steps = 14
+                    for k in range(1, steps + 1):
+                        t = k / float(steps)
+                        u = 1.0 - t
+                        px = (u * u) * cx + 2 * u * t * qx + (t * t) * ex
+                        py = (u * u) * cy + 2 * u * t * qy + (t * t) * ey
+                        curr_pts.append((px, py))
+                    last_ctrl_q = (qx, qy)
+                    last_ctrl_c = None
+                    cx, cy = ex, ey
+
+            elif cmd in ("T", "t"):
+                while idx + 1 < n and not _is_cmd(tokens[idx]):
+                    qx, qy = (2 * cx - last_ctrl_q[0], 2 * cy - last_ctrl_q[1]) if last_ctrl_q else (cx, cy)
+                    ex, ey = _next_float(), _next_float()
+                    if cmd == "t":
+                        ex, ey = cx + ex, cy + ey
+                    steps = 14
+                    for k in range(1, steps + 1):
+                        t = k / float(steps)
+                        u = 1.0 - t
+                        px = (u * u) * cx + 2 * u * t * qx + (t * t) * ex
+                        py = (u * u) * cy + 2 * u * t * qy + (t * t) * ey
+                        curr_pts.append((px, py))
+                    last_ctrl_q = (qx, qy)
+                    last_ctrl_c = None
+                    cx, cy = ex, ey
+
+            elif cmd in ("Z", "z"):
+                if curr_pts:
+                    subpaths.append((curr_pts, True))
+                    curr_pts = []
+                cx, cy = sx, sy
+                last_ctrl_c = last_ctrl_q = None
+                cmd = ""
+            else:
+                idx += 1
+
+        if curr_pts:
+            subpaths.append((curr_pts, False))
+        return subpaths
+
+    @staticmethod
+    def _load_pillow_font(size_px: int):
+        from PIL import ImageFont
+
+        sz = max(8, min(144, int(round(size_px))))
+        ttf_candidates = (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "C:/Windows/Fonts/arial.ttf",
+        )
+        for path in ttf_candidates:
+            if os.path.isfile(path):
+                try:
+                    return ImageFont.truetype(path, sz)
+                except OSError as exc:
+                    log_suppressed(_logger, f"Could not load TrueType font '{path}'", exc)
+        try:
+            return ImageFont.load_default(size=sz)
+        except TypeError:
+            return ImageFont.load_default()
+
+    @classmethod
+    def _rasterize_svg_pillow(
+        cls,
+        svg_content: str,
+        render_w: int,
+        render_h: int,
+        vb_x: float,
+        vb_y: float,
+        vb_w: float,
+        vb_h: float,
+    ):
+        """Pure-Python Pillow SVG rasterizer supporting text, paths (M/L/H/V/A/C/Q/Z), and nested <svg> viewports."""
+        from PIL import Image, ImageDraw
+
+        img = Image.new("RGBA", (render_w, render_h), (255, 255, 255, 255))
+        draw = ImageDraw.Draw(img, "RGBA")
+        font_cache: Dict[int, Any] = {}
+
+        def _get_font(size_px: int):
+            sz = max(8, min(144, int(round(size_px))))
+            if sz not in font_cache:
+                font_cache[sz] = cls._load_pillow_font(sz)
+            return font_cache[sz]
+
+        def _num_attr(attrib: Dict[str, str], key: str, default: float = 0.0) -> float:
+            raw = attrib.get(key)
+            if raw is None:
+                return default
+            m = re.match(r"^\s*([-+]?(?:\d+\.?\d*|\.\d+))", str(raw))
+            return float(m.group(1)) if m else default
+
+        def _parse_viewbox(vb_str: Optional[str], default_w: float, default_h: float) -> Tuple[float, float, float, float]:
+            if vb_str:
+                nums = [float(p) for p in vb_str.replace(",", " ").split()[:4]]
+                if len(nums) == 4 and nums[2] > 0 and nums[3] > 0:
+                    return nums[0], nums[1], nums[2], nums[3]
+            return 0.0, 0.0, max(1.0, default_w), max(1.0, default_h)
+
+        def _render_text_node(
+            el: ET.Element,
+            tx: float,
+            ty: float,
+            sx: float,
+            sy: float,
+            inherited: Dict[str, str],
+        ) -> None:
+            # Extract text directly on <text> and <tspan>, skipping <title> tooltips
+            parts: List[str] = []
+            if el.text:
+                parts.append(el.text)
+            for child in el:
+                ctag = child.tag.split("}")[-1]
+                if ctag != "title":
+                    if child.text:
+                        parts.append(child.text)
+                if child.tail:
+                    parts.append(child.tail)
+            txt = "".join(parts).strip()
+            if not txt:
+                return
+
+            local_x = _num_attr(el.attrib, "x", 0.0)
+            local_y = _num_attr(el.attrib, "y", 0.0)
+            px = tx + local_x * sx
+            py = ty + local_y * sy
+
+            fsize = _num_attr(el.attrib, "font-size", _num_attr(inherited, "font-size", 11.0))
+            scale_avg = min(sx, sy)
+            font = _get_font(int(round(fsize * scale_avg)))
+
+            opacity = _num_attr(el.attrib, "opacity", _num_attr(inherited, "opacity", 1.0))
+            fill_op = _num_attr(el.attrib, "fill-opacity", _num_attr(inherited, "fill-opacity", 1.0))
+            fill_str = el.attrib.get("fill") or inherited.get("fill") or "#1e293b"
+            color = cls._parse_svg_color(fill_str, opacity=opacity * fill_op, fallback=(30, 41, 59, 255))
+            if not color:
+                return
+
+            anchor = (el.attrib.get("text-anchor") or inherited.get("text-anchor") or "start").strip().lower()
+            bbox = draw.textbbox((0, 0), txt, font=font)
+            tw = max(1, bbox[2] - bbox[0])
+            th = max(1, bbox[3] - bbox[1])
+
+            rot_str = el.attrib.get("transform", "")
+            m_rot = re.search(
+                r"rotate\(\s*([-+]?[\d.]+)(?:\s*[,\s]\s*([-+]?[\d.]+)\s*[,\s]\s*([-+]?[\d.]+))?\s*\)",
+                rot_str,
+            )
+            if m_rot:
+                deg = float(m_rot.group(1))
+                rcx = tx + float(m_rot.group(2)) * sx if m_rot.group(2) is not None else px
+                rcy = ty + float(m_rot.group(3)) * sy if m_rot.group(3) is not None else py
+                pad_px = 6
+                patch = Image.new("RGBA", (tw + pad_px * 2, th + pad_px * 2), (0, 0, 0, 0))
+                pdraw = ImageDraw.Draw(patch, "RGBA")
+                pdraw.text((pad_px - bbox[0], pad_px - bbox[1]), txt, font=font, fill=color)
+                # SVG rotate(deg) is clockwise; Pillow Image.rotate is counter-clockwise
+                rotated = patch.rotate(-deg, resample=Image.BICUBIC, expand=True)
+                paste_x = int(round(rcx - rotated.width / 2.0))
+                paste_y = int(round(rcy - rotated.height / 2.0))
+                src_x = max(0, -paste_x)
+                src_y = max(0, -paste_y)
+                dst_x = max(0, paste_x)
+                dst_y = max(0, paste_y)
+                if dst_x < img.width and dst_y < img.height and src_x < rotated.width and src_y < rotated.height:
+                    img.alpha_composite(rotated, dest=(dst_x, dst_y), source=(src_x, src_y))
+                return
+
+            if anchor == "middle":
+                dx = px - tw / 2.0 - bbox[0]
+            elif anchor == "end":
+                dx = px - tw - bbox[0]
+            else:
+                dx = px - bbox[0]
+            # SVG text y is baseline; shift up ~80% of glyph height
+            dy = py - th * 0.82 - bbox[1]
+            draw.text((dx, dy), txt, font=font, fill=color)
+
+        def _walk(
+            node: ET.Element,
+            tx: float,
+            ty: float,
+            sx: float,
+            sy: float,
+            inherited: Dict[str, str],
+            is_root: bool = False,
+        ) -> None:
+            tag = node.tag.split("}")[-1]
+            if tag in ("defs", "title", "desc", "style", "linearGradient", "radialGradient"):
+                return
+
+            cur_tx, cur_ty, cur_sx, cur_sy = tx, ty, sx, sy
+            cur_inh = dict(inherited)
+            for prop in ("fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "font-size", "text-anchor"):
+                if prop in node.attrib:
+                    cur_inh[prop] = node.attrib[prop]
+
+            # Apply translate(dx, dy) transforms on container or shape elements
+            tf_str = node.attrib.get("transform", "")
+            if tf_str and tag != "text":
+                m_tr = re.search(r"translate\(\s*([-+]?[\d.]+)(?:\s*[,\s]\s*([-+]?[\d.]+))?\s*\)", tf_str)
+                if m_tr:
+                    cur_tx += float(m_tr.group(1)) * cur_sx
+                    if m_tr.group(2) is not None:
+                        cur_ty += float(m_tr.group(2)) * cur_sy
+
+            if tag == "svg" and not is_root:
+                # Nested <svg x=... y=... width=... height=... viewBox=...> (e.g. Multi-Panel A-D)
+                nx = _num_attr(node.attrib, "x", 0.0)
+                ny = _num_attr(node.attrib, "y", 0.0)
+                nw = _num_attr(node.attrib, "width", vb_w)
+                nh = _num_attr(node.attrib, "height", vb_h)
+                cvx, cvy, cvw, cvh = _parse_viewbox(node.attrib.get("viewBox"), nw, nh)
+                new_sx = cur_sx * (nw / max(1e-6, cvw))
+                new_sy = cur_sy * (nh / max(1e-6, cvh))
+                new_tx = cur_tx + nx * cur_sx - cvx * new_sx
+                new_ty = cur_ty + ny * cur_sy - cvy * new_sy
+                for child in node:
+                    _walk(child, new_tx, new_ty, new_sx, new_sy, cur_inh, is_root=False)
+                return
+
+            if tag in ("svg", "g"):
+                for child in node:
+                    _walk(child, cur_tx, cur_ty, cur_sx, cur_sy, cur_inh, is_root=False)
+                return
+
+            opacity = _num_attr(node.attrib, "opacity", _num_attr(inherited, "opacity", 1.0))
+            fill_op = _num_attr(node.attrib, "fill-opacity", _num_attr(inherited, "fill-opacity", 1.0))
+            stroke_op = _num_attr(node.attrib, "stroke-opacity", _num_attr(inherited, "stroke-opacity", 1.0))
+            fill_attr = node.attrib.get("fill") if "fill" in node.attrib else inherited.get("fill")
+            stroke_attr = node.attrib.get("stroke") if "stroke" in node.attrib else inherited.get("stroke")
+            fill = cls._parse_svg_color(fill_attr, opacity=opacity * fill_op, fallback=None)
+            stroke = cls._parse_svg_color(stroke_attr, opacity=opacity * stroke_op, fallback=None)
+            sw_raw = _num_attr(node.attrib, "stroke-width", _num_attr(inherited, "stroke-width", 1.2))
+            sw = max(1, int(round(sw_raw * min(cur_sx, cur_sy))))
+
+            if tag == "rect":
+                x = cur_tx + _num_attr(node.attrib, "x", 0.0) * cur_sx
+                y = cur_ty + _num_attr(node.attrib, "y", 0.0) * cur_sy
+                rw = _num_attr(node.attrib, "width", 0.0) * cur_sx
+                rh = _num_attr(node.attrib, "height", 0.0) * cur_sy
+                if rw > 0 and rh > 0 and (fill or stroke):
+                    draw.rectangle([x, y, x + rw, y + rh], fill=fill, outline=stroke, width=sw if stroke else 0)
+            elif tag == "circle":
+                cx = cur_tx + _num_attr(node.attrib, "cx", 0.0) * cur_sx
+                cy = cur_ty + _num_attr(node.attrib, "cy", 0.0) * cur_sy
+                r = _num_attr(node.attrib, "r", 3.0) * min(cur_sx, cur_sy)
+                if r > 0 and (fill or stroke):
+                    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=stroke, width=sw if stroke else 0)
+            elif tag == "ellipse":
+                cx = cur_tx + _num_attr(node.attrib, "cx", 0.0) * cur_sx
+                cy = cur_ty + _num_attr(node.attrib, "cy", 0.0) * cur_sy
+                rx = _num_attr(node.attrib, "rx", 3.0) * cur_sx
+                ry = _num_attr(node.attrib, "ry", 3.0) * cur_sy
+                if rx > 0 and ry > 0 and (fill or stroke):
+                    draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=stroke, width=sw if stroke else 0)
+            elif tag == "line":
+                x1 = cur_tx + _num_attr(node.attrib, "x1", 0.0) * cur_sx
+                y1 = cur_ty + _num_attr(node.attrib, "y1", 0.0) * cur_sy
+                x2 = cur_tx + _num_attr(node.attrib, "x2", 0.0) * cur_sx
+                y2 = cur_ty + _num_attr(node.attrib, "y2", 0.0) * cur_sy
+                if stroke:
+                    draw.line([x1, y1, x2, y2], fill=stroke, width=sw)
+            elif tag in ("polyline", "polygon"):
+                pts_raw = node.attrib.get("points", "").strip().split()
+                pts = []
+                for token in pts_raw:
+                    if "," in token:
+                        px_s, py_s = token.split(",", 1)
+                        pts.append((cur_tx + float(px_s) * cur_sx, cur_ty + float(py_s) * cur_sy))
+                if len(pts) >= 2:
+                    if tag == "polygon" and len(pts) >= 3:
+                        if fill:
+                            draw.polygon(pts, fill=fill)
+                        if stroke:
+                            draw.line(pts + [pts[0]], fill=stroke, width=sw)
+                    elif stroke:
+                        draw.line(pts, fill=stroke, width=sw)
+            elif tag == "path":
+                d_str = node.attrib.get("d", "")
+                subpaths = cls._parse_svg_path_subpaths(d_str)
+                for raw_pts, closed in subpaths:
+                    pts = [(cur_tx + px * cur_sx, cur_ty + py * cur_sy) for px, py in raw_pts]
+                    if fill and len(pts) >= 3:
+                        draw.polygon(pts, fill=fill)
+                    if stroke and len(pts) >= 2:
+                        line_pts = pts + [pts[0]] if closed else pts
+                        draw.line(line_pts, fill=stroke, width=sw)
+            elif tag == "text":
+                _render_text_node(node, cur_tx, cur_ty, cur_sx, cur_sy, cur_inh)
+
+        try:
+            root = ET.fromstring(svg_content)
+            init_sx = render_w / max(1.0, vb_w)
+            init_sy = render_h / max(1.0, vb_h)
+            init_tx = -vb_x * init_sx
+            init_ty = -vb_y * init_sy
+            _walk(root, init_tx, init_ty, init_sx, init_sy, {}, is_root=True)
+        except Exception as exc:
+            log_suppressed(_logger, "Pillow SVG rasterizer encountered malformed SVG markup", exc)
+
+        return img
+
     @classmethod
     def export_png_600dpi(
         cls,
@@ -1877,15 +2445,16 @@ class TableauPlotterEngine:
     ) -> Dict[str, Any]:
         """
         Exports a vector SVG figure as a 600-DPI lossless PNG file.
-        Tries cairosvg -> rsvg-convert -> PyQt6 QSvgRenderer -> Pillow pure-Python vector
-        rasterizer (embedding exact 600-DPI pHYs metadata) so it works everywhere offline.
+        Tries cairosvg -> rsvg-convert -> Pillow pure-Python vector rasterizer
+        (supporting text, paths, and nested <svg> viewports with exact 600-DPI
+        pHYs metadata) so it works everywhere offline.
         """
         m_vb = re.search(r'viewBox="([^"]+)"', svg_content or "")
-        vb_w, vb_h = 760.0, 440.0
+        vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, 760.0, 440.0
         if m_vb:
             parts = [float(p) for p in m_vb.group(1).replace(",", " ").split()[:4]]
             if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
-                vb_w, vb_h = parts[2], parts[3]
+                vb_x, vb_y, vb_w, vb_h = parts[0], parts[1], parts[2], parts[3]
 
         target_dpi = max(72, int(dpi))
         if width_mm and height_mm:
@@ -1893,7 +2462,6 @@ class TableauPlotterEngine:
             px_h = max(64, int(round(float(height_mm) / 25.4 * target_dpi)))
         else:
             scale = target_dpi / 96.0
-            # Cap fallback pure-Python raster dimensions sensibly while preserving exact DPI metadata
             px_w = max(64, int(round(vb_w * scale)))
             px_h = max(64, int(round(vb_h * scale)))
 
@@ -1909,8 +2477,8 @@ class TableauPlotterEngine:
             )
             atomic_write_bytes(file_path, png_bytes)
             return {"path": file_path, "dpi": target_dpi, "width_px": px_w, "height_px": px_h, "backend": "cairosvg"}
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "cairosvg unavailable; falling back for PNG export", exc)
 
         # 2. rsvg-convert CLI backend
         rsvg_bin = shutil.which("rsvg-convert")
@@ -1931,13 +2499,10 @@ class TableauPlotterEngine:
                 finally:
                     if os.path.exists(tmp_svg):
                         os.remove(tmp_svg)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "rsvg-convert failed; falling back to Pillow rasterizer", exc)
 
-        # 3. Pillow lightweight SVG-primitive rasterizer with exact 600-DPI PNG pHYs metadata
-        from PIL import Image, ImageDraw
-
-        # Cap pure-Python Pillow raster to <= 2400px longest side for speed while writing exact 600 DPI pHYs
+        # 3. Pillow pure-Python SVG rasterizer (text + paths + nested <svg>) with exact 600-DPI pHYs metadata
         max_dim = 2400
         if max(px_w, px_h) > max_dim:
             ratio = max_dim / float(max(px_w, px_h))
@@ -1946,70 +2511,7 @@ class TableauPlotterEngine:
         else:
             render_w, render_h = px_w, px_h
 
-        sx = render_w / max(1.0, vb_w)
-        sy = render_h / max(1.0, vb_h)
-
-        img = Image.new("RGBA", (render_w, render_h), (255, 255, 255, 255))
-        draw = ImageDraw.Draw(img)
-
-        def _parse_color(col_str: Optional[str], fallback=(30, 41, 59, 255)):
-            if not col_str or col_str.lower() in ("none", "transparent") or col_str.startswith("url("):
-                return None
-            c = col_str.strip()
-            if c.startswith("#") and len(c) == 7:
-                try:
-                    return (int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16), 255)
-                except ValueError:
-                    return fallback
-            return fallback
-
-        try:
-            root = ET.fromstring(svg_content)
-            for el in root.iter():
-                tag = el.tag.split("}")[-1]
-                if tag == "rect":
-                    x = float(el.attrib.get("x", 0)) * sx
-                    y = float(el.attrib.get("y", 0)) * sy
-                    rw = float(el.attrib.get("width", 0)) * sx
-                    rh = float(el.attrib.get("height", 0)) * sy
-                    fill = _parse_color(el.attrib.get("fill"))
-                    stroke = _parse_color(el.attrib.get("stroke"))
-                    if fill or stroke:
-                        draw.rectangle([x, y, x + rw, y + rh], fill=fill, outline=stroke)
-                elif tag == "circle":
-                    cx = float(el.attrib.get("cx", 0)) * sx
-                    cy = float(el.attrib.get("cy", 0)) * sy
-                    r = float(el.attrib.get("r", 3)) * min(sx, sy)
-                    fill = _parse_color(el.attrib.get("fill"))
-                    stroke = _parse_color(el.attrib.get("stroke"))
-                    if fill or stroke:
-                        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=stroke)
-                elif tag == "line":
-                    x1 = float(el.attrib.get("x1", 0)) * sx
-                    y1 = float(el.attrib.get("y1", 0)) * sy
-                    x2 = float(el.attrib.get("x2", 0)) * sx
-                    y2 = float(el.attrib.get("y2", 0)) * sy
-                    stroke = _parse_color(el.attrib.get("stroke"))
-                    if stroke:
-                        sw = max(1, int(round(float(el.attrib.get("stroke-width", 1)) * min(sx, sy))))
-                        draw.line([x1, y1, x2, y2], fill=stroke, width=sw)
-                elif tag in ("polyline", "polygon"):
-                    pts_raw = el.attrib.get("points", "").strip().split()
-                    pts = []
-                    for token in pts_raw:
-                        if "," in token:
-                            px_s, py_s = token.split(",", 1)
-                            pts.append((float(px_s) * sx, float(py_s) * sy))
-                    if len(pts) >= 2:
-                        fill = _parse_color(el.attrib.get("fill"))
-                        stroke = _parse_color(el.attrib.get("stroke"))
-                        if tag == "polygon" and fill and len(pts) >= 3:
-                            draw.polygon(pts, fill=fill, outline=stroke)
-                        elif stroke:
-                            sw = max(1, int(round(float(el.attrib.get("stroke-width", 1.5)) * min(sx, sy))))
-                            draw.line(pts, fill=stroke, width=sw)
-        except Exception:
-            pass
+        img = cls._rasterize_svg_pillow(svg_content, render_w, render_h, vb_x, vb_y, vb_w, vb_h)
 
         buf = io.BytesIO()
         img.convert("RGB").save(buf, format="PNG", dpi=(target_dpi, target_dpi))
@@ -2040,17 +2542,38 @@ class TableauPlotterEngine:
         label: str = "fig:plot",
         width_ratio: float = 0.85,
         prefer_pdf: bool = True,
+        base_dir: Optional[str] = None,
     ) -> str:
-        """Generates Overleaf LaTeX figure environment snippet with proper LaTeX escaping."""
-        # Standard pdflatex/Overleaf \includegraphics cannot compile raw .svg natively; rewrite to .pdf by
-        # default (or emit a conversion hint) and escape caption special characters via TableExporter
-        clean_path = image_path.replace('\\', '/')
+        """
+        Generates an Overleaf/pdflatex figure snippet with proper LaTeX escaping.
+        When ``image_path`` ends with ``.svg``, verifies sibling files on disk (relative to
+        ``base_dir`` when supplied) so an existing ``.png`` or ``.svg`` is NEVER rewritten to
+        a nonexistent ``.pdf``.
+        """
+        clean_path = image_path.replace("\\", "/")
         svg_note = ""
         if clean_path.lower().endswith(".svg"):
+            disk_svg = os.path.join(base_dir, clean_path) if base_dir else clean_path
+            disk_pdf = disk_svg[:-4] + ".pdf"
+            disk_png = disk_svg[:-4] + ".png"
+            has_pdf = os.path.isfile(disk_pdf)
+            has_png = os.path.isfile(disk_png)
+            has_svg = os.path.isfile(disk_svg)
             if prefer_pdf:
-                clean_path = clean_path[:-4] + ".pdf"
+                if has_pdf:
+                    clean_path = clean_path[:-4] + ".pdf"
+                elif has_png:
+                    clean_path = clean_path[:-4] + ".png"
+                elif has_svg:
+                    svg_note = "  % Note: convert .svg to .png or .pdf (or use \\includesvg) for pdflatex/Overleaf compatibility\n"
+                else:
+                    # Pure template string without files on disk (legacy unit-test compatibility)
+                    clean_path = clean_path[:-4] + ".pdf"
             else:
-                svg_note = "  % Note: convert .svg to .pdf or .png (or use \\includesvg) for pdflatex/Overleaf compatibility\n"
+                if has_png and not has_svg:
+                    clean_path = clean_path[:-4] + ".png"
+                else:
+                    svg_note = "  % Note: convert .svg to .pdf or .png (or use \\includesvg) for pdflatex/Overleaf compatibility\n"
         safe_caption = cls.escape_latex(caption)
         # Strip line breaks from \label{} so multiline titles cannot inject raw TeX lines
         safe_label = str(label).replace("\n", " ").replace("\r", " ").strip()

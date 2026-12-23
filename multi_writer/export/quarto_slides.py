@@ -37,6 +37,7 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
 from ..utils.syntax_highlighter import (
     build_latex_lstset_preamble,
@@ -45,6 +46,8 @@ from ..utils.syntax_highlighter import (
     highlight_to_html,
     latex_listings_options,
 )
+
+_logger = get_logger("export.quarto_slides")
 
 
 # ==============================================================================
@@ -150,8 +153,8 @@ def _snapshot_figures(directory: str) -> Dict[str, float]:
             if os.path.isfile(fpath):
                 try:
                     snap[fpath] = os.path.getmtime(fpath)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    log_suppressed(_logger, f"Could not stat figure snapshot {fpath}", exc)
     return snap
 
 
@@ -356,7 +359,7 @@ class Slide:
 
 
 def _latex_escape_inline(text: str) -> str:
-    """Escapes LaTeX special chars in plain prose while preserving inline $math$ and LaTeX macros."""
+    """Escapes LaTeX special chars in plain prose while preserving inline $math$, citations, and LaTeX macros."""
     math_slots: List[str] = []
 
     def _save_math(m: re.Match) -> str:
@@ -367,14 +370,8 @@ def _latex_escape_inline(text: str) -> str:
     s = re.sub(r"\$\$.*?\$\$", _save_math, text, flags=re.DOTALL)
     s = re.sub(r"(?<!\\)\$[^$\n]+?(?<!\\)\$", _save_math, s)
 
-    # Convert Pandoc citations before escaping brackets/at-signs
-    def _cite_repl(m: re.Match) -> str:
-        keys = [k.strip().lstrip("@") for k in re.split(r"[;,]", m.group(1)) if k.strip()]
-        return f"\\cite{{{', '.join(keys)}}}"
-
-    s = re.sub(r"\[@([A-Za-z0-9_\-:.;, ]+)\]", _cite_repl, s)
-
-    # Convert inline Markdown formatting into protected tokens (inline code FIRST so * / _ / $ stay verbatim)
+    # Protect generated and existing LaTeX commands in numbered slots so surrounding
+    # special characters (%, _, &, #) are ALWAYS escaped cleanly even on cited lines.
     inline_slots: List[str] = []
 
     def _protect(tex: str) -> str:
@@ -382,13 +379,30 @@ def _latex_escape_inline(text: str) -> str:
         inline_slots.append(tex)
         return f"@@MWINL{idx}@@"
 
+    # Inline code FIRST so *, _, %, &, $, [@...] inside backticks stay verbatim
     s = re.sub(r"`([^`]+)`", lambda m: _protect(f"\\texttt{{{escape_latex_inline_code(m.group(1))}}}"), s)
+
+    # Convert Pandoc citations into protected \cite{...} tokens
+    def _cite_repl(m: re.Match) -> str:
+        keys = [k.strip().lstrip("@") for k in re.split(r"[;,]", m.group(1)) if k.strip()]
+        return _protect(f"\\cite{{{', '.join(keys)}}}") if keys else m.group(0)
+
+    s = re.sub(r"\[@([A-Za-z0-9_\-:.;, @]+)\]", _cite_repl, s)
+
+    # Protect pre-existing inline LaTeX commands (e.g. \cite{...}, \ref{...}, \textbf{...})
+    s = re.sub(
+        r"\\(?:cite|parencite|textcite|autocite|citep|citet|ref|eqref|autoref|cref|label|"
+        r"url|textbf|textit|emph|texttt|textsc|footnote)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}",
+        lambda m: _protect(m.group(0)),
+        s,
+    )
+
+    # Convert inline Markdown bold/italic into protected LaTeX tokens
     s = re.sub(r"\*\*(.+?)\*\*", lambda m: _protect(f"\\textbf{{{_escape_plain_tex(m.group(1))}}}"), s)
     s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", lambda m: _protect(f"\\textit{{{_escape_plain_tex(m.group(1))}}}"), s)
 
-    # Escape remaining special chars if not already LaTeX commands
-    if not re.search(r"\\[a-zA-Z]+\{", s):
-        s = _escape_plain_tex(s)
+    # Always escape remaining special characters (&, %, #, _) in un-protected prose
+    s = _escape_plain_tex(s)
 
     for idx, val in enumerate(inline_slots):
         s = s.replace(f"@@MWINL{idx}@@", val)
@@ -763,6 +777,31 @@ class SlideDeckExporter:
             atomic_write(output_path, tex)
         return tex
 
+    @staticmethod
+    def _sanitize_html_url(raw_url: str, *, allow_data_image: bool = False) -> Optional[str]:
+        """
+        Validate a Markdown link/image URL for offline Reveal.js HTML5 export.
+        Blocks `javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`,
+        and any unrecognized executable URI scheme (including control-char/entity obfuscations).
+        """
+        unescaped = html.unescape(raw_url or "").strip()
+        if not unescaped:
+            return None
+        # Strip ASCII control chars & whitespace when inspecting scheme so `java\tscript:` cannot bypass
+        compact = re.sub(r"[\x00-\x20]+", "", unescaped).lower()
+        if compact.startswith(("javascript:", "vbscript:")):
+            return None
+        if compact.startswith("data:"):
+            if allow_data_image and re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
+                return html.escape(unescaped, quote=True)
+            return None
+        # Check for any explicit URI scheme (letters/digits/+/-/. followed by ':')
+        m_scheme = re.match(r"^([a-z][a-z0-9+.\-]*):", compact)
+        if m_scheme:
+            if m_scheme.group(1) not in ("http", "https", "mailto"):
+                return None
+        return html.escape(unescaped, quote=True)
+
     @classmethod
     def _inline_md_to_html(cls, text: str, *, dark: bool = True) -> str:
         # Protect inline `code` spans BEFORE HTML/Markdown transforms so * and brackets stay verbatim
@@ -775,14 +814,27 @@ class SlideDeckExporter:
 
         staged = re.sub(r"`([^`]+)`", _hold_code, text)
         s = html.escape(staged)
-        # Images
-        s = re.sub(
-            r"!\[([^\]]*)\]\(([^)]+)\)",
-            lambda m: f'<figure class="slide-fig"><img src="{m.group(2)}" alt="{m.group(1)}"/><figcaption>{m.group(1)}</figcaption></figure>',
-            s,
-        )
-        # Links
-        s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+
+        # Images (block unsafe schemes such as javascript:, vbscript:, data:image/svg+xml)
+        def _img_repl(m: re.Match) -> str:
+            alt = m.group(1)
+            safe_src = cls._sanitize_html_url(m.group(2), allow_data_image=True)
+            if not safe_src:
+                return f'<span class="slide-fig-blocked">{alt}</span>'
+            return f'<figure class="slide-fig"><img src="{safe_src}" alt="{alt}"/><figcaption>{alt}</figcaption></figure>'
+
+        s = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", _img_repl, s)
+
+        # Links (block javascript:, vbscript:, data: XSS payloads)
+        def _link_repl(m: re.Match) -> str:
+            label = m.group(1)
+            safe_href = cls._sanitize_html_url(m.group(2), allow_data_image=False)
+            if not safe_href:
+                return f'<span class="blocked-link">{label}</span>'
+            return f'<a href="{safe_href}">{label}</a>'
+
+        s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link_repl, s)
+
         # Bold / Italic
         s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
         s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", r"<em>\1</em>", s)
@@ -1083,9 +1135,7 @@ class SlideDeckExporter:
 # 3. Typst Exporter (.typ markup + optional local `typst compile`)
 # ==============================================================================
 
-_LATEX_TO_TYPST_MATH = (
-    (r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1) / (\2)"),
-    (r"\\sqrt\{([^{}]+)\}", r"sqrt(\1)"),
+_LATEX_TO_TYPST_SYMBOLS = (
     (r"\\sum\b", "sum"),
     (r"\\prod\b", "product"),
     (r"\\int\b", "integral"),
@@ -1099,6 +1149,7 @@ _LATEX_TO_TYPST_MATH = (
     (r"\\approx\b", "approx"),
     (r"\\to\b", "->"),
     (r"\\rightarrow\b", "->"),
+    (r"\\leftarrow\b", "<-"),
     (r"\\alpha\b", "alpha"),
     (r"\\beta\b", "beta"),
     (r"\\gamma\b", "gamma"),
@@ -1112,34 +1163,154 @@ _LATEX_TO_TYPST_MATH = (
 )
 
 
+def _extract_balanced_brace(text: str, pos: int) -> Optional[Tuple[str, int]]:
+    """Extracts a balanced `{...}` group starting at `pos` (skipping leading whitespace)."""
+    n = len(text)
+    while pos < n and text[pos] in " \t":
+        pos += 1
+    if pos >= n or text[pos] != "{":
+        return None
+    depth = 1
+    i = pos + 1
+    while i < n and depth > 0:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        i += 1
+    if depth != 0:
+        return None
+    return text[pos + 1:i - 1], i
+
+
 def _convert_latex_math_to_typst(expr: str) -> str:
-    out = expr.strip()
-    for pat, rep in _LATEX_TO_TYPST_MATH:
-        out = re.sub(pat, rep, out)
-    return out
+    """
+    Recursively converts LaTeX math into valid Typst math syntax using balanced-brace
+    parsing so nested expressions like `\\frac{1}{\\sqrt{2}}` and braced scripts like
+    `x^{2}` / `x_{i+1}` emit valid Typst `(1) / (sqrt(2))` and `x^(2)` / `x_(i+1)`.
+    """
+    src = (expr or "").strip()
+    if not src:
+        return ""
+
+    out: List[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        # Escaped literal braces \{ and \} stay literal in Typst math
+        if ch == "\\" and i + 1 < n and src[i + 1] in "{}":
+            out.append(src[i:i + 2])
+            i += 2
+            continue
+
+        # Balanced-brace macros: \frac, \dfrac, \tfrac, \sqrt, \text, \mathrm, \mathbf
+        if ch == "\\":
+            m_cmd = re.match(r"\\([A-Za-z]+)", src[i:])
+            if m_cmd:
+                cmd = m_cmd.group(1)
+                after = i + m_cmd.end()
+                if cmd in ("frac", "dfrac", "tfrac"):
+                    num_res = _extract_balanced_brace(src, after)
+                    if num_res is not None:
+                        den_res = _extract_balanced_brace(src, num_res[1])
+                        if den_res is not None:
+                            num_typ = _convert_latex_math_to_typst(num_res[0])
+                            den_typ = _convert_latex_math_to_typst(den_res[0])
+                            out.append(f"({num_typ}) / ({den_typ})")
+                            i = den_res[1]
+                            continue
+                elif cmd == "sqrt":
+                    pos = after
+                    while pos < n and src[pos] in " \t":
+                        pos += 1
+                    root_deg = None
+                    if pos < n and src[pos] == "[":
+                        end_br = src.find("]", pos + 1)
+                        if end_br > pos:
+                            root_deg = _convert_latex_math_to_typst(src[pos + 1:end_br])
+                            pos = end_br + 1
+                    arg_res = _extract_balanced_brace(src, pos)
+                    if arg_res is not None:
+                        inner_typ = _convert_latex_math_to_typst(arg_res[0])
+                        if root_deg:
+                            out.append(f"root({root_deg}, {inner_typ})")
+                        else:
+                            out.append(f"sqrt({inner_typ})")
+                        i = arg_res[1]
+                        continue
+                elif cmd in ("text", "mathrm"):
+                    arg_res = _extract_balanced_brace(src, after)
+                    if arg_res is not None:
+                        out.append(f'"{_escape_typst_string(arg_res[0])}"')
+                        i = arg_res[1]
+                        continue
+                elif cmd in ("mathbf", "boldsymbol"):
+                    arg_res = _extract_balanced_brace(src, after)
+                    if arg_res is not None:
+                        out.append(f"bold({_convert_latex_math_to_typst(arg_res[0])})")
+                        i = arg_res[1]
+                        continue
+
+        # Braced superscript / subscript: x^{2} -> x^(2), x_{i+1} -> x_(i+1)
+        if ch in ("^", "_"):
+            arg_res = _extract_balanced_brace(src, i + 1)
+            if arg_res is not None:
+                inner_typ = _convert_latex_math_to_typst(arg_res[0])
+                out.append(f"{ch}({inner_typ})")
+                i = arg_res[1]
+                continue
+
+        # Any remaining standalone LaTeX grouping `{...}` -> `(...)` (Typst rejects bare braces in math)
+        if ch == "{":
+            arg_res = _extract_balanced_brace(src, i)
+            if arg_res is not None:
+                out.append(f"({_convert_latex_math_to_typst(arg_res[0])})")
+                i = arg_res[1]
+                continue
+
+        out.append(ch)
+        i += 1
+
+    res_str = "".join(out)
+    for pat, rep in _LATEX_TO_TYPST_SYMBOLS:
+        res_str = re.sub(pat, rep, res_str)
+    return res_str
 
 
 def _escape_typst_string(s: str) -> str:
     return (s or "").replace("\\", "\\\\").replace('"', '\\"')
 
 
+def _escape_typst_prose_at(s: str) -> str:
+    """Escapes literal `@` characters in Typst content mode so emails never become broken citations."""
+    return re.sub(r"(?<!\\)@", r"\\@", s or "")
+
+
 class TypstExporter:
     """
     Converts Markdown or Multi-Writer project manuscripts into clean Typst ``.typ`` markup
-    (``= Heading``, ``#figure``, ``#table``, ``$math$``, ``@citekey``) and compiles with
+    (``= Heading``, ``#figure``, ``table(...)``, ``$math$``, ``@citekey``) and compiles with
     local ``typst compile`` when available.
     """
 
     @classmethod
-    def _convert_inline(cls, text: str) -> str:
-        # Protect inline code, math, citations, figures, and links in numbered slots before bold/italic
-        # conversion so Typst *bold* and _italic_ delimiters cannot collide with code or math syntax.
+    def _convert_inline_with_meta(cls, text: str) -> Tuple[str, bool]:
+        """
+        Converts inline Markdown/LaTeX to Typst content and reports whether at least
+        one genuine Pandoc or LaTeX citation was emitted.
+        """
         slots: List[str] = []
+        found_citation = False
 
         def _hold(val: str) -> str:
             idx = len(slots)
             slots.append(val)
-            return f"@@MWTYP{idx}@@"
+            return f"\x00MWTYP{idx}\x00"
 
         s = re.sub(r"`([^`]+)`", lambda m: _hold(f"`{m.group(1)}`"), text)
         s = re.sub(
@@ -1156,13 +1327,20 @@ class TypstExporter:
 
         # Citations: [@key1; @key2] and LaTeX \cite{key} / \parencite{key} / \textcite{key}
         def _pandoc_cite(m: re.Match) -> str:
-            keys = re.findall(r"@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)", m.group(1))
-            return _hold(" ".join(f"@{k}" for k in keys)) if keys else m.group(0)
+            nonlocal found_citation
+            keys = re.findall(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)", m.group(1))
+            if keys:
+                found_citation = True
+                return _hold(" ".join(f"@{k}" for k in keys))
+            return m.group(0)
 
-        s = re.sub(r"\[([^\[\]]*@[A-Za-z0-9_][^\[\]]*)\]", _pandoc_cite, s)
+        s = re.sub(r"\[([^\[\]]*(?<![A-Za-z0-9_.])@[A-Za-z0-9_][^\[\]]*)\]", _pandoc_cite, s)
 
         def _latex_cite(m: re.Match) -> str:
+            nonlocal found_citation
             keys = [k.strip() for k in m.group(1).split(",") if k.strip()]
+            if keys:
+                found_citation = True
             return _hold(" ".join(f"@{k}" for k in keys))
 
         s = re.sub(r"\\(?:paren|text|auto)?cite[pt]?\*?(?:\[[^\]]*\]){0,2}\{([^}]+)\}", _latex_cite, s)
@@ -1172,24 +1350,34 @@ class TypstExporter:
             r"!\[([^\]]*)\]\(([^)]+)\)",
             lambda m: _hold(
                 f'#figure(image("{_escape_typst_string(m.group(2).strip())}", width: 80%), '
-                f'caption: [{m.group(1).strip() or "Figure"}])'
+                f'caption: [{_escape_typst_prose_at(m.group(1).strip() or "Figure")}])'
             ),
             s,
         )
-        # Links
+        # Links (escape prose '@' inside content label, never inside string URL literal)
         s = re.sub(
             r"\[([^\]]+)\]\(([^)]+)\)",
-            lambda m: _hold(f'#link("{_escape_typst_string(m.group(2).strip())}")[{m.group(1)}]'),
+            lambda m: _hold(
+                f'#link("{_escape_typst_string(m.group(2).strip())}")[{_escape_typst_prose_at(m.group(1))}]'
+            ),
             s,
         )
 
-        # Bold **x** -> *x*, Italic *x* -> _x_
-        s = re.sub(r"\*\*(.+?)\*\*", lambda m: _hold(f"*{m.group(1)}*"), s)
-        s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", lambda m: _hold(f"_{m.group(1)}_"), s)
+        # Bold **x** -> *x*, Italic *x* -> _x_ (escape any prose '@' inside formatting spans)
+        s = re.sub(r"\*\*(.+?)\*\*", lambda m: _hold(f"*{_escape_typst_prose_at(m.group(1))}*"), s)
+        s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", lambda m: _hold(f"_{_escape_typst_prose_at(m.group(1))}_"), s)
+
+        # Escape all remaining raw prose '@' (e.g. user@wits.ac.za -> user\@wits.ac.za)
+        s = _escape_typst_prose_at(s)
 
         for idx, val in enumerate(slots):
-            s = s.replace(f"@@MWTYP{idx}@@", val)
-        return s
+            s = s.replace(f"\x00MWTYP{idx}\x00", val)
+        return s, found_citation
+
+    @classmethod
+    def _convert_inline(cls, text: str) -> str:
+        conv, _has_cite = cls._convert_inline_with_meta(text)
+        return conv
 
     @classmethod
     def convert_markdown_to_typst(
@@ -1212,8 +1400,8 @@ class TypstExporter:
             '#set heading(numbering: "1.1")',
             "",
             "#align(center)[",
-            f"  #text(size: 18pt, weight: \"bold\")[{doc_title}] \\",
-            f"  #v(0.4em) #text(size: 11pt)[{doc_author}]",
+            f"  #text(size: 18pt, weight: \"bold\")[{_escape_typst_prose_at(doc_title)}] \\",
+            f"  #v(0.4em) #text(size: 11pt)[{_escape_typst_prose_at(doc_author)}]",
             "]",
             "#v(1em)",
             "",
@@ -1268,7 +1456,7 @@ class TypstExporter:
                 typ_lines.append(f"$ {inner} $")
                 continue
 
-            # Markdown pipe table -> #figure(#table(...))
+            # Markdown pipe table -> valid Typst code mode: #figure(table(...)) (NO '#table' inside #figure!)
             if s.startswith("|") and s.endswith("|") and i + 1 < n and re.match(r"^\|[\s:\-|]+\|$", lines[i + 1].strip()):
                 headers = [c.strip() for c in s.strip("|").split("|")]
                 i += 2
@@ -1278,14 +1466,24 @@ class TypstExporter:
                     i += 1
                 ncols = max(1, len(headers))
                 typ_lines.append("#figure(")
-                typ_lines.append(f"  #table(")
+                typ_lines.append("  table(")
                 typ_lines.append(f"    columns: {ncols},")
-                hdr_cells = ", ".join(f"[*{cls._convert_inline(h)}*]" for h in headers)
-                typ_lines.append(f"    table.header({hdr_cells}),")
+                hdr_parts: List[str] = []
+                for h in headers:
+                    hc, h_cite = cls._convert_inline_with_meta(h)
+                    if h_cite:
+                        has_citations = True
+                    hdr_parts.append(f"[*{hc}*]")
+                typ_lines.append(f"    table.header({', '.join(hdr_parts)}),")
                 for row in rows:
                     padded = row + [""] * (ncols - len(row))
-                    row_cells = ", ".join(f"[{cls._convert_inline(c)}]" for c in padded[:ncols])
-                    typ_lines.append(f"    {row_cells},")
+                    cell_parts: List[str] = []
+                    for c in padded[:ncols]:
+                        cc, c_cite = cls._convert_inline_with_meta(c)
+                        if c_cite:
+                            has_citations = True
+                        cell_parts.append(f"[{cc}]")
+                    typ_lines.append(f"    {', '.join(cell_parts)},")
                 typ_lines.append("  ),")
                 typ_lines.append("  caption: [Table],")
                 typ_lines.append(")")
@@ -1296,7 +1494,10 @@ class TypstExporter:
             if m_img:
                 cap = m_img.group(1).strip() or "Figure"
                 path = _escape_typst_string(m_img.group(2).strip())
-                typ_lines.append(f'#figure(\n  image("{path}", width: 80%),\n  caption: [{cls._convert_inline(cap)}],\n)')
+                cap_typ, cap_cite = cls._convert_inline_with_meta(cap)
+                if cap_cite:
+                    has_citations = True
+                typ_lines.append(f'#figure(\n  image("{path}", width: 80%),\n  caption: [{cap_typ}],\n)')
                 i += 1
                 continue
 
@@ -1304,21 +1505,27 @@ class TypstExporter:
             m_hdr = re.match(r"^(#{1,6})\s+(.+)$", s)
             if m_hdr:
                 level = "=" * len(m_hdr.group(1))
-                typ_lines.append(f"{level} {cls._convert_inline(m_hdr.group(2).strip())}")
+                hdr_typ, hdr_cite = cls._convert_inline_with_meta(m_hdr.group(2).strip())
+                if hdr_cite:
+                    has_citations = True
+                typ_lines.append(f"{level} {hdr_typ}")
                 i += 1
                 continue
 
             # Blockquote
             if s.startswith("> "):
-                typ_lines.append(f"#quote[{cls._convert_inline(s[2:].strip())}]")
+                q_typ, q_cite = cls._convert_inline_with_meta(s[2:].strip())
+                if q_cite:
+                    has_citations = True
+                typ_lines.append(f"#quote[{q_typ}]")
                 i += 1
                 continue
 
             # Ordered list -> Typst '+'
             m_ol = re.match(r"^\d+\.\s+(.+)$", s)
             if m_ol:
-                conv = cls._convert_inline(m_ol.group(1).strip())
-                if "@" in conv:
+                conv, ol_cite = cls._convert_inline_with_meta(m_ol.group(1).strip())
+                if ol_cite:
                     has_citations = True
                 typ_lines.append(f"+ {conv}")
                 i += 1
@@ -1326,8 +1533,8 @@ class TypstExporter:
 
             # Unordered list
             if s.startswith("- ") or s.startswith("* "):
-                conv = cls._convert_inline(s[2:].strip())
-                if "@" in conv:
+                conv, ul_cite = cls._convert_inline_with_meta(s[2:].strip())
+                if ul_cite:
                     has_citations = True
                 typ_lines.append(f"- {conv}")
                 i += 1
@@ -1338,8 +1545,8 @@ class TypstExporter:
                 i += 1
                 continue
 
-            conv = cls._convert_inline(s)
-            if re.search(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]", conv):
+            conv, p_cite = cls._convert_inline_with_meta(s)
+            if p_cite:
                 has_citations = True
             typ_lines.append(conv)
             i += 1
@@ -1360,8 +1567,8 @@ class TypstExporter:
             bundled_or_path = discovered.get("typst")
             if bundled_or_path and os.path.isfile(str(bundled_or_path)):
                 return str(bundled_or_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Typst bundled engine discovery failed; falling back to PATH", exc)
         return shutil.which("typst")
 
     @classmethod
@@ -1379,8 +1586,9 @@ class TypstExporter:
                 "typ_path": typ_path,
                 "pdf_path": None,
                 "message": (
-                    "typst CLI binary not found in tex_bundle/ or on PATH. "
-                    "Stage a rootless binary via `python scripts/bundle_tex_engines.py --engines typst`."
+                    "Typst CLI binary not found in the bundled tex_bundle/ directory or on PATH. "
+                    "Install Typst (https://typst.app) and ensure `typst` is available on PATH, "
+                    "or set MULTIWRITER_TEX_BUNDLE to a directory containing the `typst` executable."
                 ),
             }
         target_pdf = pdf_path or (os.path.splitext(typ_path)[0] + ".pdf")

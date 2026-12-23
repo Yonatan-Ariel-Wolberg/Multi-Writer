@@ -11,7 +11,7 @@
 ;   - Strictly rootless: PrivilegesRequired=lowest installs exclusively into
 ;     {localappdata}\Programs\Multi-Writer with zero elevation or UAC prompts.
 ;   - LGPLv3 dynamic linking: ships the complete --onedir PySide6 DLL tree plus
-;     LICENSE, THIRD_PARTY_NOTICES.md, and uninstall.ps1.
+;     LICENSE, THIRD_PARTY_NOTICES.md, SECURITY.md, licenses\, and uninstall.ps1.
 ;   - Pure declarative Inno Setup: cleans app binaries, HKCU QSettings, and
 ;     local Ollama caches on uninstall while NEVER touching user manuscripts.
 ; ==============================================================================
@@ -67,6 +67,8 @@ Source: "..\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\icon.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\SECURITY.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

@@ -20,6 +20,7 @@ Key Invariants & Design Notes:
       decompression-ratio Zip Bombs.
 """
 
+import logging
 import os
 import re
 import stat
@@ -27,6 +28,27 @@ import zipfile
 import tempfile
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Union
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.parser.overleaf_project")
+except Exception:
+    _logger = logging.getLogger("multiwriter.parser.overleaf_project")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+def _is_within_root(candidate_path: str, root_dir: str) -> bool:
+    """Return True iff `candidate_path` resolves (following symlinks) inside `root_dir`."""
+    if not candidate_path or not root_dir or "\x00" in candidate_path:
+        return False
+    try:
+        real_root = os.path.realpath(os.path.abspath(root_dir))
+        real_cand = os.path.realpath(os.path.abspath(candidate_path))
+        return os.path.commonpath([real_root, real_cand]) == real_root
+    except (ValueError, OSError):
+        return False
 
 from multiwriter.parser.bib_resolver import (
     assign_year_disambiguation,
@@ -222,8 +244,8 @@ def safe_extract_zip(
                 if os.path.exists(dest):
                     try:
                         os.remove(dest)
-                    except OSError:
-                        pass
+                    except OSError as rm_exc:
+                        log_suppressed(_logger, f"Failed removing partial zip extract {dest!r}", rm_exc)
                 raise
 
     # If the zip had a single top-level wrapper folder containing main.tex, step into it
@@ -302,7 +324,7 @@ def unwrap_afterpage(text: str) -> str:
 
 
 def expand_tex_inputs(tex_content: str, cur_dir: str, base_root: str, depth: int = 0) -> str:
-    """Recursively expand `\\input{...}` and `\\include{...}` directives safely."""
+    """Recursively expand `\\input{...}` and `\\include{...}` directives safely within `base_root`."""
     if depth > 12:
         return tex_content
 
@@ -313,13 +335,33 @@ def expand_tex_inputs(tex_content: str, cur_dir: str, base_root: str, depth: int
         rel_path = match.group(2).strip()
         if not rel_path or rel_path.startswith("\\") or rel_path.startswith("#"):
             return ""
-        candidates = [
-            os.path.join(cur_dir, rel_path),
-            os.path.join(base_root, rel_path),
-            os.path.join(cur_dir, rel_path + ".tex"),
-            os.path.join(base_root, rel_path + ".tex"),
-        ]
+        if "\x00" in rel_path:
+            _logger.warning("Blocked TeX %s containing NUL byte: %r", cmd, rel_path)
+            return ""
+
+        # Reject drive-letter / absolute paths outside project root immediately
+        if os.path.isabs(rel_path) or re.match(r"^[A-Za-z]:", rel_path):
+            if not _is_within_root(rel_path, base_root):
+                _logger.warning(
+                    "Blocked out-of-root absolute TeX \\%s path (LFI protection): %r",
+                    cmd,
+                    rel_path,
+                )
+                return ""
+            candidates = [rel_path, rel_path + ".tex"]
+        else:
+            candidates = [
+                os.path.join(cur_dir, rel_path),
+                os.path.join(base_root, rel_path),
+                os.path.join(cur_dir, rel_path + ".tex"),
+                os.path.join(base_root, rel_path + ".tex"),
+            ]
+
+        blocked_escape = False
         for cand in candidates:
+            if not _is_within_root(cand, base_root):
+                blocked_escape = True
+                continue
             if os.path.isfile(cand):
                 with open(cand, "r", encoding="utf-8", errors="ignore") as fh:
                     sub = fh.read()
@@ -327,6 +369,12 @@ def expand_tex_inputs(tex_content: str, cur_dir: str, base_root: str, depth: int
                 if cmd == "include":
                     return f"\n\\clearpage\n{expanded}\n\\clearpage\n"
                 return f"\n{expanded}\n"
+        if blocked_escape:
+            _logger.warning(
+                "Blocked out-of-root TeX \\%s path outside project root (LFI protection): %r",
+                cmd,
+                rel_path,
+            )
         return ""
 
     pat = re.compile(r"\\(input|include)\s*\{([^}]+)\}")
@@ -383,9 +431,13 @@ def parse_aux_labels(aux_path: str) -> Tuple[Dict[str, str], Dict[str, str]]:
         return label_map, nameref_map
 
     visited = set()
+    aux_root = os.path.dirname(os.path.abspath(aux_path))
 
     def _walk(path: str) -> None:
-        ap = os.path.abspath(path)
+        if not _is_within_root(path, aux_root):
+            _logger.warning("Blocked out-of-root .aux \\@input path: %r", path)
+            return
+        ap = os.path.realpath(os.path.abspath(path))
         if ap in visited or not os.path.isfile(ap):
             return
         visited.add(ap)
@@ -526,7 +578,7 @@ def build_ast_metadata(
         r"\\appendix(?![a-zA-Z])|"
         r"\\setcounter\{(figure|table|equation)\}\{(-?\d+)\}|"
         r"\\(chapter|section|subsection|subsubsection)(\*?)(?:\[[^\]]*\])?\s*\{|"
-        r"\\begin\{(figure|sidewaysfigure|table|sidewaystable|longtable|xltabular|subequations|equation|align|gather|lstlisting)(\*?)\}|"
+        r"\\begin\{(figure|sidewaysfigure|wrapfigure|table|sidewaystable|wraptable|longtable|xltabular|subequations|equation|align|gather|multline|flalign|eqnarray|alignat|lstlisting)(\*?)\}|"
         r"\\label\{([^}]+)\}",
         re.DOTALL,
     )
@@ -656,40 +708,40 @@ def build_ast_metadata(
                     c_inner, _ = extract_balanced_arg(parent_block, cap_m.end() - 1)
                     cap_text = _clean_heading_for_toc(c_inner or "")
 
-            if env in ("figure", "sidewaysfigure"):
-                if not starred:
-                    fig_idx += 1
-                    num = f"{ch_str}.{fig_idx}" if ch_str else str(fig_idx)
-                    for lb in parent_lbls:
-                        label_map[lb] = num
-                        nameref_map[lb] = cap_text
-                    for sub_i, sblk in enumerate(sub_blocks):
-                        sub_num = f"{num}{chr(ord('a') + sub_i)}"
-                        sub_cap = ""
-                        scm = re.search(r"\\caption(?:\[([^\]]*)\])?\s*\{", sblk)
-                        if scm:
-                            sc_in, _ = extract_balanced_arg(sblk, scm.end() - 1)
-                            sub_cap = _clean_heading_for_toc(sc_in or "")
-                        for slm in re.finditer(r"\\label\{([^}]+)\}", sblk):
-                            slb = slm.group(1).strip()
-                            label_map[slb] = sub_num
-                            if sub_cap:
-                                nameref_map[slb] = sub_cap
-                    if cap_text:
-                        lof.append({"number": f"Figure {num}", "caption": cap_text})
-            elif env in ("table", "sidewaystable", "longtable", "xltabular"):
-                if not starred:
-                    tab_idx += 1
-                    num = f"{ch_str}.{tab_idx}" if ch_str else str(tab_idx)
-                    for lb in parent_lbls:
-                        label_map[lb] = num
-                        nameref_map[lb] = cap_text
-                    for sub_i, sblk in enumerate(sub_blocks):
-                        sub_num = f"{num}{chr(ord('a') + sub_i)}"
-                        for slm in re.finditer(r"\\label\{([^}]+)\}", sblk):
-                            label_map[slm.group(1).strip()] = sub_num
-                    if cap_text:
-                        lot.append({"number": f"Table {num}", "caption": cap_text})
+            if env in ("figure", "sidewaysfigure", "wrapfigure"):
+                # Note: figure* / sidewaysfigure* are two-column NUMBERED floats in LaTeX
+                fig_idx += 1
+                num = f"{ch_str}.{fig_idx}" if ch_str else str(fig_idx)
+                for lb in parent_lbls:
+                    label_map[lb] = num
+                    nameref_map[lb] = cap_text
+                for sub_i, sblk in enumerate(sub_blocks):
+                    sub_num = f"{num}{chr(ord('a') + sub_i)}"
+                    sub_cap = ""
+                    scm = re.search(r"\\caption(?:\[([^\]]*)\])?\s*\{", sblk)
+                    if scm:
+                        sc_in, _ = extract_balanced_arg(sblk, scm.end() - 1)
+                        sub_cap = _clean_heading_for_toc(sc_in or "")
+                    for slm in re.finditer(r"\\label\{([^}]+)\}", sblk):
+                        slb = slm.group(1).strip()
+                        label_map[slb] = sub_num
+                        if sub_cap:
+                            nameref_map[slb] = sub_cap
+                if cap_text:
+                    lof.append({"number": f"Figure {num}", "caption": cap_text})
+            elif env in ("table", "sidewaystable", "wraptable", "longtable", "xltabular"):
+                # Note: table* / sidewaystable* are two-column NUMBERED floats in LaTeX
+                tab_idx += 1
+                num = f"{ch_str}.{tab_idx}" if ch_str else str(tab_idx)
+                for lb in parent_lbls:
+                    label_map[lb] = num
+                    nameref_map[lb] = cap_text
+                for sub_i, sblk in enumerate(sub_blocks):
+                    sub_num = f"{num}{chr(ord('a') + sub_i)}"
+                    for slm in re.finditer(r"\\label\{([^}]+)\}", sblk):
+                        label_map[slm.group(1).strip()] = sub_num
+                if cap_text:
+                    lot.append({"number": f"Table {num}", "caption": cap_text})
             elif env == "subequations":
                 eq_idx += 1
                 base_num = f"{ch_str}.{eq_idx}" if ch_str else str(eq_idx)
@@ -700,7 +752,7 @@ def build_ast_metadata(
                 inner_lbls = [lb for lb in all_lbls if lb != parent_lbl]
                 for idx_s, lb in enumerate(inner_lbls):
                     label_map[lb] = f"{base_num}{chr(ord('a') + idx_s)}"
-            elif env in ("equation", "align", "gather"):
+            elif env in ("equation", "align", "gather", "multline", "flalign", "eqnarray", "alignat"):
                 if not starred:
                     eq_idx += 1
                     num = f"{ch_str}.{eq_idx}" if ch_str else str(eq_idx)
@@ -816,15 +868,24 @@ def load_overleaf_project(
 
     bib_files: List[str] = []
     for bm in re.finditer(r"\\addbibresource(?:\[[^\]]*\])?\{([^}]+)\}", preamble + "\n" + expanded_body):
-        cand = os.path.join(root_dir, bm.group(1).strip())
+        rel_bib = bm.group(1).strip()
+        cand = os.path.join(root_dir, rel_bib)
+        if not _is_within_root(cand, root_dir):
+            _logger.warning("Blocked out-of-root \\addbibresource path: %r", rel_bib)
+            continue
         if os.path.isfile(cand) and cand not in bib_files:
             bib_files.append(cand)
     for bm in re.finditer(r"\\bibliography\{([^}]+)\}", expanded_body):
         for bpart in bm.group(1).split(","):
             bname = bpart.strip()
+            if not bname:
+                continue
             if not bname.endswith(".bib"):
                 bname += ".bib"
             cand = os.path.join(root_dir, bname)
+            if not _is_within_root(cand, root_dir):
+                _logger.warning("Blocked out-of-root \\bibliography path: %r", bname)
+                continue
             if os.path.isfile(cand) and cand not in bib_files:
                 bib_files.append(cand)
     if extra_bib and os.path.isfile(extra_bib) and extra_bib not in bib_files:

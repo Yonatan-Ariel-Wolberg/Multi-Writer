@@ -63,7 +63,11 @@ from ..core.entity_bible import (
     ManuscriptStructureEngine,
     StructuredNode,
 )
-from ..core.security import PathSecurity, SecurityError
+from ..core.logging_utils import get_logger, log_suppressed
+from ..core.recovery import atomic_write
+from ..core.security import AirGapBlockedError, PathSecurity, SecurityError, StrictAirGapPolicy
+
+_logger = get_logger("ai.offline_ai")
 
 
 DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434"
@@ -145,8 +149,8 @@ def _lower_posix_priority() -> None:
     # Keeps background LLM token generation from starving interactive UI typing on low-power laptops.
     try:
         os.nice(10)
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "Could not lower POSIX process priority via os.nice", exc)
 
 
 class _ClassOrInstanceMethod:
@@ -264,6 +268,49 @@ class ManagedOllamaRuntime:
         self._lock = threading.RLock()
         self._atexit_registered = False
         self._models_dir_override: Optional[str] = None
+        self._external_daemon: bool = False
+
+    @property
+    def is_external_daemon(self) -> bool:
+        """True when attached to a pre-existing external local Ollama process not managed by Multi-Writer."""
+        return bool(self._external_daemon and not self.is_managed_running())
+
+    def is_managed_running(self) -> bool:
+        """True only when this runtime instance owns a currently running child `ollama serve` process."""
+        proc = self._process
+        return bool(proc is not None and proc.poll() is None)
+
+    @classmethod
+    def _models_pref_file(cls, user_models_dir: Optional[str] = None) -> str:
+        base = user_models_dir or cls.get_user_models_dir()
+        return os.path.join(base, "models_dir_pref.json")
+
+    @classmethod
+    def _save_models_dir_preference(cls, models_dir: str, model_name: Optional[str] = None) -> None:
+        """Atomically persists the active user-space models directory preference across restarts."""
+        pref_path = cls._models_pref_file(models_dir)
+        payload = {
+            "models_dir": os.path.abspath(models_dir),
+            "last_pulled_model": str(model_name or "").strip(),
+            "updated_at": time.time(),
+        }
+        try:
+            atomic_write(pref_path, json.dumps(payload, indent=2), encoding="utf-8")
+        except Exception as exc:
+            log_suppressed(_logger, f"Could not persist Ollama models_dir preference to {pref_path}", exc)
+
+    @classmethod
+    def _load_models_dir_preference(cls, user_models_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        pref_path = cls._models_pref_file(user_models_dir)
+        if not os.path.isfile(pref_path):
+            return None
+        try:
+            with open(pref_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return data if isinstance(data, dict) else None
+        except Exception as exc:
+            log_suppressed(_logger, f"Could not read Ollama models_dir preference from {pref_path}", exc)
+            return None
 
     @staticmethod
     def find_app_root() -> str:
@@ -379,22 +426,63 @@ class ManagedOllamaRuntime:
         return shutil.which("ollama")
 
     @_ClassOrInstanceMethod
-    def find_models_dir(self, app_root: Optional[str] = None) -> str:
+    def find_models_dir(
+        self,
+        app_root: Optional[str] = None,
+        model_name: Optional[str] = None,
+    ) -> str:
         """
-        Prefers <app_root>/ollama_bundle/models if it exists and has manifests/blobs,
-        else returns the rootless user-space models directory.
+        Locates the Ollama models directory containing the requested model (or persisted
+        user-space preference), preventing pulled models from vanishing across restarts
+        when both `<app_root>/ollama_bundle/models` and user-space storage exist.
         """
-        if app_root is None and self is not None and self._models_dir_override:
-            if ManagedOllamaRuntime._has_populated_models_store(self._models_dir_override):
-                return self._models_dir_override
-
+        user_dir = ManagedOllamaRuntime.get_user_models_dir()
         resolved_root = app_root or (self.app_root if self is not None else None) or ManagedOllamaRuntime.find_app_root()
-        for bundle_root in ManagedOllamaRuntime._candidate_bundle_roots(resolved_root):
-            bundled_models = os.path.join(bundle_root, "models")
+        bundled_dirs = [
+            os.path.join(bundle_root, "models")
+            for bundle_root in ManagedOllamaRuntime._candidate_bundle_roots(resolved_root)
+        ]
+
+        target_model = model_name
+        if target_model is None and self is not None and app_root is None:
+            target_model = self.active_model
+
+        # 1. If a specific model is requested, prefer whichever populated store actually holds its manifest.
+        if target_model:
+            if self is not None and self._models_dir_override:
+                if ManagedOllamaRuntime._manifest_exists_in_dir(self._models_dir_override, target_model):
+                    return self._models_dir_override
+
+            pref = ManagedOllamaRuntime._load_models_dir_preference(user_dir)
+            if pref:
+                pref_dir = str(pref.get("models_dir", "") or "").strip()
+                if pref_dir and ManagedOllamaRuntime._manifest_exists_in_dir(pref_dir, target_model):
+                    return pref_dir
+
+            for bundled_models in bundled_dirs:
+                if ManagedOllamaRuntime._manifest_exists_in_dir(bundled_models, target_model):
+                    return bundled_models
+
+            if ManagedOllamaRuntime._manifest_exists_in_dir(user_dir, target_model):
+                return user_dir
+
+        # 2. Honor explicit in-memory override or persisted user preference (when app_root not forced externally).
+        if app_root is None:
+            if self is not None and self._models_dir_override:
+                if ManagedOllamaRuntime._has_populated_models_store(self._models_dir_override):
+                    return self._models_dir_override
+            pref = ManagedOllamaRuntime._load_models_dir_preference(user_dir)
+            if pref:
+                pref_dir = str(pref.get("models_dir", "") or "").strip()
+                if pref_dir and ManagedOllamaRuntime._has_populated_models_store(pref_dir):
+                    return pref_dir
+
+        # 3. Prefer populated bundled models dir, else user-space models directory.
+        for bundled_models in bundled_dirs:
             if ManagedOllamaRuntime._has_populated_models_store(bundled_models):
                 return bundled_models
 
-        return ManagedOllamaRuntime.get_user_models_dir()
+        return user_dir
 
     @staticmethod
     def _manifest_exists_in_dir(models_dir: str, model_name: str) -> bool:
@@ -565,9 +653,14 @@ class ManagedOllamaRuntime:
         """
         with self._lock:
             base_url = OfflineAIEngine.validate_endpoint_url(self.endpoint, allow_remote=False)
+            host_port = self._extract_host_port(base_url)
             # Reuse an already-running loopback daemon instead of colliding on the same port.
             if self.is_daemon_running(endpoint=base_url):
-                return True, "Connected to local Ollama"
+                if self.is_managed_running():
+                    self._external_daemon = False
+                    return True, f"Connected to local Ollama (managed air-gapped on {host_port})"
+                self._external_daemon = True
+                return True, "Connected to local Ollama — External Local Ollama (unmanaged)"
 
             ollama_bin = self.find_ollama_binary()
             if not ollama_bin:
@@ -576,14 +669,13 @@ class ManagedOllamaRuntime:
                     "Ollama runtime binary not found. Install Ollama or use the All-in-One Offline-AI Bundle.",
                 )
 
-            models_dir = self.find_models_dir()
+            models_dir = self.find_models_dir(model_name=self.active_model)
             try:
                 os.makedirs(models_dir, exist_ok=True)
             except OSError:
                 if not os.path.isdir(models_dir):
                     return False, f"Cannot access or create Ollama models directory: {models_dir}"
 
-            host_port = self._extract_host_port(base_url)
             env = self.build_airgapped_serve_env(
                 models_dir,
                 host=host_port,
@@ -596,8 +688,8 @@ class ManagedOllamaRuntime:
             if os.name == "posix" and os.path.isfile(ollama_bin) and not os.access(ollama_bin, os.X_OK):
                 try:
                     os.chmod(ollama_bin, os.stat(ollama_bin).st_mode | 0o755)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    log_suppressed(_logger, f"Could not restore +x permission on '{ollama_bin}'", exc)
 
             try:
                 # Redirect stdio to DEVNULL so unconsumed daemon logs can never block on full OS pipe buffers.
@@ -613,6 +705,7 @@ class ManagedOllamaRuntime:
                 return False, f"Failed to launch air-gapped local Ollama: {exc}"
 
             self._process = proc
+            self._external_daemon = False
             if not self._atexit_registered:
                 atexit.register(self.stop_managed_daemon)
                 self._atexit_registered = True
@@ -624,6 +717,7 @@ class ManagedOllamaRuntime:
                     self._process = None
                     return False, f"Local Ollama daemon exited early (exit code {rc})."
                 if self.is_daemon_running(endpoint=base_url, timeout=0.8):
+                    self._external_daemon = False
                     return True, f"Started air-gapped local Ollama on {host_port}"
                 time.sleep(0.15)
 
@@ -674,8 +768,8 @@ class ManagedOllamaRuntime:
             if self.active_model:
                 try:
                     self.unload_model(self.active_model, endpoint=self.endpoint)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, f"Could not unload model '{self.active_model}' during daemon stop", exc)
 
             proc = self._process
             # Return early when no managed child exists so external user-started Ollama daemons are never touched.
@@ -691,17 +785,18 @@ class ManagedOllamaRuntime:
                         proc.kill()
                         try:
                             proc.wait(timeout=3.0)
-                        except Exception:
-                            pass
-            except Exception:
-                pass
+                        except Exception as exc:
+                            log_suppressed(_logger, "Managed Ollama child wait after kill raised", exc)
+            except Exception as exc:
+                log_suppressed(_logger, "Managed Ollama child termination raised", exc)
             finally:
                 self._process = None
+                self._external_daemon = False
                 if self._atexit_registered:
                     try:
                         atexit.unregister(self.stop_managed_daemon)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_suppressed(_logger, "Could not unregister Ollama atexit hook", exc)
                     self._atexit_registered = False
             return True
 
@@ -716,16 +811,28 @@ class ManagedOllamaRuntime:
         self,
         model_name: str,
         progress_callback: Optional[Callable[[str], None]] = None,
+        *,
+        allow_remote: bool = False,
     ) -> Tuple[bool, str]:
         """
         Explicit user-initiated one-time model download helper (NEVER called automatically).
-        Temporarily launches a rootless `ollama serve` pointing at the user-space models directory
-        WITHOUT the air-gap discard proxy, runs `ollama pull <model_name>`, terminates the temporary
-        server immediately afterwards, and returns to strictly air-gapped serve mode.
+        Enforces ``StrictAirGapPolicy`` AND requires explicit ``allow_remote=True`` opt-in.
+        Temporarily launches a rootless ``ollama serve`` pointing at the user-space models directory
+        WITHOUT the air-gap discard proxy, runs ``ollama pull <model_name>``, terminates the temporary
+        server immediately afterwards, persists the models directory preference, and returns to
+        strictly air-gapped serve mode.
         """
         clean_name = (model_name or "").strip()
         if not clean_name or not _SAFE_MODEL_NAME_RE.match(clean_name) or ".." in clean_name:
             return False, f"Invalid model identifier: '{model_name}'"
+
+        # Process-wide Strict Air-Gap Lock fail-closed check (raises AirGapBlockedError while locked)
+        StrictAirGapPolicy.assert_network_allowed(f"Ollama one-time model pull ({clean_name})")
+        if not allow_remote:
+            return (
+                False,
+                f"Blocked Ollama model download ({clean_name}): explicit allow_remote=True opt-in is required.",
+            )
 
         ollama_bin = self.find_ollama_binary()
         if not ollama_bin:
@@ -741,8 +848,8 @@ class ManagedOllamaRuntime:
             if progress_callback is not None:
                 try:
                     progress_callback(msg)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Model pull progress callback raised", exc)
 
         with self._lock:
             was_managed_running = self._process is not None and self._process.poll() is None
@@ -834,6 +941,7 @@ class ManagedOllamaRuntime:
                         pull_ok = True
                         self._models_dir_override = user_models_dir
                         self.active_model = clean_name
+                        self._save_models_dir_preference(user_models_dir, model_name=clean_name)
                         pull_msg = f"Downloaded {clean_name} to {user_models_dir}. Returning to air-gapped offline mode."
                     else:
                         tail = " | ".join(last_lines[-3:]) if last_lines else f"exit code {rc}"
@@ -851,8 +959,8 @@ class ManagedOllamaRuntime:
                             except subprocess.TimeoutExpired:
                                 temp_serve.kill()
                                 temp_serve.wait(timeout=3.0)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_suppressed(_logger, "Temporary Ollama pull daemon cleanup raised", exc)
 
             if pull_ok or was_managed_running:
                 self.start_managed_daemon()
@@ -868,15 +976,87 @@ class ProjectContextBuilder:
     Asset Shelf) into a thermally safe, bounded context window (default <= 4,500 chars for num_ctx=2048).
     """
 
-    @staticmethod
-    def _tokenize(text: str) -> List[str]:
+    _LATEX_DROP_WITH_ARG_RE = re.compile(
+        r"\\(?:begin|end|label|ref|eqref|autoref|cref|Cref|pageref|usepackage|documentclass|"
+        r"includegraphics|color|textcolor|rowcolor|definecolor|hspace|vspace|bibliographystyle|addbibresource)"
+        r"\*?(?:\[[^\]]*\])*\{[^}]*\}"
+    )
+    _LATEX_CMD_NAME_RE = re.compile(r"\\[A-Za-z@]+\*?(?:\[[^\]]*\])?")
+
+    @classmethod
+    def _strip_latex_for_bm25(cls, text: str) -> str:
+        """Strips LaTeX commands and unescaped comments while preserving prose words & citekeys."""
+        if not text:
+            return ""
+        # Strip unescaped % comments (handling \\% correctly)
+        cleaned_lines = []
+        for line in text.splitlines():
+            cut = None
+            for idx, ch in enumerate(line):
+                if ch == "%":
+                    bs = 0
+                    j = idx - 1
+                    while j >= 0 and line[j] == "\\":
+                        bs += 1
+                        j -= 1
+                    if bs % 2 == 0:
+                        cut = idx
+                        break
+            cleaned_lines.append(line if cut is None else line[:cut])
+        s = "\n".join(cleaned_lines)
+        # Drop structural/non-prose commands along with their arguments (e.g. \begin{table}, \label{eq:1})
+        s = cls._LATEX_DROP_WITH_ARG_RE.sub(" ", s)
+        # Strip remaining macro names (\section, \textbf, \emph, \cite, ...) while keeping brace text
+        s = cls._LATEX_CMD_NAME_RE.sub(" ", s)
+        s = s.replace("{", " ").replace("}", " ")
+        return s
+
+    @classmethod
+    def _tokenize(cls, text: str) -> List[str]:
         if not text:
             return []
+        plain = cls._strip_latex_for_bm25(text)
         return [
             tok.lower()
-            for tok in _WORD_TOKEN_RE.findall(text)
+            for tok in _WORD_TOKEN_RE.findall(plain)
             if tok.lower() not in _STOPWORDS
         ]
+
+    @staticmethod
+    def _chunk_passages(text: str, max_passage_chars: int = 900) -> List[str]:
+        """Splits long chapters into paragraph-aligned passages so long documents are not penalized by BM25 length."""
+        clean = (text or "").strip()
+        if not clean:
+            return []
+        if len(clean) <= max_passage_chars:
+            return [clean]
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", clean) if p.strip()]
+        if not paragraphs:
+            return [clean[i : i + max_passage_chars] for i in range(0, len(clean), max_passage_chars)]
+        passages: List[str] = []
+        buf: List[str] = []
+        buf_len = 0
+        for para in paragraphs:
+            if len(para) > max_passage_chars:
+                if buf:
+                    passages.append("\n\n".join(buf))
+                    buf = []
+                    buf_len = 0
+                for i in range(0, len(para), max_passage_chars):
+                    seg = para[i : i + max_passage_chars].strip()
+                    if seg:
+                        passages.append(seg)
+                continue
+            if buf and buf_len + len(para) + 2 > max_passage_chars:
+                passages.append("\n\n".join(buf))
+                buf = [para]
+                buf_len = len(para)
+            else:
+                buf.append(para)
+                buf_len += len(para) + (2 if len(buf) > 1 else 0)
+        if buf:
+            passages.append("\n\n".join(buf))
+        return passages
 
     @staticmethod
     def _truncate_text(text: str, max_chars: int) -> str:
@@ -906,63 +1086,71 @@ class ProjectContextBuilder:
         k1: float = 1.5,
         b: float = 0.75,
     ) -> List[Tuple[float, int, Dict[str, Any]]]:
-        """Ranks documents via pure-Python Okapi BM25 over title, synopsis, notes, and text."""
+        """
+        Ranks documents via passage-chunked pure-Python Okapi BM25 over LaTeX-stripped prose,
+        title, synopsis, and notes so long PhD chapters compete fairly with short sections.
+        """
         if not docs:
             return []
         q_tokens = cls._tokenize(query)
         if not q_tokens:
             return [(0.0, idx, doc) for idx, doc in enumerate(docs)]
 
-        tokenized_docs: List[Counter] = []
-        doc_lens: List[int] = []
+        # Build passage entries: (doc_idx, tf_counter, passage_len)
+        passages_meta: List[Tuple[int, Counter, int]] = []
         df: Counter = Counter()
 
-        for doc in docs:
-            corpus = " ".join([
+        for idx, doc in enumerate(docs):
+            title_meta = " ".join([
                 str(doc.get("title", "")),
-                str(doc.get("title", "")),  # light title boost
                 str(doc.get("synopsis", "")),
                 str(doc.get("notes", "")),
-                str(doc.get("text", "")),
-            ])
-            toks = cls._tokenize(corpus)
-            tf = Counter(toks)
-            tokenized_docs.append(tf)
-            doc_lens.append(len(toks))
-            for term in tf:
-                df[term] += 1
+            ]).strip()
+            chunks = cls._chunk_passages(str(doc.get("text", "")), max_passage_chars=900)
+            if not chunks:
+                chunks = [""]
+            for p_idx, chunk in enumerate(chunks):
+                corpus = f"{title_meta} {chunk}".strip() if p_idx == 0 else f"{doc.get('title', '')} {chunk}".strip()
+                toks = cls._tokenize(corpus)
+                tf = Counter(toks)
+                passages_meta.append((idx, tf, len(toks)))
+                for term in tf:
+                    df[term] += 1
 
-        n_docs = len(docs)
-        avgdl = sum(doc_lens) / max(1, n_docs)
+        n_passages = max(1, len(passages_meta))
+        avgdl = sum(dl for _, _, dl in passages_meta) / n_passages
         q_unique = list(dict.fromkeys(q_tokens))
 
-        scored: List[Tuple[float, int, Dict[str, Any]]] = []
-        for idx, (doc, tf, dl) in enumerate(zip(docs, tokenized_docs, doc_lens)):
+        best_doc_scores: Dict[int, float] = {idx: 0.0 for idx in range(len(docs))}
+        for doc_idx, tf, dl in passages_meta:
             score = 0.0
             for term in q_unique:
                 f = tf.get(term, 0)
                 if f <= 0:
                     continue
                 n_qi = df.get(term, 0)
-                # BM25+ smoothed log(1 + ...) IDF stays non-negative even on small projects where terms span >50% of chapters.
-                idf = math.log(1.0 + (n_docs - n_qi + 0.5) / (n_qi + 0.5))
+                idf = math.log(1.0 + (n_passages - n_qi + 0.5) / (n_qi + 0.5))
                 denom = f + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
                 score += idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
-            scored.append((score, idx, doc))
+            if score > best_doc_scores[doc_idx]:
+                best_doc_scores[doc_idx] = score
 
+        scored: List[Tuple[float, int, Dict[str, Any]]] = [
+            (best_doc_scores[idx], idx, doc) for idx, doc in enumerate(docs)
+        ]
         scored.sort(key=lambda tup: (-tup[0], tup[1]))
         return scored
 
     @classmethod
     def _extract_best_excerpt(cls, text: str, query: str, max_chars: int) -> str:
-        """Selects the paragraph(s) best matching `query` (or the opening prose when query is empty)."""
+        """Selects the passage best matching `query` via BM25-weighted scoring (or opening prose if empty)."""
         clean = (text or "").strip()
         if not clean or max_chars <= 0:
             return ""
         if len(clean) <= max_chars:
             return clean
 
-        q_tokens = set(cls._tokenize(query))
+        q_tokens = list(dict.fromkeys(cls._tokenize(query)))
         if not q_tokens:
             return cls._truncate_text(clean, max_chars)
 
@@ -970,16 +1158,33 @@ class ProjectContextBuilder:
         if not paragraphs:
             return cls._truncate_text(clean, max_chars)
 
+        para_tfs: List[Tuple[Counter, int]] = []
+        df: Counter = Counter()
+        for para in paragraphs:
+            ptoks = cls._tokenize(para)
+            tf = Counter(ptoks)
+            para_tfs.append((tf, len(ptoks)))
+            for term in tf:
+                df[term] += 1
+
+        n_p = max(1, len(paragraphs))
+        avgdl = sum(dl for _, dl in para_tfs) / n_p
         best_idx = 0
-        best_hits = -1
-        for idx, para in enumerate(paragraphs):
-            p_toks = set(cls._tokenize(para))
-            hits = len(p_toks & q_tokens)
-            if hits > best_hits:
-                best_hits = hits
+        best_score = 0.0
+        for idx, (tf, dl) in enumerate(para_tfs):
+            score = 0.0
+            for term in q_tokens:
+                f = tf.get(term, 0)
+                if f <= 0:
+                    continue
+                n_qi = df.get(term, 0)
+                idf = math.log(1.0 + (n_p - n_qi + 0.5) / (n_qi + 0.5))
+                score += idf * ((f * 2.5) / max(1e-9, f + 1.5 * (0.25 + 0.75 * (dl / max(1.0, avgdl)))))
+            if score > best_score:
+                best_score = score
                 best_idx = idx
 
-        if best_hits <= 0:
+        if best_score <= 0.0:
             return cls._truncate_text(clean, max_chars)
 
         # Include best matching paragraph and immediately following context if space allows
@@ -1441,50 +1646,58 @@ class ProjectContextBuilder:
                 other_docs.append(d)
 
         prose_lines: List[str] = []
-        rag_sources: List[Dict[str, Any]] = []
+        candidate_rag_sources: List[Tuple[str, Dict[str, Any]]] = []
         if active_doc is not None:
-            prose_lines.append(f"## Active Chapter: {active_doc['title']} ({active_doc['word_count']}w)")
+            active_marker = f"## Active Chapter: {active_doc['title']}"
+            prose_lines.append(f"{active_marker} ({active_doc['word_count']}w)")
             if active_doc["synopsis"]:
                 prose_lines.append(f"Synopsis: {active_doc['synopsis']}")
             if active_doc["notes"]:
                 prose_lines.append(f"Notes: {active_doc['notes']}")
-            active_cap = max(280, min(900, int(budget * 0.22)))
+            active_cap = max(220, min(700, int(budget * 0.20)))
             active_excerpt = cls._extract_best_excerpt(active_doc["text"], query, max_chars=active_cap)
             prose_lines.append(active_excerpt)
-            rag_sources.append({
-                "item_id": active_doc.get("id", ""),
-                "title": active_doc["title"],
-                "type": "active",
-                "score": 1.0,
-                "word_count": active_doc["word_count"],
-                "excerpt": cls._truncate_text(active_excerpt.replace("\n", " "), 140),
-            })
+            candidate_rag_sources.append((
+                active_marker,
+                {
+                    "item_id": active_doc.get("id", ""),
+                    "title": active_doc["title"],
+                    "type": "active",
+                    "score": 1.0,
+                    "word_count": active_doc["word_count"],
+                    "excerpt": cls._truncate_text(active_excerpt.replace("\n", " "), 140),
+                },
+            ))
 
         ranked_others = cls._bm25_rank_documents(other_docs, query)
         if ranked_others:
             prose_lines.append("## Relevant Manuscript Chapters & Research Excerpts")
             max_other_docs = 4 if budget <= 2600 else 6
-            per_doc_cap = max(140, min(420, int(budget * 0.25) // max(1, min(len(ranked_others), max_other_docs))))
+            per_doc_cap = max(120, min(380, int(budget * 0.24) // max(1, min(len(ranked_others), max_other_docs))))
             for score, _idx, doc in ranked_others[:max_other_docs]:
                 tag = "Research" if doc["type"] == "research" else "Chapter"
                 excerpt = cls._extract_best_excerpt(doc["text"], query, max_chars=per_doc_cap)
-                header = f"- **{doc['title']}** [{tag}, {doc['word_count']}w"
+                doc_marker = f"- **{doc['title']}** [{tag}"
+                header = f"{doc_marker}, {doc['word_count']}w"
                 if score > 0:
                     header += f", rel={score:.2f}"
                 header += "]"
                 if doc["synopsis"]:
-                    header += f" — {cls._truncate_text(doc['synopsis'], 100)}"
+                    header += f" — {cls._truncate_text(doc['synopsis'], 90)}"
                 prose_lines.append(header)
                 if excerpt:
                     prose_lines.append(f"  > {excerpt.replace(chr(10), ' ')}")
-                rag_sources.append({
-                    "item_id": doc.get("id", ""),
-                    "title": doc["title"],
-                    "type": tag.lower(),
-                    "score": round(float(score), 3),
-                    "word_count": doc["word_count"],
-                    "excerpt": cls._truncate_text(excerpt.replace("\n", " "), 140) if excerpt else "",
-                })
+                candidate_rag_sources.append((
+                    doc_marker,
+                    {
+                        "item_id": doc.get("id", ""),
+                        "title": doc["title"],
+                        "type": tag.lower(),
+                        "score": round(float(score), 3),
+                        "word_count": doc["word_count"],
+                        "excerpt": cls._truncate_text(excerpt.replace("\n", " "), 140) if excerpt else "",
+                    },
+                ))
         sec_prose = "\n".join(prose_lines)
 
         # Compact mode trims per-item metadata under small budgets (<=2,600 chars) for fast CPU-Eco prefill.
@@ -1698,13 +1911,24 @@ class ProjectContextBuilder:
                 allocations[name] = min(len(text), allocations[name] + extra)
 
         rendered_parts: List[str] = []
+        rendered_by_section: Dict[str, str] = {}
         for name, _weight, text in present:
             cap = max(80, allocations.get(name, 80))
-            rendered_parts.append(cls._truncate_text(text, cap))
+            chunk = cls._truncate_text(text, cap)
+            rendered_parts.append(chunk)
+            rendered_by_section[name] = chunk
 
         context_text = "\n\n".join(rendered_parts)
         if len(context_text) > budget:
             context_text = cls._truncate_text(context_text, budget)
+
+        # Honest BM25 RAG attribution: report ONLY sources whose excerpts actually survived
+        # section-level and total-budget truncation inside `context_text` (ZERO phantom citations!).
+        rag_sources: List[Dict[str, Any]] = []
+        if "prose" in rendered_by_section:
+            for marker, src_meta in candidate_rag_sources:
+                if marker in context_text:
+                    rag_sources.append(src_meta)
 
         return {
             "context_text": context_text,
@@ -1893,8 +2117,8 @@ class OfflineAIEngine:
                             "eco_mode": bool(self.config.cpu_eco_mode),
                             "threads": self.config.effective_num_threads(),
                         }
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Local Ollama status probe unavailable", exc)
 
         elif self.config.backend == "openai_compatible":
             url = f"{base_url}/v1/models"
@@ -1910,8 +2134,8 @@ class OfflineAIEngine:
                             "installed_models": models,
                             "active_model": self.config.model,
                         }
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Local OpenAI-compatible status probe unavailable", exc)
 
         return {
             "available": False,
@@ -1925,6 +2149,105 @@ class OfflineAIEngine:
         if self.config.backend == "heuristic_only":
             return False
         return ManagedOllamaRuntime.unload_model(self.config.model, endpoint=self.config.endpoint)
+
+    @staticmethod
+    def _open_url_cancellable(
+        req: urllib.request.Request,
+        timeout: float,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Any:
+        """
+        Opens a localhost HTTP stream while polling ``cancel_event`` every 50 ms so slow
+        CPU-Eco prompt prefill can be cancelled responsively instead of blocking for 180 s.
+        Returns ``None`` if cancelled before response headers arrive.
+        """
+        if cancel_event is None:
+            return urllib.request.urlopen(req, timeout=timeout)
+        if cancel_event.is_set():
+            return None
+
+        result_box: Dict[str, Any] = {}
+        done_ev = threading.Event()
+        abandoned = threading.Event()
+
+        def _opener() -> None:
+            try:
+                resp = urllib.request.urlopen(req, timeout=timeout)
+                if abandoned.is_set():
+                    try:
+                        resp.close()
+                    except Exception as close_exc:
+                        log_suppressed(_logger, "Failed closing abandoned LLM HTTP response", close_exc)
+                    return
+                result_box["resp"] = resp
+            except Exception as exc:
+                result_box["exc"] = exc
+            finally:
+                done_ev.set()
+
+        t = threading.Thread(target=_opener, name="mw-llm-open", daemon=True)
+        t.start()
+
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        while not done_ev.wait(timeout=0.05):
+            if cancel_event.is_set():
+                abandoned.set()
+                return None
+            if time.monotonic() >= deadline:
+                abandoned.set()
+                raise TimeoutError("Timed out waiting for local LLM response headers.")
+
+        if cancel_event.is_set():
+            resp_obj = result_box.get("resp")
+            if resp_obj is not None and hasattr(resp_obj, "close"):
+                try:
+                    resp_obj.close()
+                except Exception as close_exc:
+                    log_suppressed(_logger, "Failed closing cancelled LLM HTTP response", close_exc)
+            return None
+
+        if "exc" in result_box:
+            raise result_box["exc"]
+        return result_box.get("resp")
+
+    @staticmethod
+    def _iter_response_lines_cancellable(
+        resp: Any,
+        timeout: float,
+        cancel_event: Optional[threading.Event] = None,
+    ):
+        """
+        Iterates response lines with bounded socket read timeouts (~0.5 s) when a live
+        socket is present so ``cancel_event`` interrupts mid-stream waits cleanly, while
+        remaining 100% compatible with iterable mock responses in unit tests.
+        """
+        raw_sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+        if raw_sock is not None and hasattr(raw_sock, "settimeout") and hasattr(resp, "readline"):
+            try:
+                raw_sock.settimeout(min(0.5, max(0.05, float(timeout))))
+            except Exception as exc:
+                log_suppressed(_logger, "Could not apply bounded socket read timeout on LLM stream", exc)
+                raw_sock = None
+
+        if raw_sock is not None:
+            deadline = time.monotonic() + max(0.5, float(timeout))
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    line = resp.readline()
+                except (socket.timeout, TimeoutError):
+                    continue
+                if not line:
+                    break
+                yield line
+        else:
+            for raw_line in resp:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                yield raw_line
 
     def _query_local_llm_stream(
         self,
@@ -1966,10 +2289,13 @@ class OfflineAIEngine:
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
                 pieces: List[str] = []
-                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                resp_obj = self._open_url_cancellable(req, self.config.timeout_seconds, cancel_event)
+                if resp_obj is None:
+                    return None
+                with resp_obj as resp:
                     if getattr(resp, "status", 200) != 200:
                         return None
-                    for raw_line in resp:
+                    for raw_line in self._iter_response_lines_cancellable(resp, self.config.timeout_seconds, cancel_event):
                         if cancel_event is not None and cancel_event.is_set():
                             break
                         line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, (bytes, bytearray)) else str(raw_line).strip()
@@ -1985,13 +2311,14 @@ class OfflineAIEngine:
                             if callable(on_token):
                                 try:
                                     on_token(delta)
-                                except Exception:
-                                    pass
+                                except Exception as exc:
+                                    log_suppressed(_logger, "Ollama streaming on_token callback raised", exc)
                         if chunk_obj.get("done"):
                             break
                 full = "".join(pieces).strip()
                 return full if full else None
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Local Ollama streaming request failed", exc)
                 return None
 
         elif self.config.backend == "openai_compatible":
@@ -2014,10 +2341,13 @@ class OfflineAIEngine:
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
                 pieces = []
-                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                resp_obj = self._open_url_cancellable(req, self.config.timeout_seconds, cancel_event)
+                if resp_obj is None:
+                    return None
+                with resp_obj as resp:
                     if getattr(resp, "status", 200) != 200:
                         return None
-                    for raw_line in resp:
+                    for raw_line in self._iter_response_lines_cancellable(resp, self.config.timeout_seconds, cancel_event):
                         if cancel_event is not None and cancel_event.is_set():
                             break
                         line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, (bytes, bytearray)) else str(raw_line).strip()
@@ -2040,11 +2370,12 @@ class OfflineAIEngine:
                             if callable(on_token):
                                 try:
                                     on_token(delta)
-                                except Exception:
-                                    pass
+                                except Exception as exc:
+                                    log_suppressed(_logger, "OpenAI-compatible streaming on_token callback raised", exc)
                 full = "".join(pieces).strip()
                 return full if full else None
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Local OpenAI-compatible streaming request failed", exc)
                 return None
 
         return None
@@ -2324,6 +2655,14 @@ class OfflineAIEngine:
                 error_message="Input text is empty.",
             )
 
+        if cancel_event is not None and cancel_event.is_set():
+            return AIAnalysisResult(
+                success=False,
+                source="cancelled",
+                data={"feedback": "Editorial review cancelled by author.", "cancelled": True, "metrics": {}},
+                error_message="Cancelled by user.",
+            )
+
         # Cap editorial review chunks at 6 to bound worst-case latency in CPU Eco-Mode.
         review_max_chunks = max(1, min(int(self.config.max_chunks), 6))
         chunks, was_capped = self._chunk_text(
@@ -2360,6 +2699,10 @@ class OfflineAIEngine:
                     on_token=on_token,
                     cancel_event=cancel_event,
                 )
+                if cancel_event is not None and cancel_event.is_set():
+                    if reply:
+                        chunk_feedbacks.append(reply if total == 1 else f"### Section {idx}/{total}\n{reply}")
+                    break
                 if not reply:
                     # Bail out immediately if chunk 1 fails (daemon offline) to trigger instant heuristic fallback.
                     if not chunk_feedbacks:
@@ -2369,6 +2712,20 @@ class OfflineAIEngine:
                     chunk_feedbacks.append(reply)
                 else:
                     chunk_feedbacks.append(f"### Section {idx}/{total}\n{reply}")
+
+            # User cancellation MUST NEVER fall through into Heuristic Mode!
+            if cancel_event is not None and cancel_event.is_set():
+                return AIAnalysisResult(
+                    success=False,
+                    source="cancelled",
+                    data={
+                        "feedback": "\n\n".join(chunk_feedbacks) if chunk_feedbacks else "Editorial review cancelled by author.",
+                        "cancelled": True,
+                        "model": self.config.model,
+                        "chunks_processed": len(chunk_feedbacks),
+                    },
+                    error_message="Cancelled by user.",
+                )
 
             if chunk_feedbacks:
                 combined = "\n\n".join(chunk_feedbacks)
@@ -2661,6 +3018,20 @@ class OfflineAIEngine:
         summary = ctx_pack["summary"]
         rag_sources = list(ctx_pack.get("rag_sources") or [])
 
+        if cancel_event is not None and cancel_event.is_set():
+            return AIAnalysisResult(
+                success=False,
+                source="cancelled",
+                data={
+                    "feedback": "Project query cancelled by author.",
+                    "cancelled": True,
+                    "scope": norm_scope,
+                    "summary": summary,
+                    "rag_sources": rag_sources,
+                },
+                error_message="Cancelled by user.",
+            )
+
         if self.config.backend != "heuristic_only":
             self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
             system_prompt = (
@@ -2685,6 +3056,20 @@ class OfflineAIEngine:
                 on_token=on_token,
                 cancel_event=cancel_event,
             )
+            # User cancellation MUST NEVER fall through into Heuristic Mode!
+            if cancel_event is not None and cancel_event.is_set():
+                return AIAnalysisResult(
+                    success=False,
+                    source="cancelled",
+                    data={
+                        "feedback": reply or "Project query cancelled by author.",
+                        "cancelled": True,
+                        "scope": norm_scope,
+                        "summary": summary,
+                        "rag_sources": rag_sources,
+                    },
+                    error_message="Cancelled by user.",
+                )
             if reply:
                 return AIAnalysisResult(
                     success=True,
@@ -2739,7 +3124,7 @@ class OfflineAIEngine:
         with structured heuristic fallback when Ollama is unloaded or heuristic_only is set.
         """
         # Lazy import avoids circular module dependency between offline_ai and skills.
-        from .skills import SkillRegistry
+        from .skills import SkillRegistry, estimate_token_count
 
         project_root = getattr(project, "root_dir", None) if project is not None else None
         skill = SkillRegistry.get_skill(skill_id, project_root=project_root)
@@ -2757,6 +3142,24 @@ class OfflineAIEngine:
                 error_message=msg,
             )
 
+        if cancel_event is not None and cancel_event.is_set():
+            return AIAnalysisResult(
+                success=False,
+                source="cancelled",
+                data={
+                    "skill_id": skill.skill_id,
+                    "skill_name": skill.name,
+                    "builtin": skill.builtin,
+                    "scope": skill.scope,
+                    "modules": list(skill.modules),
+                    "feedback": "Skill execution cancelled by author.",
+                    "cancelled": True,
+                    "findings": [],
+                    "metrics": {},
+                },
+                error_message="Cancelled by user.",
+            )
+
         bundle = ProjectContextBuilder._extract_raw_project_bundle(
             project,
             active_doc_id=active_doc_id,
@@ -2766,6 +3169,7 @@ class OfflineAIEngine:
             asset_shelf_assets=asset_shelf_assets,
         )
         bundle["project"] = project
+        bundle["project_root"] = project_root
         summary = bundle["summary"]
 
         # 1. Deterministic Python pre-check (zero hallucination grounding)
@@ -2786,7 +3190,35 @@ class OfflineAIEngine:
                     "metrics": {},
                 }
 
-        # 2. Targeted project-module context slice bounded cleanly for num_ctx=2048
+        # 2. Compute strict token-aware budget so system_prompt + precheck + context + max_predict
+        # NEVER silently overflows num_ctx (default 2048) and truncates skill instructions.
+        skill_cfg = LocalAIConfig(
+            backend=self.config.backend,
+            endpoint=self.config.endpoint,
+            model=self.config.model,
+            temperature=skill.temperature,
+            timeout_seconds=self.config.timeout_seconds,
+            allow_remote=self.config.allow_remote,
+            max_chunk_chars=self.config.max_chunk_chars,
+            chunk_overlap_chars=self.config.chunk_overlap_chars,
+            max_chunks=self.config.max_chunks,
+            max_threads=self.config.max_threads,
+            num_ctx=self.config.num_ctx,
+            num_predict=skill.max_predict,
+            cpu_eco_mode=self.config.cpu_eco_mode,
+            keep_alive=self.config.keep_alive,
+        )
+        num_ctx_budget = skill_cfg.effective_num_ctx()
+        sys_tokens = estimate_token_count(skill.system_prompt)
+        pred_tokens = skill_cfg.effective_num_predict()
+        # Reserve headroom for response generation + system instructions + prompt framing (~90 tokens)
+        avail_prompt_tokens = max(260, num_ctx_budget - sys_tokens - pred_tokens - 90)
+        avail_prompt_chars = int(avail_prompt_tokens * 3.0)
+        user_focus_line = f"USER QUESTION: {user_question.strip()}\n" if (user_question or "").strip() else ""
+        precheck_cap = max(320, min(1400, int(avail_prompt_chars * 0.42)))
+        bounded_precheck = ProjectContextBuilder._truncate_text(precheck_res["summary_markdown"], precheck_cap)
+        context_cap = max(400, min(2600, avail_prompt_chars - len(bounded_precheck) - len(user_focus_line) - 220))
+
         effective_query = (user_question or "").strip() or f"{skill.name}: {skill.description}"
         ctx_pack = ProjectContextBuilder.build_full_project_context(
             project,
@@ -2796,7 +3228,7 @@ class OfflineAIEngine:
             plottr_data=plottr_data,
             asset_shelf_assets=asset_shelf_assets,
             query=effective_query,
-            max_chars=3600,
+            max_chars=context_cap,
             include_modules=skill.modules,
         )
         context_text = ctx_pack["context_text"]
@@ -2804,34 +3236,34 @@ class OfflineAIEngine:
         # 3. Air-gapped Ollama inference using skill-tuned temperature & max_predict
         if self.config.backend != "heuristic_only":
             self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
-            # Clone config with per-skill temperature/max_predict so shared engine defaults remain immutable.
-            skill_cfg = LocalAIConfig(
-                backend=self.config.backend,
-                endpoint=self.config.endpoint,
-                model=self.config.model,
-                temperature=skill.temperature,
-                timeout_seconds=self.config.timeout_seconds,
-                allow_remote=self.config.allow_remote,
-                max_chunk_chars=self.config.max_chunk_chars,
-                chunk_overlap_chars=self.config.chunk_overlap_chars,
-                max_chunks=self.config.max_chunks,
-                max_threads=self.config.max_threads,
-                num_ctx=self.config.num_ctx,
-                num_predict=skill.max_predict,
-                cpu_eco_mode=self.config.cpu_eco_mode,
-                keep_alive=self.config.keep_alive,
-            )
             skill_engine = OfflineAIEngine(skill_cfg)
-            user_focus_line = f"USER QUESTION: {user_question.strip()}\n" if (user_question or "").strip() else ""
             prompt = (
                 f"SKILL: {skill.name} ({skill.skill_id})\n"
                 f"{user_focus_line}"
                 f"VERIFIED PYTHON PRE-CHECK (ground all advice strictly in these facts):\n"
-                f"{precheck_res['summary_markdown']}\n\n"
+                f"{bounded_precheck}\n\n"
                 f"TARGETED PROJECT CONTEXT ({', '.join(skill.modules)}):\n"
                 f"{context_text}\n\n"
                 "Provide concise, actionable Markdown recommendations without fabricating numbers or citations."
             )
+            # Final hard token-budget safety clamp in case dense punctuation inflated token count
+            while estimate_token_count(prompt) > avail_prompt_tokens:
+                if len(context_text) > 200:
+                    context_text = ProjectContextBuilder._truncate_text(context_text, int(len(context_text) * 0.72))
+                elif len(bounded_precheck) > 240:
+                    bounded_precheck = ProjectContextBuilder._truncate_text(bounded_precheck, int(len(bounded_precheck) * 0.72))
+                else:
+                    break
+                prompt = (
+                    f"SKILL: {skill.name} ({skill.skill_id})\n"
+                    f"{user_focus_line}"
+                    f"VERIFIED PYTHON PRE-CHECK (ground all advice strictly in these facts):\n"
+                    f"{bounded_precheck}\n\n"
+                    f"TARGETED PROJECT CONTEXT ({', '.join(skill.modules)}):\n"
+                    f"{context_text}\n\n"
+                    "Provide concise, actionable Markdown recommendations without fabricating numbers or citations."
+                )
+
             reply = skill_engine._query_local_llm(
                 prompt,
                 system_prompt=skill.system_prompt,
@@ -2839,6 +3271,27 @@ class OfflineAIEngine:
                 on_token=on_token,
                 cancel_event=cancel_event,
             )
+            # User cancellation MUST NEVER fall through into Heuristic Mode!
+            if cancel_event is not None and cancel_event.is_set():
+                return AIAnalysisResult(
+                    success=False,
+                    source="cancelled",
+                    data={
+                        "skill_id": skill.skill_id,
+                        "skill_name": skill.name,
+                        "builtin": skill.builtin,
+                        "scope": skill.scope,
+                        "modules": list(skill.modules),
+                        "feedback": reply or "Skill execution cancelled by author.",
+                        "cancelled": True,
+                        "precheck": precheck_res,
+                        "findings": precheck_res["findings"],
+                        "metrics": precheck_res["metrics"],
+                        "summary": summary,
+                        "rag_sources": list(ctx_pack.get("rag_sources") or []),
+                    },
+                    error_message="Cancelled by user.",
+                )
             if reply:
                 combined_md = (
                     f"## Skill: {skill.name}\n\n"

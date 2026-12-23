@@ -29,9 +29,19 @@ Key Invariants & Design Notes:
 """
 
 import hashlib
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.parser.latex_ast")
+except Exception:
+    _logger = logging.getLogger("multiwriter.parser.latex_ast")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
 
 from multiwriter.parser.bib_resolver import (
     clean_latex_accents,
@@ -55,6 +65,7 @@ class TableBlock:
     footnotes: List[str] = field(default_factory=list)
     labels: List[str] = field(default_factory=list)
     is_landscape: bool = False
+    header_row_count: int = 1
 
 
 @dataclass
@@ -404,8 +415,8 @@ def extract_document_layout(tex_source: str) -> Dict[str, Any]:
                     state["line_spacing"] = round(val, 4)
                     state["line_spacing_source"] = sm.group(2)
                     state["has_explicit_spacing"] = True
-            except ValueError:
-                pass
+            except ValueError as exc:
+                log_suppressed(_logger, f"Failed parsing line-spacing value {sm.group(3)!r}", exc)
 
     state["page_width_in"] = round(state["page_width_mm"] / 25.4, 4)
     state["page_height_in"] = round(state["page_height_mm"] / 25.4, 4)
@@ -755,6 +766,148 @@ def _strip_line_comments(text: str) -> str:
     return "\n".join(out_lines)
 
 
+_SI_PREFIXES: Dict[str, str] = {
+    "yocto": "y", "zepto": "z", "atto": "a", "femto": "f", "pico": "p",
+    "nano": "n", "micro": "μ", "milli": "m", "centi": "c", "deci": "d",
+    "deca": "da", "deka": "da", "hecto": "h", "kilo": "k", "mega": "M",
+    "giga": "G", "tera": "T", "peta": "P", "exa": "E", "zetta": "Z", "yotta": "Y",
+    "kibi": "Ki", "mebi": "Mi", "gibi": "Gi", "tebi": "Ti", "pebi": "Pi",
+}
+
+_SI_UNITS: Dict[str, str] = {
+    "metre": "m", "meter": "m", "gram": "g", "second": "s", "ampere": "A",
+    "kelvin": "K", "mole": "mol", "candela": "cd", "hertz": "Hz",
+    "newton": "N", "pascal": "Pa", "joule": "J", "watt": "W", "coulomb": "C",
+    "volt": "V", "farad": "F", "ohm": "Ω", "siemens": "S", "weber": "Wb",
+    "tesla": "T", "henry": "H", "degreeCelsius": "°C", "celsius": "°C",
+    "degree": "°", "arcminute": "′", "arcsecond": "″",
+    "radian": "rad", "steradian": "sr", "lumen": "lm", "lux": "lx",
+    "becquerel": "Bq", "gray": "Gy", "sievert": "Sv", "katal": "kat",
+    "litre": "L", "liter": "L", "minute": "min", "hour": "h", "day": "d",
+    "tonne": "t", "electronvolt": "eV", "dalton": "Da", "atomicmassunit": "u",
+    "angstrom": "Å", "bar": "bar", "percent": "%", "decibel": "dB",
+    "byte": "B", "bit": "b", "basepair": "bp", "kilobase": "kb",
+    "megabase": "Mb", "gigabase": "Gb", "neper": "Np", "bel": "B",
+    "astronomicalunit": "au", "hectare": "ha",
+}
+
+_SUP_DIGITS = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+
+
+def _format_si_unit(unit_raw: str) -> str:
+    """Format siunitx unit macros (e.g. `\\micro\\metre\\per\\second`) into clean Unicode (`μm/s`)."""
+    s = (unit_raw or "").strip()
+    if not s:
+        return ""
+    if "\\" not in s:
+        return s
+
+    out_parts: List[str] = []
+    pending_prefix = ""
+    pending_power = ""
+    after_per = False
+    i = 0
+    n = len(s)
+
+    while i < n:
+        ch = s[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "\\":
+            m = re.match(r"\\([a-zA-Z]+)", s[i:])
+            if not m:
+                if i + 1 < n:
+                    out_parts.append(s[i + 1])
+                    i += 2
+                else:
+                    i += 1
+                continue
+            cmd = m.group(1)
+            i += m.end()
+
+            if cmd == "per":
+                if pending_prefix:
+                    out_parts.append(pending_prefix)
+                    pending_prefix = ""
+                out_parts.append("/")
+                after_per = True
+                continue
+            if cmd in ("squared", "cubed"):
+                sup = "²" if cmd == "squared" else "³"
+                if out_parts:
+                    out_parts[-1] += sup
+                else:
+                    out_parts.append(sup)
+                continue
+            if cmd in ("square", "cubic"):
+                pending_power = "²" if cmd == "square" else "³"
+                continue
+            if cmd in ("tothe", "raiseto"):
+                while i < n and s[i].isspace():
+                    i += 1
+                exp_arg, next_i = extract_balanced_arg(s, i)
+                if exp_arg is not None:
+                    i = next_i
+                    sup_txt = exp_arg.strip().translate(_SUP_DIGITS)
+                    if cmd == "tothe" and out_parts:
+                        out_parts[-1] += sup_txt
+                    else:
+                        pending_power = sup_txt
+                continue
+            if cmd in _SI_PREFIXES:
+                pending_prefix += _SI_PREFIXES[cmd]
+                continue
+            if cmd in _SI_UNITS:
+                unit_sym = pending_prefix + _SI_UNITS[cmd] + pending_power
+                pending_prefix = ""
+                pending_power = ""
+                if out_parts and not after_per and out_parts[-1] != "/":
+                    out_parts.append("·")
+                out_parts.append(unit_sym)
+                after_per = False
+                continue
+            # Unknown unit command: preserve clean text
+            unit_sym = pending_prefix + cmd + pending_power
+            pending_prefix = ""
+            pending_power = ""
+            if out_parts and not after_per and out_parts[-1] != "/":
+                out_parts.append(" ")
+            out_parts.append(unit_sym)
+            after_per = False
+            continue
+
+        # Literal character chunk (e.g. '/', '^', 'm', 's')
+        j = i
+        while j < n and s[j] != "\\":
+            j += 1
+        lit = s[i:j].strip()
+        i = j
+        if lit:
+            if pending_prefix:
+                lit = pending_prefix + lit
+                pending_prefix = ""
+            if pending_power:
+                lit = lit + pending_power
+                pending_power = ""
+            out_parts.append(lit)
+            after_per = lit.endswith("/")
+
+    if pending_prefix:
+        out_parts.append(pending_prefix)
+    if pending_power:
+        out_parts.append(pending_power)
+    return "".join(out_parts).strip()
+
+
+def _format_unresolved_ref(label: str) -> str:
+    """Format an unresolved LaTeX label clearly so parity audits catch missing targets."""
+    lb = (label or "").strip()
+    if ":" in lb:
+        return f"[{lb}]"
+    return f"[ref:{lb}]"
+
+
 def _format_num(raw_num: str) -> str:
     s = raw_num.strip()
     if s.isdigit() and len(s) > 3:
@@ -972,7 +1125,7 @@ _LAYOUT_NOOP_ZERO_ARG = {
 _LAYOUT_NOOP_ONE_ARG = {
     "label", "vspace", "hspace", "setstretch", "thispagestyle", "pagestyle",
     "pagenumbering", "color", "rowcolor", "cellcolor", "captionsetup", "hypersetup",
-    "phantom", "hphantom", "vphantom", "cline", "cmidrule",
+    "phantom", "hphantom", "vphantom", "cline", "cmidrule", "bibliographystyle",
 }
 
 _LAYOUT_NOOP_TWO_ARG = {
@@ -1300,7 +1453,7 @@ def parse_latex_to_runs(
                                             _emit(", and ", bold=bold, italic=italic, uppercase=uppercase)
                                         else:
                                             _emit(", ", bold=bold, italic=italic, uppercase=uppercase)
-                                    val = label_map.get(lb, lb)
+                                    val = label_map[lb] if lb in label_map else _format_unresolved_ref(lb)
                                     disp = f"({val})" if is_eq else val
                                     _emit(
                                         disp,
@@ -1312,7 +1465,7 @@ def parse_latex_to_runs(
                         elif cmd == "autoref" and raw_labels:
                             lb = raw_labels[0]
                             sing, _, is_eq = _cref_type_info(lb)
-                            val = label_map.get(lb, lb)
+                            val = label_map[lb] if lb in label_map else _format_unresolved_ref(lb)
                             if sing:
                                 word = sing[0].upper() + sing[1:]
                                 _emit(f"{word} ", bold=bold, italic=italic, uppercase=uppercase)
@@ -1326,7 +1479,7 @@ def parse_latex_to_runs(
                             )
                         elif cmd == "nameref" and raw_labels:
                             lb = raw_labels[0]
-                            val = nameref_map.get(lb) or label_map.get(lb) or lb
+                            val = nameref_map.get(lb) or label_map.get(lb) or _format_unresolved_ref(lb)
                             _emit(
                                 val,
                                 bold=bold,
@@ -1338,7 +1491,7 @@ def parse_latex_to_runs(
                             for l_idx, lb in enumerate(raw_labels):
                                 if l_idx > 0:
                                     _emit(", ", bold=bold, italic=italic, uppercase=uppercase)
-                                val = label_map.get(lb, lb)
+                                val = label_map[lb] if lb in label_map else _format_unresolved_ref(lb)
                                 _emit(
                                     f"({val})",
                                     bold=bold,
@@ -1350,7 +1503,7 @@ def parse_latex_to_runs(
                             for l_idx, lb in enumerate(raw_labels):
                                 if l_idx > 0:
                                     _emit(", ", bold=bold, italic=italic, uppercase=uppercase)
-                                val = label_map.get(lb, lb)
+                                val = label_map[lb] if lb in label_map else _format_unresolved_ref(lb)
                                 _emit(
                                     val,
                                     bold=bold,
@@ -1527,11 +1680,15 @@ def parse_latex_to_runs(
                         i = end_p
                         continue
 
-                # \SI{val}{unit} / \qty{val}{unit}
+                # \SI[opts]{val}{unit} / \qty[opts]{val}{unit}
                 if cmd in ("SI", "qty"):
                     cur = after_cmd
                     while cur < n and s[cur].isspace():
                         cur += 1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
                     val_a, p1 = extract_balanced_arg(s, cur)
                     if val_a is not None:
                         cur = p1
@@ -1540,8 +1697,9 @@ def parse_latex_to_runs(
                         unit_a, p2 = extract_balanced_arg(s, cur)
                         if unit_a is not None:
                             _flush_plain()
-                            u_clean = re.sub(r"\\([a-zA-Z]+)", r"\1", unit_a).strip()
-                            _emit(f"{_format_num(val_a)} {u_clean}", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                            u_clean = _format_si_unit(unit_a)
+                            sep = "" if u_clean in ("%", "°", "′", "″") else " "
+                            _emit(f"{_format_num(val_a)}{sep}{u_clean}", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
                             i = p2
                             continue
 
@@ -1675,6 +1833,34 @@ def parse_latex_to_runs(
                 ):
                     plain_buf.append(s[i:after_cmd])
                     i = after_cmd
+                    continue
+
+                # Consume stray \begin{env} / \end{env} wrappers cleanly so `{abstract}` / `{quote}` never leak
+                if cmd in ("begin", "end"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    env_nm = ""
+                    if cur < n and s[cur] == "{":
+                        env_arg, cur = extract_balanced_arg(s, cur)
+                        env_nm = (env_arg or "").strip().rstrip("*")
+                    if cmd == "begin":
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        if cur < n and s[cur] == "[":
+                            _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        if env_nm in ("spacing", "minipage"):
+                            while cur < n and s[cur].isspace():
+                                cur += 1
+                            if cur < n and s[cur] == "{":
+                                _, cur = extract_balanced_arg(s, cur)
+                        elif env_nm in ("wrapfigure", "wraptable"):
+                            for _ in range(2):
+                                while cur < n and s[cur].isspace():
+                                    cur += 1
+                                if cur < n and s[cur] == "{":
+                                    _, cur = extract_balanced_arg(s, cur)
+                    i = cur
                     continue
 
                 # Unknown macro: skip optional [...]
@@ -1973,14 +2159,30 @@ def parse_latex_table_block_rich(
     # and harvest \endlastfoot rows as table footnotes so duplicated header rows are not emitted.
     if r"\endlastfoot" in raw_table_body:
         idx_lastfoot = raw_table_body.find(r"\endlastfoot")
-        idx_endfoot = raw_table_body.rfind(r"\endfoot", 0, idx_lastfoot)
-        foot_region = (
-            raw_table_body[idx_endfoot + len(r"\endfoot") : idx_lastfoot]
-            if idx_endfoot != -1
-            else raw_table_body[:idx_lastfoot]
+        # Slice strictly after the latest preceding marker (\endfoot, \endhead, or \endfirsthead)
+        # so longtables without \endfoot never leak \caption or header rows into TableNote footnotes.
+        foot_start = 0
+        for prev_marker in (r"\endfoot", r"\endhead", r"\endfirsthead"):
+            m_idx = raw_table_body.rfind(prev_marker, 0, idx_lastfoot)
+            if m_idx != -1:
+                foot_start = max(foot_start, m_idx + len(prev_marker))
+        foot_region = raw_table_body[foot_start:idx_lastfoot]
+        foot_rule_re = re.compile(
+            r"\\(?:toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|"
+            r"cline\{[^}]*\}|cmidrule(?:\([^)]*\))?\{[^}]*\})"
         )
         for fline in re.split(r"\\\\", foot_region):
-            fline = re.sub(r"\\(?:toprule|midrule|bottomrule|hline)", "", fline).strip()
+            if r"\caption" in fline:
+                if not raw_caption:
+                    raw_caption = extract_latex_caption(fline)
+                    caption = clean_plain_text(raw_caption, bib_db, cited_keys, label_map, nameref_map)
+                for lm in re.finditer(r"\\label\{([^}]+)\}", fline):
+                    lb = lm.group(1).strip()
+                    if lb not in labels:
+                        labels.append(lb)
+                continue
+            fline = foot_rule_re.sub("", fline)
+            fline = re.sub(r"\\label\{[^}]*\}", "", fline).strip()
             if not fline:
                 continue
             _, content = _parse_multicolumn(fline)
@@ -1991,6 +2193,8 @@ def parse_latex_table_block_rich(
         header_part = ""
         if r"\endfirsthead" in raw_table_body:
             header_part = raw_table_body[: raw_table_body.find(r"\endfirsthead")].strip()
+        elif r"\endhead" in raw_table_body:
+            header_part = raw_table_body[: raw_table_body.find(r"\endhead")].strip()
         body_part = raw_table_body[idx_lastfoot + len(r"\endlastfoot") :].strip()
         table_body = (header_part + "\n" + body_part).strip() if header_part else body_part
     elif r"\endfirsthead" in raw_table_body:
@@ -2058,6 +2262,9 @@ def parse_latex_table_block_rich(
     rule_pat = re.compile(
         r"\\(?:toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|cline\{[^}]*\}|cmidrule(?:\([^)]*\))?\{[^}]*\})"
     )
+    midrule_header_rows: Optional[int] = None
+    saw_cmidrule_before_midrule = False
+    saw_multicolumn_in_header = False
 
     for r in rows_raw:
         joined_row = " ".join(r)
@@ -2076,6 +2283,17 @@ def parse_latex_table_block_rich(
             for w in ("Continued on next page", "continued on next page", "Continued from previous page", "Table continued")
         ):
             continue
+
+        # Track booktabs header boundary: \cmidrule separates multi-row grouped headers,
+        # and the first \midrule after header rows marks the end of the header block.
+        if midrule_header_rows is None:
+            if r"\cmidrule" in joined_row or r"\cline" in joined_row:
+                saw_cmidrule_before_midrule = True
+            if r"\midrule" in joined_row and len(rows) >= 1:
+                if len(rows) <= 4 and (len(rows) == 1 or saw_cmidrule_before_midrule or saw_multicolumn_in_header):
+                    midrule_header_rows = len(rows)
+                else:
+                    midrule_header_rows = 1
 
         is_highlighted = any(r"\rowcolor{" in cell for cell in r)
         cleaned_r: List[Tuple[str, int, int]] = []
@@ -2109,6 +2327,8 @@ def parse_latex_table_block_rich(
                     panel_text = c_txt
                     panel_span = span
                 else:
+                    if midrule_header_rows is None and span > 1:
+                        saw_multicolumn_in_header = True
                     cleaned_r.append((c_txt, span, vspan))
             else:
                 cleaned_r.append((c_clean, 1, vspan))
@@ -2122,6 +2342,9 @@ def parse_latex_table_block_rich(
                 rows.append(cleaned_r)
 
     footnotes.extend(_extract_post_tabular_footnotes(post_tab_tail))
+    eff_header_rows = 1
+    if midrule_header_rows is not None and 1 <= midrule_header_rows < len(rows):
+        eff_header_rows = midrule_header_rows
 
     return TableBlock(
         caption=caption,
@@ -2130,6 +2353,7 @@ def parse_latex_table_block_rich(
         footnotes=footnotes,
         labels=labels,
         is_landscape=is_landscape,
+        header_row_count=eff_header_rows,
     )
 
 
@@ -2159,16 +2383,22 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
     elements: List[Dict[str, Any]] = []
 
     top_pat = re.compile(
-        r"\\begin\{(titlepage|landscape|refsegment|figure\*?|sidewaysfigure\*?|"
+        r"\\begin\{(titlepage|landscape|refsegment|"
+        r"singlespace|onehalfspace|doublespace|spacing|"
+        r"abstract|quote|quotation|"
+        r"theorem\*?|lemma\*?|proposition\*?|corollary\*?|definition\*?|remark\*?|proof\*?|"
+        r"figure\*?|sidewaysfigure\*?|wrapfigure\*?|"
         r"tikzpicture|pgfpicture|forest|circuitikz|"
-        r"table\*?|sidewaystable\*?|longtable\*?|xltabular\*?|tabularx\*?|tabular\*?|"
-        r"lstlisting\*?|minted\*?|verbatim|tcolorbox|subequations|equation\*?|align\*?|gather\*?|"
+        r"table\*?|sidewaystable\*?|wraptable\*?|longtable\*?|xltabular\*?|tabularx\*?|tabular\*?|"
+        r"lstlisting\*?|minted\*?|verbatim|tcolorbox|"
+        r"subequations|equation\*?|align\*?|gather\*?|multline\*?|flalign\*?|eqnarray\*?|alignat\*?|"
         r"displaymath|itemize|enumerate|description)\}|"
         r"\\end\{(landscape|refsegment)\}|"
         r"\\\[|"
-        r"\\(newpage|clearpage|cleardoublepage|pagebreak|appendix|tableofcontents|"
+        r"\\(newpage|clearpage|cleardoublepage|pagebreak|appendix|maketitle|tableofcontents|"
         r"listoffigures|listoftables|printnomenclature)(?![a-zA-Z])|"
         r"\\printbibliography(?:\[([^\]]*)\])?|"
+        r"\\bibliography\s*\{([^}]+)\}|"
         r"\\includepdf(?:\[([^\]]*)\])?\{([^}]+)\}|"
         r"\\setcounter\{(figure|table|equation)\}\{(-?\d+)\}|"
         r"\\(chapter|section|subsection|subsubsection|paragraph)(\*?)(?:\[[^\]]*\])?\s*\{",
@@ -2211,7 +2441,44 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
             pos = end_pos
 
             base_env = env.rstrip("*")
-            if base_env == "titlepage":
+            if base_env in ("singlespace", "onehalfspace", "doublespace", "spacing"):
+                inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")]
+                if base_env == "spacing":
+                    sp_i = 0
+                    while sp_i < len(inner) and inner[sp_i].isspace():
+                        sp_i += 1
+                    if sp_i < len(inner) and inner[sp_i] == "{":
+                        _, sp_i = extract_balanced_arg(inner, sp_i)
+                    inner = inner[sp_i:]
+                elements.extend(parse_latex_document(inner))
+            elif base_env == "abstract":
+                inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")].strip()
+                elements.append({"type": "abstract", "content": inner})
+            elif base_env in ("quote", "quotation"):
+                inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")].strip()
+                elements.append({"type": "quote", "env": base_env, "content": inner})
+            elif base_env in ("theorem", "lemma", "proposition", "corollary", "definition", "remark", "proof"):
+                inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")]
+                opt_title = ""
+                ti = 0
+                while ti < len(inner) and inner[ti].isspace():
+                    ti += 1
+                if ti < len(inner) and inner[ti] == "[":
+                    t_arg, ti = extract_balanced_arg(inner, ti, "[", "]")
+                    opt_title = (t_arg or "").strip()
+                inner_body = inner[ti:].strip()
+                thm_labels = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", inner_body)]
+                elements.append(
+                    {
+                        "type": "theorem_block",
+                        "env": base_env,
+                        "starred": env.endswith("*"),
+                        "title": opt_title,
+                        "labels": thm_labels,
+                        "content": inner_body,
+                    }
+                )
+            elif base_env == "titlepage":
                 elements.append({"type": "titlepage", "content": block})
             elif base_env in ("tikzpicture", "pgfpicture", "forest", "circuitikz"):
                 tblock = TikzBlock(env=base_env, code=block)
@@ -2224,7 +2491,7 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                         "is_figure": False,
                     }
                 )
-            elif base_env in ("figure", "sidewaysfigure"):
+            elif base_env in ("figure", "sidewaysfigure", "wrapfigure"):
                 tm = tikz_inner_pat.search(block)
                 has_inc = bool(re.search(r"\\includegraphics(?:\[[^\]]*\])?\{", block))
                 has_subfig = bool(re.search(r"\\begin\{subfigure\*?\}", block))
@@ -2255,13 +2522,13 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                     )
                 else:
                     elements.append({"type": "figure", "content": block})
-            elif base_env in ("table", "sidewaystable", "longtable", "xltabular", "tabularx", "tabular"):
+            elif base_env in ("table", "sidewaystable", "wraptable", "longtable", "xltabular", "tabularx", "tabular"):
                 elements.append({"type": "table", "content": block, "standalone_tabular": base_env in ("tabularx", "tabular")})
             elif base_env in ("lstlisting", "minted", "verbatim"):
                 elements.append({"type": "code_block", "content": block})
             elif base_env == "tcolorbox":
                 elements.append({"type": "callout_box", "content": block})
-            elif base_env in ("subequations", "equation", "align", "gather", "displaymath"):
+            elif base_env in ("subequations", "equation", "align", "gather", "multline", "flalign", "eqnarray", "alignat", "displaymath"):
                 elements.append({"type": "equation", "content": block, "starred": env.endswith("*") or base_env == "displaymath"})
             elif base_env in ("itemize", "enumerate", "description"):
                 elements.append({"type": "list", "list_type": base_env, "content": block})
@@ -2296,19 +2563,24 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
             pos = m.end()
             continue
 
+        if m.group(0).startswith(r"\bibliography"):
+            elements.append({"type": "printbibliography", "options": "", "bib_arg": (m.group(5) or "").strip()})
+            pos = m.end()
+            continue
+
         if m.group(0).startswith(r"\includepdf"):
-            elements.append({"type": "includepdf", "options": (m.group(5) or "").strip(), "path": m.group(6).strip()})
+            elements.append({"type": "includepdf", "options": (m.group(6) or "").strip(), "path": m.group(7).strip()})
             pos = m.end()
             continue
 
-        if m.group(7):  # \setcounter
-            elements.append({"type": "setcounter", "counter": m.group(7), "value": int(m.group(8))})
+        if m.group(8):  # \setcounter
+            elements.append({"type": "setcounter", "counter": m.group(8), "value": int(m.group(9))})
             pos = m.end()
             continue
 
-        if m.group(9):  # Heading
-            cmd = m.group(9)
-            starred = bool(m.group(10))
+        if m.group(10):  # Heading
+            cmd = m.group(10)
+            starred = bool(m.group(11))
             title_raw, end_pos = extract_balanced_arg(cleaned, m.end() - 1)
             if title_raw is None:
                 pos = m.end()

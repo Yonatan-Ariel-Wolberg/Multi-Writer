@@ -7,8 +7,9 @@
 # License:      MIT (Commercial-Safe, Clean-Room Open Source)
 # Purpose:      Packages the standalone macOS Multi-Writer.app bundle for the
 #               host architecture (Apple Silicon or Intel) with native .icns
-#               icon, offline UI assets, THIRD_PARTY_NOTICES.md, and dual-engine
-#               LaTeX <-> DOCX compiler modules.
+#               icon, offline UI assets, LICENSE, THIRD_PARTY_NOTICES.md,
+#               SECURITY.md, licenses/, dynamic markdown/pybtex/plotly data,
+#               and dual-engine LaTeX <-> DOCX compiler modules.
 # Invariants:
 #   - Strictly rootless build & installation (bundles install under ~/Applications).
 #   - LGPLv3 compliance: PyInstaller --onedir (--windowed) keeps PySide6 Qt
@@ -20,14 +21,26 @@ set -euo pipefail
 
 echo "=== Building Multi-Writer for macOS ($(uname -m), LGPLv3 PySide6) ==="
 
-# Install runtime dependencies and PyInstaller in the active user Python environment
-python3 -m pip install -r requirements.txt
+# Install reproducible locked runtime dependencies and PyInstaller in active user Python env
+if [ -f "requirements.lock" ]; then
+    python3 -m pip install -r requirements.lock
+else
+    python3 -m pip install -r requirements.txt
+fi
 python3 -m pip install pyinstaller
 
 # Ensure native macOS icon.icns is generated before invoking PyInstaller
 if [ ! -f "icon.icns" ]; then
     python3 scripts/generate_icons.py
 fi
+
+# Verify mandatory legal and license artifacts exist before packaging
+for legal_item in "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses"; do
+    if [ ! -e "$legal_item" ]; then
+        echo "ERROR: Required legal artifact missing: $legal_item" >&2
+        exit 1
+    fi
+done
 
 # Fall back gracefully to PNG if Pillow ICNS writing is unavailable on the host
 ICON_FILE="icon.icns"
@@ -57,7 +70,10 @@ pyinstaller \
     --icon "$ICON_FILE" \
     --add-data "multi_writer/ui/assets:multi_writer/ui/assets" \
     --add-data "icon.png:." \
+    --add-data "LICENSE:." \
     --add-data "THIRD_PARTY_NOTICES.md:." \
+    --add-data "SECURITY.md:." \
+    --add-data "licenses:licenses" \
     --hidden-import PySide6.QtCore \
     --hidden-import PySide6.QtGui \
     --hidden-import PySide6.QtWidgets \
@@ -73,6 +89,21 @@ pyinstaller \
     --hidden-import lxml \
     --hidden-import pypdf \
     --hidden-import cryptography \
+    --hidden-import markdown \
+    --hidden-import markdown.extensions \
+    --hidden-import markdown.extensions.tables \
+    --hidden-import markdown.extensions.fenced_code \
+    --hidden-import markdown.extensions.toc \
+    --collect-submodules markdown.extensions \
+    --hidden-import pybtex \
+    --hidden-import pybtex.database \
+    --hidden-import pybtex.database.input.bibtex \
+    --hidden-import pybtex.database.output.bibtex \
+    --collect-submodules pybtex.database \
+    --collect-data pybtex \
+    --hidden-import plotly \
+    --hidden-import plotly.graph_objects \
+    --collect-data plotly \
     --osx-bundle-identifier "com.yonatanwolberg.multiwriter" \
     "${EXCLUDES[@]}" \
     run.py

@@ -5,18 +5,24 @@ Multi-Writer — Offline Ollama Runtime & Model Bundle Builder
 Module:       scripts/bundle_offline_ollama.py
 Layer:        Packaging & Scripts
 License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (urllib, zipfile, tarfile, subprocess, socket, json)
+Dependencies: Python stdlib only (urllib, hashlib, logging, zipfile, tarfile, subprocess, socket, json)
 
 Purpose:
     Builds a self-contained, rootless, air-gapped portable Ollama bundle for
-    Windows, macOS, or Linux by downloading the official portable Ollama
-    release, stripping multi-GB GPU runtimes in `--cpu-only-eco` mode,
-    pre-packing a pure Apache-2.0 US/European model (`smollm2:1.7b`), and
-    writing `BUNDLE_MANIFEST.json`.
+    Windows, macOS, or Linux by downloading a pinned official portable Ollama
+    release (`PINNED_OLLAMA_VERSION`), verifying its SHA-256 digest fail-closed
+    against Ollama's published `sha256sum.txt` / pinned checksum map, stripping
+    multi-GB GPU runtimes in `--cpu-only-eco` mode, pre-packing a pure
+    Apache-2.0 US/European model (`smollm2:1.7b`), and writing
+    `BUNDLE_MANIFEST.json`.
 
 Key Invariants & Design Notes:
     - Strictly rootless and stdlib-only: requires zero administrator privileges
       and zero third-party Python packages so CI release runners work cleanly.
+    - Supply-chain pinned & fail-closed: NEVER fetches floating upstream latest
+      endpoints; resolves exclusively against `PINNED_OLLAMA_VERSION` (or an explicit
+      `vX.Y.Z` `--ollama-version` tag) and verifies archive SHA-256 fail-closed
+      before extraction or execution unless `--allow-unverified-dev` is explicit.
     - Enforces Zip-Slip, Tar path-traversal, and symlink/hardlink escape guards
       BEFORE skipping or extracting any archive member.
     - Streams `.tar.zst` archives via `zstd -dc` (draining trailing tar zero
@@ -28,10 +34,13 @@ Key Invariants & Design Notes:
 """
 
 import argparse
+import hashlib
 import json
+import logging
 import os
 import platform
 import posixpath
+import re
 import shutil
 import socket
 import stat
@@ -49,8 +58,20 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 BUILDER_VERSION = "1.4.0"
 USER_AGENT = f"Multi-Writer-Builder/{BUILDER_VERSION}"
-OLLAMA_LATEST_API_URL = "https://api.github.com/repos/ollama/ollama/releases/latest"
-OLLAMA_LATEST_DOWNLOAD_BASE = "https://github.com/ollama/ollama/releases/latest/download"
+
+# Explicit pinned upstream Ollama release tag (NEVER use floating latest tag)
+PINNED_OLLAMA_VERSION = "v0.6.5"
+OLLAMA_TAG_API_URL_TEMPLATE = "https://api.github.com/repos/ollama/ollama/releases/tags/{tag}"
+OLLAMA_TAG_DOWNLOAD_BASE_TEMPLATE = "https://github.com/ollama/ollama/releases/download/{tag}"
+
+# Optional offline pinned SHA-256 digest map keyed by release tag -> asset filename -> 64-hex SHA-256.
+# When an entry is present here, it is enforced AND cross-checked against upstream `sha256sum.txt`.
+# When absent for a custom tag, upstream `https://github.com/ollama/ollama/releases/download/<tag>/sha256sum.txt`
+# is fetched and verified fail-closed before any archive is extracted or executed.
+PINNED_OLLAMA_SHA256: Dict[str, Dict[str, str]] = {}
+
+_VALID_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 PLATFORM_ASSET_CANDIDATES: Dict[str, Tuple[str, ...]] = {
     "windows": ("ollama-windows-amd64.zip",),
@@ -89,6 +110,186 @@ TRUSTED_MODEL_METADATA: Dict[str, Dict[str, str]] = {
         "origin": "IBM (USA)",
     },
 }
+
+_logger = logging.getLogger("multi_writer.scripts.bundle_offline_ollama")
+
+
+def _log_suppressed(context: str, exc: BaseException, level: int = logging.DEBUG) -> None:
+    """Record a recovered/suppressed exception with structured context instead of silent `pass`."""
+    _logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+def validate_ollama_version_tag(version_tag: str) -> str:
+    """Validate that `version_tag` is an explicit pinned SemVer tag (rejects floating `latest`)."""
+    tag = str(version_tag or "").strip()
+    if not tag or tag.lower() == "latest" or not _VALID_TAG_RE.match(tag):
+        raise ValueError(
+            f"Invalid or floating Ollama version tag {version_tag!r}. "
+            f"An explicit pinned release tag (e.g. {PINNED_OLLAMA_VERSION!r}) is required."
+        )
+    return tag
+
+
+def get_ollama_tag_api_url(version_tag: str = PINNED_OLLAMA_VERSION) -> str:
+    tag = validate_ollama_version_tag(version_tag)
+    return OLLAMA_TAG_API_URL_TEMPLATE.format(tag=tag)
+
+
+def get_ollama_download_base(version_tag: str = PINNED_OLLAMA_VERSION) -> str:
+    tag = validate_ollama_version_tag(version_tag)
+    return OLLAMA_TAG_DOWNLOAD_BASE_TEMPLATE.format(tag=tag)
+
+
+def get_ollama_sha256sum_url(version_tag: str = PINNED_OLLAMA_VERSION) -> str:
+    return f"{get_ollama_download_base(version_tag)}/sha256sum.txt"
+
+
+def compute_file_sha256(path: str) -> str:
+    """Compute lowercase streaming SHA-256 hex digest for `path`."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower()
+
+
+def parse_sha256sum_manifest(manifest_text: str) -> Dict[str, str]:
+    """
+    Parse an Ollama `sha256sum.txt` file into `{asset_basename: lowercase_sha256}`.
+    Accepts `<64-hex>  <filename>`, `<64-hex> *<filename>`, and `./<filename>` prefixes.
+    """
+    parsed: Dict[str, str] = {}
+    for raw_line in str(manifest_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest = parts[0].strip().lower()
+        if not _SHA256_HEX_RE.match(digest):
+            continue
+        raw_name = parts[1].strip().lstrip("*").replace("\\", "/")
+        if raw_name.startswith("./"):
+            raw_name = raw_name[2:]
+        asset_name = posixpath.basename(raw_name)
+        if asset_name:
+            parsed[asset_name] = digest
+    return parsed
+
+
+def _validated_urlopen(req: urllib.request.Request, timeout: float):
+    """Ensure every URL opened by urllib uses strictly HTTP or HTTPS before opening."""
+    parsed = urllib.parse.urlparse(req.full_url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"Refusing non-HTTP(S) URL: {req.full_url!r}")
+    return urllib.request.urlopen(req, timeout=timeout)  # nosec B310
+
+
+def fetch_release_sha256_manifest(
+    release_tag: str = PINNED_OLLAMA_VERSION,
+    timeout: float = 30.0,
+) -> Dict[str, str]:
+    """Download and parse Ollama's official `sha256sum.txt` for a pinned `release_tag`."""
+    sums_url = get_ollama_sha256sum_url(release_tag)
+    req = urllib.request.Request(sums_url, headers={"User-Agent": USER_AGENT})
+    with _validated_urlopen(req, timeout=timeout) as resp:
+        raw_text = resp.read().decode("utf-8", errors="replace")
+    parsed = parse_sha256sum_manifest(raw_text)
+    if not parsed:
+        raise ValueError(f"No valid SHA-256 entries found in {sums_url}")
+    return parsed
+
+
+def verify_downloaded_archive_sha256(
+    archive_path: str,
+    asset_name: str,
+    release_tag: str = PINNED_OLLAMA_VERSION,
+    *,
+    expected_sha256: Optional[str] = None,
+    manifest_map: Optional[Dict[str, str]] = None,
+    allow_unverified_dev: bool = False,
+    timeout: float = 30.0,
+) -> Dict[str, Any]:
+    """
+    Fail-closed SHA-256 verification for a downloaded Ollama release archive.
+
+    Resolution priority:
+      1. Explicit `expected_sha256` argument (must be a valid 64-hex SHA-256 digest).
+      2. `PINNED_OLLAMA_SHA256[release_tag][asset_name]` (cross-checked against `manifest_map` if present).
+      3. `manifest_map[asset_name]` (or fetched `sha256sum.txt` for `release_tag`).
+
+    Raises ValueError on missing checksum, malformed digest, pinned/remote conflict, or
+    digest mismatch unless `allow_unverified_dev=True` is explicitly set.
+    """
+    tag = validate_ollama_version_tag(release_tag)
+    actual = compute_file_sha256(archive_path)
+
+    if allow_unverified_dev:
+        print(
+            f"[bundle_offline_ollama] WARNING: --allow-unverified-dev enabled; "
+            f"skipping SHA-256 verification for {asset_name} ({actual})!",
+            file=sys.stderr,
+        )
+        return {
+            "verified": False,
+            "actual_sha256": actual,
+            "expected_sha256": None,
+            "source": "allow_unverified_dev",
+        }
+
+    expected: Optional[str] = None
+    source = ""
+
+    if expected_sha256 is not None:
+        cleaned = str(expected_sha256).strip().lower()
+        if not _SHA256_HEX_RE.match(cleaned):
+            raise ValueError(f"Invalid --expected-sha256 digest for {asset_name}: {expected_sha256!r}")
+        expected = cleaned
+        source = "explicit_expected_sha256"
+    else:
+        pinned_digest = PINNED_OLLAMA_SHA256.get(tag, {}).get(asset_name)
+        remote_map = manifest_map
+        if remote_map is None and not pinned_digest:
+            try:
+                remote_map = fetch_release_sha256_manifest(tag, timeout=timeout)
+            except Exception as exc:
+                raise ValueError(
+                    f"Fail-closed SHA-256 gate: unable to fetch sha256sum.txt for Ollama {tag} "
+                    f"({exc}). Pass --expected-sha256 <64-hex> or --allow-unverified-dev for local dev."
+                ) from exc
+
+        remote_digest = (remote_map or {}).get(asset_name)
+        if pinned_digest and remote_digest and pinned_digest.lower() != remote_digest.lower():
+            raise ValueError(
+                f"SHA-256 supply-chain conflict for {asset_name} ({tag}): "
+                f"pinned={pinned_digest.lower()} != remote sha256sum.txt={remote_digest.lower()}"
+            )
+        if pinned_digest:
+            expected = pinned_digest.lower()
+            source = "pinned_checksum_map"
+        elif remote_digest:
+            expected = remote_digest.lower()
+            source = "upstream_sha256sum_txt"
+
+    if not expected or not _SHA256_HEX_RE.match(expected):
+        raise ValueError(
+            f"Fail-closed SHA-256 gate: no valid SHA-256 entry found for {asset_name} in Ollama {tag}. "
+            "Refusing to extract or execute unverified archive."
+        )
+
+    if actual != expected:
+        raise ValueError(
+            f"SHA-256 checksum mismatch for {asset_name} ({tag}): "
+            f"expected {expected}, got {actual}. Refusing to extract or execute archive."
+        )
+
+    return {
+        "verified": True,
+        "actual_sha256": actual,
+        "expected_sha256": expected,
+        "source": source,
+    }
 
 
 def detect_platform(override: Optional[str] = None) -> str:
@@ -257,38 +458,44 @@ def _build_github_headers(use_auth: bool = True) -> Dict[str, str]:
 
 def resolve_ollama_release_asset(
     target_platform: str,
+    *,
+    ollama_version: str = PINNED_OLLAMA_VERSION,
     timeout: float = 30.0,
 ) -> Dict[str, str]:
     """
-    Query `https://api.github.com/repos/ollama/ollama/releases/latest` (respecting
-    GITHUB_TOKEN/GH_TOKEN if set, automatically retrying unauthenticated on 401/403,
-    and falling back to GitHub Releases direct `/releases/latest/download/` URLs if
-    API rate limits apply).
+    Resolve a pinned Ollama release tag (`ollama_version`, default `PINNED_OLLAMA_VERSION`)
+    against `https://api.github.com/repos/ollama/ollama/releases/tags/<tag>` with direct
+    pinned-tag `/releases/download/<tag>/<asset>` fallback. Never resolves floating `latest`.
     """
+    tag = validate_ollama_version_tag(ollama_version)
     candidates = PLATFORM_ASSET_CANDIDATES[target_platform]
+    tag_api_url = get_ollama_tag_api_url(tag)
+    download_base = get_ollama_download_base(tag)
 
     release_data: Optional[Dict[str, Any]] = None
     attempts = [True, False] if _build_github_headers(True).get("Authorization") else [False]
     for use_auth in attempts:
         req = urllib.request.Request(
-            OLLAMA_LATEST_API_URL,
+            tag_api_url,
             headers=_build_github_headers(use_auth=use_auth),
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _validated_urlopen(req, timeout=timeout) as resp:
                 if resp.status == 200:
                     release_data = json.loads(resp.read().decode("utf-8"))
                     break
         except urllib.error.HTTPError as exc:
+            _log_suppressed(f"GitHub tag API query returned HTTP {exc.code} (use_auth={use_auth})", exc)
             if use_auth and exc.code in (401, 403):
                 # Token may be scoped to another repository; retry unauthenticated
                 continue
             break
-        except Exception:
+        except Exception as exc:
+            _log_suppressed(f"GitHub tag API query failed for Ollama {tag}", exc)
             break
 
     if isinstance(release_data, dict):
-        tag_name = str(release_data.get("tag_name") or "latest")
+        tag_name = str(release_data.get("tag_name") or tag)
         assets = release_data.get("assets") or []
         by_name = {
             str(a.get("name", "")): str(a.get("browser_download_url", ""))
@@ -301,33 +508,37 @@ def resolve_ollama_release_asset(
                     "release_tag": tag_name,
                     "asset_name": candidate,
                     "download_url": by_name[candidate],
-                    "resolution_source": "github_api",
+                    "sha256sum_url": get_ollama_sha256sum_url(tag_name),
+                    "resolution_source": "github_tag_api",
                 }
 
-    # Direct fallback URL resolution without hitting the REST rate-limited API
+    # Direct pinned-tag URL resolution without hitting the REST rate-limited API
     for candidate in candidates:
-        direct_url = f"{OLLAMA_LATEST_DOWNLOAD_BASE}/{candidate}"
+        direct_url = f"{download_base}/{candidate}"
         req = urllib.request.Request(direct_url, headers={"User-Agent": USER_AGENT}, method="HEAD")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _validated_urlopen(req, timeout=timeout) as resp:
                 final_url = resp.geturl()
-                tag_name = _extract_tag_from_download_url(final_url) or "latest"
+                resolved_tag = _extract_tag_from_download_url(final_url) or tag
                 return {
-                    "release_tag": tag_name,
+                    "release_tag": resolved_tag,
                     "asset_name": candidate,
                     "download_url": final_url,
-                    "resolution_source": "direct_redirect",
+                    "sha256sum_url": get_ollama_sha256sum_url(resolved_tag),
+                    "resolution_source": "pinned_direct_redirect",
                 }
-        except Exception:
+        except Exception as exc:
+            _log_suppressed(f"HEAD probe failed for pinned Ollama asset {direct_url}", exc)
             continue
 
-    # Last-resort static fallback (prefers .tgz on Linux if .tar.zst probe failed)
+    # Last-resort static pinned-tag fallback (prefers .tgz on Linux if .tar.zst probe failed)
     fallback_asset = candidates[-1]
     return {
-        "release_tag": "latest",
+        "release_tag": tag,
         "asset_name": fallback_asset,
-        "download_url": f"{OLLAMA_LATEST_DOWNLOAD_BASE}/{fallback_asset}",
-        "resolution_source": "direct_fallback",
+        "download_url": f"{download_base}/{fallback_asset}",
+        "sha256sum_url": get_ollama_sha256sum_url(tag),
+        "resolution_source": "pinned_direct_fallback",
     }
 
 
@@ -350,7 +561,7 @@ def download_file(url: str, dest_path: str, retries: int = 3, timeout: float = 1
     for attempt in range(1, retries + 1):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest_path, "wb") as out:
+            with _validated_urlopen(req, timeout=timeout) as resp, open(dest_path, "wb") as out:
                 shutil.copyfileobj(resp, out, length=1024 * 1024)
             if os.path.getsize(dest_path) > 0:
                 return dest_path
@@ -360,8 +571,8 @@ def download_file(url: str, dest_path: str, retries: int = 3, timeout: float = 1
             if os.path.exists(dest_path):
                 try:
                     os.unlink(dest_path)
-                except OSError:
-                    pass
+                except OSError as unlink_exc:
+                    _log_suppressed(f"Failed to remove partial download {dest_path}", unlink_exc)
             if attempt < retries:
                 time.sleep(3 * attempt)
     raise RuntimeError(f"Failed to download {url} after {retries} attempts: {last_exc}")
@@ -531,7 +742,7 @@ def extract_ollama_archive_safe(
                     # Drain trailing tar zero-padding blocks (> pipe buffer) before closing stdout
                     # so `zstd` finishes cleanly with exit code 0 instead of dying on SIGPIPE
                     while proc.stdout.read(1024 * 1024):
-                        pass
+                        continue
                     proc.stdout.close()
                     rc = proc.wait()
                     if rc != 0:
@@ -542,8 +753,8 @@ def extract_ollama_archive_safe(
                     if proc.stdout is not None:
                         try:
                             proc.stdout.close()
-                        except OSError:
-                            pass
+                        except OSError as close_exc:
+                            _log_suppressed("Failed closing zstd stdout pipe during error cleanup", close_exc)
                     if proc.poll() is None:
                         proc.kill()
                         proc.wait()
@@ -676,11 +887,11 @@ def _wait_for_ollama_server(host: str, proc: subprocess.Popen, timeout_seconds: 
             raise RuntimeError(f"Temporary `ollama serve` exited prematurely with code {proc.returncode}.")
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
+            with _validated_urlopen(req, timeout=2.0) as resp:
                 if resp.status == 200:
                     return
-        except Exception:
-            pass
+        except Exception as exc:
+            _log_suppressed(f"Waiting for temporary loopback Ollama server at {url}", exc)
         time.sleep(0.4)
     raise TimeoutError(f"Timed out after {timeout_seconds}s waiting for temporary `ollama serve` on {host}.")
 
@@ -801,27 +1012,28 @@ def pull_and_verify_model(
                 if tail.strip():
                     print("--- temporary ollama serve log tail ---", file=sys.stderr)
                     print(tail, file=sys.stderr)
-            except OSError:
-                pass
+            except OSError as log_exc:
+                _log_suppressed(f"Failed to read temporary ollama log {log_path}", log_exc)
         raise
     finally:
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
                 proc.wait(timeout=10)
-            except Exception:
+            except Exception as term_exc:
+                _log_suppressed("Temporary ollama serve terminate failed; escalating to kill", term_exc)
                 try:
                     proc.kill()
                     proc.wait(timeout=5)
-                except Exception:
-                    pass
+                except Exception as kill_exc:
+                    _log_suppressed("Temporary ollama serve kill failed", kill_exc)
         if os.name == "nt":
             time.sleep(0.5)
         try:
             if os.path.exists(log_path):
                 os.unlink(log_path)
-        except OSError:
-            pass
+        except OSError as rm_exc:
+            _log_suppressed(f"Failed to clean temporary ollama log {log_path}", rm_exc)
 
 
 def compute_directory_size_bytes(directory: str) -> int:
@@ -871,6 +1083,8 @@ def write_bundle_manifest(
     target_platform: str,
     asset_name: str = "",
     stripped_gpu_files: int = 0,
+    ollama_archive_sha256: str = "",
+    sha256_verified: bool = False,
 ) -> Dict[str, Any]:
     """Write `<out-dir>/BUNDLE_MANIFEST.json` and return the manifest dictionary."""
     os.makedirs(out_dir, exist_ok=True)
@@ -885,6 +1099,8 @@ def write_bundle_manifest(
         "platform": target_platform,
         "ollama_release_tag": ollama_release_tag,
         "ollama_asset_name": asset_name,
+        "ollama_archive_sha256": ollama_archive_sha256,
+        "sha256_verified": bool(sha256_verified),
         "model": model,
         "model_origin": get_model_origin(model),
         "commercial_safe": is_commercial_safe_model(model),
@@ -906,14 +1122,21 @@ def build_dry_run_plan(
     model: str,
     target_platform: str,
     cpu_only_eco: bool,
+    *,
+    ollama_version: str = PINNED_OLLAMA_VERSION,
+    allow_unverified_dev: bool = False,
 ) -> Dict[str, Any]:
     """Build a deterministic offline execution plan without performing network I/O."""
+    tag = validate_ollama_version_tag(ollama_version)
     abs_out = os.path.abspath(out_dir)
     candidates = list(PLATFORM_ASSET_CANDIDATES[target_platform])
+    download_base = get_ollama_download_base(tag)
     return {
         "dry_run": True,
         "builder_version": BUILDER_VERSION,
         "platform": target_platform,
+        "pinned_ollama_version": tag,
+        "release_tag": tag,
         "model": model,
         "model_origin": get_model_origin(model),
         "commercial_safe": is_commercial_safe_model(model),
@@ -922,9 +1145,12 @@ def build_dry_run_plan(
         "expected_binary": get_expected_ollama_binary(abs_out, target_platform),
         "models_dir": os.path.join(abs_out, "models"),
         "manifest_path": os.path.join(abs_out, "BUNDLE_MANIFEST.json"),
-        "release_api_url": OLLAMA_LATEST_API_URL,
+        "release_api_url": get_ollama_tag_api_url(tag),
+        "sha256sum_url": get_ollama_sha256sum_url(tag),
+        "sha256_verification_required": not bool(allow_unverified_dev),
+        "allow_unverified_dev": bool(allow_unverified_dev),
         "asset_candidates": candidates,
-        "fallback_urls": [f"{OLLAMA_LATEST_DOWNLOAD_BASE}/{name}" for name in candidates],
+        "fallback_urls": [f"{download_base}/{name}" for name in candidates],
         "gpu_strip_tokens": list(GPU_STRIP_TOKENS) if cpu_only_eco else [],
         "licenses": build_license_metadata(model),
         "airgapped_ready": True,
@@ -937,22 +1163,34 @@ def build_offline_bundle(
     target_platform: Optional[str] = None,
     cpu_only_eco: bool = True,
     dry_run: bool = False,
+    *,
+    ollama_version: str = PINNED_OLLAMA_VERSION,
+    expected_sha256: Optional[str] = None,
+    allow_unverified_dev: bool = False,
 ) -> Dict[str, Any]:
-    """Orchestrate downloading, filtering, model pre-packing, and manifest generation."""
+    """Orchestrate pinned download, fail-closed SHA-256 verification, extraction, model pull, and manifest."""
+    tag = validate_ollama_version_tag(ollama_version)
     resolved_platform = detect_platform(target_platform)
     abs_out = os.path.abspath(out_dir)
 
     if dry_run:
-        return build_dry_run_plan(abs_out, model, resolved_platform, cpu_only_eco)
+        return build_dry_run_plan(
+            abs_out,
+            model,
+            resolved_platform,
+            cpu_only_eco,
+            ollama_version=tag,
+            allow_unverified_dev=allow_unverified_dev,
+        )
 
-    asset_info = resolve_ollama_release_asset(resolved_platform)
+    asset_info = resolve_ollama_release_asset(resolved_platform, ollama_version=tag)
     asset_name = asset_info["asset_name"]
     download_url = asset_info["download_url"]
-    release_tag = asset_info["release_tag"]
+    release_tag = validate_ollama_version_tag(asset_info["release_tag"])
 
     print(
         f"[bundle_offline_ollama] Platform={resolved_platform} "
-        f"Tag={release_tag} Asset={asset_name} EcoCPU={cpu_only_eco} Model={model}"
+        f"PinnedTag={release_tag} Asset={asset_name} EcoCPU={cpu_only_eco} Model={model}"
     )
 
     with tempfile.TemporaryDirectory(prefix="mw_ollama_dl_") as tmp_dir:
@@ -961,6 +1199,18 @@ def build_offline_bundle(
         download_file(download_url, archive_path)
         dl_mb = os.path.getsize(archive_path) / (1024 * 1024)
         print(f"[bundle_offline_ollama] Downloaded {asset_name} ({dl_mb:.1f} MB)")
+
+        sha_result = verify_downloaded_archive_sha256(
+            archive_path,
+            asset_name,
+            release_tag,
+            expected_sha256=expected_sha256,
+            allow_unverified_dev=allow_unverified_dev,
+        )
+        print(
+            f"[bundle_offline_ollama] SHA-256 verification ({sha_result['source']}): "
+            f"verified={sha_result['verified']} sha256={sha_result['actual_sha256']}"
+        )
 
         if os.path.exists(abs_out):
             shutil.rmtree(abs_out)
@@ -997,6 +1247,8 @@ def build_offline_bundle(
         target_platform=resolved_platform,
         asset_name=asset_name,
         stripped_gpu_files=extract_stats["stripped_count"],
+        ollama_archive_sha256=sha_result["actual_sha256"],
+        sha256_verified=sha_result["verified"],
     )
     print(
         f"[bundle_offline_ollama] Ready! Total bundle size: {manifest['bundle_size_mb']:.2f} MB "
@@ -1009,7 +1261,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Build a rootless, air-gapped portable Ollama + open-source model bundle "
-            "for Multi-Writer."
+            "for Multi-Writer using a pinned Ollama release and fail-closed SHA-256 verification."
         )
     )
     parser.add_argument(
@@ -1021,6 +1273,22 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "--model",
         default=DEFAULT_MODEL,
         help=f"Ollama model tag to pre-pack for offline use (default: {DEFAULT_MODEL})",
+    )
+    parser.add_argument(
+        "--ollama-version",
+        default=PINNED_OLLAMA_VERSION,
+        help=f"Explicit pinned Ollama GitHub release tag (default: {PINNED_OLLAMA_VERSION}; floating 'latest' forbidden)",
+    )
+    parser.add_argument(
+        "--expected-sha256",
+        default=None,
+        help="Optional explicit 64-hex SHA-256 digest to enforce for the downloaded Ollama archive",
+    )
+    parser.add_argument(
+        "--allow-unverified-dev",
+        action="store_true",
+        default=False,
+        help="Local development ONLY: bypass fail-closed SHA-256 verification (never use in CI/releases)",
     )
     parser.add_argument(
         "--platform",
@@ -1053,6 +1321,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         target_platform=args.platform,
         cpu_only_eco=args.cpu_only_eco,
         dry_run=args.dry_run,
+        ollama_version=args.ollama_version,
+        expected_sha256=args.expected_sha256,
+        allow_unverified_dev=args.allow_unverified_dev,
     )
     if args.dry_run:
         print(json.dumps(result, indent=2))

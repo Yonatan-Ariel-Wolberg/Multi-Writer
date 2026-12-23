@@ -44,7 +44,10 @@ import zipfile
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from dataclasses import dataclass
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write, atomic_write_bytes
+
+_logger = get_logger("data_studio.dataset")
 
 
 # Whitelisted arithmetic AST operators only: ast.Pow (**) is deliberately omitted
@@ -405,13 +408,15 @@ class TabularDataset:
                     fv = float(v.replace(",", "").strip())
                     if math.isfinite(fv):
                         nums.append(fv)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    log_suppressed(_logger, f"Skipping non-numeric value in column '{col_name}'", exc)
         return nums
 
-    def get_stats(self, col_name: str) -> ColumnMetadata:
-        if col_name in self._stats_cache:
-            return self._stats_cache[col_name]
+    def get_stats(self, col_name: str, ddof: int = 1) -> ColumnMetadata:
+        eff_ddof = max(0, int(ddof))
+        cache_key: Any = col_name if eff_ddof == 1 else (col_name, eff_ddof)
+        if cache_key in self._stats_cache:
+            return self._stats_cache[cache_key]
 
         vals = self.get_column_values(col_name)
         col_type = self.col_types.get(col_name, "text")
@@ -428,7 +433,10 @@ class TabularDataset:
                 sorted_nums = sorted(nums)
                 n = len(sorted_nums)
                 median_v = (sorted_nums[n // 2] if n % 2 == 1 else (sorted_nums[n // 2 - 1] + sorted_nums[n // 2]) / 2.0)
-                variance = sum((x - mean_v) ** 2 for x in nums) / (n if n > 1 else 1)
+                if n > eff_ddof:
+                    variance = sum((x - mean_v) ** 2 for x in nums) / (n - eff_ddof)
+                else:
+                    variance = 0.0
                 std_dev = math.sqrt(variance)
             else:
                 min_v = max_v = mean_v = median_v = std_dev = None
@@ -453,7 +461,7 @@ class TabularDataset:
                 unique_count=unique_count
             )
 
-        self._stats_cache[col_name] = meta
+        self._stats_cache[cache_key] = meta
         return meta
 
     def sort_by(self, col_name: str, ascending: bool = True) -> 'TabularDataset':
@@ -515,8 +523,8 @@ class TabularDataset:
                 try:
                     val = float(str(raw).replace(",", "").strip())
                     groups[g_val].append(val)
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, f"Skipping non-numeric aggregate value in '{measure_col}'", exc)
 
         result = {}
         for k, vals in groups.items():
@@ -571,8 +579,8 @@ class TabularDataset:
             elif m_idx < len(r):
                 try:
                     cell_buckets[key].append(float(str(r[m_idx]).replace(",", "").strip()))
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, f"Skipping non-numeric cross_tabulate value in '{measure_col}'", exc)
 
         matrix: List[List[float]] = []
         for rh in row_headers:
@@ -1152,10 +1160,28 @@ class TabularDataset:
 class TabularDataLoader:
     """Universal reader for CSV, TSV, and Excel spreadsheets with zero external dependencies."""
 
+    _OLE2_MAGIC = b"\xd0\xcf\x11\xe0"
+
+    @classmethod
+    def _is_ole2_legacy_xls(cls, file_path: str) -> bool:
+        """Detects legacy OLE2 Compound Document binary `.xls` magic header."""
+        try:
+            with open(file_path, "rb") as fh:
+                return fh.read(4) == cls._OLE2_MAGIC
+        except OSError as exc:
+            log_suppressed(_logger, f"Could not inspect file magic header for {file_path}", exc)
+            return False
+
     @classmethod
     def load_file(cls, file_path: str, sheet_name: Optional[str] = None) -> TabularDataset:
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError(f"File not found: {file_path}")
+
         ext = os.path.splitext(file_path)[1].lower()
         base_name = os.path.basename(file_path)
+
+        if cls._is_ole2_legacy_xls(file_path) or ext == ".xls":
+            raise ValueError("Legacy binary .xls format is not supported; please save as .xlsx or .csv.")
 
         if ext in (".xlsx", ".xlsm", ".xltx"):
             return cls.load_excel(file_path, sheet_name=sheet_name)
@@ -1630,8 +1656,8 @@ class TabularDataLoader:
             n_rows = table.num_rows
             rows = [[pydict[c][i] for c in cols] for i in range(n_rows)]
             return TabularDataset(name=base_name, columns=cols, rows=rows)
-        except ImportError:
-            pass
+        except ImportError as exc:
+            log_suppressed(_logger, "Optional pyarrow backend unavailable for Parquet import", exc)
 
         try:
             import duckdb  # type: ignore
@@ -1644,7 +1670,7 @@ class TabularDataLoader:
                 return TabularDataset(name=base_name, columns=cols, rows=rows)
             finally:
                 con.close()
-        except ImportError:
-            pass
+        except ImportError as exc:
+            log_suppressed(_logger, "Optional duckdb backend unavailable for Parquet import", exc)
 
         raise ImportError("Reading Parquet files requires optional dependency 'pyarrow' or 'duckdb'.")

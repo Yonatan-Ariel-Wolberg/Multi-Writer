@@ -1,8 +1,8 @@
-# Multi-Writer v1.3.0 — Security, CI/CD Supply Chain & Commercial Licensing Guide
+# Multi-Writer v1.4.0 — Security, CI/CD Supply Chain & Commercial Licensing Guide
 
 > **Navigation:** [Documentation Index](../DOCUMENTATION_INDEX.md) · [User Guide](USER_GUIDE.md) · [Offline AI & Skills](OFFLINE_AI_AND_SKILLS.md) · [Architecture & API](ARCHITECTURE_AND_API.md)
 
-Multi-Writer v1.3.0 is engineered to meet **commercial open-source redistribution standards** and **verifiable software supply-chain security** out of the box. This guide documents the license matrix, LGPLv3 dynamic-linking obligations, supply-chain hardening controls, GitHub Actions CI & release pipelines, local test execution, and `denet` computational profiling.
+Multi-Writer v1.4.0 is engineered to meet **commercial open-source redistribution standards** and **verifiable software supply-chain security** out of the box. This guide documents the license matrix, LGPLv3 dynamic-linking obligations, supply-chain hardening controls, GitHub Actions CI & release pipelines, local test execution, and `denet` computational profiling.
 
 ---
 
@@ -24,7 +24,7 @@ No strong-copyleft (`GPLv3` / `AGPLv3`) packages are shipped in official Multi-W
 ### Commercial Distributor Obligations (`THIRD_PARTY_NOTICES.md`)
 When redistributing Multi-Writer desktop bundles commercially or internally:
 1. **Preserve `--onedir` Dynamic Linking:** Keep `PySide6` and Qt 6 shared libraries dynamically linked and replaceable inside the distribution folder (do not repackage into `--onefile` without providing an LGPLv3 relinking mechanism).
-2. **Ship Legal Notices:** Retain `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SECURITY.md` alongside the packaged application (automated by `build_windows.bat`, `build_macos.sh`, `build_unix.sh`, `installer/setup.iss`, and `.github/workflows/build-release.yml`).
+2. **Ship Legal Notices:** Retain `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, and the verbatim `licenses/` texts (`LGPL-3.0.txt`, `GPL-3.0.txt`, `APACHE-2.0.txt`) alongside the packaged application (automated by `build_windows.bat`, `build_macos.sh`, `build_unix.sh`, `installer/setup.iss`, `installer_gui.py`, and `.github/workflows/build-release.yml`).
 3. **Verify Binding Cleanliness:** Run the runtime audit check before shipping any custom build:
    ```bash
    python3 -c "from multi_writer.ui.qt_compat import get_qt_binding_info; info = get_qt_binding_info(); print(info); assert info['commercial_safe']"
@@ -52,14 +52,14 @@ flowchart LR
 ### Summary of Active Controls
 | Security Control | Implementation | Verification Command / Policy |
 |---|---|---|
-| **ClamAV Malware Scan Gate** | Runs `freshclam` + `clamscan --recursive --infected --max-filesize=500M --max-scansize=500M` on Linux lean/Offline-AI archives AND on all downloaded cross-platform assets in `publish-checksums` before publishing `SHA256SUMS.txt` | Release job fails immediately if any signature matches |
+| **ClamAV Malware Scan Gate** | Runs `freshclam` (failing closed if no valid local ClamAV DB exists) + `clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M` on uncompressed Linux lean/Offline-AI staging trees BEFORE archiving AND on unpacked cross-platform release payloads in `publish-checksums` | Release job fails immediately on any signature match or scan-cap exceedance |
 | **SLSA Build Provenance** | `actions/attest-build-provenance@v4` (`id-token: write`, `attestations: write`) attests all platform Lean + Offline-AI archives, `Multi-Writer-Setup.exe`, `Multi-Writer-sbom.spdx.json`, and `SHA256SUMS.txt` | `gh attestation verify <asset> -R Yonatan-Ariel-Wolberg/Multi-Writer` |
-| **SPDX 2.3 SBOM** | Pure-Python CI generator emits `Multi-Writer-sbom.spdx.json` enumerating Multi-Writer, `PySide6` (`LGPL-3.0-only`), portable Ollama (`MIT`), `smollm2:1.7b` (`Apache-2.0`), all PyPI packages, and SHA-256 digests of every release binary | Download `Multi-Writer-sbom.spdx.json` from GitHub Releases |
-| **Fail-Closed Checksum Installers** | `install.ps1` and `install.sh` (mirrored byte-for-byte in `docs/`) verify downloaded installers against `SHA256SUMS.txt` and **abort on missing/mismatched checksums** unless `-SkipChecksum` / `--skip-checksum` is explicitly passed | `sha256sum --ignore-missing -c SHA256SUMS.txt` or PowerShell `Get-FileHash` |
-| **Immutable GitHub Releases & Signed Commits** | Repository rulesets protect `main` and `v*` tags, require signed commits/tags, and lock published releases against silent post-release replacement | See [SECURITY.md](../../SECURITY.md) Section 6 |
-| **Code Ownership (`.github/CODEOWNERS`)** | Protects `*`, `/.github/`, `/.github/workflows/`, `/installer/`, `/install.{sh,ps1}`, `/docs/install.{sh,ps1}`, `/uninstall.{sh,ps1}`, `/scripts/`, `/multi_writer/ai/`, `/SECURITY.md`, and `/THIRD_PARTY_NOTICES.md` with `@Yonatan-Ariel-Wolberg` | Enforced on PR merges |
-| **SAST, CVE & Secret Scanning** | `bandit -r multi_writer multiwriter -lll -ii -s B324` (skipping only non-cryptographic 8-char OOXML bookmark suffix in `latex_ast.py`), `pip-audit --local --skip-editable`, and regex secret scan across all `git ls-files` | Runs on every push/PR in `ci.yml` (`security-sast-and-audit`) |
-| **Zero Actions Artifact Storage** | Neither `ci.yml` nor `build-release.yml` uses `actions/upload-artifact`; release binaries stream directly via `gh release upload --clobber` | Prevents GitHub Free-tier 500 MB storage exhaustion |
+| **SPDX 2.3 SBOM** | Pure-Python CI generator installs `requirements.lock` and emits `Multi-Writer-sbom.spdx.json` with exact installed `PySide6`/`PySide6-Addons`/`shiboken6`/`plotly` versions, pinned `PINNED_OLLAMA_VERSION`, valid SPDX license expressions, valid `ReleaseAsset GENERATED_FROM Multi-Writer` relationships, and SHA-256 digests of every release binary | Download `Multi-Writer-sbom.spdx.json` from GitHub Releases |
+| **Fail-Closed Checksum & Arch-Safe Installers** | `install.ps1` and `install.sh` (mirrored byte-for-byte in `docs/`) check CPU architecture before downloading binaries, verify installers against `SHA256SUMS.txt`, refuse automatic unverified `git clone` fallback (requiring explicit `--source` / `-FromSource`), and abort on missing/mismatched checksums unless `-SkipChecksum` / `--skip-checksum` is explicitly passed | `sha256sum --ignore-missing -c SHA256SUMS.txt` or PowerShell `Get-FileHash` |
+| **Immutable GitHub Releases & Signed Commits** | Repository rulesets protect `main` and `v*` tags, require signed commits/tags, and `prepare-release` aborts if an existing stable release tag would be overwritten (`allow_overwrite_prerelease` applies strictly to `-rc`/`-beta`/`-alpha` tags) | See [SECURITY.md](../../SECURITY.md) Section 6 |
+| **Code Ownership & Dependabot** | `.github/CODEOWNERS` protects critical workflows/installers/scripts/notices; `.github/dependabot.yml` enforces weekly `pip` + `github-actions` security update PRs | Enforced on PR merges |
+| **SAST, CVE & Secret Scanning** | `bandit -r multi_writer multiwriter scripts installer_gui.py -lll -ii -s B324` + `bandit -r scripts installer_gui.py -ll -ii -s B310`, `pip-audit` across the locked `PySide6`/`plotly` environment AND `requirements.lock`, `scripts/verify_lockfile.py` PEP 508 Python 3.9–3.12 verification, and regex secret scan across all `git ls-files` | Runs on every push/PR in `ci.yml` (`security-sast-and-audit`) |
+| **Zero Actions Artifact Storage** | Neither `ci.yml` nor `build-release.yml` uses `actions/upload-artifact`; release binaries stream directly via `gh release upload` | Prevents GitHub Free-tier 500 MB storage exhaustion |
 
 ---
 
@@ -88,16 +88,16 @@ Triggered on `push` to `main`, `pull_request` to `main`, and `workflow_dispatch`
 Triggered on `push` (`main` & `v*` tags), `pull_request`, and `workflow_dispatch` with top-level `permissions: contents: read` (elevating `contents: write`, `id-token: write`, and `attestations: write` strictly inside trusted release jobs):
 
 1. **`test`:** Cross-version Python `3.10` / `3.12` unit test gate.
-2. **`prepare-release`:** Creates or reuses the target GitHub Release (`v*` tag or `v1.3.0` on manual dispatch).
+2. **`prepare-release`:** Enforces the immutable release guard and creates the target GitHub Release (`v*` tag or `inputs.release_tag`, defaulting to `v1.4.0` on manual dispatch; aborts if an existing stable release tag would be overwritten).
 3. **`build` (`windows-latest`, `macos-latest`, `ubuntu-latest`):**
-   - Installs `requirements.txt` (`PySide6`), runs platform unit tests under `QT_QPA_PLATFORM=offscreen`, generates platform icons (`scripts/generate_icons.py`), and packages `--onedir` standalone binaries excluding `PyQt6`.
+   - Installs `requirements.lock` (`PySide6`), runs platform unit tests under `QT_QPA_PLATFORM=offscreen`, generates platform icons (`scripts/generate_icons.py`), packages `--onedir` standalone binaries (including `markdown.extensions`, `pybtex`, and `plotly` data, excluding `PyQt6`), and executes a real **Frozen Binary Launch Smoke Test**.
    - On Windows, compiles `dist/Multi-Writer-Setup.exe` with Inno Setup (`installer/setup.iss`).
-   - Bundles `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, and platform `uninstall.{ps1,sh}` into each archive, runs Linux ClamAV scan, uploads Lean archives directly via `gh release upload`.
-   - Runs `scripts/bundle_offline_ollama.py --model smollm2:1.7b --cpu-only-eco` (unsetting repo-scoped `GH_TOKEN`/`GITHUB_TOKEN` when calling `ollama/ollama` API), verifies archive size `< 2,000,000,000` bytes, scans with ClamAV, and uploads `*-OfflineAI.{zip,tar.gz}`.
+   - Bundles `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `licenses/`, and platform `uninstall.{ps1,sh}` into each archive (preserving macOS `.framework` symlinks via `zip -y`), scans uncompressed Linux staging trees with ClamAV `--alert-exceeds-max=yes`, and uploads Lean archives directly via `gh release upload`.
+   - Runs `scripts/bundle_offline_ollama.py --model smollm2:1.7b --cpu-only-eco` (pinned to `PINNED_OLLAMA_VERSION` with fail-closed SHA-256 verification against Ollama's `sha256sum.txt`), re-signs macOS `.app` ad-hoc (`codesign --force --deep --sign -`), scans the uncompressed Linux Offline-AI tree with ClamAV `--alert-exceeds-max=yes`, verifies archive size `< 2,000,000,000` bytes, and uploads `*-OfflineAI.{zip,tar.gz}`.
    - Generates **SLSA Build Provenance** attestations for all platform binaries via `actions/attest-build-provenance@v4`.
 4. **`publish-checksums` (`ubuntu-latest`):**
-   - Downloads all built Windows/macOS/Linux assets and runs a **full cross-platform ClamAV scan gate**.
-   - Generates and uploads `Multi-Writer-sbom.spdx.json` (SPDX 2.3), merges per-platform hashes into combined `SHA256SUMS.txt`, deletes temporary `SHA256SUMS-<platform>.txt` fragments, and generates final SLSA attestations for `Multi-Writer-sbom.spdx.json` and `SHA256SUMS.txt`.
+   - Installs `requirements.lock`, downloads all built Windows/macOS/Linux assets, safely unpacks archives into component trees, and runs a **full cross-platform ClamAV scan gate (`--alert-exceeds-max=yes`)**.
+   - Generates and uploads accurate `Multi-Writer-sbom.spdx.json` (SPDX 2.3), merges per-platform hashes into combined `SHA256SUMS.txt`, deletes temporary `SHA256SUMS-<platform>.txt` fragments, and generates final SLSA attestations for `Multi-Writer-sbom.spdx.json` and `SHA256SUMS.txt`.
 
 ---
 
@@ -123,9 +123,12 @@ QT_QPA_PLATFORM=offscreen PYTHONUTF8=1 xvfb-run -a python3 -m unittest \
   tests/test_phase0_gui_data_hardening.py \
   tests/test_v130_full_integration.py -v
 
-# 4. Local SAST & CVE checks (matches ci.yml)
-bandit -r multi_writer multiwriter -lll -ii -s B324
+# 4. Local SAST, lockfile & CVE checks (matches ci.yml)
+python3 scripts/verify_lockfile.py
+bandit -r multi_writer multiwriter scripts installer_gui.py -lll -ii -s B324
+bandit -r scripts installer_gui.py -ll -ii -s B310
 pip-audit --local --skip-editable
+pip-audit -r requirements.lock
 ```
 
 ### 4.2 Computational Health Profiling with `denet` & `scripts/benchmark_denet.py`

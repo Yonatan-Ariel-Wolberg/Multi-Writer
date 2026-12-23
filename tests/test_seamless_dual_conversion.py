@@ -541,8 +541,16 @@ Precision & 0.9850 \\
             self.assertTrue(summary["pdf_compile"]["passed"], f"docx-exact PDF failed: {summary['pdf_compile']}")
             self.assertTrue(summary["docx_build"]["passed"])
             self.assertTrue(summary["openxml_audit"]["passed"], f"OpenXML failed: {summary['openxml_audit']['findings']}")
-            self.assertTrue(summary["parity_audit"]["passed"], f"Parity failed: {summary['parity_audit']['findings']}")
-            self.assertTrue(summary["certified"])
+            if summary["pdf_engine_used"] == "docx-exact":
+                self.assertTrue(summary["parity_audit"]["passed"], f"Parity failed: {summary['parity_audit']['findings']}")
+                self.assertEqual(summary["parity_tier"], "full")
+                self.assertTrue(summary["certified"])
+            else:
+                # Honest non-certification when LibreOffice is absent and builtin PDF flattens tables
+                self.assertEqual(summary["parity_tier"], "text_only_fallback")
+                self.assertFalse(summary["certified"])
+                self.assertIn("flattened_tables", summary["degraded_features"])
+                self.assertTrue(summary["certification_reason"])
 
             # Verify parity auditor strictly catches raw TikZ leakage if present in a mutated DOCX
             bad_docx = os.path.join(tmp, "leaked_tikz.docx")
@@ -633,16 +641,25 @@ Precision & 0.9850 \\
                 )
 
             self.assertEqual(summary["pdf_engine_used"], "builtin")
+            self.assertEqual(summary["parity_tier"], "text_only_fallback")
             self.assertIsInstance(summary["layout_geometry"], dict)
             self.assertEqual(summary["layout_geometry"]["paper_size"], "a4paper")
             self.assertTrue(summary["pdf_compile"]["passed"], f"Bare-PC PDF failed: {summary['pdf_compile']}")
+            self.assertGreaterEqual(summary["pdf_compile"]["pdf_images"], 1, "Built-in PDF should embed real figure PNGs")
             self.assertTrue(summary["docx_build"]["passed"], f"Bare-PC DOCX failed: {summary['docx_build']}")
             self.assertTrue(summary["openxml_audit"]["passed"], f"OpenXML audit failed: {summary['openxml_audit']['findings']}")
-            self.assertTrue(summary["parity_audit"]["passed"], f"Parity audit failed: {summary['parity_audit']['findings']}")
-            self.assertTrue(summary["certified"], f"Dual compile was not certified: {summary}")
+            # Text/figure-label parity metrics remain clean, while full visual certification is honestly withheld
+            self.assertEqual(summary["parity_audit"]["missing_figures"], [])
+            self.assertEqual(summary["parity_audit"]["missing_tables"], [])
+            self.assertEqual(summary["parity_audit"]["leaked_latex_tokens"], [])
+            self.assertGreaterEqual(summary["parity_audit"]["pdf_images"], 1)
+            self.assertFalse(summary["certified"], "Built-in fallback with flattened tables/images must NEVER self-certify True")
+            self.assertIn("flattened_tables", summary["degraded_features"])
+            self.assertTrue(summary["certification_reason"])
 
-            # Verify parity audit report records pdf_engine_used & layout_geometry
+            # Verify parity audit report records pdf_engine_used, parity_tier & layout_geometry
             self.assertEqual(summary["parity_audit"]["pdf_engine_used"], "builtin")
+            self.assertEqual(summary["parity_audit"]["parity_tier"], "text_only_fallback")
             self.assertIn("pdf", summary["parity_audit"]["layout_geometry"])
             self.assertIn("docx", summary["parity_audit"]["layout_geometry"])
 
@@ -652,16 +669,37 @@ Precision & 0.9850 \\
             self.assertGreaterEqual(len(bare_reader.pages), 2)
             self.assertAlmostEqual(float(bare_reader.pages[0].mediabox.width) / 72.0, 210.0 / 25.4, delta=0.05)
 
-            # Verify CLI `multiwriter dual --pdf-engine builtin` succeeds end-to-end
+            # Verify CLI `multiwriter dual --pdf-engine builtin` reports honest non-certification (rc=1)
+            # when tables/visuals are present in built-in fallback mode, and certifies (rc=0) on pure prose!
             cli_out = os.path.join(tmp, "cli_dual_out")
             rc = cli_main(["dual", tex_path, "-o", cli_out, "--stem", "cli_test", "--pdf-engine", "builtin"])
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, 1)
             rep_path = os.path.join(cli_out, "cli_test_parity_report.json")
             self.assertTrue(os.path.isfile(rep_path))
             with open(rep_path, "r", encoding="utf-8") as fh:
                 rep_json = json.load(fh)
             self.assertEqual(rep_json["pdf_engine_used"], "builtin")
-            self.assertTrue(rep_json["certified"])
+            self.assertEqual(rep_json["parity_tier"], "text_only_fallback")
+            self.assertFalse(rep_json["certified"])
+
+            # Pure-prose document (zero images, zero tables, zero OMML math) cleanly verifies text-only fallback
+            prose_tex = os.path.join(tmp, "pure_prose.tex")
+            with open(prose_tex, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "\\documentclass[11pt, a4paper]{article}\n"
+                    "\\begin{document}\n"
+                    "\\section{Introduction}\n"
+                    f"{para_block}\n"
+                    "\\end{document}\n"
+                )
+            cli_prose_out = os.path.join(tmp, "cli_prose_out")
+            rc_prose = cli_main(["dual", prose_tex, "-o", cli_prose_out, "--stem", "prose_test", "--pdf-engine", "builtin"])
+            self.assertEqual(rc_prose, 0)
+            with open(os.path.join(cli_prose_out, "prose_test_parity_report.json"), "r", encoding="utf-8") as fh:
+                prose_rep = json.load(fh)
+            self.assertEqual(prose_rep["parity_tier"], "text_only_fallback")
+            self.assertEqual(prose_rep["degraded_features"], [])
+            self.assertTrue(prose_rep["certified"])
 
 
 if __name__ == "__main__":

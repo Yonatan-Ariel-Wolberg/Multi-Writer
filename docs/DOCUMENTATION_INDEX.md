@@ -1,6 +1,6 @@
-# Multi-Writer v1.3.0 — Documentation Index
+# Multi-Writer v1.4.0 — Documentation Index
 
-Welcome to the official documentation hub for **Multi-Writer v1.3.0** — the rootless, offline-first academic, scientific, and creative writing studio uniting Scrivener-style long-form organization, Overleaf Pro LaTeX, Dual-Engine LaTeX PDF ↔ ISO/IEC 29500 Microsoft Word (`.docx`) parity compilation, Obsidian Knowledge Graphs, multi-format publishing, R/Stata/Biostatistics Data Studio, and an air-gapped Apache-2.0 Offline AI Skill Engine.
+Welcome to the official documentation hub for **Multi-Writer v1.4.0** — the rootless, offline-first academic, scientific, and creative writing studio uniting Scrivener-style long-form organization, Overleaf Pro LaTeX, Dual-Engine LaTeX PDF ↔ ISO/IEC 29500 Microsoft Word (`.docx`) parity compilation, Obsidian Knowledge Graphs, multi-format publishing, R/Stata/Biostatistics Data Studio, and an air-gapped Apache-2.0 Offline AI Skill Engine.
 
 ---
 
@@ -16,7 +16,7 @@ Welcome to the official documentation hub for **Multi-Writer v1.3.0** — the ro
 ### Repository Core Documents
 - **[README.md](../README.md)** — Project overview, quick-start installation, and release links
 - **[SECURITY.md](../SECURITY.md)** — Vulnerability reporting, end-user SHA-256 / SLSA / SBOM / ClamAV verification steps, and repository hardening
-- **[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)** — Complete LGPLv3 dynamic-linking, Apache-2.0, MIT, BSD, and PSF-2.0 notices
+- **[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)** — Complete LGPLv3 dynamic-linking, Apache-2.0, MIT (incl. KaTeX), BSD, and PSF-2.0 notices with local copies in `licenses/` (`LGPL-3.0.txt`, `GPL-3.0.txt`, `APACHE-2.0.txt`)
 - **[LICENSE](../LICENSE)** — MIT License for Multi-Writer core codebases
 
 ---

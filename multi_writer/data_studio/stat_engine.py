@@ -29,8 +29,11 @@ import math
 from typing import List, Dict, Any, Optional, Tuple, Callable, Union
 from dataclasses import dataclass, field
 
+from ..core.logging_utils import get_logger, log_suppressed
 from .dataset import TabularDataset
 from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
+
+_logger = get_logger("data_studio.stat_engine")
 
 
 # ==============================================================================
@@ -663,32 +666,72 @@ class ExcelEngine:
             if match:
                 try:
                     total += float(sum_range[i])
-                except (ValueError, TypeError):
-                    pass
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, "Skipping non-numeric value in ExcelEngine.SUMIF", exc)
         return total
 
     @staticmethod
-    def PMT(rate: float, nper: int, pv: float, fv: float = 0.0, end_period: bool = True) -> float:
-        """Calculates loan payment per period (Excel PMT). Returns absolute payment magnitude."""
+    def PMT(
+        rate: float,
+        nper: int,
+        pv: float,
+        fv: float = 0.0,
+        end_period: bool = True,
+        *,
+        signed: bool = False,
+    ) -> float:
+        """
+        Calculates periodic loan payment (Excel PMT).
+
+        Sign convention:
+            - Default ``signed=False`` returns the positive payment magnitude (``abs(pmt)``),
+              matching retail loan calculator displays and existing Data Studio tests.
+            - Pass ``signed=True`` to match Excel / ``CalcWorkbook`` signed cashflow semantics
+              (negative outflow for positive present value ``pv``).
+        """
+        if nper <= 0:
+            raise ValueError("Number of periods (nper) must be positive")
         if rate == 0:
-            return abs((pv + fv) / nper)
-        pvif = (1.0 + rate) ** nper
-        pmt = (rate / (pvif - 1.0)) * (pv * pvif + fv)
-        if not end_period:
-            pmt /= (1.0 + rate)
-        return abs(pmt)
+            raw_pmt = -(pv + fv) / nper
+        else:
+            pvif = (1.0 + rate) ** nper
+            if pvif == 1.0:
+                raise ValueError("Invalid rate/nper combination causing zero annuity factor")
+            raw_pmt = -(rate / (pvif - 1.0)) * (pv * pvif + fv)
+            if not end_period:
+                raw_pmt /= (1.0 + rate)
+        return raw_pmt if signed else abs(raw_pmt)
 
     @staticmethod
-    def NPV(rate: float, *values: Any, **kwargs) -> float:
-        """Net Present Value (Excel NPV)."""
+    def NPV(
+        rate: float,
+        *values: Any,
+        discount_initial: Optional[bool] = None,
+        **kwargs,
+    ) -> float:
+        """
+        Calculates Net Present Value.
+
+        Cashflow timing convention:
+            - Default ``discount_initial=None`` preserves financial project-valuation ergonomics:
+              when ``flows[0] < 0`` it is treated as an undiscounted ``t=0`` initial outlay and
+              subsequent flows are discounted from ``t=1``; otherwise all flows discount from ``t=1``.
+            - Pass ``discount_initial=True`` to strictly match Excel / ``CalcWorkbook`` ``=NPV()``
+              semantics (every cashflow discounted starting at ``t=1``).
+            - Pass ``discount_initial=False`` to always keep ``flows[0]`` undiscounted at ``t=0``.
+        """
+        if rate <= -1.0:
+            raise ValueError("Discount rate must be greater than -1.0")
         if "cash_flows" in kwargs:
-            flows = kwargs["cash_flows"]
+            flows = list(kwargs["cash_flows"])
         elif values and isinstance(values[0], (list, tuple)):
             flows = list(values[0])
         else:
             flows = list(values)
-        # When flows[0] < 0, treat it as an undiscounted t=0 initial outlay and discount inflows from t=1
-        if flows and flows[0] < 0:
+        if not flows:
+            return 0.0
+        treat_first_as_t0 = (flows[0] < 0) if discount_initial is None else (not discount_initial)
+        if treat_first_as_t0:
             return flows[0] + sum(val / ((1.0 + rate) ** i) for i, val in enumerate(flows[1:], 1))
         return sum(val / ((1.0 + rate) ** (i + 1)) for i, val in enumerate(flows))
 
@@ -1198,8 +1241,8 @@ def mann_whitney_u(
             u1 = float(sc_res.statistic)
             u2 = n1 * n2 - u1
             p_val = float(sc_res.pvalue)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "scipy.stats.mannwhitneyu fallback to pure-Python", exc)
 
     return {
         "test": "Mann-Whitney U test",
@@ -1314,8 +1357,8 @@ def wilcoxon_signed_rank(
         try:
             sc_res = _scipy_stats.wilcoxon(nz, alternative=alt)
             p_val = float(sc_res.pvalue)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "scipy.stats.wilcoxon fallback to pure-Python", exc)
 
     return {
         "test": "Wilcoxon signed-rank test",
@@ -1983,8 +2026,8 @@ def shapiro_wilk_approx(x: List[float], use_scipy: bool = True) -> Dict[str, Any
                 "n": n,
                 "is_normal_05": bool(sc_p >= 0.05),
             }
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "scipy.stats.shapiro fallback to pure-Python", exc)
 
     # Pure-Python Blom normal order scores + Royston (1992) log-W normal approximation
     m = [StatDistributions.qnorm((i + 1 - 0.375) / (n + 0.25)) for i in range(n)]

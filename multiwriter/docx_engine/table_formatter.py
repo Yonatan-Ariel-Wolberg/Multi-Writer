@@ -20,17 +20,88 @@ Key Invariants & Design Notes:
       overriding `Normal` font sizes, preventing #38 body font-drift failures.
 """
 
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.oxml import parse_xml
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 from multiwriter.docx_engine.styles import add_bookmarks_to_paragraph, append_styled_run_or_hyperlink
 from multiwriter.parser.latex_ast import parse_latex_to_runs, clean_plain_text
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.docx_engine.table_formatter")
+except Exception:
+    _logger = logging.getLogger("multiwriter.docx_engine.table_formatter")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+def append_seq_caption_prefix(
+    paragraph,
+    seq_name: str,
+    num_str: str,
+    *,
+    font_name: str = "Calibri",
+    font_size_pt: float = 9.5,
+    color_rgb: Tuple[int, int, int] = (30, 58, 138),
+    suffix: str = ": ",
+) -> None:
+    """Append a bold caption prefix with a real ISO/IEC 29500 Word `SEQ` field code.
+
+    Emits e.g. `Figure ` + `[prefix.]` + `{ SEQ Figure \\* ARABIC }` (with cached display
+    value) + `: ` so Microsoft Word's auto-updating `TOC \\h \\z \\c "Figure"` and
+    `TOC \\h \\z \\c "Table"` fields populate LOF/LOT cleanly on open instead of wiping them.
+    """
+    seq_clean = (seq_name or "Figure").strip()
+    num_clean = (num_str or "").strip()
+
+    def _add_styled_caption_run(text: str) -> None:
+        r = paragraph.add_run(text)
+        r.bold = True
+        r.font.name = font_name
+        r.font.size = Pt(font_size_pt)
+        r.font.color.rgb = RGBColor(*color_rgb)
+        for t_el in r._r.findall(qn("w:t")):
+            if text and (text[0].isspace() or text[-1].isspace()):
+                t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+
+    def _append_fld_char(fld_type: str) -> None:
+        r_el = OxmlElement("w:r")
+        fc = OxmlElement("w:fldChar")
+        fc.set(qn("w:fldCharType"), fld_type)
+        r_el.append(fc)
+        paragraph._p.append(r_el)
+
+    def _append_instr(instr: str) -> None:
+        r_el = OxmlElement("w:r")
+        it = OxmlElement("w:instrText")
+        it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        it.text = f" {instr} "
+        r_el.append(it)
+        paragraph._p.append(r_el)
+
+    _add_styled_caption_run(f"{seq_clean} ")
+    if "." in num_clean:
+        ch_prefix, seq_val = num_clean.rsplit(".", 1)
+        _add_styled_caption_run(f"{ch_prefix}.")
+    else:
+        seq_val = num_clean or "1"
+
+    _append_fld_char("begin")
+    _append_instr(f"SEQ {seq_clean} \\* ARABIC")
+    _append_fld_char("separate")
+    _add_styled_caption_run(seq_val)
+    _append_fld_char("end")
+
+    if suffix:
+        _add_styled_caption_run(suffix)
 
 
 def _normalize_row_entry(row: Any) -> Tuple[str, List[Tuple[str, int, int]]]:
@@ -78,6 +149,7 @@ def format_docx_table(
     raw_caption: Optional[str] = None,
     labels: Optional[List[str]] = None,
     bookmark_state: Optional[Dict[str, Any]] = None,
+    header_row_count: Optional[int] = None,
 ) -> None:
     """Format and append a fully styled native OpenXML table to the document."""
     if not rows:
@@ -101,11 +173,15 @@ def format_docx_table(
         pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
         if tab_num:
-            r_pre = p_cap.add_run(f"Table {tab_num}: ")
-            r_pre.bold = True
-            r_pre.font.name = "Calibri"
-            r_pre.font.size = Pt(9.5)
-            r_pre.font.color.rgb = RGBColor(30, 58, 138)
+            append_seq_caption_prefix(
+                p_cap,
+                "Table",
+                tab_num,
+                font_name="Calibri",
+                font_size_pt=9.5,
+                color_rgb=(30, 58, 138),
+                suffix=": ",
+            )
 
         runs_cap = parse_latex_to_runs(
             cap_source,
@@ -142,6 +218,27 @@ def format_docx_table(
 
         c_cursor = 0
         for txt, cspan, rspan in cells:
+            # Consume empty LaTeX '&' follower cell(s) beneath an active vertical \multirow span
+            # so trailing cells NEVER shift right and the rightmost column is NEVER dropped!
+            if (
+                c_cursor < target_cols
+                and grid[r_idx][c_cursor] is not None
+                and grid[r_idx][c_cursor].get("skip")
+                and (not txt.strip() or (rspan == 1 and not clean_plain_text(txt).strip()))
+            ):
+                remaining = cspan
+                while (
+                    remaining > 0
+                    and c_cursor < target_cols
+                    and grid[r_idx][c_cursor] is not None
+                    and grid[r_idx][c_cursor].get("skip")
+                ):
+                    c_cursor += 1
+                    remaining -= 1
+                if remaining == 0:
+                    continue
+                cspan = remaining
+
             while c_cursor < target_cols and grid[r_idx][c_cursor] is not None:
                 c_cursor += 1
             if c_cursor >= target_cols:
@@ -167,8 +264,11 @@ def format_docx_table(
             if grid[r_idx][c_fill] is None:
                 grid[r_idx][c_fill] = {"text": "", "colspan": 1, "rowspan": 1, "kind": kind}
 
-    # Detect multi-row grouped headers (when row 0 contains cells with rowspan > 1)
-    header_row_count = 1
+    # Detect multi-row grouped headers (\multirow rowspan > 1, booktabs \multicolumn + \cmidrule,
+    # or explicit header_row_count passed from parse_latex_table_block_rich)
+    eff_header_rows = 1
+    if header_row_count is not None and 1 <= int(header_row_count) < num_rows:
+        eff_header_rows = int(header_row_count)
     if num_rows > 1:
         row0_max_rspan = max(
             (
@@ -179,7 +279,23 @@ def format_docx_table(
             default=1,
         )
         if 1 < row0_max_rspan < num_rows and row0_max_rspan <= 3:
-            header_row_count = row0_max_rspan
+            eff_header_rows = max(eff_header_rows, row0_max_rspan)
+        # Also detect 2-row grouped booktabs headers (\multicolumn in row 0 + non-numeric subheaders in row 1)
+        if eff_header_rows == 1 and num_rows >= 3 and norm_rows[1][0] == "normal":
+            row0_has_mcol = any(
+                cell and not cell.get("skip") and int(cell.get("colspan", 1)) > 1
+                for cell in grid[0]
+            )
+            if row0_has_mcol:
+                row1_vals = [
+                    clean_plain_text(cell.get("text", ""), bib_db, None, label_map, nameref_map).strip()
+                    for cell in grid[1]
+                    if cell and not cell.get("skip")
+                ]
+                non_empty_r1 = [v for v in row1_vals if v]
+                if non_empty_r1 and not any(re.match(r"^[-+−±]?\d+(?:[.,]\d+)?%?$", v) for v in non_empty_r1):
+                    eff_header_rows = 2
+    header_row_count = eff_header_rows
 
     tbl = doc.add_table(rows=num_rows, cols=target_cols)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -305,8 +421,8 @@ def format_docx_table(
                 end_c = min(target_cols - 1, c_idx + cspan - 1)
                 try:
                     cell.merge(tbl.rows[end_r].cells[end_c])
-                except Exception:
-                    pass
+                except Exception as merge_exc:
+                    log_suppressed(_logger, f"DOCX table cell merge ({r_idx},{c_idx})->({end_r},{end_c}) skipped", merge_exc)
 
             span_w = sum(col_widths_in[c_idx : min(target_cols, c_idx + cspan)])
             cell.width = Inches(span_w)

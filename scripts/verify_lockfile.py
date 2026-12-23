@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Reproducible Lockfile & Commercial License Verifier
+Multi-Writer — Reproducible Lockfile, PEP 508 Marker & Commercial License Verifier
 ======================================================================
 Module:       scripts/verify_lockfile.py
 Layer:        Packaging & CI Security
@@ -8,10 +8,17 @@ License:      MIT (Commercial-Safe, Clean-Room Open Source)
 Dependencies: Python stdlib only (argparse, pathlib, re, sys)
 
 Purpose:
-    Deterministically audits `requirements.lock` against `requirements.txt` to
-    guarantee reproducible exact-pinned builds, zero duplicate specs, matched
-    `PySide6` / `PySide6-Addons` ABI pins, lower-bound satisfaction, and strict
-    exclusion of GPLv3 `PyQt6` packages.
+    Deterministically audits `requirements.lock` against `requirements.txt` across
+    all declared supported Python versions (Python 3.9–3.12) to guarantee:
+    1. Valid exact `==` pins and syntactically valid PEP 508 `python_version`
+       environment markers (with zero `eval()`).
+    2. Complete, non-overlapping coverage of every direct dependency from
+       `requirements.txt` for every declared Python version (3.9, 3.10, 3.11, 3.12).
+    3. Lower-bound satisfaction against `requirements.txt`.
+    4. Exact `PySide6` / `PySide6-Addons` ABI pin parity on every Python version.
+    5. Zero unguarded pins violating upstream PyPI `Requires-Python` floors
+       (preventing Python 3.9/3.10 resolution failures from `>=3.10` or `>=3.11` pins).
+    6. Strict exclusion of GPLv3 `PyQt6` / `PyQt5` packages.
 """
 
 import argparse
@@ -20,7 +27,22 @@ import re
 import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
-_REQ_LINE_RE = re.compile(r"^([A-Za-z0-9_.\-]+)\s*(==|>=|<=|>|<|~=)\s*([0-9][A-Za-z0-9_.\-]*)$")
+SUPPORTED_PYTHON_VERSIONS: Tuple[str, ...] = ("3.9", "3.10", "3.11", "3.12")
+
+_REQ_SPEC_RE = re.compile(r"^([A-Za-z0-9_.\-]+)\s*(==|>=|<=|>|<|~=)\s*([0-9][A-Za-z0-9_.\-]*)$")
+_MARKER_TOKEN_RE = re.compile(
+    r"""\s*(?:
+        (?P<LPAREN>\()
+      | (?P<RPAREN>\))
+      | (?P<OP>==|!=|<=|>=|<|>)
+      | (?P<AND>\band\b)
+      | (?P<OR>\bor\b)
+      | (?P<VAR>python_version|python_full_version)
+      | (?P<STR>"[^"]*"|'[^']*')
+    )""",
+    re.VERBOSE,
+)
+
 _FORBIDDEN_GPL_PACKAGES = frozenset({
     "pyqt6",
     "pyqt6-qt6",
@@ -30,6 +52,41 @@ _FORBIDDEN_GPL_PACKAGES = frozenset({
     "pyqt5",
     "pyqt5-qt5",
 })
+
+# Real PyPI Requires-Python compatibility rules:
+# Mapping normalized package name -> ordered list of (min_pkg_version_inclusive, required_python_tuple).
+# Checked from highest min_pkg_version to lowest.
+KNOWN_REQUIRES_PYTHON_FLOORS: Dict[str, Tuple[Tuple[Tuple[int, ...], Tuple[int, ...]], ...]] = {
+    "pillow": (
+        ((13, 0, 0), (3, 11)),
+        ((12, 0, 0), (3, 10)),
+        ((11, 0, 0), (3, 9)),
+    ),
+    "markdown": (
+        ((3, 11, 0), (3, 11)),
+        ((3, 10, 0), (3, 10)),
+        ((3, 8, 0), (3, 9)),
+    ),
+    "pypdf": (
+        ((7, 0, 0), (3, 10)),
+        ((6, 0, 0), (3, 9)),
+    ),
+    "plotly": (
+        ((6, 0, 0), (3, 10)),
+    ),
+    "python-docx": (
+        ((1, 2, 0), (3, 9)),
+    ),
+    "cryptography": (
+        ((51, 0, 0), (3, 9)),
+    ),
+    "pyside6": (
+        ((6, 8, 0), (3, 9)),
+    ),
+    "pyside6-addons": (
+        ((6, 8, 0), (3, 9)),
+    ),
+}
 
 
 def _norm_pkg(name: str) -> str:
@@ -41,21 +98,164 @@ def _parse_ver_tuple(ver: str) -> Tuple[int, ...]:
     return tuple(int(n) for n in nums) if nums else (0,)
 
 
-def _parse_requirements(path: pathlib.Path) -> List[Tuple[str, str, str, int]]:
-    entries: List[Tuple[str, str, str, int]] = []
-    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        line = raw.split("#", 1)[0].strip()
-        if not line:
+def _cmp_versions(lhs: Tuple[int, ...], op: str, rhs: Tuple[int, ...]) -> bool:
+    max_len = max(len(lhs), len(rhs))
+    a = lhs + (0,) * (max_len - len(lhs))
+    b = rhs + (0,) * (max_len - len(rhs))
+    if op == "==":
+        return a == b
+    if op == "!=":
+        return a != b
+    if op == "<":
+        return a < b
+    if op == "<=":
+        return a <= b
+    if op == ">":
+        return a > b
+    if op == ">=":
+        return a >= b
+    raise ValueError(f"Unsupported marker comparison operator: {op!r}")
+
+
+def _tokenize_marker(marker: str) -> List[Tuple[str, str]]:
+    tokens: List[Tuple[str, str]] = []
+    pos = 0
+    length = len(marker)
+    while pos < length:
+        if marker[pos].isspace():
+            pos += 1
             continue
-        m = _REQ_LINE_RE.match(line)
+        m = _MARKER_TOKEN_RE.match(marker, pos)
         if not m:
-            raise ValueError(f"{path.name}:{lineno}: unparseable requirement spec: {line!r}")
-        entries.append((m.group(1), m.group(2), m.group(3), lineno))
+            raise ValueError(f"Unsupported or invalid PEP 508 marker syntax near {marker[pos:]!r}")
+        kind = m.lastgroup
+        assert kind is not None
+        val = m.group(kind)
+        if kind == "STR":
+            val = val[1:-1]
+        tokens.append((kind, val))
+        pos = m.end()
+    if not tokens:
+        raise ValueError("Empty PEP 508 environment marker after ';'")
+    return tokens
+
+
+def evaluate_marker(marker: Optional[str], python_version: str) -> bool:
+    """Safely evaluate a PEP 508 `python_version` marker for a target version (e.g. '3.9')."""
+    if marker is None:
+        return True
+    tokens = _tokenize_marker(marker)
+    py_tuple = _parse_ver_tuple(python_version)
+    idx = 0
+
+    def _peek() -> Optional[Tuple[str, str]]:
+        return tokens[idx] if idx < len(tokens) else None
+
+    def _consume(expected_kind: Optional[str] = None) -> Tuple[str, str]:
+        nonlocal idx
+        if idx >= len(tokens):
+            raise ValueError(f"Unexpected end of PEP 508 marker {marker!r}")
+        tok = tokens[idx]
+        if expected_kind is not None and tok[0] != expected_kind:
+            raise ValueError(
+                f"Expected {expected_kind} in PEP 508 marker {marker!r}, got {tok[0]} ({tok[1]!r})"
+            )
+        idx += 1
+        return tok
+
+    def _parse_or() -> bool:
+        val = _parse_and()
+        while _peek() is not None and _peek()[0] == "OR":
+            _consume("OR")
+            rhs = _parse_and()
+            val = val or rhs
+        return val
+
+    def _parse_and() -> bool:
+        val = _parse_atom()
+        while _peek() is not None and _peek()[0] == "AND":
+            _consume("AND")
+            rhs = _parse_atom()
+            val = val and rhs
+        return val
+
+    def _parse_atom() -> bool:
+        nxt = _peek()
+        if nxt is None:
+            raise ValueError(f"Incomplete PEP 508 marker {marker!r}")
+        if nxt[0] == "LPAREN":
+            _consume("LPAREN")
+            val = _parse_or()
+            _consume("RPAREN")
+            return val
+        lhs_kind, lhs_val = _consume()
+        op_kind, op_val = _consume("OP")
+        del op_kind
+        rhs_kind, rhs_val = _consume()
+        if lhs_kind == "VAR" and rhs_kind == "STR":
+            return _cmp_versions(py_tuple, op_val, _parse_ver_tuple(rhs_val))
+        if lhs_kind == "STR" and rhs_kind == "VAR":
+            return _cmp_versions(_parse_ver_tuple(lhs_val), op_val, py_tuple)
+        raise ValueError(
+            f"PEP 508 marker comparison must compare python_version against a quoted version string: {marker!r}"
+        )
+
+    result = _parse_or()
+    if idx != len(tokens):
+        raise ValueError(f"Unexpected trailing token in PEP 508 marker {marker!r}: {tokens[idx]!r}")
+    return result
+
+
+def parse_requirement_line(raw: str, source_name: str, lineno: int) -> Optional[Tuple[str, str, str, Optional[str], int]]:
+    """Parse one requirement line into `(pkg, op, ver, marker, lineno)` or `None` if blank/comment."""
+    line = raw.split("#", 1)[0].strip()
+    if not line:
+        return None
+    if ";" in line:
+        spec_part, marker_part = line.split(";", 1)
+        spec_part = spec_part.strip()
+        marker: Optional[str] = marker_part.strip()
+        if not marker:
+            raise ValueError(f"{source_name}:{lineno}: empty environment marker after ';'")
+        # Validate marker grammar immediately
+        evaluate_marker(marker, SUPPORTED_PYTHON_VERSIONS[0])
+    else:
+        spec_part = line
+        marker = None
+    m = _REQ_SPEC_RE.match(spec_part)
+    if not m:
+        raise ValueError(f"{source_name}:{lineno}: unparseable requirement spec: {line!r}")
+    return (m.group(1), m.group(2), m.group(3), marker, lineno)
+
+
+def _parse_requirements(path: pathlib.Path) -> List[Tuple[str, str, str, Optional[str], int]]:
+    entries: List[Tuple[str, str, str, Optional[str], int]] = []
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        parsed = parse_requirement_line(raw, path.name, lineno)
+        if parsed is not None:
+            entries.append(parsed)
     return entries
 
 
-def verify_lockfile(req_path: pathlib.Path, lock_path: pathlib.Path) -> List[str]:
-    """Return a list of violation strings (empty list means PASS)."""
+def required_python_floor(pkg_norm: str, pkg_version: str) -> Optional[Tuple[int, ...]]:
+    """Return known upstream minimum Python version tuple for `(pkg_norm, pkg_version)` if applicable."""
+    rules = KNOWN_REQUIRES_PYTHON_FLOORS.get(pkg_norm)
+    if not rules:
+        return None
+    ver_tuple = _parse_ver_tuple(pkg_version)
+    for min_pkg_ver, min_py_ver in rules:
+        if _cmp_versions(ver_tuple, ">=", min_pkg_ver):
+            return min_py_ver
+    return None
+
+
+def verify_lockfile(
+    req_path: pathlib.Path,
+    lock_path: pathlib.Path,
+    *,
+    python_versions: Sequence[str] = SUPPORTED_PYTHON_VERSIONS,
+) -> List[str]:
+    """Return a list of violation strings across all supported Python versions (empty list means PASS)."""
     errors: List[str] = []
     if not req_path.is_file():
         return [f"Missing requirements file: {req_path}"]
@@ -71,61 +271,109 @@ def verify_lockfile(req_path: pathlib.Path, lock_path: pathlib.Path) -> List[str
     except ValueError as exc:
         return [str(exc)]
 
-    lock_map: Dict[str, str] = {}
-    for pkg, op, ver, lineno in lock_entries:
+    # 1. Line-level checks (forbidden GPL packages & exact `==` pins regardless of marker)
+    for pkg, op, ver, _marker, lineno in lock_entries:
         norm = _norm_pkg(pkg)
         if norm in _FORBIDDEN_GPL_PACKAGES:
             errors.append(f"{lock_path.name}:{lineno}: forbidden GPL package `{pkg}` found in lockfile")
         if op != "==":
             errors.append(f"{lock_path.name}:{lineno}: lockfile entry `{pkg}{op}{ver}` must use exact `==` pin")
-        if norm in lock_map:
-            errors.append(f"{lock_path.name}:{lineno}: duplicate lockfile pin for `{pkg}`")
-        lock_map[norm] = ver
 
-    req_map: Dict[str, Tuple[str, str]] = {}
-    for pkg, op, ver, lineno in req_entries:
+    for pkg, _op, _ver, _marker, lineno in req_entries:
         norm = _norm_pkg(pkg)
         if norm in _FORBIDDEN_GPL_PACKAGES:
             errors.append(f"{req_path.name}:{lineno}: forbidden GPL package `{pkg}` found in requirements.txt")
-        req_map[norm] = (op, ver)
-        if norm not in lock_map:
-            errors.append(f"{lock_path.name}: missing exact pin for direct dependency `{pkg}` from {req_path.name}")
-            continue
-        locked_ver = lock_map[norm]
-        if op == ">=" and _parse_ver_tuple(locked_ver) < _parse_ver_tuple(ver):
-            errors.append(
-                f"{lock_path.name}: `{pkg}=={locked_ver}` violates {req_path.name} minimum `{pkg}>={ver}`"
-            )
-        elif op == "==" and locked_ver != ver:
-            errors.append(
-                f"{lock_path.name}: `{pkg}=={locked_ver}` disagrees with {req_path.name} `{pkg}=={ver}`"
-            )
 
-    # Ensure PySide6 and PySide6-Addons share identical exact pin (Qt ABI invariant)
-    ps6 = lock_map.get("pyside6")
-    ps6_addons = lock_map.get("pyside6-addons")
-    if ps6 and ps6_addons and ps6 != ps6_addons:
-        errors.append(
-            f"{lock_path.name}: PySide6=={ps6} and PySide6-Addons=={ps6_addons} must share identical version pin"
-        )
+    # 2. Per-Python-version PEP 508 resolution, coverage, lower-bound, ABI, and Requires-Python checks
+    seen_errors = set(errors)
+
+    def _add_error(msg: str) -> None:
+        if msg not in seen_errors:
+            seen_errors.add(msg)
+            errors.append(msg)
+
+    for py_ver in python_versions:
+        py_tuple = _parse_ver_tuple(py_ver)
+        active_lock: Dict[str, Tuple[str, str, int]] = {}
+        for pkg, op, ver, marker, lineno in lock_entries:
+            if not evaluate_marker(marker, py_ver):
+                continue
+            norm = _norm_pkg(pkg)
+            if norm in active_lock:
+                _add_error(
+                    f"{lock_path.name}:{lineno}: duplicate active lockfile pin for `{pkg}` on Python {py_ver}"
+                )
+            active_lock[norm] = (pkg, ver, lineno)
+
+            # Check known upstream PyPI Requires-Python compatibility
+            min_py = required_python_floor(norm, ver)
+            if min_py is not None and _cmp_versions(py_tuple, "<", min_py):
+                min_py_str = ".".join(str(x) for x in min_py)
+                _add_error(
+                    f"{lock_path.name}:{lineno}: `{pkg}=={ver}` requires Python >={min_py_str} "
+                    f"and breaks declared Python {py_ver} (guard with PEP 508 `python_version` marker)"
+                )
+
+        # Coverage & lower-bound satisfaction against requirements.txt for this Python version
+        for pkg, op, ver, marker, _lineno in req_entries:
+            if not evaluate_marker(marker, py_ver):
+                continue
+            norm = _norm_pkg(pkg)
+            if norm not in active_lock:
+                _add_error(
+                    f"{lock_path.name}: missing exact pin for direct dependency `{pkg}` "
+                    f"from {req_path.name} on Python {py_ver}"
+                )
+                continue
+            _locked_pkg, locked_ver, _lock_lineno = active_lock[norm]
+            if op == ">=" and _parse_ver_tuple(locked_ver) < _parse_ver_tuple(ver):
+                _add_error(
+                    f"{lock_path.name}: `{pkg}=={locked_ver}` violates {req_path.name} minimum "
+                    f"`{pkg}>={ver}` on Python {py_ver}"
+                )
+            elif op == "==" and locked_ver != ver:
+                _add_error(
+                    f"{lock_path.name}: `{pkg}=={locked_ver}` disagrees with {req_path.name} "
+                    f"`{pkg}=={ver}` on Python {py_ver}"
+                )
+
+        # Ensure PySide6 and PySide6-Addons share identical exact pin (Qt ABI invariant)
+        ps6 = active_lock.get("pyside6")
+        ps6_addons = active_lock.get("pyside6-addons")
+        if ps6 and ps6_addons and ps6[1] != ps6_addons[1]:
+            _add_error(
+                f"{lock_path.name}: PySide6=={ps6[1]} and PySide6-Addons=={ps6_addons[1]} "
+                f"must share identical version pin on Python {py_ver}"
+            )
 
     return errors
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     repo_root = pathlib.Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description="Verify Multi-Writer requirements.lock integrity.")
+    parser = argparse.ArgumentParser(
+        description="Verify Multi-Writer requirements.lock PEP 508 markers & Python 3.9–3.12 compatibility."
+    )
     parser.add_argument("--requirements", type=pathlib.Path, default=repo_root / "requirements.txt")
     parser.add_argument("--lockfile", type=pathlib.Path, default=repo_root / "requirements.lock")
+    parser.add_argument(
+        "--python-versions",
+        default=",".join(SUPPORTED_PYTHON_VERSIONS),
+        help="Comma-separated supported Python versions to verify (default: 3.9,3.10,3.11,3.12)",
+    )
     args = parser.parse_args(argv)
 
-    errors = verify_lockfile(args.requirements, args.lockfile)
+    py_versions = tuple(v.strip() for v in str(args.python_versions).split(",") if v.strip())
+    errors = verify_lockfile(args.requirements, args.lockfile, python_versions=py_versions)
     if errors:
         print("Lockfile verification FAILED:", file=sys.stderr)
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
-    print(f"Lockfile verification PASSED ({args.lockfile.name} aligned with {args.requirements.name}).")
+    print(
+        f"Lockfile verification PASSED ({args.lockfile.name} aligned with {args.requirements.name} "
+        f"across Python {', '.join(py_versions)})."
+    )
     return 0
 
 

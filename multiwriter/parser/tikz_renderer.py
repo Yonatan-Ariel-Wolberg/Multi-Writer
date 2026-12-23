@@ -20,12 +20,22 @@ Key Invariants & Design Notes:
 """
 
 import hashlib
+import logging
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.parser.tikz_renderer")
+except Exception:
+    _logger = logging.getLogger("multiwriter.parser.tikz_renderer")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -378,38 +388,46 @@ def render_tikz_fallback_png(
     body_right = w - pad - int(round(30 * scale))
 
     if is_pgf:
-        # Draw clean axes frame with axis labels and stylized series curve
-        ax_left = body_left + int(round(50 * scale))
-        ax_right = body_right - int(round(20 * scale))
-        ax_top = body_top + int(round(10 * scale))
-        ax_bot = body_bot - int(round(28 * scale))
+        # Honest labelled schematic placeholder — NEVER fabricate synthetic data points or curves!
+        box_left = body_left + int(round(20 * scale))
+        box_right = body_right - int(round(20 * scale))
+        box_top = body_top + int(round(10 * scale))
+        box_bot = body_bot - int(round(12 * scale))
         line_w = max(2, int(round(2 * scale)))
 
-        # Light horizontal gridlines
-        for frac in (0.25, 0.5, 0.75):
-            gy = int(ax_top + (ax_bot - ax_top) * frac)
-            draw.line([(ax_left, gy), (ax_right, gy)], fill=(226, 232, 240), width=max(1, int(scale)))
+        draw.rectangle([box_left, box_top, box_right, box_bot], fill=accent_fill, outline=accent_edge, width=line_w)
 
-        # Axes
-        draw.line([(ax_left, ax_top), (ax_left, ax_bot), (ax_right, ax_bot)], fill=slate, width=line_w)
-
-        # Clean curve placeholder representing plot series
-        pts: List[Tuple[int, int]] = []
-        steps = 8
-        for idx in range(steps + 1):
-            frac_x = idx / float(steps)
-            px = int(ax_left + (ax_right - ax_left) * (0.05 + 0.90 * frac_x))
-            py = int(ax_bot - (ax_bot - ax_top) * (0.18 + 0.65 * (frac_x ** 0.75)))
-            pts.append((px, py))
-        draw.line(pts, fill=accent_edge, width=max(3, int(round(2.5 * scale))))
-        r_dot = max(3, int(round(4 * scale)))
-        for px, py in pts:
-            draw.ellipse([px - r_dot, py - r_dot, px + r_dot, py + r_dot], fill=navy, outline=card_bg)
-
-        xlabel = axis_meta.get("xlabel", "X Axis")
-        ylabel = axis_meta.get("ylabel", "Y Axis")
-        draw.text((int((ax_left + ax_right) / 2 - 40 * scale), ax_bot + int(round(8 * scale))), xlabel, fill=slate, font=font_body)
-        draw.text((body_left, int((ax_top + ax_bot) / 2 - 8 * scale)), ylabel[:14], fill=slate, font=font_small)
+        cx = box_left + int(round(24 * scale))
+        cy = box_top + int(round(20 * scale))
+        step_y = int(round(26 * scale))
+        draw.text(
+            (cx, cy),
+            "TikZ/PGFPlots diagram (TeX engine required)",
+            fill=navy,
+            font=font_hdr,
+        )
+        cy += int(round(34 * scale))
+        xlabel = axis_meta.get("xlabel", "")
+        ylabel = axis_meta.get("ylabel", "")
+        if axis_meta.get("title"):
+            draw.text((cx, cy), f"Title: {axis_meta['title'][:64]}", fill=slate, font=font_body)
+            cy += step_y
+        if xlabel or ylabel:
+            axis_line = "  |  ".join(
+                part for part in (
+                    f"X: {xlabel[:28]}" if xlabel else "",
+                    f"Y: {ylabel[:28]}" if ylabel else "",
+                ) if part
+            )
+            draw.text((cx, cy), axis_line, fill=slate, font=font_body)
+            cy += step_y
+        series_cnt = summary.get("plot_count", 0)
+        draw.text(
+            (cx, cy),
+            f"Declared plot series: {series_cnt} (no synthetic data plotted; install TeX/Tectonic to render actual curve)",
+            fill=muted,
+            font=font_small,
+        )
     elif nodes:
         # Render extracted diagram nodes as crisp connected boxes in rows
         show_nodes = nodes[:6]
@@ -447,7 +465,7 @@ def render_tikz_fallback_png(
                 ah = int(round(6 * scale))
                 draw.polygon([(x1b, ymid), (x1b - ah, ymid - ah // 2), (x1b - ah, ymid + ah // 2)], fill=slate)
     else:
-        # Clean generic vector diagram card
+        # Clean generic schematic placeholder box
         cx1 = body_left + int(round(40 * scale))
         cx2 = body_right - int(round(40 * scale))
         cy1 = body_top + int(round(20 * scale))
@@ -455,7 +473,7 @@ def render_tikz_fallback_png(
         draw.rectangle([cx1, cy1, cx2, cy2], fill=accent_fill, outline=accent_edge, width=max(2, int(round(1.8 * scale))))
         draw.text(
             (cx1 + int(round(24 * scale)), int((cy1 + cy2) / 2 - 10 * scale)),
-            f"Vector {title_label} (compiled diagram placeholder)",
+            "TikZ/PGFPlots diagram (TeX engine required)",
             fill=navy,
             font=font_body,
         )
@@ -468,7 +486,7 @@ def render_tikz_fallback_png(
         meta_parts.append(f"Connectors: {summary['edge_count']}")
     if summary["plot_count"] > 0:
         meta_parts.append(f"Series: {summary['plot_count']}")
-    meta_parts.append("Offline Diagram Preview (install TeX/Tectonic for native vector rasterization)")
+    meta_parts.append("TikZ/PGFPlots diagram (TeX engine required)")
     draw.text(
         (pad + int(round(14 * scale)), h - pad - int(round(24 * scale))),
         "  |  ".join(meta_parts),
@@ -498,8 +516,8 @@ def _crop_white_margins(png_path: str, border_px: int = 16) -> None:
             if (x1 - x0) >= 16 and (y1 - y0) >= 16:
                 cropped = rgb.crop((x0, y0, x1, y1))
                 cropped.save(png_path, format="PNG")
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, f"Failed cropping white margins on TikZ PNG {png_path!r}", exc)
 
 
 def _build_standalone_tikz_tex(
@@ -550,15 +568,24 @@ def _discover_tikz_tools() -> Tuple[Optional[str], Optional[str], Optional[str],
     tex_name: Optional[str] = None
     tex_path: Optional[str] = None
 
-    # Check bundled tectonic first only if present alongside package/user-space
-    bundled_candidates = [
-        os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")), "tex_bundle", "tectonic"),
-        os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")), "tex_bundle", "tectonic.exe"),
-        os.path.expanduser("~/.local/share/multi-writer/tex_bundle/tectonic"),
-    ]
-    local_app = os.environ.get("LOCALAPPDATA", "")
-    if local_app:
-        bundled_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "tectonic.exe"))
+    # Check bundled tectonic only when PATH is non-empty or MULTIWRITER_TEX_BUNDLE is explicitly configured
+    bundled_candidates: List[str] = []
+    env_bundle = os.environ.get("MULTIWRITER_TEX_BUNDLE", "").strip()
+    if env_bundle:
+        bundled_candidates.extend([
+            env_bundle,
+            os.path.join(env_bundle, "tectonic"),
+            os.path.join(env_bundle, "tectonic.exe"),
+        ])
+    if path_env:
+        bundled_candidates.extend([
+            os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")), "tex_bundle", "tectonic"),
+            os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")), "tex_bundle", "tectonic.exe"),
+            os.path.expanduser("~/.local/share/multi-writer/tex_bundle/tectonic"),
+        ])
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            bundled_candidates.append(os.path.join(local_app, "Multi-Writer", "tex_bundle", "tectonic.exe"))
 
     for cand in ("pdflatex", "xelatex", "tectonic"):
         found = shutil.which(cand, path=path_env) if path_env else None
@@ -574,7 +601,7 @@ def _discover_tikz_tools() -> Tuple[Optional[str], Optional[str], Optional[str],
 
     rast_name: Optional[str] = None
     rast_path: Optional[str] = None
-    for rc in ("pdftoppm", "gs"):
+    for rc in ("pdftoppm", "gs", "gswin64c", "gswin32c"):
         found = shutil.which(rc, path=path_env) if path_env else None
         if found:
             rast_name, rast_path = rc, found
@@ -596,7 +623,7 @@ def _rasterize_pdf_to_png(pdf_path: str, out_png: str, rast_name: str, rast_path
                     shutil.copy2(expected, out_png)
                 return True
             return False
-        if rast_name == "gs":
+        if rast_name in ("gs", "gswin64c", "gswin32c"):
             cmd = [
                 rast_path,
                 "-dSAFER",
@@ -613,7 +640,8 @@ def _rasterize_pdf_to_png(pdf_path: str, out_png: str, rast_name: str, rast_path
             ]
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
             return res.returncode == 0 and os.path.isfile(out_png) and os.path.getsize(out_png) > 100
-    except Exception:
+    except Exception as exc:
+        log_suppressed(_logger, f"TikZ PDF rasterization via {rast_name} failed", exc)
         return False
     return False
 
@@ -665,7 +693,10 @@ def render_tikz_block(
                     fh.write(tex_src)
 
                 if tex_name == "tectonic":
-                    cmd = [tex_path, "--outdir", tmpdir, tex_file]
+                    cmd = [tex_path]
+                    if os.environ.get("MULTIWRITER_AIR_GAPPED", "").strip() == "1":
+                        cmd.append("--only-cached")
+                    cmd.extend(["--outdir", tmpdir, tex_file])
                 else:
                     cmd = [
                         tex_path,
