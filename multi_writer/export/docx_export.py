@@ -29,6 +29,7 @@ Key Invariants & Design Notes:
 import os
 import re
 import io
+import hashlib
 import logging
 import tempfile
 import zipfile
@@ -85,6 +86,148 @@ _INLINE_MATH_CURRENCY_GUARD_RE = re.compile(
     r"^\d[\d,.]*(?:\s*[-–—]\s*|\s+(?:to|and|or|per|for|in|at|of|million|billion|k|M|B)\b)",
     re.IGNORECASE,
 )
+
+_HYPERLINK_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+_HYPERLINK_COLOR_HEX = "1D4ED8"
+_MD_HEADING_LINE_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+_HEADING_ANCHOR_RE = re.compile(r"\s*\{#([A-Za-z0-9_.:-]+)\}\s*$")
+_LINK_CTRL_WS_RE = re.compile(r"[\x00-\x20\x7f]+")
+_SAFE_EXT_URL_RE = re.compile(r"^(?:https?://\S|ftp://\S|mailto:\S)", re.IGNORECASE)
+_MD_LINK_TOKEN_RE_STR = r"(?<!\!)\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))+\)"
+_ANGLE_AUTOLINK_RE_STR = r"<(?:https?://|mailto:|ftp://|javascript:|data:|vbscript:)[^<>\s]+>"
+_BARE_URL_RE_STR = r"https?://[^\s<>]+"
+_LINK_LABEL_INLINE_RE = re.compile(
+    r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|~~[^~]+?~~)"
+)
+
+
+def _classify_markdown_link_target(raw_target: str) -> Tuple[str, str]:
+    """Classify a link target into `('external', url)`, `('internal', anchor)`, or `('unsafe', '')`.
+
+    Strictly allows ONLY `http://`, `https://`, `mailto:`, `ftp://`, and internal `#anchor`.
+    Blocks `javascript:`, `data:`, `vbscript:`, `file:`, protocol-relative `//`, and control/entity smuggling.
+    """
+    if raw_target is None:
+        return ("unsafe", "")
+    raw = str(raw_target).strip()
+    if not raw or re.search(r"[\x00-\x1f\x7f]", raw):
+        return ("unsafe", "")
+
+    decoded = raw
+    for _ in range(5):
+        unesc = html.unescape(decoded)
+        if unesc == decoded:
+            break
+        decoded = unesc
+
+    compact = _LINK_CTRL_WS_RE.sub("", decoded).strip()
+    if not compact or compact.startswith("//"):
+        return ("unsafe", "")
+
+    if raw.startswith("#") and compact.startswith("#"):
+        anchor = raw[1:].strip()
+        if anchor and not re.search(r"[\s\x00-\x1f\x7f]", anchor):
+            return ("internal", anchor)
+        return ("unsafe", "")
+
+    if _SAFE_EXT_URL_RE.match(raw) and _SAFE_EXT_URL_RE.match(compact):
+        return ("external", raw)
+
+    return ("unsafe", "")
+
+
+def _parse_md_link_token(tok: str) -> Optional[Tuple[str, str]]:
+    """Parse a Markdown `[label](target "optional title")` token into `(label, target)`."""
+    if not tok or not tok.startswith("[") or not tok.endswith(")"):
+        return None
+    sep_idx = tok.find("](")
+    if sep_idx <= 0:
+        return None
+    label = tok[1:sep_idx]
+    raw_dest = tok[sep_idx + 2 : -1].strip()
+    if not raw_dest:
+        return label, ""
+    if raw_dest.startswith("<") and ">" in raw_dest:
+        gt_idx = raw_dest.find(">")
+        target = raw_dest[1:gt_idx].strip()
+    else:
+        m_title = re.match(r"^(.*?)\s+(?:\"[^\"]*\"|'[^']*')\s*$", raw_dest)
+        target = m_title.group(1).strip() if m_title else raw_dest
+    return label, target
+
+
+def _split_bare_url_trailing_punct(raw_url: str) -> Tuple[str, str]:
+    """Peel sentence-ending punctuation and unbalanced closing delimiters from a bare URL."""
+    url = str(raw_url or "")
+    trail: List[str] = []
+    while url:
+        last = url[-1]
+        if last in ".,;:!?'\"":
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == ")" and url.count(")") > url.count("("):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == "]" and url.count("]") > url.count("["):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == "}" and url.count("}") > url.count("{"):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        break
+    return url, "".join(reversed(trail))
+
+
+def _extract_heading_and_anchor(raw_heading: str) -> Tuple[str, Optional[str]]:
+    """Strip trailing `{#anchor-id}` from a Markdown heading and return `(visible_text, explicit_anchor)`."""
+    s = (raw_heading or "").strip()
+    m = _HEADING_ANCHOR_RE.search(s)
+    if m:
+        return s[: m.start()].rstrip(), m.group(1).strip()
+    return s, None
+
+
+def _slugify_heading(text: str) -> str:
+    """Compute a clean lowercase ASCII slug from heading text (stripping inline Markdown)."""
+    s = str(text or "")
+    s = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"[`*_~]", "", s)
+    slug = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return slug or "section"
+
+
+def _sanitize_docx_bookmark(raw_anchor: str) -> str:
+    """Sanitize an anchor or heading slug into a valid ISO/IEC 29500 Word bookmark name (<=40 chars)."""
+    raw = (raw_anchor or "").strip().lstrip("#")
+    cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", raw).strip("_").lower()
+    if not cleaned:
+        return "section"
+    name = cleaned if cleaned[0].isalpha() else f"bm_{cleaned}"
+    if len(name) > 40:
+        digest = hashlib.sha1(cleaned.encode("utf-8")).hexdigest()[:8]
+        name = f"{name[:31]}_{digest}"
+    return name
+
+
+def _alloc_unique_bookmark(raw_anchor: str, seen: set) -> str:
+    """Allocate a unique <=40-char Word bookmark name within a document."""
+    base = _sanitize_docx_bookmark(raw_anchor)
+    if base not in seen:
+        seen.add(base)
+        return base
+    idx = 2
+    while True:
+        suffix = f"_{idx}"
+        cand = f"{base[: 40 - len(suffix)]}{suffix}"
+        if cand not in seen:
+            seen.add(cand)
+            return cand
+        idx += 1
 
 
 def _is_probable_inline_math(inner: str) -> bool:
@@ -340,6 +483,7 @@ class DocxEngine:
 
     _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
     _M_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+    _R_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
     _MONO_FONTS = frozenset({
         "consolas", "courier", "courier new", "menlo", "monaco",
         "dejavu sans mono", "liberation mono", "fira code", "source code pro",
@@ -450,6 +594,36 @@ class DocxEngine:
         return comments_map
 
     @classmethod
+    def _load_hyperlinks_map_from_docx(cls, filepath: str) -> Dict[str, str]:
+        """Parse `word/_rels/document.xml.rels` into `{rId: safe_target}` for hyperlink relationships."""
+        links_map: Dict[str, str] = {}
+        if not filepath or not os.path.exists(filepath):
+            return links_map
+        try:
+            with zipfile.ZipFile(filepath, "r") as zf:
+                if "word/_rels/document.xml.rels" not in zf.namelist():
+                    return links_map
+                rels_root = ET.fromstring(cls._read_zip_member_bounded(zf, "word/_rels/document.xml.rels"))
+            for rel in rels_root:
+                if not rel.tag.endswith("Relationship"):
+                    continue
+                rtype = (rel.get("Type") or "").strip()
+                if rtype != _HYPERLINK_REL_TYPE and not rtype.endswith("/hyperlink"):
+                    continue
+                rid = (rel.get("Id") or "").strip()
+                raw_target = (rel.get("Target") or "").strip()
+                if not rid or not raw_target:
+                    continue
+                kind, norm_target = _classify_markdown_link_target(raw_target)
+                if kind == "external":
+                    links_map[rid] = norm_target
+                elif kind == "internal":
+                    links_map[rid] = f"#{norm_target}"
+        except Exception as exc:
+            log_suppressed(_logger, f"Could not load hyperlink relationships from {filepath!r}", exc)
+        return links_map
+
+    @classmethod
     def _iter_paragraph_runs(cls, p_elem):
         """Yields active <w:r> elements inside <w:p> (including <w:ins>/<w:hyperlink>, skipping <w:del>)."""
         w = cls._W_NS
@@ -468,8 +642,9 @@ class DocxEngine:
         is_heading: bool = False,
         preserve_redlines: bool = True,
         comments_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+        hyperlinks_by_id: Optional[Dict[str, str]] = None,
     ) -> str:
-        """Extracts Markdown preserving bold/italic/strike/code, `<w:ins>`/`<w:del>` redlines, and inline comments."""
+        """Extracts Markdown preserving bold/italic/strike/code, hyperlinks, `<w:ins>`/`<w:del>` redlines, and inline comments."""
         w = cls._W_NS
         # Pre-scan which comment IDs have an explicit <w:commentReference> inside this paragraph
         explicit_ref_cids = {
@@ -569,7 +744,38 @@ class DocxEngine:
                             if c_txt:
                                 annot = f"{{>>{c_auth}: {c_txt}<<}}" if c_auth else f"{{>>{c_txt}<<}}"
                                 stream.append(("raw", None, annot))
-                elif tag in (f"{w}hyperlink", f"{w}smartTag", f"{w}sdt"):
+                elif tag == f"{w}hyperlink":
+                    rid = (sub.get(f"{cls._R_NS}id") or "").strip()
+                    w_anchor = (sub.get(f"{w}anchor") or "").strip()
+                    inner_raw = "".join(cls._extract_run_raw_text(r) for r in sub.iter(f"{w}r"))
+                    inner_md = cls._extract_markdown_from_ooxml_paragraph(
+                        sub,
+                        is_heading=is_heading,
+                        preserve_redlines=preserve_redlines,
+                        comments_by_id=comments_by_id,
+                        hyperlinks_by_id=hyperlinks_by_id,
+                    )
+                    lead_ws = inner_raw[: len(inner_raw) - len(inner_raw.lstrip(" \t"))] if inner_raw else ""
+                    trail_ws = inner_raw[len(inner_raw.rstrip(" \t")) :] if inner_raw else ""
+                    if not inner_md:
+                        continue
+                    resolved_md: Optional[str] = None
+                    if rid:
+                        if hyperlinks_by_id and rid in hyperlinks_by_id:
+                            cand_target = hyperlinks_by_id[rid]
+                            if w_anchor and "#" not in cand_target:
+                                cand_target = f"{cand_target}#{w_anchor.lstrip('#')}"
+                            kind, norm_target = _classify_markdown_link_target(cand_target)
+                            if kind == "external":
+                                resolved_md = f"[{inner_md}]({norm_target})"
+                            elif kind == "internal":
+                                resolved_md = f"[{inner_md}](#{norm_target})"
+                    elif w_anchor:
+                        kind, norm_anc = _classify_markdown_link_target(f"#{w_anchor.lstrip('#')}")
+                        if kind == "internal":
+                            resolved_md = f"[{inner_md}](#{norm_anc})"
+                    stream.append(("raw", None, f"{lead_ws}{resolved_md if resolved_md is not None else inner_md}{trail_ws}"))
+                elif tag in (f"{w}smartTag", f"{w}sdt"):
                     _walk_children(sub)
                 elif tag == f"{w}sdtContent":
                     _walk_children(sub)
@@ -848,8 +1054,9 @@ class DocxEngine:
     # -------------------------------------------------------------------------
     @classmethod
     def import_docx(cls, filepath: str, *, preserve_redlines: bool = True) -> str:
-        """Reads a .docx file and returns formatted Markdown preserving inline runs, Track Changes redlines, comments, code blocks, and Portrait <-> Landscape section breaks."""
+        """Reads a .docx file and returns formatted Markdown preserving inline runs, hyperlinks, Track Changes redlines, comments, code blocks, and Portrait <-> Landscape section breaks."""
         comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
+        hyperlinks_by_id = cls._load_hyperlinks_map_from_docx(filepath)
         if cls.is_available():
             try:
                 import docx
@@ -879,29 +1086,23 @@ class DocxEngine:
                         if child.tag == f"{w_ns}p":
                             p = Paragraph(child, doc)
                             style_name = (p.style.name or "").lower() if p.style else ""
-                            is_heading = (
-                                "heading 1" in style_name
-                                or "heading 2" in style_name
-                                or "heading 3" in style_name
-                                or style_name == "title"
-                            )
+                            hm_s = re.search(r"heading\s*([1-6])", style_name)
+                            heading_lvl = int(hm_s.group(1)) if hm_s else (1 if style_name == "title" else 0)
+                            is_heading = heading_lvl > 0
                             text = cls._extract_markdown_from_ooxml_paragraph(
                                 child,
                                 is_heading=is_heading,
                                 preserve_redlines=preserve_redlines,
                                 comments_by_id=comments_by_id,
+                                hyperlinks_by_id=hyperlinks_by_id,
                             )
                             if not text:
                                 if not cls._paragraph_has_sectpr(child):
                                     md_lines.append("")
                                 continue
 
-                            if "heading 1" in style_name or style_name == "title":
-                                md_lines.append(f"# {text}\n")
-                            elif "heading 2" in style_name:
-                                md_lines.append(f"## {text}\n")
-                            elif "heading 3" in style_name:
-                                md_lines.append(f"### {text}\n")
+                            if heading_lvl > 0:
+                                md_lines.append(f"{'#' * heading_lvl} {text}\n")
                             elif "list bullet" in style_name:
                                 md_lines.append(f"- {text}")
                             elif "list number" in style_name:
@@ -926,6 +1127,7 @@ class DocxEngine:
                                             is_heading=(i == 0),
                                             preserve_redlines=preserve_redlines,
                                             comments_by_id=comments_by_id,
+                                            hyperlinks_by_id=hyperlinks_by_id,
                                         )
                                         for cp in tc.findall(f"./{w_ns}p")
                                     ]
@@ -955,11 +1157,12 @@ class DocxEngine:
 
     @classmethod
     def _import_via_xml(cls, filepath: str, *, preserve_redlines: bool = True) -> str:
-        """Extracts text, inline styles, Track Changes, comments, headings, code blocks, tables, and Portrait <-> Landscape section breaks from .docx via zipfile & XML."""
+        """Extracts text, inline styles, hyperlinks, Track Changes, comments, headings, code blocks, tables, and Portrait <-> Landscape section breaks from .docx via zipfile & XML."""
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
 
         comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
+        hyperlinks_by_id = cls._load_hyperlinks_map_from_docx(filepath)
 
         with zipfile.ZipFile(filepath, "r") as z:
             if "word/document.xml" not in z.namelist():
@@ -1000,28 +1203,22 @@ class DocxEngine:
                     p = child
                     p_style = p.find(".//w:pStyle", ns)
                     style_val = p_style.get(f"{w_ns}val", "").lower() if p_style is not None else ""
-                    is_heading = (
-                        "heading1" in style_val
-                        or "heading2" in style_val
-                        or "heading3" in style_val
-                        or style_val == "title"
-                    )
+                    hm_v = re.search(r"heading\s*([1-6])", style_val)
+                    heading_lvl = int(hm_v.group(1)) if hm_v else (1 if style_val == "title" else 0)
+                    is_heading = heading_lvl > 0
 
                     p_text = cls._extract_markdown_from_ooxml_paragraph(
                         p,
                         is_heading=is_heading,
                         preserve_redlines=preserve_redlines,
                         comments_by_id=comments_by_id,
+                        hyperlinks_by_id=hyperlinks_by_id,
                     )
                     if not p_text:
                         continue
 
-                    if "heading1" in style_val or style_val == "title":
-                        md_lines.append(f"# {p_text}\n")
-                    elif "heading2" in style_val:
-                        md_lines.append(f"## {p_text}\n")
-                    elif "heading3" in style_val:
-                        md_lines.append(f"### {p_text}\n")
+                    if heading_lvl > 0:
+                        md_lines.append(f"{'#' * heading_lvl} {p_text}\n")
                     elif "listbullet" in style_val:
                         md_lines.append(f"- {p_text}")
                     elif "listnumber" in style_val:
@@ -1046,6 +1243,7 @@ class DocxEngine:
                                     is_heading=(i == 0),
                                     preserve_redlines=preserve_redlines,
                                     comments_by_id=comments_by_id,
+                                    hyperlinks_by_id=hyperlinks_by_id,
                                 )
                                 for cp in tc.findall("./w:p", ns)
                             ]
@@ -1553,9 +1751,26 @@ class DocxEngine:
         current_title_pg = False
         has_section_md_content = False
         pending_caption: Optional[str] = None
+        bookmark_state: Dict[str, Any] = {"next_id": 1, "seen": set()}
 
         from docx.oxml import OxmlElement
         from docx.oxml.ns import qn
+
+        def _wrap_heading_bookmark(p_obj, raw_anchor_src: str) -> str:
+            bm_name = _alloc_unique_bookmark(raw_anchor_src, bookmark_state["seen"])
+            bm_id = str(bookmark_state["next_id"])
+            bookmark_state["next_id"] += 1
+            p_el = p_obj._p
+            pPr = p_el.find(qn("w:pPr"))
+            ins_idx = (list(p_el).index(pPr) + 1) if pPr is not None else 0
+            bm_start = OxmlElement("w:bookmarkStart")
+            bm_start.set(qn("w:id"), bm_id)
+            bm_start.set(qn("w:name"), bm_name)
+            bm_end = OxmlElement("w:bookmarkEnd")
+            bm_end.set(qn("w:id"), bm_id)
+            p_el.insert(ins_idx, bm_start)
+            p_el.append(bm_end)
+            return bm_name
 
         _sectpr_after_pgnum = frozenset({
             qn("w:cols"), qn("w:formProt"), qn("w:vAlign"), qn("w:noEndnote"),
@@ -1959,20 +2174,14 @@ class DocxEngine:
                             continue
 
                 pending_caption = None
-                if stripped.startswith("### "):
-                    p = doc.add_heading(level=3)
+                h_match = _MD_HEADING_LINE_RE.match(stripped)
+                if h_match:
+                    h_lvl = min(6, max(1, len(h_match.group(1))))
+                    vis_h, exp_anc = _extract_heading_and_anchor(h_match.group(2))
+                    p = doc.add_heading(level=h_lvl)
                     p.paragraph_format.keep_with_next = True
-                    cls._add_styled_runs(p, stripped[4:], is_heading=True, rev_state=rev_state)
-                    has_section_md_content = True
-                elif stripped.startswith("## "):
-                    p = doc.add_heading(level=2)
-                    p.paragraph_format.keep_with_next = True
-                    cls._add_styled_runs(p, stripped[3:], is_heading=True, rev_state=rev_state)
-                    has_section_md_content = True
-                elif stripped.startswith("# "):
-                    p = doc.add_heading(level=1)
-                    p.paragraph_format.keep_with_next = True
-                    cls._add_styled_runs(p, stripped[2:], is_heading=True, rev_state=rev_state)
+                    cls._add_styled_runs(p, vis_h, is_heading=True, rev_state=rev_state)
+                    _wrap_heading_bookmark(p, exp_anc if exp_anc else _slugify_heading(vis_h))
                     has_section_md_content = True
                 elif stripped.startswith("> "):
                     p = doc.add_paragraph()
@@ -2345,12 +2554,109 @@ class DocxEngine:
             if not is_heading:
                 r.font.size = Pt(11)
 
-        # Match CriticMarkup, inline comments, inline `code`, and inline $math$ BEFORE emphasis markers
+        from docx.opc.constants import RELATIONSHIP_TYPE as RT
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+
+        def _append_docx_hyperlink(
+            label_text: str,
+            *,
+            r_id: Optional[str] = None,
+            anchor: Optional[str] = None,
+        ) -> None:
+            hl = OxmlElement("w:hyperlink")
+            if r_id:
+                hl.set(qn("r:id"), r_id)
+            elif anchor:
+                hl.set(qn("w:anchor"), anchor)
+            hl.set(qn("w:history"), "1")
+
+            for sub_tok in _LINK_LABEL_INLINE_RE.split(label_text or ""):
+                if not sub_tok:
+                    continue
+                is_c = False
+                is_b = False
+                is_i = False
+                is_s = False
+                txt_piece = sub_tok
+                if sub_tok.startswith("`") and sub_tok.endswith("`") and len(sub_tok) > 2:
+                    is_c = True
+                    txt_piece = sub_tok[1:-1]
+                elif sub_tok.startswith("***") and sub_tok.endswith("***") and len(sub_tok) > 6:
+                    is_b = True
+                    is_i = True
+                    txt_piece = sub_tok[3:-3]
+                elif sub_tok.startswith("**") and sub_tok.endswith("**") and len(sub_tok) > 4:
+                    is_b = True
+                    txt_piece = sub_tok[2:-2]
+                elif sub_tok.startswith("*") and sub_tok.endswith("*") and len(sub_tok) > 2:
+                    is_i = True
+                    txt_piece = sub_tok[1:-1]
+                elif sub_tok.startswith("~~") and sub_tok.endswith("~~") and len(sub_tok) > 4:
+                    is_s = True
+                    txt_piece = sub_tok[2:-2]
+
+                r_el = OxmlElement("w:r")
+                rPr = OxmlElement("w:rPr")
+                rFonts = OxmlElement("w:rFonts")
+                fname = "Consolas" if is_c else "Georgia"
+                rFonts.set(qn("w:ascii"), fname)
+                rFonts.set(qn("w:hAnsi"), fname)
+                rFonts.set(qn("w:cs"), fname)
+                rPr.append(rFonts)
+                if is_b:
+                    rPr.append(OxmlElement("w:b"))
+                if is_i:
+                    rPr.append(OxmlElement("w:i"))
+                if is_s:
+                    rPr.append(OxmlElement("w:strike"))
+                col_el = OxmlElement("w:color")
+                col_el.set(qn("w:val"), _HYPERLINK_COLOR_HEX)
+                rPr.append(col_el)
+                u_el = OxmlElement("w:u")
+                u_el.set(qn("w:val"), "single")
+                rPr.append(u_el)
+                if is_c:
+                    shd_el = OxmlElement("w:shd")
+                    shd_el.set(qn("w:val"), "clear")
+                    shd_el.set(qn("w:fill"), "F1F5F9")
+                    rPr.append(shd_el)
+                if not is_heading:
+                    sz_val = str(int(round((CODE_BLOCK_FONT_SIZE_PT if is_c else 11.0) * 2)))
+                    sz_el = OxmlElement("w:sz")
+                    sz_el.set(qn("w:val"), sz_val)
+                    rPr.append(sz_el)
+                    sz_cs = OxmlElement("w:szCs")
+                    sz_cs.set(qn("w:val"), sz_val)
+                    rPr.append(sz_cs)
+                r_el.append(rPr)
+                t_el = OxmlElement("w:t")
+                t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                t_el.text = _xml_safe_text(txt_piece)
+                r_el.append(t_el)
+                hl.append(r_el)
+            paragraph._p.append(hl)
+
+        def _emit_link_or_plain(label_text: str, raw_target: str) -> None:
+            kind, norm_target = _classify_markdown_link_target(raw_target)
+            if kind == "external":
+                r_id = paragraph.part.relate_to(norm_target, RT.HYPERLINK, is_external=True)
+                _append_docx_hyperlink(label_text, r_id=r_id)
+            elif kind == "internal":
+                bm_target = _sanitize_docx_bookmark(norm_target)
+                _append_docx_hyperlink(label_text, anchor=bm_target)
+            else:
+                _emit_plain_run(label_text)
+
+        # Match CriticMarkup, inline comments, inline `code`, inline $math$, Markdown links & autolinks BEFORE emphasis
         token_pattern = (
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
             r"\[\^comment:\s*[^\]]+\]|"
             r"`[^`\n]+?`|"
             r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$|"
+            + _MD_LINK_TOKEN_RE_STR + r"|"
+            + _ANGLE_AUTOLINK_RE_STR + r"|"
+            + _BARE_URL_RE_STR + r"|"
             r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
         tokens = re.split(token_pattern, work)
@@ -2405,6 +2711,25 @@ class DocxEngine:
                     paragraph._p.append(parse_xml(_serialize_omml_elem(om_el)))
                 else:
                     _emit_plain_run(token)
+            elif token.startswith("[") and "](" in token and token.endswith(")"):
+                parsed_lnk = _parse_md_link_token(token)
+                if parsed_lnk is not None:
+                    _emit_link_or_plain(parsed_lnk[0], parsed_lnk[1])
+                else:
+                    _emit_plain_run(token)
+            elif token.startswith("<") and token.endswith(">") and ":" in token:
+                inner_u = token[1:-1].strip()
+                kind, norm_u = _classify_markdown_link_target(inner_u)
+                if kind == "external":
+                    disp_lbl = norm_u[7:] if norm_u.lower().startswith("mailto:") else norm_u
+                    _emit_link_or_plain(disp_lbl, norm_u)
+                else:
+                    _emit_plain_run(inner_u)
+            elif token.lower().startswith(("http://", "https://")):
+                url_core, trail_punct = _split_bare_url_trailing_punct(token)
+                _emit_link_or_plain(url_core, url_core)
+                if trail_punct:
+                    _emit_plain_run(trail_punct)
             elif token.startswith("***") and token.endswith("***") and len(token) > 6:
                 r = paragraph.add_run(token[3:-3])
                 r.font.name = "Georgia"
@@ -2490,6 +2815,21 @@ class DocxEngine:
             '    <w:name w:val="heading 3"/><w:basedOn w:val="Normal"/>\n'
             '    <w:pPr><w:keepNext/><w:spacing w:before="160" w:after="60"/></w:pPr>\n'
             '    <w:rPr><w:b/><w:color w:val="3B82F6"/><w:sz w:val="26"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Heading4">\n'
+            '    <w:name w:val="heading 4"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:keepNext/><w:spacing w:before="140" w:after="40"/></w:pPr>\n'
+            '    <w:rPr><w:b/><w:color w:val="334155"/><w:sz w:val="24"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Heading5">\n'
+            '    <w:name w:val="heading 5"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:keepNext/><w:spacing w:before="120" w:after="40"/></w:pPr>\n'
+            '    <w:rPr><w:b/><w:color w:val="475569"/><w:sz w:val="22"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Heading6">\n'
+            '    <w:name w:val="heading 6"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:keepNext/><w:spacing w:before="120" w:after="40"/></w:pPr>\n'
+            '    <w:rPr><w:b/><w:color w:val="475569"/><w:sz w:val="22"/></w:rPr>\n'
             '  </w:style>\n'
             '  <w:style w:type="table" w:default="1" w:styleId="TableGrid">\n'
             '    <w:name w:val="Table Grid"/>\n'
@@ -2797,11 +3137,145 @@ class DocxEngine:
                 f'<w:footnoteReference w:id="{fid}"/></w:r>'
             )
 
+        bookmark_counter = [1]
+        seen_bookmarks: set = set()
+        ext_url_to_rid: Dict[str, str] = {}
+        hyperlink_rels: List[Tuple[str, str, str, bool]] = []
+        hyperlink_rid_counter = [0]
+
+        def _register_ext_hyperlink(target_url: str) -> str:
+            if target_url in ext_url_to_rid:
+                return ext_url_to_rid[target_url]
+            hyperlink_rid_counter[0] += 1
+            rid = f"rIdH{hyperlink_rid_counter[0]}"
+            ext_url_to_rid[target_url] = rid
+            hyperlink_rels.append((rid, _HYPERLINK_REL_TYPE, target_url, True))
+            return rid
+
+        def _hyperlink_label_runs_xml(
+            label_text: str,
+            *,
+            base_bold: bool = False,
+            base_italic: bool = False,
+            size_pt: float = 11,
+            font: str = "Georgia",
+        ) -> str:
+            chunks: List[str] = []
+            for sub_tok in _LINK_LABEL_INLINE_RE.split(label_text or ""):
+                if not sub_tok:
+                    continue
+                if sub_tok.startswith("`") and sub_tok.endswith("`") and len(sub_tok) > 2:
+                    chunks.append(
+                        _run_xml(
+                            sub_tok[1:-1],
+                            bold=base_bold,
+                            italic=base_italic,
+                            underline=True,
+                            size_pt=CODE_BLOCK_FONT_SIZE_PT,
+                            font="Consolas",
+                            color=_HYPERLINK_COLOR_HEX,
+                            shading="F1F5F9",
+                        )
+                    )
+                elif sub_tok.startswith("***") and sub_tok.endswith("***") and len(sub_tok) > 6:
+                    chunks.append(
+                        _run_xml(
+                            sub_tok[3:-3],
+                            bold=True,
+                            italic=True,
+                            underline=True,
+                            size_pt=size_pt,
+                            font=font,
+                            color=_HYPERLINK_COLOR_HEX,
+                        )
+                    )
+                elif sub_tok.startswith("**") and sub_tok.endswith("**") and len(sub_tok) > 4:
+                    chunks.append(
+                        _run_xml(
+                            sub_tok[2:-2],
+                            bold=True,
+                            italic=base_italic,
+                            underline=True,
+                            size_pt=size_pt,
+                            font=font,
+                            color=_HYPERLINK_COLOR_HEX,
+                        )
+                    )
+                elif sub_tok.startswith("*") and sub_tok.endswith("*") and len(sub_tok) > 2:
+                    chunks.append(
+                        _run_xml(
+                            sub_tok[1:-1],
+                            bold=base_bold,
+                            italic=True,
+                            underline=True,
+                            size_pt=size_pt,
+                            font=font,
+                            color=_HYPERLINK_COLOR_HEX,
+                        )
+                    )
+                elif sub_tok.startswith("~~") and sub_tok.endswith("~~") and len(sub_tok) > 4:
+                    chunks.append(
+                        _run_xml(
+                            sub_tok[2:-2],
+                            bold=base_bold,
+                            italic=base_italic,
+                            underline=True,
+                            strike=True,
+                            size_pt=size_pt,
+                            font=font,
+                            color=_HYPERLINK_COLOR_HEX,
+                        )
+                    )
+                else:
+                    chunks.append(
+                        _run_xml(
+                            sub_tok,
+                            bold=base_bold,
+                            italic=base_italic,
+                            underline=True,
+                            size_pt=size_pt,
+                            font=font,
+                            color=_HYPERLINK_COLOR_HEX,
+                        )
+                    )
+            return "".join(chunks)
+
+        def _pure_link_or_plain_xml(
+            label_text: str,
+            raw_target: str,
+            *,
+            base_bold: bool = False,
+            base_italic: bool = False,
+            size_pt: float = 11,
+            font: str = "Georgia",
+            plain_cb=None,
+        ) -> str:
+            kind, norm_target = _classify_markdown_link_target(raw_target)
+            if kind == "external":
+                rid = _register_ext_hyperlink(norm_target)
+                inner_runs = _hyperlink_label_runs_xml(
+                    label_text, base_bold=base_bold, base_italic=base_italic, size_pt=size_pt, font=font
+                )
+                return f'<w:hyperlink r:id="{rid}" w:history="1">{inner_runs}</w:hyperlink>'
+            if kind == "internal":
+                bm_target = _sanitize_docx_bookmark(norm_target)
+                inner_runs = _hyperlink_label_runs_xml(
+                    label_text, base_bold=base_bold, base_italic=base_italic, size_pt=size_pt, font=font
+                )
+                return f'<w:hyperlink w:anchor="{html.escape(bm_target, quote=True)}" w:history="1">{inner_runs}</w:hyperlink>'
+            if plain_cb is not None:
+                plain_cb(label_text)
+                return ""
+            return _run_xml(label_text, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font)
+
         inline_token_re = re.compile(
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
             r"\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
             r"`[^`\n]+?`|"
             r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$|"
+            + _MD_LINK_TOKEN_RE_STR + r"|"
+            + _ANGLE_AUTOLINK_RE_STR + r"|"
+            + _BARE_URL_RE_STR + r"|"
             r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
 
@@ -2964,6 +3438,55 @@ class DocxEngine:
                         xml_runs.append(om_xml)
                     else:
                         _emit_plain_with_anchors(tok)
+                elif tok.startswith("[") and "](" in tok and tok.endswith(")"):
+                    parsed_lnk = _parse_md_link_token(tok)
+                    if parsed_lnk is not None:
+                        hl_xml = _pure_link_or_plain_xml(
+                            parsed_lnk[0],
+                            parsed_lnk[1],
+                            base_bold=base_bold,
+                            base_italic=base_italic,
+                            size_pt=size_pt,
+                            font=font,
+                            plain_cb=_emit_plain_with_anchors,
+                        )
+                        if hl_xml:
+                            xml_runs.append(hl_xml)
+                    else:
+                        _emit_plain_with_anchors(tok)
+                elif tok.startswith("<") and tok.endswith(">") and ":" in tok:
+                    inner_u = tok[1:-1].strip()
+                    kind, norm_u = _classify_markdown_link_target(inner_u)
+                    if kind == "external":
+                        disp_lbl = norm_u[7:] if norm_u.lower().startswith("mailto:") else norm_u
+                        hl_xml = _pure_link_or_plain_xml(
+                            disp_lbl,
+                            norm_u,
+                            base_bold=base_bold,
+                            base_italic=base_italic,
+                            size_pt=size_pt,
+                            font=font,
+                            plain_cb=_emit_plain_with_anchors,
+                        )
+                        if hl_xml:
+                            xml_runs.append(hl_xml)
+                    else:
+                        _emit_plain_with_anchors(inner_u)
+                elif tok.lower().startswith(("http://", "https://")):
+                    url_core, trail_punct = _split_bare_url_trailing_punct(tok)
+                    hl_xml = _pure_link_or_plain_xml(
+                        url_core,
+                        url_core,
+                        base_bold=base_bold,
+                        base_italic=base_italic,
+                        size_pt=size_pt,
+                        font=font,
+                        plain_cb=_emit_plain_with_anchors,
+                    )
+                    if hl_xml:
+                        xml_runs.append(hl_xml)
+                    if trail_punct:
+                        _emit_plain_with_anchors(trail_punct)
                 elif tok.startswith("***") and tok.endswith("***") and len(tok) > 6:
                     xml_runs.append(_run_xml(tok[3:-3], bold=True, italic=True, size_pt=size_pt, font=font))
                 elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
@@ -2990,7 +3513,8 @@ class DocxEngine:
         def add_p(text: str, style: Optional[str] = None, align: Optional[str] = None,
                   bold: bool = False, italic: bool = False, size_pt: int = 11,
                   font: str = "Georgia", raw_runs: Optional[str] = None,
-                  keep_next: bool = False, widow_control: bool = False):
+                  keep_next: bool = False, widow_control: bool = False,
+                  bookmark_name: Optional[str] = None):
             p_pr = []
             if style:
                 p_pr.append(f'<w:pStyle w:val="{html.escape(style)}"/>')
@@ -3004,7 +3528,16 @@ class DocxEngine:
             inner = raw_runs if raw_runs is not None else _build_inline_xml(
                 text, base_bold=bold, base_italic=italic, size_pt=size_pt, font=font
             )
-            body_elements.append(f"<w:p>{p_pr_xml}{inner}</w:p>")
+            if bookmark_name:
+                bm_id = bookmark_counter[0]
+                bookmark_counter[0] += 1
+                esc_bm = html.escape(bookmark_name, quote=True)
+                body_elements.append(
+                    f'<w:p>{p_pr_xml}<w:bookmarkStart w:id="{bm_id}" w:name="{esc_bm}"/>'
+                    f'{inner}<w:bookmarkEnd w:id="{bm_id}"/></w:p>'
+                )
+            else:
+                body_elements.append(f"<w:p>{p_pr_xml}{inner}</w:p>")
 
         def _commit_pure_section() -> None:
             nonlocal body_elements, has_pure_md_content
@@ -3247,6 +3780,12 @@ class DocxEngine:
                     return m_fig.group(1).strip(), j + 1
             return None, start_idx
 
+        def _render_pure_table(t_rows: List[str]) -> str:
+            return cls._build_ooxml_table(
+                t_rows,
+                inline_renderer=lambda c_txt, is_hdr: _build_inline_xml(c_txt, base_bold=is_hdr, size_pt=10),
+            )
+
         try:
             line_idx = 0
             while line_idx < len(lines):
@@ -3257,7 +3796,7 @@ class DocxEngine:
                 if stripped.startswith("```"):
                     if in_table:
                         in_table = False
-                        body_elements.append(cls._build_ooxml_table(table_rows))
+                        body_elements.append(_render_pure_table(table_rows))
                         table_rows = []
                     if in_code:
                         in_code = False
@@ -3305,7 +3844,7 @@ class DocxEngine:
                 if stripped.startswith("$$"):
                     if in_table:
                         in_table = False
-                        body_elements.append(cls._build_ooxml_table(table_rows))
+                        body_elements.append(_render_pure_table(table_rows))
                         table_rows = []
                     pending_caption = None
                     if len(stripped) > 4 and stripped.endswith("$$"):
@@ -3320,7 +3859,7 @@ class DocxEngine:
                 if stripped.startswith(r"\["):
                     if in_table:
                         in_table = False
-                        body_elements.append(cls._build_ooxml_table(table_rows))
+                        body_elements.append(_render_pure_table(table_rows))
                         table_rows = []
                     pending_caption = None
                     if len(stripped) > 4 and stripped.endswith(r"\]"):
@@ -3342,7 +3881,7 @@ class DocxEngine:
                     continue
                 elif in_table:
                     in_table = False
-                    body_elements.append(cls._build_ooxml_table(table_rows))
+                    body_elements.append(_render_pure_table(table_rows))
                     table_rows = []
                     has_pure_md_content = True
 
@@ -3384,17 +3923,23 @@ class DocxEngine:
                         continue
 
                 pending_caption = None
+                h_match = _MD_HEADING_LINE_RE.match(stripped)
                 if stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
                     body_elements.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
                     has_pure_md_content = True
-                elif stripped.startswith("### "):
-                    add_p(stripped[4:], style="Heading3", bold=True, size_pt=13)
-                    has_pure_md_content = True
-                elif stripped.startswith("## "):
-                    add_p(stripped[3:], style="Heading2", bold=True, size_pt=16)
-                    has_pure_md_content = True
-                elif stripped.startswith("# "):
-                    add_p(stripped[2:], style="Heading1", bold=True, size_pt=20)
+                elif h_match:
+                    h_lvl = min(6, max(1, len(h_match.group(1))))
+                    vis_h, exp_anc = _extract_heading_and_anchor(h_match.group(2))
+                    bm_name = _alloc_unique_bookmark(exp_anc if exp_anc else _slugify_heading(vis_h), seen_bookmarks)
+                    h_sizes = {1: 20, 2: 16, 3: 13, 4: 12, 5: 11, 6: 11}
+                    add_p(
+                        vis_h,
+                        style=f"Heading{h_lvl}",
+                        bold=True,
+                        size_pt=h_sizes[h_lvl],
+                        keep_next=True,
+                        bookmark_name=bm_name,
+                    )
                     has_pure_md_content = True
                 elif stripped.startswith("> "):
                     add_p(stripped[2:], italic=True, size_pt=11)
@@ -3419,7 +3964,7 @@ class DocxEngine:
                 _emit_pure_display_math("\n".join(math_buf))
 
             if in_table and table_rows:
-                body_elements.append(cls._build_ooxml_table(table_rows))
+                body_elements.append(_render_pure_table(table_rows))
         finally:
             try:
                 mermaid_tmp_ctx.cleanup()
@@ -3679,8 +4224,13 @@ class DocxEngine:
             "</w:body>\n</w:document>"
         )
 
+        all_doc_rels: List[Tuple[str, str, str, bool]] = [
+            (rid, rtype, target, False) for rid, rtype, target in doc_rels
+        ]
         if media_rels:
-            doc_rels.extend(media_rels)
+            all_doc_rels.extend((rid, rtype, target, False) for rid, rtype, target in media_rels)
+        if hyperlink_rels:
+            all_doc_rels.extend(hyperlink_rels)
 
         content_types_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
@@ -3705,13 +4255,19 @@ class DocxEngine:
             "</Relationships>"
         )
 
+        rel_lines: List[str] = []
+        for rid, rtype, target, is_external in all_doc_rels:
+            ext_attr = ' TargetMode="External"' if is_external else ""
+            rel_lines.append(
+                f'  <Relationship Id="{html.escape(rid, quote=True)}" '
+                f'Type="{html.escape(rtype, quote=True)}" '
+                f'Target="{html.escape(target, quote=True)}"{ext_attr}/>\n'
+            )
+
         doc_rels_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
-            + "".join(
-                f'  <Relationship Id="{rid}" Type="{rtype}" Target="{target}"/>\n'
-                for rid, rtype, target in doc_rels
-            )
+            + "".join(rel_lines)
             + "</Relationships>"
         )
 
@@ -3728,8 +4284,8 @@ class DocxEngine:
         return output_path
 
     @classmethod
-    def _build_ooxml_table(cls, rows: List[str]) -> str:
-        """Converts markdown table lines into native WordprocessingML table preserving inline styling."""
+    def _build_ooxml_table(cls, rows: List[str], inline_renderer=None) -> str:
+        """Converts markdown table lines into native WordprocessingML table preserving inline styling and hyperlinks."""
         tbl_parts = [
             '<w:tbl>',
             '<w:tblPr><w:tblBorders>'
@@ -3747,6 +4303,8 @@ class DocxEngine:
         )
 
         def _cell_runs_xml(text: str, is_header_cell: bool) -> str:
+            if inline_renderer is not None:
+                return inline_renderer(text, is_header_cell)
             parts: List[str] = []
             for tok in cell_token_re.split(text):
                 if not tok:

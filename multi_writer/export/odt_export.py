@@ -191,6 +191,13 @@ _EXT_TO_MEDIA_TYPE = {
     ".webp": "image/webp",
 }
 
+_ODT_HEADING_ANCHOR_RE = re.compile(r"\s*\{#([A-Za-z0-9_.:-]+)\}\s*$")
+_ODT_LINK_CTRL_WS_RE = re.compile(r"[\x00-\x20\x7f]+")
+_ODT_SAFE_EXT_URL_RE = re.compile(r"^(?:https?://\S|ftp://\S|mailto:\S)", re.IGNORECASE)
+_ODT_MD_LINK_RE_STR = r"(?<!\!)\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))+\)"
+_ODT_ANGLE_AUTOLINK_RE_STR = r"<(?:https?://|mailto:|ftp://|javascript:|data:|vbscript:)[^<>\s]+>"
+_ODT_BARE_URL_RE_STR = r"https?://[^\s<>]+"
+
 _INLINE_TOKEN_RE = re.compile(
     r"(`[^`\n]+?`|"
     r"\{\+\+.*?\+\+\}|"
@@ -199,12 +206,141 @@ _INLINE_TOKEN_RE = re.compile(
     r"\{>>.*?<<\}|"
     r"\[\^comment:\s*[^\]]+\]|"
     r"\[\^[a-zA-Z0-9_\-]+\]|"
+    + _ODT_MD_LINK_RE_STR + r"|"
+    + _ODT_ANGLE_AUTOLINK_RE_STR + r"|"
+    + _ODT_BARE_URL_RE_STR + r"|"
     r"\*\*\*[^*]+?\*\*\*|"
     r"\*\*[^*]+?\*\*|"
     r"\*[^*\n]+?\*|"
     r"__[^_\n]+?__|"
     r"~~[^~\n]+?~~)"
 )
+
+_INLINE_LINK_LABEL_RE = re.compile(
+    r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*\n]+?\*|__[^_\n]+?__|~~[^~\n]+?~~)"
+)
+
+
+def _classify_odt_link_target(raw_target: str) -> Tuple[str, str]:
+    """Classify a link target into `('external', url)`, `('internal', anchor)`, or `('unsafe', '')`.
+
+    Allows ONLY `http://`, `https://`, `mailto:`, `ftp://`, and internal `#anchor`.
+    Blocks `javascript:`, `data:`, `vbscript:`, `file:`, protocol-relative `//`, and entity/control smuggling.
+    """
+    if raw_target is None:
+        return ("unsafe", "")
+    raw = str(raw_target).strip()
+    if not raw or re.search(r"[\x00-\x1f\x7f]", raw):
+        return ("unsafe", "")
+
+    decoded = raw
+    for _ in range(5):
+        unesc = html.unescape(decoded)
+        if unesc == decoded:
+            break
+        decoded = unesc
+
+    compact = _ODT_LINK_CTRL_WS_RE.sub("", decoded).strip()
+    if not compact or compact.startswith("//"):
+        return ("unsafe", "")
+
+    if raw.startswith("#") and compact.startswith("#"):
+        anchor = _normalize_odt_anchor(raw[1:])
+        if anchor and not re.search(r"[\s\x00-\x1f\x7f]", raw[1:].strip()):
+            return ("internal", anchor)
+        return ("unsafe", "")
+
+    if _ODT_SAFE_EXT_URL_RE.match(raw) and _ODT_SAFE_EXT_URL_RE.match(compact):
+        return ("external", raw)
+
+    return ("unsafe", "")
+
+
+def _parse_odt_md_link_token(tok: str) -> Optional[Tuple[str, str]]:
+    """Parse a Markdown `[label](target "optional title")` token into `(label, target)`."""
+    if not tok or not tok.startswith("[") or not tok.endswith(")"):
+        return None
+    sep_idx = tok.find("](")
+    if sep_idx <= 0:
+        return None
+    label = tok[1:sep_idx]
+    raw_dest = tok[sep_idx + 2 : -1].strip()
+    if not raw_dest:
+        return label, ""
+    if raw_dest.startswith("<") and ">" in raw_dest:
+        gt_idx = raw_dest.find(">")
+        target = raw_dest[1:gt_idx].strip()
+    else:
+        m_title = re.match(r"^(.*?)\s+(?:\"[^\"]*\"|'[^']*')\s*$", raw_dest)
+        target = m_title.group(1).strip() if m_title else raw_dest
+    return label, target
+
+
+def _split_odt_bare_url_trailing_punct(raw_url: str) -> Tuple[str, str]:
+    """Peel sentence-ending punctuation and unbalanced closing delimiters from a bare URL."""
+    url = str(raw_url or "")
+    trail: List[str] = []
+    while url:
+        last = url[-1]
+        if last in ".,;:!?'\"":
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == ")" and url.count(")") > url.count("("):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == "]" and url.count("]") > url.count("["):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == "}" and url.count("}") > url.count("{"):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        break
+    return url, "".join(reversed(trail))
+
+
+def _extract_odt_heading_and_anchor(raw_heading: str) -> Tuple[str, Optional[str]]:
+    """Strip trailing `{#anchor-id}` from a Markdown heading and return `(visible_text, explicit_anchor)`."""
+    s = (raw_heading or "").strip()
+    m = _ODT_HEADING_ANCHOR_RE.search(s)
+    if m:
+        return s[: m.start()].rstrip(), m.group(1).strip()
+    return s, None
+
+
+def _slugify_odt_heading(text: str) -> str:
+    """Compute a clean lowercase ASCII slug from heading text."""
+    s = str(text or "")
+    s = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"[`*_~]", "", s)
+    slug = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return slug or "section"
+
+
+def _normalize_odt_anchor(raw_anchor: str) -> str:
+    """Normalize an explicit `{#id}` or `#anchor` target into a clean ODF bookmark name."""
+    raw = (raw_anchor or "").strip().lstrip("#").lower()
+    cleaned = re.sub(r"[^a-z0-9_.:-]+", "-", raw).strip("-")
+    return cleaned or "section"
+
+
+def _alloc_odt_bookmark(raw_anchor: str, seen: set) -> str:
+    """Allocate a unique ODF `<text:bookmark text:name="..."/>` identifier within the document."""
+    base = _normalize_odt_anchor(raw_anchor)
+    if base not in seen:
+        seen.add(base)
+        return base
+    idx = 2
+    while True:
+        cand = f"{base}-{idx}"
+        if cand not in seen:
+            seen.add(cand)
+            return cand
+        idx += 1
 
 
 def _xml_clean(text: str) -> str:
@@ -716,6 +852,9 @@ class OdtExporter:
             '    <style:style style:name="InlineCode" style:family="text">\n'
             '      <style:text-properties style:font-name="Consolas" fo:font-size="9.5pt" fo:background-color="#f1f5f9" fo:color="#1e293b"/>\n'
             "    </style:style>\n"
+            '    <style:style style:name="Internet_20_link" style:display-name="Internet link" style:family="text">\n'
+            '      <style:text-properties fo:color="#1d4ed8" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/>\n'
+            "    </style:style>\n"
             '    <style:style style:name="TrackedInsert" style:family="text">\n'
             '      <style:text-properties fo:color="#166534" fo:background-color="#dcfce7" style:text-underline-style="solid" style:text-underline-color="#166534"/>\n'
             "    </style:style>\n"
@@ -864,6 +1003,46 @@ class OdtExporter:
 
         fn_counter = [0]
         referenced_footnotes = set()
+        seen_bookmarks: set = set()
+
+        def _render_link_label_odf(label_txt: str, *, bold_all: bool = False) -> str:
+            sub_parts: List[str] = []
+            for stok in _INLINE_LINK_LABEL_RE.split(label_txt or ""):
+                if not stok:
+                    continue
+                if stok.startswith("`") and stok.endswith("`") and len(stok) > 2:
+                    sub_parts.append(f'<text:span text:style-name="InlineCode">{_encode_odf_text(stok[1:-1])}</text:span>')
+                elif stok.startswith("***") and stok.endswith("***") and len(stok) > 6:
+                    sub_parts.append(f'<text:span text:style-name="BoldItalic">{_encode_odf_text(stok[3:-3])}</text:span>')
+                elif stok.startswith("**") and stok.endswith("**") and len(stok) > 4:
+                    sub_parts.append(f'<text:span text:style-name="Bold">{_encode_odf_text(stok[2:-2])}</text:span>')
+                elif stok.startswith("*") and stok.endswith("*") and len(stok) > 2:
+                    st = "BoldItalic" if bold_all else "Italic"
+                    sub_parts.append(f'<text:span text:style-name="{st}">{_encode_odf_text(stok[1:-1])}</text:span>')
+                elif stok.startswith("__") and stok.endswith("__") and len(stok) > 4:
+                    sub_parts.append(f'<text:span text:style-name="Underline">{_encode_odf_text(stok[2:-2])}</text:span>')
+                elif stok.startswith("~~") and stok.endswith("~~") and len(stok) > 4:
+                    sub_parts.append(f'<text:span text:style-name="Strikethrough">{_encode_odf_text(stok[2:-2])}</text:span>')
+                elif bold_all:
+                    sub_parts.append(f'<text:span text:style-name="Bold">{_encode_odf_text(stok)}</text:span>')
+                else:
+                    sub_parts.append(_encode_odf_text(stok))
+            return "".join(sub_parts)
+
+        def _emit_odf_link_or_plain(label_txt: str, raw_target: str, *, bold_all: bool = False) -> str:
+            kind, norm_target = _classify_odt_link_target(raw_target)
+            inner_xml = _render_link_label_odf(label_txt, bold_all=bold_all)
+            if kind == "external":
+                return (
+                    f'<text:a xlink:type="simple" xlink:href="{_xml_clean(norm_target)}" '
+                    f'text:style-name="Internet_20_link">{inner_xml}</text:a>'
+                )
+            if kind == "internal":
+                return (
+                    f'<text:a xlink:type="simple" xlink:href="#{_xml_clean(norm_target)}" '
+                    f'text:style-name="Internet_20_link">{inner_xml}</text:a>'
+                )
+            return inner_xml
 
         def _render_inline_odf(text: str, *, bold_all: bool = False) -> str:
             parts: List[str] = []
@@ -919,6 +1098,28 @@ class OdtExporter:
                         )
                     else:
                         parts.append(_encode_odf_text(tok))
+                elif tok.startswith("[") and "](" in tok and tok.endswith(")"):
+                    parsed_lnk = _parse_odt_md_link_token(tok)
+                    if parsed_lnk is not None:
+                        parts.append(_emit_odf_link_or_plain(parsed_lnk[0], parsed_lnk[1], bold_all=bold_all))
+                    else:
+                        parts.append(_encode_odf_text(tok))
+                elif tok.startswith("<") and tok.endswith(">") and ":" in tok:
+                    inner_u = tok[1:-1].strip()
+                    kind, norm_u = _classify_odt_link_target(inner_u)
+                    if kind == "external":
+                        disp_lbl = norm_u[7:] if norm_u.lower().startswith("mailto:") else norm_u
+                        parts.append(_emit_odf_link_or_plain(disp_lbl, norm_u, bold_all=bold_all))
+                    else:
+                        parts.append(_encode_odf_text(inner_u))
+                elif tok.lower().startswith(("http://", "https://")):
+                    url_core, trail_punct = _split_odt_bare_url_trailing_punct(tok)
+                    parts.append(_emit_odf_link_or_plain(url_core, url_core, bold_all=bold_all))
+                    if trail_punct:
+                        if bold_all:
+                            parts.append(f'<text:span text:style-name="Bold">{_encode_odf_text(trail_punct)}</text:span>')
+                        else:
+                            parts.append(_encode_odf_text(trail_punct))
                 elif tok.startswith("***") and tok.endswith("***") and len(tok) > 6:
                     parts.append(f'<text:span text:style-name="BoldItalic">{_encode_odf_text(tok[3:-3])}</text:span>')
                 elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
@@ -1095,7 +1296,8 @@ class OdtExporter:
 
         # Emit Title & Author header block if non-duplicate
         first_non_empty = next((ln.strip() for ln in body_lines if ln.strip()), "")
-        first_h1 = first_non_empty[2:].strip() if first_non_empty.startswith("# ") else ""
+        first_h1_raw = first_non_empty[2:].strip() if first_non_empty.startswith("# ") else ""
+        first_h1, _ = _extract_odt_heading_and_anchor(first_h1_raw) if first_h1_raw else ("", None)
         clean_title = (title or "").strip()
         if clean_title and clean_title != first_h1 and (clean_title != "Document" or not first_h1):
             t_style = _consume_pending_for_paragraph("Title")
@@ -1461,14 +1663,17 @@ class OdtExporter:
 
                 pending_caption = None
 
-                # Headings H1-H6
+                # Headings H1-H6 with native ODF <text:bookmark text:name="..."/>
                 h_m = _HEADING_RE.match(stripped)
                 if h_m:
                     lvl = min(6, max(1, len(h_m.group(1))))
                     h_style = _consume_pending_for_heading(lvl)
+                    vis_h, exp_anc = _extract_odt_heading_and_anchor(h_m.group(2).strip())
+                    bm_name = _alloc_odt_bookmark(exp_anc if exp_anc else _slugify_odt_heading(vis_h), seen_bookmarks)
                     body_elements.append(
                         f'      <text:h text:style-name="{h_style}" text:outline-level="{lvl}">'
-                        f"{_render_inline_odf(h_m.group(2).strip())}</text:h>"
+                        f'<text:bookmark text:name="{_xml_clean(bm_name)}"/>'
+                        f"{_render_inline_odf(vis_h)}</text:h>"
                     )
                     continue
 
@@ -1746,6 +1951,22 @@ class OdtExporter:
                             pieces.append(f"__{inner}__")
                         else:
                             pieces.append(inner)
+                elif tag == f"{{{TEXT_NS}}}a":
+                    raw_href = (child.get(f"{{{XLINK_NS}}}href") or "").strip()
+                    inner = _walk(child)
+                    kind, norm_target = _classify_odt_link_target(raw_href)
+                    if kind == "external" and inner:
+                        pieces.append(f"[{inner}]({norm_target})")
+                    elif kind == "internal" and inner:
+                        pieces.append(f"[{inner}](#{norm_target})")
+                    else:
+                        pieces.append(inner)
+                elif tag in (
+                    f"{{{TEXT_NS}}}bookmark",
+                    f"{{{TEXT_NS}}}bookmark-start",
+                    f"{{{TEXT_NS}}}bookmark-end",
+                ):
+                    pieces.append("")
                 elif tag == f"{{{TEXT_NS}}}note":
                     cit_el = child.find(f"{{{TEXT_NS}}}note-citation")
                     body_el = child.find(f"{{{TEXT_NS}}}note-body")

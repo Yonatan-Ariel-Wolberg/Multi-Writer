@@ -111,7 +111,7 @@ _PROTECTED_BUILTIN_COMMANDS = frozenset({
     "citep", "citet", "citealp", "citealt", "citeauthor", "citeyear", "citeyearpar",
     # Formatting & hyperlinks
     "textbf", "textit", "emph", "underline", "texttt", "verb", "textrm", "textsf", "textsc",
-    "textsuperscript", "textsubscript", "MakeUppercase", "textcolor", "href", "url", "path",
+    "textsuperscript", "textsubscript", "MakeUppercase", "textcolor", "href", "hyperref", "url", "nolinkurl", "path",
     "enquote", "mbox", "fbox", "resizebox", "shortstack", "makecell", "multicolumn", "multirow",
     "item", "num", "SI", "qty", "texorpdfstring", "operatorname", "mathrm", "mathbf", "mathit",
     "mathcal", "mathbb", "text", "frac", "dfrac", "tfrac", "sqrt",
@@ -754,6 +754,44 @@ def sanitize_bookmark_name(label: str) -> str:
     return name
 
 
+_LATEX_URL_CTRL_WS_RE = re.compile(r"[\x00-\x20\x7f]+")
+_SAFE_LATEX_URL_SCHEME_RE = re.compile(r"^(?:https?://\S|ftp://\S|mailto:\S)", re.IGNORECASE)
+
+
+def _clean_latex_url(raw_url: str) -> str:
+    """Unescape LaTeX URL metacharacters cleanly while preserving raw URL syntax."""
+    if not raw_url:
+        return ""
+    out = str(raw_url)
+    out = out.replace(r"\~{}", "~")
+    out = out.replace(r"\textasciitilde{}", "~")
+    out = re.sub(r"\\textasciitilde(?![a-zA-Z])", "~", out)
+    out = (
+        out.replace(r"\~", "~")
+        .replace(r"\_", "_")
+        .replace(r"\%", "%")
+        .replace(r"\&", "&")
+        .replace(r"\#", "#")
+        .replace(r"\$", "$")
+        .replace(r"\{", "{")
+        .replace(r"\}", "}")
+    )
+    return out.strip()
+
+
+def _is_safe_latex_url(url: str) -> bool:
+    """Allow ONLY safe external URL schemes (`http://`, `https://`, `mailto:`, `ftp://`)."""
+    if not url:
+        return False
+    raw = str(url).strip()
+    if not raw or re.search(r"[\x00-\x1f\x7f]", raw):
+        return False
+    compact = _LATEX_URL_CTRL_WS_RE.sub("", raw)
+    if not compact:
+        return False
+    return bool(_SAFE_LATEX_URL_SCHEME_RE.match(raw)) and bool(_SAFE_LATEX_URL_SCHEME_RE.match(compact))
+
+
 def _strip_line_comments(text: str) -> str:
     out_lines = []
     for line in text.splitlines():
@@ -1229,6 +1267,7 @@ def parse_latex_to_runs(
         sup: bool = False,
         underline: bool = False,
         uppercase: bool = False,
+        anchor: Optional[str] = None,
         url: Optional[str] = None,
     ) -> None:
         i = 0
@@ -1249,6 +1288,7 @@ def parse_latex_to_runs(
                         sup=sup,
                         underline=underline,
                         uppercase=uppercase,
+                        anchor=anchor,
                         url=url,
                     )
 
@@ -1273,6 +1313,7 @@ def parse_latex_to_runs(
                                 sup=sup or mr.get("sup", False),
                                 underline=underline,
                                 uppercase=uppercase,
+                                anchor=anchor,
                                 url=url,
                             )
                         i = end_m + 2
@@ -1297,6 +1338,7 @@ def parse_latex_to_runs(
                             sup=sup or mr.get("sup", False),
                             underline=underline,
                             uppercase=uppercase,
+                            anchor=anchor,
                             url=url,
                         )
                     i = j + 1
@@ -1349,6 +1391,7 @@ def parse_latex_to_runs(
                         sup=sup,
                         underline=underline,
                         uppercase=uppercase,
+                        anchor=anchor,
                         url=url,
                     )
                     i = end_pos
@@ -1381,6 +1424,7 @@ def parse_latex_to_runs(
                                 sup=sup or mr.get("sup", False),
                                 underline=underline,
                                 uppercase=uppercase,
+                                anchor=anchor,
                                 url=url,
                             )
                         i = end_m + 2
@@ -1397,7 +1441,7 @@ def parse_latex_to_runs(
                     if i < n and s[i] == "[":
                         _, end_sq = extract_balanced_arg(s, i, "[", "]")
                         i = end_sq if end_sq > i else i + 1
-                    _emit("\n", bold=bold, italic=italic, mono=mono)
+                    _emit("\n", bold=bold, italic=italic, mono=mono, anchor=anchor, url=url)
                     continue
 
                 # Escaped single characters & accents like \'e, \"o, \%, \_, \&, \#, \$
@@ -1441,7 +1485,7 @@ def parse_latex_to_runs(
                     _flush_plain()
                     cite_str, new_pos = _parse_citation_groups(s, after_cmd, cmd, bib_db, cited_keys)
                     if cite_str:
-                        _emit(cite_str, bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                        _emit(cite_str, bold=bold, italic=italic, mono=mono, uppercase=uppercase, anchor=anchor, url=url)
                         i = new_pos
                         continue
                     i = after_cmd
@@ -1544,6 +1588,72 @@ def parse_latex_to_runs(
                         i = end_p
                         continue
 
+                # \hyperref[target_label]{display text} -> clickable internal bookmark hyperlink preserving nested styles
+                if cmd == "hyperref":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "[":
+                        lbl_arg, p1 = extract_balanced_arg(s, cur, "[", "]")
+                        if lbl_arg is not None:
+                            cur = p1
+                            while cur < n and s[cur].isspace():
+                                cur += 1
+                            txt_arg, p2 = extract_balanced_arg(s, cur, "{", "}")
+                            if txt_arg is not None:
+                                _flush_plain()
+                                target_lbl = lbl_arg.strip()
+                                target_anchor = sanitize_bookmark_name(target_lbl) if target_lbl else anchor
+                                _parse(
+                                    txt_arg,
+                                    bold=bold,
+                                    italic=italic,
+                                    mono=mono,
+                                    sub=sub,
+                                    sup=sup,
+                                    underline=underline,
+                                    uppercase=uppercase,
+                                    anchor=target_anchor,
+                                    url=None if target_anchor else url,
+                                )
+                                i = p2
+                                continue
+                    elif cur < n and s[cur] == "{":
+                        # Legacy 4-argument form \hyperref{url}{category}{name}{text}
+                        a1, p1 = extract_balanced_arg(s, cur, "{", "}")
+                        if a1 is not None:
+                            cur2 = p1
+                            extra_args: List[str] = []
+                            for _ in range(3):
+                                while cur2 < n and s[cur2].isspace():
+                                    cur2 += 1
+                                if cur2 < n and s[cur2] == "{":
+                                    ax, px = extract_balanced_arg(s, cur2, "{", "}")
+                                    if ax is None:
+                                        break
+                                    extra_args.append(ax)
+                                    cur2 = px
+                                else:
+                                    break
+                            if len(extra_args) == 3:
+                                _flush_plain()
+                                clean_u = _clean_latex_url(a1)
+                                safe_u = clean_u if _is_safe_latex_url(clean_u) else None
+                                _parse(
+                                    extra_args[2],
+                                    bold=bold,
+                                    italic=italic,
+                                    mono=mono,
+                                    sub=sub,
+                                    sup=sup,
+                                    underline=underline,
+                                    uppercase=uppercase,
+                                    anchor=None if safe_u else anchor,
+                                    url=safe_u,
+                                )
+                                i = cur2
+                                continue
+
                 # \texorpdfstring{tex}{pdf}
                 if cmd == "texorpdfstring":
                     cur = after_cmd
@@ -1557,7 +1667,7 @@ def parse_latex_to_runs(
                         a2, p2 = extract_balanced_arg(s, cur)
                         if a2 is not None:
                             _flush_plain()
-                            _parse(a1, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(a1, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1578,6 +1688,7 @@ def parse_latex_to_runs(
                             sup=sup or (cmd == "textsuperscript"),
                             underline=underline or (cmd == "underline"),
                             uppercase=uppercase or (cmd == "MakeUppercase"),
+                            anchor=anchor,
                             url=url,
                         )
                         i = end_p
@@ -1598,6 +1709,7 @@ def parse_latex_to_runs(
                                 sub=sub,
                                 sup=sup,
                                 uppercase=uppercase,
+                                anchor=anchor,
                                 url=url,
                             )
                             i = end_d + 1
@@ -1605,7 +1717,7 @@ def parse_latex_to_runs(
                     i = after_cmd
                     continue
 
-                # \code{...}, \texttt{...}, \path{...}, \url{...}
+                # \code{...}, \texttt{...}, \path{...}, \url{...}, \nolinkurl{...}
                 if cmd in ("code", "texttt", "path", "url", "nolinkurl"):
                     cur = after_cmd
                     while cur < n and s[cur].isspace():
@@ -1625,27 +1737,42 @@ def parse_latex_to_runs(
                             )
                             c_raw = re.sub(r"\\textcolor(?:\[[^\]]*\])?\{[^}]*\}\{([^{}]*)\}", r"\1", c_raw)
                             c_raw = re.sub(r"\\(?:textbf|textit|emph)\{([^{}]*)\}", r"\1", c_raw)
-                        c_txt = (
-                            c_raw.replace(r"\_", "_")
-                            .replace(r"\%", "%")
-                            .replace(r"\&", "&")
-                            .replace(r"\#", "#")
-                            .replace(r"\$", "$")
-                            .replace(r"\{", "{")
-                            .replace(r"\}", "}")
-                        )
+                        if cmd in ("url", "nolinkurl"):
+                            c_txt = _clean_latex_url(c_raw)
+                        else:
+                            c_txt = (
+                                c_raw.replace(r"\_", "_")
+                                .replace(r"\%", "%")
+                                .replace(r"\&", "&")
+                                .replace(r"\#", "#")
+                                .replace(r"\$", "$")
+                                .replace(r"\{", "{")
+                                .replace(r"\}", "}")
+                            )
                         if cmd == "texttt":
                             # Replace LaTeX tie `~` between alphanumerics (e.g. \texttt{Model~B66}) while preserving paths like ~/bin
                             c_txt = re.sub(r"(?<=[A-Za-z0-9])~(?=[A-Za-z0-9])", "\u00a0", c_txt)
                             c_txt = c_txt.replace("{,}", ",")
                         link_url = url
-                        if cmd == "url" and re.match(r"^(?:https?|ftp|mailto):", c_txt.strip(), re.IGNORECASE):
-                            link_url = c_txt.strip()
-                        _emit(c_txt, bold=bold, italic=italic, mono=True, sub=sub, sup=sup, uppercase=uppercase, url=link_url)
+                        link_anchor = anchor
+                        if cmd == "url":
+                            link_url = c_txt if _is_safe_latex_url(c_txt) else None
+                            link_anchor = None if link_url else anchor
+                        _emit(
+                            c_txt,
+                            bold=bold,
+                            italic=italic,
+                            mono=True,
+                            sub=sub,
+                            sup=sup,
+                            uppercase=uppercase,
+                            anchor=link_anchor,
+                            url=link_url,
+                        )
                         i = end_p
                         continue
 
-                # \href{url}{text} -> clickable external hyperlink preserving URL!
+                # \href{url}{text} -> clickable external hyperlink preserving safe URLs and blocking XSS schemes
                 if cmd == "href":
                     cur = after_cmd
                     while cur < n and s[cur].isspace():
@@ -1657,14 +1784,13 @@ def parse_latex_to_runs(
                     txt_arg, p2 = extract_balanced_arg(s, cur)
                     if txt_arg is not None:
                         _flush_plain()
-                        clean_url = (
-                            (url_arg or "")
-                            .replace(r"\_", "_")
-                            .replace(r"\%", "%")
-                            .replace(r"\&", "&")
-                            .replace(r"\#", "#")
-                            .strip()
-                        )
+                        clean_url = _clean_latex_url(url_arg or "")
+                        href_url: Optional[str] = None
+                        href_anchor: Optional[str] = None
+                        if clean_url.startswith("#") and len(clean_url) > 1 and not re.search(r"[\s\x00-\x1f\x7f]", clean_url):
+                            href_anchor = sanitize_bookmark_name(clean_url[1:])
+                        elif _is_safe_latex_url(clean_url):
+                            href_url = clean_url
                         _parse(
                             txt_arg,
                             bold=bold,
@@ -1674,7 +1800,8 @@ def parse_latex_to_runs(
                             sup=sup,
                             underline=underline,
                             uppercase=uppercase,
-                            url=clean_url or url,
+                            anchor=href_anchor,
+                            url=href_url,
                         )
                         i = p2
                         continue
@@ -1696,7 +1823,7 @@ def parse_latex_to_runs(
                         txt_arg, p2 = extract_balanced_arg(s, cur)
                         if txt_arg is not None:
                             _flush_plain()
-                            _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1722,7 +1849,7 @@ def parse_latex_to_runs(
                         txt_arg, p2 = extract_balanced_arg(s, cur)
                         if txt_arg is not None:
                             _flush_plain()
-                            _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1746,7 +1873,7 @@ def parse_latex_to_runs(
                         body_arg, p2 = extract_balanced_arg(s, cur)
                         if body_arg is not None:
                             _flush_plain()
-                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1771,7 +1898,7 @@ def parse_latex_to_runs(
                     body_arg, p2 = extract_balanced_arg(s, cur)
                     if body_arg is not None:
                         _flush_plain()
-                        _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                         i = p2
                         continue
 
@@ -1792,7 +1919,7 @@ def parse_latex_to_runs(
                         body_arg, p2 = extract_balanced_arg(s, cur)
                         if body_arg is not None:
                             _flush_plain()
-                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1809,7 +1936,7 @@ def parse_latex_to_runs(
                         body_arg, p2 = extract_balanced_arg(s, cur)
                         if body_arg is not None:
                             _flush_plain()
-                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1833,7 +1960,7 @@ def parse_latex_to_runs(
                         body_arg, p2 = extract_balanced_arg(s, cur)
                         if body_arg is not None:
                             _flush_plain()
-                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1857,7 +1984,7 @@ def parse_latex_to_runs(
                         inner_tc, end_tc = extract_balanced_arg(s, cur, "[", "]")
                         if inner_tc is not None:
                             _flush_plain()
-                            _parse(inner_tc, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            _parse(inner_tc, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = end_tc
                             continue
                     i = after_cmd
@@ -1871,9 +1998,9 @@ def parse_latex_to_runs(
                     arg, end_p = extract_balanced_arg(s, cur)
                     if arg is not None:
                         _flush_plain()
-                        _emit("‘", bold=bold, italic=italic, uppercase=uppercase, url=url)
-                        _parse(arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
-                        _emit("’", bold=bold, italic=italic, uppercase=uppercase, url=url)
+                        _emit("‘", bold=bold, italic=italic, uppercase=uppercase, anchor=anchor, url=url)
+                        _parse(arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
+                        _emit("’", bold=bold, italic=italic, uppercase=uppercase, anchor=anchor, url=url)
                         i = end_p
                         continue
 
@@ -1889,7 +2016,7 @@ def parse_latex_to_runs(
                     arg, end_p = extract_balanced_arg(s, cur)
                     if arg is not None:
                         _flush_plain()
-                        _emit(_format_num(arg), bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                        _emit(_format_num(arg), bold=bold, italic=italic, mono=mono, uppercase=uppercase, anchor=anchor, url=url)
                         i = end_p
                         continue
 
@@ -1912,7 +2039,7 @@ def parse_latex_to_runs(
                             _flush_plain()
                             u_clean = _format_si_unit(unit_a)
                             sep = "" if u_clean in ("%", "°", "′", "″") else " "
-                            _emit(f"{_format_num(val_a)}{sep}{u_clean}", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                            _emit(f"{_format_num(val_a)}{sep}{u_clean}", bold=bold, italic=italic, mono=mono, uppercase=uppercase, anchor=anchor, url=url)
                             i = p2
                             continue
 
@@ -1973,15 +2100,15 @@ def parse_latex_to_runs(
                                     cur = p3
                             _flush_plain()
                             if third_a is not None:
-                                _parse(third_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
-                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
-                                _parse(col_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
-                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
-                                _parse(row_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                                _parse(third_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
+                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, anchor=anchor, url=url)
+                                _parse(col_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
+                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, anchor=anchor, url=url)
+                                _parse(row_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             else:
-                                _parse(col_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
-                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
-                                _parse(row_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                                _parse(col_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
+                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, anchor=anchor, url=url)
+                                _parse(row_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                             i = cur
                             continue
 
@@ -1998,7 +2125,7 @@ def parse_latex_to_runs(
                     if arg is not None:
                         _flush_plain()
                         joined = re.sub(r"\\\\(?:\[[^\]]*\])?", " ", arg)
-                        _parse(joined, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        _parse(joined, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                         i = end_p
                         continue
 
@@ -2024,7 +2151,7 @@ def parse_latex_to_runs(
                     body_a, end_p = extract_balanced_arg(s, cur)
                     if body_a is not None:
                         _flush_plain()
-                        _parse(body_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        _parse(body_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, anchor=anchor, url=url)
                         i = end_p
                         continue
 

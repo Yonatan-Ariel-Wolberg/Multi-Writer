@@ -5258,16 +5258,22 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-58"',
             'id="test-row-63"',
             'id="test-row-64"',
-            "Ready to run 64 comprehensive architectural verification tests",
         ):
             self.assertIn(token, self.html, f"Missing Wave I token in docs/index.html: {token}")
 
+        self.assertRegex(
+            self.html,
+            r"Ready to run \d+ comprehensive architectural verification tests",
+        )
         test_row_ids = sorted(
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
-        self.assertGreaterEqual(len(test_row_ids), 63, f"Expected >= 63 #test-suite rows, got {len(test_row_ids)}")
-        self.assertEqual(test_row_ids, list(range(1, 65)), "Expected exact 64 #test-suite rows (1..64)")
+        self.assertGreaterEqual(len(test_row_ids), 64, f"Expected >= 64 #test-suite rows, got {len(test_row_ids)}")
+        self.assertTrue(
+            set(range(1, 65)).issubset(set(test_row_ids)),
+            f"Expected #test-suite rows 1..64 to be present, got {test_row_ids}",
+        )
 
         # Verify CI registration & zero python3 calls in .github/workflows/ci.yml
         ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
@@ -5589,6 +5595,366 @@ class TestWebDiskIO(unittest.TestCase):
             for p in (js_path, runner_path):
                 if os.path.exists(p):
                     os.unlink(p)
+
+    def test_waveL_hyperlinks_urls_bookmarks_hyperref_docx_odt_xss_and_ci(self):
+        """Verify Wave L Web Studio Clickable Hyperlinks, URLs, Bookmarks, \\hyperref & CI end-to-end:
+        1. web_studio/src/wave_l_links.js exists, ./scripts/build_web_studio.py --check exits 0,
+           and docs/index.html == index.html byte-identical SHA-256.
+        2. Built-in #test-suite expanded to >= 66/66 (exact 1..67).
+        3. Safe URL validator allows https/http/mailto/ftp/#anchor and strictly blocks
+           javascript:/data:/vbscript: (incl. mixed-case, whitespace & HTML-entity obfuscation).
+        4. Live Preview (Markdown, Word, LaTeX) renders clickable links, autolinks, {#anchor}
+           & auto-slug heading ids, \\href/\\url/\\hyperref/\\ref/\\autoref/\\cref, and blocks XSS.
+        5. Bidirectional Markdown <-> LaTeX sync round-trips links, URLs, bookmarks & \\hyperref.
+        6. Client-side .docx PKZIP contains real <w:hyperlink r:id>, word/_rels/document.xml.rels
+           (TargetMode="External"), <w:bookmarkStart>/<w:bookmarkEnd>, and <w:hyperlink w:anchor>,
+           validated via Python zipfile + ElementTree, with unsafe schemes blocked.
+        7. Client-side .odt PKZIP contains xmlns:xlink, <text:a xlink:type="simple" xlink:href>,
+           and <text:bookmark text:name>, validated via Python zipfile + ElementTree, blocking XSS.
+        8. .github/workflows/ci.yml is valid YAML, has 0 `python3 ` calls, and registers
+           tests/test_waveL_hyperlinks_hyperref.py in BOTH pyside6-gui-smoke & Anti-SIGABRT loop.
+        """
+        import sys
+        import yaml
+
+        wave_l_src = os.path.join(REPO_ROOT, "web_studio", "src", "wave_l_links.js")
+        self.assertTrue(os.path.isfile(wave_l_src), "Missing web_studio/src/wave_l_links.js")
+
+        builder_path = os.path.join(REPO_ROOT, "scripts", "build_web_studio.py")
+        chk = subprocess.run(
+            [sys.executable, builder_path, "--check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        self.assertEqual(
+            chk.returncode,
+            0,
+            f"build_web_studio.py --check failed:\nSTDOUT:\n{chk.stdout}\nSTDERR:\n{chk.stderr}",
+        )
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be byte-identical SHA-256",
+        )
+
+        for token in (
+            'id="test-row-65"',
+            'id="test-row-66"',
+            'id="test-row-67"',
+            "Ready to run 67 comprehensive architectural verification tests",
+            "function validateSafeLinkUrl(",
+            "function convertMarkdownLinksToLatex(",
+            "function convertLatexLinksToMarkdown(",
+            "function buildWaveLWordInlineRunsXml(",
+            "function buildWaveLOdtInlineXml(",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave L token in docs/index.html: {token}")
+
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertGreaterEqual(len(test_row_ids), 66, f"Expected >= 66 #test-suite rows, got {len(test_row_ids)}")
+        self.assertEqual(test_row_ids, list(range(1, 68)), "Expected exact 67 #test-suite rows (1..67)")
+
+        # Verify CI registration & 0 `python3 ` calls
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            ci_text = fh.read()
+        self.assertNotIn("python3 ", ci_text, ".github/workflows/ci.yml must use Windows-safe `python`, 0 `python3 ` calls")
+        ci_data = yaml.safe_load(ci_text)
+        self.assertIsInstance(ci_data, dict)
+
+        steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
+        combined_step = ""
+        isolation_step = ""
+        for st in steps:
+            name = st.get("name", "")
+            if "Offscreen PySide6 GUI" in name:
+                combined_step = st.get("run", "")
+            elif "Anti-SIGABRT" in name or "Standalone Per-File" in name:
+                isolation_step = st.get("run", "")
+        self.assertIn("tests/test_waveL_hyperlinks_hyperref.py", combined_step)
+        self.assertIn("tests/test_waveL_hyperlinks_hyperref.py", isolation_step)
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        with tempfile.TemporaryDirectory(prefix="mw_wavel_web_") as tmp_dir:
+            js_path = os.path.join(tmp_dir, "studio.js")
+            runner_path = os.path.join(tmp_dir, "runner.js")
+            docx_out = os.path.join(tmp_dir, "wavel_links.docx")
+            odt_out = os.path.join(tmp_dir, "wavel_links.odt")
+
+            with open(js_path, "w", encoding="utf-8") as fh:
+                fh.write(inline_js)
+
+            harness = textwrap.dedent(
+                r"""
+                const assert = require('assert');
+                const fs = require('fs');
+                const vm = require('vm');
+
+                const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+                const docxPath = process.argv[3];
+                const odtPath = process.argv[4];
+
+                function makeEl(id, tag = 'div', value = '') {
+                    return {
+                        id,
+                        tagName: tag.toUpperCase(),
+                        value,
+                        textContent: '',
+                        innerHTML: '',
+                        style: {},
+                        classList: { add() {}, remove() {}, contains() { return false; }, toggle() { return false; } },
+                        setAttribute() {},
+                        getAttribute() { return null; }
+                    };
+                }
+
+                const elements = {
+                    'live-markdown-input': makeEl('live-markdown-input', 'textarea'),
+                    'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                    'live-latex-input': makeEl('live-latex-input', 'textarea'),
+                    'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                    'live-docx-input': makeEl('live-docx-input', 'textarea'),
+                    'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                    'autosave-status': makeEl('autosave-status', 'span')
+                };
+
+                const doc = {
+                    documentElement: makeEl('html', 'html'),
+                    body: makeEl('body', 'body'),
+                    getElementById: (id) => elements[id] || null,
+                    createElement: (t) => makeEl('', t),
+                    querySelector: () => null,
+                    querySelectorAll: () => [],
+                    addEventListener: () => {}
+                };
+
+                const store = new Map();
+                const sandbox = {
+                    console,
+                    setTimeout: (fn) => { fn(); return 1; },
+                    document: doc,
+                    localStorage: {
+                        getItem: (k) => (store.has(k) ? store.get(k) : null),
+                        setItem: (k, v) => store.set(k, String(v)),
+                        removeItem: (k) => store.delete(k)
+                    },
+                    navigator: { userAgent: 'Linux', platform: 'Linux', maxTouchPoints: 0 },
+                    performance: { now: () => Date.now() }
+                };
+                sandbox.window = sandbox;
+                sandbox.window.addEventListener = () => {};
+                vm.createContext(sandbox);
+                vm.runInContext(scriptSrc, sandbox);
+
+                // 1. Safe URL scheme validator & XSS blocking
+                assert.strictEqual(sandbox.isSafeLinkUrl('https://example.org/path?q=1&p=2#frag'), true);
+                assert.strictEqual(sandbox.isSafeLinkUrl('http://example.org'), true);
+                assert.strictEqual(sandbox.isSafeLinkUrl('mailto:research@example.org'), true);
+                assert.strictEqual(sandbox.isSafeLinkUrl('ftp://files.example.org/pub/a.tsv'), true);
+                assert.strictEqual(sandbox.isSafeLinkUrl('#sec_methods'), true);
+                assert.strictEqual(sandbox.isSafeLinkUrl('javascript:alert(1)'), false);
+                assert.strictEqual(sandbox.isSafeLinkUrl('  JaVa\tScRiPt:alert(1)'), false);
+                assert.strictEqual(sandbox.isSafeLinkUrl('&#106;avascript:alert(1)'), false);
+                assert.strictEqual(sandbox.isSafeLinkUrl('&#x6A;avascript:alert(1)'), false);
+                assert.strictEqual(sandbox.isSafeLinkUrl('data:text/html,<script>alert(1)<\/script>'), false);
+                assert.strictEqual(sandbox.isSafeLinkUrl('vbscript:msgbox(1)'), false);
+
+                // 2. Live Preview (Markdown, Word & LaTeX)
+                const mdSample = [
+                    '# Overview {#sec_overview}',
+                    '',
+                    '## Statistical Methods',
+                    '',
+                    'External [Wiki CNV](https://en.wikipedia.org/wiki/Copy_number_variation_(genetics)), internal [Back to Overview](#sec_overview), angle <https://example.org/spec> & <mailto:team@example.org>, bare https://example.org/bare.',
+                    '',
+                    'Code stays literal: `https://literal.example.org` and image stays intact: ![Fig](assets/fig1.png).',
+                    '',
+                    'Hostile: [XSS1](javascript:alert(1)) [XSS2](data:text/html,<script>alert(1)<\/script>) [XSS3](vbscript:msgbox(1)) <javascript:alert(1)>'
+                ].join('\n');
+
+                const mdHtml = sandbox.renderMarkdownPreviewHtml(mdSample);
+                assert.ok(mdHtml.includes('id="sec_overview"'));
+                assert.ok(mdHtml.includes('id="statistical-methods"'));
+                assert.ok(mdHtml.includes('href="https://en.wikipedia.org/wiki/Copy_number_variation_(genetics)"'));
+                assert.ok(mdHtml.includes('href="#sec_overview"'));
+                assert.ok(mdHtml.includes('href="https://example.org/spec"'));
+                assert.ok(mdHtml.includes('href="mailto:team@example.org"'));
+                assert.ok(mdHtml.includes('href="https://example.org/bare"'));
+                assert.ok(mdHtml.includes('<code class="mw-inline-code">https://literal.example.org</code>'));
+                assert.ok(!mdHtml.toLowerCase().includes('href="javascript:'));
+                assert.ok(!mdHtml.toLowerCase().includes('href="data:'));
+                assert.ok(!mdHtml.toLowerCase().includes('href="vbscript:'));
+                assert.ok(!mdHtml.toLowerCase().includes('<script'));
+
+                const docxHtml = sandbox.renderDocxPreviewHtml(mdSample);
+                assert.ok(docxHtml.includes('<h1 id="sec_overview">Overview</h1>'));
+                assert.ok(docxHtml.includes('<h2 id="statistical-methods">Statistical Methods</h2>'));
+                assert.ok(docxHtml.includes('href="https://example.org/spec"'));
+                assert.ok(docxHtml.includes('href="#sec_overview"'));
+                assert.ok(!docxHtml.toLowerCase().includes('href="javascript:'));
+                assert.ok(!docxHtml.toLowerCase().includes('<script'));
+
+                // 3. Bidirectional Markdown <-> LaTeX sync
+                const tex = sandbox.convertMarkdownToQuickLatex(mdSample, 'Wave L');
+                assert.ok(tex.includes('\\usepackage{hyperref}'));
+                assert.ok(tex.includes('\\section{Overview}\\label{sec_overview}'));
+                assert.ok(tex.includes('\\href{https://en.wikipedia.org/wiki/Copy_number_variation_(genetics)}{Wiki CNV}'));
+                assert.ok(tex.includes('\\hyperref[sec_overview]{Back to Overview}'));
+                assert.ok(tex.includes('\\url{https://example.org/spec}'));
+                assert.ok(tex.includes('\\url{mailto:team@example.org}'));
+                assert.ok(tex.includes('\\url{https://example.org/bare}'));
+                assert.ok(!tex.toLowerCase().includes('javascript:'));
+                assert.ok(!tex.toLowerCase().includes('data:text/html'));
+                assert.ok(!tex.toLowerCase().includes('vbscript:'));
+
+                const backMd = sandbox.convertLatexLinksToMarkdown(
+                    '\\section{Overview}\\label{sec_overview}\n' +
+                    '\\href{https://example.org/docs}{Docs} \\url{https://example.org/u} ' +
+                    '\\hyperref[sec_overview]{Top} \\ref{sec_overview} \\autoref{fig_a} \\cref{tab_b} ' +
+                    '\\href{javascript:alert(1)}{Blocked}'
+                );
+                assert.ok(backMd.includes('# Overview {#sec_overview}'));
+                assert.ok(backMd.includes('[Docs](https://example.org/docs)'));
+                assert.ok(backMd.includes('<https://example.org/u>'));
+                assert.ok(backMd.includes('[Top](#sec_overview)'));
+                assert.ok(backMd.includes('[Ref](#sec_overview)'));
+                assert.ok(backMd.includes('[Ref](#fig_a)'));
+                assert.ok(backMd.includes('[Ref](#tab_b)'));
+                assert.ok(!backMd.toLowerCase().includes('javascript:'));
+
+                // Live LaTeX Preview
+                const lxHtml = sandbox.renderLatexPreviewHtml(
+                    '\\begin{document}\n\\section{Overview}\\label{sec_overview}\n' +
+                    '\\href{https://example.org/docs}{Docs} \\url{https://example.org/u} ' +
+                    '\\hyperref[sec_overview]{Jump} \\ref{sec_overview} \\autoref{fig_a} \\cref{tab_b} ' +
+                    '\\href{javascript:alert(1)}{NoJs} \\url{data:text/html,<script>alert(1)<\/script>}\n\\end{document}'
+                );
+                assert.ok(lxHtml.includes('id="sec_overview"'));
+                assert.ok(lxHtml.includes('href="https://example.org/docs"'));
+                assert.ok(lxHtml.includes('href="https://example.org/u"'));
+                assert.ok(lxHtml.includes('href="#sec_overview"'));
+                assert.ok(lxHtml.includes('href="#fig_a"'));
+                assert.ok(lxHtml.includes('href="#tab_b"'));
+                assert.ok(!lxHtml.toLowerCase().includes('href="javascript:'));
+                assert.ok(!lxHtml.toLowerCase().includes('href="data:'));
+                assert.ok(!lxHtml.toLowerCase().includes('<script'));
+
+                // 4. Export genuine .docx and .odt ZIP bytes for Python zipfile + ElementTree validation
+                const exportDoc = [
+                    '<!-- section:page-number arabic start=1 -->',
+                    '# Overview {#sec_overview}',
+                    '',
+                    '## Methods Summary',
+                    '',
+                    'Visit [Portal](https://example.org/portal?a=1&b=2), contact <mailto:info@example.org>, and jump to [Overview](#sec_overview).',
+                    'Blocked links: [EvilJS](javascript:alert(1)) [EvilData](data:text/html,<script>alert(1)<\/script>) [EvilVB](vbscript:msgbox(1)).'
+                ].join('\n');
+
+                const docxBytes = sandbox.buildWordExportDocxBytes(exportDoc);
+                fs.writeFileSync(docxPath, Buffer.from(docxBytes));
+
+                const odtBytes = sandbox.buildWebOdtBytes(exportDoc, { title: 'Wave L Links' });
+                fs.writeFileSync(odtPath, Buffer.from(odtBytes));
+
+                console.log('ALL_WAVEL_NODE_LINK_CHECKS_PASSED');
+                """
+            )
+            with open(runner_path, "w", encoding="utf-8") as fh:
+                fh.write(harness)
+
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, docx_out, odt_out],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave L Node link verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEL_NODE_LINK_CHECKS_PASSED", proc.stdout)
+
+            # Strictly verify .docx OOXML ZIP & XML structure with Python zipfile + ElementTree
+            with zipfile.ZipFile(docx_out, "r") as zf:
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                rels_xml = zf.read("word/_rels/document.xml.rels").decode("utf-8")
+                styles_xml = zf.read("word/styles.xml").decode("utf-8")
+
+            doc_root = ET.fromstring(doc_xml)
+            rels_root = ET.fromstring(rels_xml)
+            ET.fromstring(styles_xml)
+
+            w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            r_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+            rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+            # Footer rId3 preserved alongside hyperlink rId4+
+            self.assertIn('<w:footerReference w:type="default" r:id="rId3"/>', doc_xml)
+
+            ext_rels = {}
+            for rel in rels_root.findall(f"{rel_ns}Relationship"):
+                if rel.attrib.get("Type") == "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink":
+                    self.assertEqual(rel.attrib.get("TargetMode"), "External")
+                    ext_rels[rel.attrib["Id"]] = rel.attrib["Target"]
+            self.assertIn("https://example.org/portal?a=1&b=2", ext_rels.values())
+            self.assertIn("mailto:info@example.org", ext_rels.values())
+            for target in ext_rels.values():
+                self.assertFalse(target.lower().startswith(("javascript:", "data:", "vbscript:")))
+
+            hyperlinks = doc_root.findall(f".//{w_ns}hyperlink")
+            ext_rids = [h.attrib.get(f"{r_ns}id") for h in hyperlinks if f"{r_ns}id" in h.attrib]
+            int_anchors = [h.attrib.get(f"{w_ns}anchor") for h in hyperlinks if f"{w_ns}anchor" in h.attrib]
+            self.assertGreaterEqual(len(ext_rids), 2)
+            for rid in ext_rids:
+                self.assertIn(rid, ext_rels)
+            self.assertIn("sec_overview", int_anchors)
+
+            bm_starts = {b.attrib.get(f"{w_ns}name"): b.attrib.get(f"{w_ns}id") for b in doc_root.findall(f".//{w_ns}bookmarkStart")}
+            bm_ends = {b.attrib.get(f"{w_ns}id") for b in doc_root.findall(f".//{w_ns}bookmarkEnd")}
+            self.assertIn("sec_overview", bm_starts)
+            self.assertIn("methods-summary", bm_starts)
+            self.assertIn(bm_starts["sec_overview"], bm_ends)
+            self.assertIn(bm_starts["methods-summary"], bm_ends)
+
+            for bad_scheme in ("javascript:", "data:text/html", "vbscript:"):
+                self.assertNotIn(bad_scheme, doc_xml.lower())
+                self.assertNotIn(bad_scheme, rels_xml.lower())
+
+            # Strictly verify .odt ODF 1.2 ZIP & XML structure with Python zipfile + ElementTree
+            with zipfile.ZipFile(odt_out, "r") as zf:
+                odt_content_xml = zf.read("content.xml").decode("utf-8")
+
+            self.assertIn('xmlns:xlink="http://www.w3.org/1999/xlink"', odt_content_xml)
+            odt_root = ET.fromstring(odt_content_xml)
+            text_ns = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+            xlink_ns = "{http://www.w3.org/1999/xlink}"
+
+            odt_links = [
+                (a.attrib.get(f"{xlink_ns}type"), a.attrib.get(f"{xlink_ns}href"))
+                for a in odt_root.findall(f".//{text_ns}a")
+            ]
+            self.assertIn(("simple", "https://example.org/portal?a=1&b=2"), odt_links)
+            self.assertIn(("simple", "mailto:info@example.org"), odt_links)
+            self.assertIn(("simple", "#sec_overview"), odt_links)
+
+            odt_bookmarks = {b.attrib.get(f"{text_ns}name") for b in odt_root.findall(f".//{text_ns}bookmark")}
+            self.assertIn("sec_overview", odt_bookmarks)
+            self.assertIn("methods-summary", odt_bookmarks)
+
+            for bad_scheme in ("javascript:", "data:text/html", "vbscript:"):
+                self.assertNotIn(bad_scheme, odt_content_xml.lower())
 
 
 if __name__ == "__main__":

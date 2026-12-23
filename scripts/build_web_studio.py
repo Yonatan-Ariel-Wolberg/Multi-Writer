@@ -12,6 +12,7 @@ from modular source files under `web_studio/src/`:
   - wave_k_features.js
   - wave_i_ux.css
   - wave_i_ux.js
+  - wave_l_links.js
 
 Enforces strict air-gap & security invariants:
   1. Zero unreplaced `{{...}}` template markers.
@@ -54,7 +55,7 @@ INLINE_SCRIPT_RE = re.compile(
 )
 FORBIDDEN_EVAL_RE = re.compile(r"\beval\s*\(")
 FORBIDDEN_NEW_FN_RE = re.compile(r"\bnew\s+Function\s*\(")
-UNREPLACED_MARKER_RE = re.compile(r"\{\{WAVE_[IK]_[A-Z0-9_]+\}\}")
+UNREPLACED_MARKER_RE = re.compile(r"\{\{WAVE_[A-Z0-9_]+\}\}")
 
 
 def _read_lf(path: pathlib.Path) -> str:
@@ -97,10 +98,12 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
     wave_k_features_raw = _read_lf(src_dir / "wave_k_features.js")
     wave_i_css = _read_lf(src_dir / "wave_i_ux.css").rstrip("\n")
     wave_i_js_raw = _read_lf(src_dir / "wave_i_ux.js")
+    wave_l_js_raw = _read_lf(src_dir / "wave_l_links.js")
 
     ui_parts, _ = _extract_parts(wave_k_ui_raw, HTML_PART_RE)
     js_parts, features_body = _extract_parts(wave_k_features_raw, JS_PART_RE)
     wave_i_parts, wave_i_body = _extract_parts(wave_i_js_raw, JS_PART_RE)
+    wave_l_parts, wave_l_body = _extract_parts(wave_l_js_raw, JS_PART_RE)
 
     required_ui_parts = (
         "WAVE_K_MD_TOOLBAR",
@@ -119,6 +122,8 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
         raise ValueError("Missing /* @PART:WAVE_K_TEST_DEFS */ block in wave_k_features.js")
     if "WAVE_I_TEST_DEFS" not in wave_i_parts:
         raise ValueError("Missing /* @PART:WAVE_I_TEST_DEFS */ block in wave_i_ux.js")
+    if "WAVE_L_TEST_DEFS" not in wave_l_parts:
+        raise ValueError("Missing /* @PART:WAVE_L_TEST_DEFS */ block in wave_l_links.js")
 
     assembled = base_html
     assembled = _replace_once(assembled, "/* {{WAVE_K_CSS}} */", wave_k_css, "WAVE_K_CSS")
@@ -141,6 +146,12 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
         "/* {{WAVE_I_TEST_DEFS}} */",
         wave_i_parts["WAVE_I_TEST_DEFS"],
         "WAVE_I_TEST_DEFS",
+    )
+    assembled = _replace_once(
+        assembled,
+        "/* {{WAVE_L_TEST_DEFS}} */",
+        wave_l_parts["WAVE_L_TEST_DEFS"],
+        "WAVE_L_TEST_DEFS",
     )
 
     combined_js = "\n\n".join(
@@ -168,6 +179,15 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
         ]
     )
     assembled = _replace_once(assembled, "/* {{WAVE_I_JS}} */", wave_i_js_wrapped, "WAVE_I_JS")
+
+    wave_l_js_wrapped = "\n".join(
+        [
+            "        // === BEGIN MODULAR SOURCE: web_studio/src/wave_l_links.js ===",
+            wave_l_body,
+            "        // === END MODULAR SOURCE: web_studio/src/wave_l_links.js ===",
+        ]
+    )
+    assembled = _replace_once(assembled, "/* {{WAVE_L_JS}} */", wave_l_js_wrapped, "WAVE_L_JS")
 
     if not assembled.endswith("\n"):
         assembled += "\n"

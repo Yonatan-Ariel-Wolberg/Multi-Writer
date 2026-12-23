@@ -3336,6 +3336,34 @@
                 grid-template-columns: 1fr;
             }
         }
+        /* Wave L: Clickable Hyperlinks, Internal Bookmarks & Blocked-Link Indicator */
+        .mw-link {
+            color: var(--primary, #2563eb);
+            text-decoration: underline;
+            text-underline-offset: 2px;
+            cursor: pointer;
+        }
+        .mw-link:hover {
+            opacity: 0.85;
+        }
+        .mw-link-internal {
+            text-decoration-style: dashed;
+        }
+        .mw-link-ref {
+            font-weight: 600;
+            font-size: 0.92em;
+        }
+        .mw-blocked-link {
+            color: var(--text-muted, #64748b);
+            text-decoration: line-through;
+            cursor: not-allowed;
+        }
+        .mw-latex-anchor {
+            display: inline-block;
+            width: 0;
+            height: 0;
+            overflow: hidden;
+        }
 /* {{WAVE_K_CSS}} */
 /* {{WAVE_I_CSS}} */
     </style>
@@ -5126,7 +5154,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 64 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 67 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -5358,6 +5386,18 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div class="test-item-row" id="test-row-64">
                     <span>test_waveI_command_palette_always_available_in_filtered_presets (Ctrl+K Command Palette &amp; 1-click Full Studio always accessible even under narrow Focus Presets)</span>
                     <span class="test-status-badge status-pending" id="badge-64">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-65">
+                    <span>test_waveL_clickable_links_autolinks_heading_anchors_and_xss_guard (Clickable [label](url), [label](#anchor), autolinks, {#anchor} &amp; auto-slug heading ids, javascript:/data:/vbscript: XSS blocking)</span>
+                    <span class="test-status-badge status-pending" id="badge-65">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-66">
+                    <span>test_waveL_bidirectional_markdown_latex_href_url_hyperref_sync (Bidirectional Markdown &lt;-&gt; LaTeX \href, \url, \hyperref[id]{label}, \ref/\autoref/\cref -&gt; [Ref](#label) &amp; live preview)</span>
+                    <span class="test-status-badge status-pending" id="badge-66">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-67">
+                    <span>test_waveL_docx_ooxml_hyperlinks_rels_bookmarks_and_odt_xlink (Client-side .docx &lt;w:hyperlink r:id/w:anchor&gt;, document.xml.rels TargetMode=External, &lt;w:bookmarkStart&gt; &amp; .odt &lt;text:a xlink:href&gt;/&lt;text:bookmark&gt;)</span>
+                    <span class="test-status-badge status-pending" id="badge-67">PENDING</span>
                 </div>
             </div>
         </div>
@@ -9189,14 +9229,21 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             if (inLandscape) {
                 outLines.push("\\end{landscape}");
             }
-            const body = outLines.join("\n")
-                .replace(/^### (.*)$/gm, "\\subsubsection{$1}")
-                .replace(/^## (.*)$/gm, "\\subsection{$1}")
-                .replace(/^# (.*)$/gm, "\\section{$1}")
+            let body = outLines.join("\n");
+            if (typeof convertMarkdownLinksToLatex === "function") {
+                body = convertMarkdownLinksToLatex(body);
+            } else {
+                body = body
+                    .replace(/^### (.*)$/gm, "\\subsubsection{$1}")
+                    .replace(/^## (.*)$/gm, "\\subsection{$1}")
+                    .replace(/^# (.*)$/gm, "\\section{$1}");
+            }
+            body = body
                 .replace(/\*\*(.*?)\*\*/g, "\\textbf{$1}")
                 .replace(/\[@([a-zA-Z0-9_-]+)\]/g, "\\parencite{$1}");
             const lscapePkg = hasLandscape ? "\\usepackage{pdflscape}\n" : "";
-            return `\\documentclass[12pt]{article}\n\\usepackage{amsmath}\n${lscapePkg}\\title{${title || "Multi-Writer Manuscript"}}\n\\begin{document}\n${body}\n\\end{document}`;
+            const hyperrefPkg = /\\(?:href\{|url\{|hyperref\[|label\{)/.test(body) ? "\\usepackage{hyperref}\n" : "";
+            return `\\documentclass[12pt]{article}\n\\usepackage{amsmath}\n${lscapePkg}${hyperrefPkg}\\title{${title || "Multi-Writer Manuscript"}}\n\\begin{document}\n${body}\n\\end{document}`;
         }
 
         function syncPreviewEditorsFromActive() {
@@ -9215,7 +9262,11 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     .replace(/\\end\{document\}/g, "")
                     .replace(/\\maketitle/g, "")
                     .replace(/\\begin\{landscape\}/g, "\n<!-- section:landscape -->\n")
-                    .replace(/\\end\{landscape\}/g, "\n<!-- section:portrait -->\n")
+                    .replace(/\\end\{landscape\}/g, "\n<!-- section:portrait -->\n");
+                if (typeof convertLatexLinksToMarkdown === "function") {
+                    canonicalMd = convertLatexLinksToMarkdown(canonicalMd);
+                }
+                canonicalMd = canonicalMd
                     .replace(/\\subsubsection\*?\{([^}]+)\}/g, "### $1")
                     .replace(/\\subsection\*?\{([^}]+)\}/g, "## $1")
                     .replace(/\\section\*?\{([^}]+)\}/g, "# $1")
@@ -9759,6 +9810,12 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     return stashMath(`<span class="math-inline">${renderMathSafely(p1, false)}</span>`);
                 });
 
+            // 4b. Wave L: Stash XSS-safe clickable hyperlinks & autolinks BEFORE escaping
+            const mdLinkTokens = [];
+            if (typeof stashMarkdownLinksToHtml === "function") {
+                tokenized = stashMarkdownLinksToHtml(tokenized, mdLinkTokens, "MWMDLINK");
+            }
+
             // 5. Escape ALL remaining user-supplied raw HTML
             let html = escapeHtml(tokenized);
 
@@ -9777,16 +9834,32 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 return tbl;
             });
 
+            const usedMdAnchors = new Set();
             html = html
-                .replace(/^### (.*$)/gim, '<h4 style="color:var(--text-strong); margin: 10px 0 4px;">$1</h4>')
-                .replace(/^## (.*$)/gim, '<h3 style="color:var(--text-strong); margin: 12px 0 6px;">$1</h3>')
-                .replace(/^# (.*$)/gim, '<h2>$1</h2>')
+                .replace(/^### (.*$)/gim, (_m, title) =>
+                    typeof renderMarkdownHeadingHtml === "function"
+                        ? renderMarkdownHeadingHtml(3, title, usedMdAnchors)
+                        : `<h4 style="color:var(--text-strong); margin: 10px 0 4px;">${title}</h4>`
+                )
+                .replace(/^## (.*$)/gim, (_m, title) =>
+                    typeof renderMarkdownHeadingHtml === "function"
+                        ? renderMarkdownHeadingHtml(2, title, usedMdAnchors)
+                        : `<h3 style="color:var(--text-strong); margin: 12px 0 6px;">${title}</h3>`
+                )
+                .replace(/^# (.*$)/gim, (_m, title) =>
+                    typeof renderMarkdownHeadingHtml === "function"
+                        ? renderMarkdownHeadingHtml(1, title, usedMdAnchors)
+                        : `<h2>${title}</h2>`
+                )
                 .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
                 .replace(/`([^`\n]+)`/g, '<code class="mw-inline-code">$1</code>')
                 .replace(/\[@([a-zA-Z0-9_-]+)\]/g, '<span class="citation-badge">[@$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
 
-            // 7. Restore safe math, section break, code & Mermaid SVG fragments
+            // 7. Restore safe links, math, section break, code & Mermaid SVG fragments
+            mdLinkTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWMDLINK${idx}@@`).join(frag);
+            });
             mathTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWMATH${idx}@@`).join(frag);
             });
@@ -10037,19 +10110,34 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 body += "\n" + stashLandscape("</div>");
             }
 
+            // 2d. Wave L: Stash XSS-safe LaTeX \href, \url, \hyperref, \hyperlink, \hypertarget & \ref/\autoref/\cref
+            const lxLinkTokens = [];
+            if (typeof stashLatexLinksToHtml === "function") {
+                body = stashLatexLinksToHtml(body, lxLinkTokens, "MWLXLINK");
+            }
+
             // 3. Escape ALL remaining user-supplied raw HTML
-            let html = escapeHtml(body)
-                .replace(/\\chapter\*?\{([^}]+)\}/g, '<h1 style="color:var(--text-strong); border-bottom:2px solid var(--border-highlight); padding-bottom:6px; margin:18px 0 12px;">$1</h1>')
-                .replace(/\\section\*?\{([^}]+)\}/g, '<h2 style="color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin:16px 0 10px;">$1</h2>')
-                .replace(/\\subsection\*?\{([^}]+)\}/g, '<h3 style="color:var(--primary-light); margin:14px 0 8px;">$1</h3>')
-                .replace(/\\subsubsection\*?\{([^}]+)\}/g, '<h4 style="color:var(--text-strong); margin:12px 0 6px;">$1</h4>')
+            let html = escapeHtml(body);
+            if (typeof renderLatexHeadingsAndLabelsHtml === "function") {
+                html = renderLatexHeadingsAndLabelsHtml(html, new Set());
+            } else {
+                html = html
+                    .replace(/\\chapter\*?\{([^}]+)\}/g, '<h1 style="color:var(--text-strong); border-bottom:2px solid var(--border-highlight); padding-bottom:6px; margin:18px 0 12px;">$1</h1>')
+                    .replace(/\\section\*?\{([^}]+)\}/g, '<h2 style="color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin:16px 0 10px;">$1</h2>')
+                    .replace(/\\subsection\*?\{([^}]+)\}/g, '<h3 style="color:var(--primary-light); margin:14px 0 8px;">$1</h3>')
+                    .replace(/\\subsubsection\*?\{([^}]+)\}/g, '<h4 style="color:var(--text-strong); margin:12px 0 6px;">$1</h4>');
+            }
+            html = html
                 .replace(/\\textbf\{([^}]+)\}/g, '<b>$1</b>')
                 .replace(/\\textit\{([^}]+)\}/g, '<i>$1</i>')
                 .replace(/\\texttt\{([^}]+)\}/g, '<code class="mw-inline-code">$1</code>')
                 .replace(/\\cite\{([^}]+)\}/g, '<span class="citation-badge">[$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
 
-            // 4. Restore safe tables, figures, landscape wrappers & math tokens
+            // 4. Restore safe links, tables, figures, landscape wrappers & math tokens
+            lxLinkTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWLXLINK${idx}@@`).join(frag);
+            });
             tableTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWLXTAB${idx}@@`).join(frag);
             });
@@ -11856,10 +11944,15 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/\\documentclass[\s\S]*?\\begin\{document\}\s*(?:\\maketitle\s*)?/, '')
                 .replace(/\\end\{document\}/, '')
                 .replace(/\\begin\{landscape\}/g, '\n<!-- section:landscape -->\n')
-                .replace(/\\end\{landscape\}/g, '\n<!-- section:portrait -->\n')
+                .replace(/\\end\{landscape\}/g, '\n<!-- section:portrait -->\n');
+            if (typeof convertLatexLinksToMarkdown === "function") {
+                md = convertLatexLinksToMarkdown(md);
+            }
+            md = md
                 .replace(/\\subsubsection\*?\{([^}]+)\}/g, '### $1')
                 .replace(/\\subsection\*?\{([^}]+)\}/g, '## $1')
                 .replace(/\\section\*?\{([^}]+)\}/g, '# $1')
+                .replace(/\\textbf\{([^}]+)\}/g, '**$1**')
                 .replace(/\\(?:paren|text)?cite\{([^}]+)\}/g, '[@$1]');
             document.getElementById("live-markdown-input").value = md.trim();
             showStudioTab('editor');
@@ -11964,11 +12057,24 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 }
             );
 
+            // Wave L: Stash XSS-safe clickable hyperlinks & autolinks BEFORE escaping
+            const docxLinkTokens = [];
+            if (typeof stashMarkdownLinksToHtml === "function") {
+                tokenized = stashMarkdownLinksToHtml(tokenized, docxLinkTokens, "MWDXLINK");
+            }
+
             // Escape ALL raw user HTML FIRST
+            const usedDocxAnchors = new Set();
             let html = escapeHtml(tokenized)
-                .replace(/^# (.*$)/gim, '<h1>$1</h1>')
-                .replace(/^## (.*$)/gim, '<h2>$1</h2>')
-                .replace(/^### (.*$)/gim, '<h3>$1</h3>')
+                .replace(/^### (.*$)/gim, (_m, title) =>
+                    typeof renderDocxHeadingHtml === "function" ? renderDocxHeadingHtml(3, title, usedDocxAnchors) : `<h3>${title}</h3>`
+                )
+                .replace(/^## (.*$)/gim, (_m, title) =>
+                    typeof renderDocxHeadingHtml === "function" ? renderDocxHeadingHtml(2, title, usedDocxAnchors) : `<h2>${title}</h2>`
+                )
+                .replace(/^# (.*$)/gim, (_m, title) =>
+                    typeof renderDocxHeadingHtml === "function" ? renderDocxHeadingHtml(1, title, usedDocxAnchors) : `<h1>${title}</h1>`
+                )
                 .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
                 .replace(/\*(.*?)\*/g, '<i>$1</i>')
                 .replace(/__(.*?)__/g, '<u>$1</u>')
@@ -11997,6 +12103,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/^\d+\. (.*$)/gim, '<li>$1</li>')
                 .replace(/\n\n/g, '<p></p>');
 
+            docxLinkTokens.forEach((frag, idx) => { html = html.split(`@@MWDXLINK${idx}@@`).join(frag); });
             docxTcTokens.forEach((frag, idx) => { html = html.split(`@@MWDXTC${idx}@@`).join(frag); });
             docxSecTokens.forEach((frag, idx) => { html = html.split(`@@MWDXSEC${idx}@@`).join(frag); });
             docxCodeTokens.forEach((frag, idx) => { html = html.split(`@@MWDXCODE${idx}@@`).join(frag); });
@@ -14172,7 +14279,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const prev = document.getElementById("live-docx-preview");
                     updateLiveDocxPreview();
                     const probe = renderDocxPreviewHtml(`# Executive Summary\n\nSafe body ${xssPayload}`);
-                    return !!prev && !prev.innerHTML.includes("<script") && probe.includes("<h1>Executive Summary</h1>") && !probe.includes("<script") && !probe.includes("<img");
+                    return !!prev && !prev.innerHTML.includes("<script") && /<h1(?:\s+id="executive-summary")?>Executive Summary<\/h1>/.test(probe) && !probe.includes("<script") && !probe.includes("<img");
                 }},
                 { id: 4, run: () => datasets.financials && datasets.financials.headers.length === 4 && datasets.financials.rows.length === 5 },
                 { id: 5, run: () => {
@@ -14721,6 +14828,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 }}
 /* {{WAVE_K_TEST_DEFS}} */
 /* {{WAVE_I_TEST_DEFS}} */
+/* {{WAVE_L_TEST_DEFS}} */
             ];
 
             testDefinitions.forEach(t => {
@@ -14938,7 +15046,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/'/g, "&apos;");
         }
 
-        function buildWordInlineFormattedRuns(text, extraBold = false, isDeleted = false) {
+        function buildWordInlineFormattedRuns(text, extraBold = false, isDeleted = false, state = null) {
+            if (typeof buildWaveLWordInlineRunsXml === "function") {
+                return buildWaveLWordInlineRunsXml(text, extraBold, isDeleted, state);
+            }
             const segments = [];
             const rx = /(`[^`\n]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
             let lastIdx = 0;
@@ -14998,19 +15109,19 @@ Leadership approved the cross-editor template library and multi-panel figure com
             let emittedAny = false;
             while ((m = rx.exec(src)) !== null) {
                 if (m.index > lastIdx) {
-                    out += buildWordInlineFormattedRuns(src.slice(lastIdx, m.index), extraBold, false);
+                    out += buildWordInlineFormattedRuns(src.slice(lastIdx, m.index), extraBold, false, state);
                     emittedAny = true;
                 }
                 const tok = m[0];
                 if (tok.startsWith("{++")) {
                     const insText = tok.slice(3, -3);
                     const id = state.nextRevId++;
-                    out += `<w:ins w:id="${id}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(insText, extraBold, false)}</w:ins>`;
+                    out += `<w:ins w:id="${id}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(insText, extraBold, false, state)}</w:ins>`;
                     emittedAny = true;
                 } else if (tok.startsWith("{--")) {
                     const delText = tok.slice(3, -3);
                     const id = state.nextRevId++;
-                    out += `<w:del w:id="${id}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(delText, extraBold, true)}</w:del>`;
+                    out += `<w:del w:id="${id}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(delText, extraBold, true, state)}</w:del>`;
                     emittedAny = true;
                 } else if (tok.startsWith("{~~")) {
                     const inner = tok.slice(3, -3);
@@ -15019,8 +15130,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const newText = sepIdx >= 0 ? inner.slice(sepIdx + 2) : "";
                     const delId = state.nextRevId++;
                     const insId = state.nextRevId++;
-                    out += `<w:del w:id="${delId}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(oldText, extraBold, true)}</w:del>` +
-                        `<w:ins w:id="${insId}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(newText, extraBold, false)}</w:ins>`;
+                    out += `<w:del w:id="${delId}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(oldText, extraBold, true, state)}</w:del>` +
+                        `<w:ins w:id="${insId}" w:author="${escapeXml(state.author)}" w:date="${escapeXml(state.date)}">${buildWordInlineFormattedRuns(newText, extraBold, false, state)}</w:ins>`;
                     emittedAny = true;
                 } else if (tok.startsWith("{>>")) {
                     const parsedC = parseCriticCommentPayload(tok.slice(3, -3), state.author);
@@ -15039,11 +15150,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 lastIdx = m.index + tok.length;
             }
             if (lastIdx < src.length) {
-                out += buildWordInlineFormattedRuns(src.slice(lastIdx), extraBold, false);
+                out += buildWordInlineFormattedRuns(src.slice(lastIdx), extraBold, false, state);
                 emittedAny = true;
             }
             if (!emittedAny) {
-                out = buildWordInlineFormattedRuns("", extraBold, false);
+                out = buildWordInlineFormattedRuns("", extraBold, false, state);
             }
             return out;
         }
@@ -15052,12 +15163,22 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const state = ctx || {
                 nextRevId: 1,
                 nextCommentId: 0,
+                nextRelId: 4,
+                nextBookmarkId: 1,
+                hyperlinks: [],
+                hyperlinkMap: Object.create(null),
+                usedAnchors: new Set(),
                 author: typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)",
                 date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
                 comments: [],
                 usesPageNumbers: false,
                 footerRelId: null
             };
+            if (!Array.isArray(state.hyperlinks)) state.hyperlinks = [];
+            if (!state.hyperlinkMap) state.hyperlinkMap = Object.create(null);
+            if (typeof state.nextRelId !== "number" || state.nextRelId < 4) state.nextRelId = 4;
+            if (typeof state.nextBookmarkId !== "number" || state.nextBookmarkId < 1) state.nextBookmarkId = 1;
+            if (!state.usedAnchors) state.usedAnchors = new Set();
             const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
             const bodyXml = [];
             let i = 0;
@@ -15226,11 +15347,23 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     continue;
                 }
                 if (trimmed.startsWith("### ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr>${buildWordRunsXml(trimmed.slice(4), false, state)}</w:p>`);
+                    bodyXml.push(
+                        typeof buildWaveLWordHeadingXml === "function"
+                            ? buildWaveLWordHeadingXml(3, trimmed.slice(4), state)
+                            : `<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr>${buildWordRunsXml(trimmed.slice(4), false, state)}</w:p>`
+                    );
                 } else if (trimmed.startsWith("## ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${buildWordRunsXml(trimmed.slice(3), false, state)}</w:p>`);
+                    bodyXml.push(
+                        typeof buildWaveLWordHeadingXml === "function"
+                            ? buildWaveLWordHeadingXml(2, trimmed.slice(3), state)
+                            : `<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${buildWordRunsXml(trimmed.slice(3), false, state)}</w:p>`
+                    );
                 } else if (trimmed.startsWith("# ")) {
-                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${buildWordRunsXml(trimmed.slice(2), false, state)}</w:p>`);
+                    bodyXml.push(
+                        typeof buildWaveLWordHeadingXml === "function"
+                            ? buildWaveLWordHeadingXml(1, trimmed.slice(2), state)
+                            : `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${buildWordRunsXml(trimmed.slice(2), false, state)}</w:p>`
+                    );
                 } else if (trimmed.startsWith("> ")) {
                     bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="720"/></w:pPr>${buildWordRunsXml(trimmed.slice(2), false, state)}</w:p>`);
                 } else if (/^[-*]\s+/.test(trimmed)) {
@@ -15280,6 +15413,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const ctx = {
                 nextRevId: 1,
                 nextCommentId: 0,
+                nextRelId: 4,
+                nextBookmarkId: 1,
+                hyperlinks: [],
+                hyperlinkMap: Object.create(null),
+                usedAnchors: new Set(),
                 author: (options && options.author) || (typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)"),
                 date: (options && options.date) || new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
                 comments: [],
@@ -15301,6 +15439,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const footerRel = hasFooter
                 ? `<Relationship Id="${footerRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`
                 : "";
+            const hyperlinkRels = typeof buildWaveLWordHyperlinkRelsXml === "function"
+                ? buildWaveLWordHyperlinkRelsXml(ctx.hyperlinks)
+                : "";
 
             const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
@@ -15320,6 +15461,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
                 `${commentsRel}` +
                 `${footerRel}` +
+                `${hyperlinkRels}` +
                 `</Relationships>`;
             const activeFontName = (typeof getActiveWebFontSpec === "function" && getActiveWebFontSpec()) ? getActiveWebFontSpec().name : "Carlito";
             const activeFontSzHalfPt = (typeof getActiveWebFontSizePt === "function") ? Math.round(getActiveWebFontSizePt() * 2) : 22;
@@ -15330,6 +15472,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:color w:val="1E40AF"/><w:sz w:val="28"/></w:rPr></w:style>` +
                 `<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:color w:val="2563EB"/><w:sz w:val="24"/></w:rPr></w:style>` +
                 `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:rPr><w:i/><w:color w:val="475569"/></w:rPr></w:style>` +
+                `<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>` +
                 `</w:styles>`;
 
             const zipEntries = [
@@ -15637,6 +15780,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
         // Pure-JS Native ODF 1.2 (.odt LibreOffice OpenDocument) Exporter
         // ---------------------------------------------------------------------
         function buildOdtInlineXml(text, isoDate) {
+            if (typeof buildWaveLOdtInlineXml === "function") {
+                return buildWaveLOdtInlineXml(text, isoDate);
+            }
             const src = String(text == null ? "" : text);
             const defaultAuthor = typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)";
             const rx = /(\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}|\{~~[\s\S]*?~>[\s\S]*?~~\}|\{>>[\s\S]*?<<\}|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
@@ -15727,6 +15873,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
         function buildWebOdtContentXml(rawInput, isoDate) {
             const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
             const bodyParts = [];
+            const usedOdtAnchors = new Set();
             let i = 0;
             let tableSeq = 0;
             let currentOrientation = "portrait";
@@ -15839,13 +15986,25 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 }
                 if (trimmed.startsWith("### ")) {
                     const st = consumeParagraphStyle("Heading_20_3");
-                    bodyParts.push(`<text:h text:style-name="${st}" text:outline-level="3">${buildOdtInlineXml(trimmed.slice(4), isoDate)}</text:h>`);
+                    bodyParts.push(
+                        typeof buildWaveLOdtHeadingXml === "function"
+                            ? buildWaveLOdtHeadingXml(3, st, trimmed.slice(4), isoDate, usedOdtAnchors)
+                            : `<text:h text:style-name="${st}" text:outline-level="3">${buildOdtInlineXml(trimmed.slice(4), isoDate)}</text:h>`
+                    );
                 } else if (trimmed.startsWith("## ")) {
                     const st = consumeParagraphStyle("Heading_20_2");
-                    bodyParts.push(`<text:h text:style-name="${st}" text:outline-level="2">${buildOdtInlineXml(trimmed.slice(3), isoDate)}</text:h>`);
+                    bodyParts.push(
+                        typeof buildWaveLOdtHeadingXml === "function"
+                            ? buildWaveLOdtHeadingXml(2, st, trimmed.slice(3), isoDate, usedOdtAnchors)
+                            : `<text:h text:style-name="${st}" text:outline-level="2">${buildOdtInlineXml(trimmed.slice(3), isoDate)}</text:h>`
+                    );
                 } else if (trimmed.startsWith("# ")) {
                     const st = consumeParagraphStyle("Heading_20_1");
-                    bodyParts.push(`<text:h text:style-name="${st}" text:outline-level="1">${buildOdtInlineXml(trimmed.slice(2), isoDate)}</text:h>`);
+                    bodyParts.push(
+                        typeof buildWaveLOdtHeadingXml === "function"
+                            ? buildWaveLOdtHeadingXml(1, st, trimmed.slice(2), isoDate, usedOdtAnchors)
+                            : `<text:h text:style-name="${st}" text:outline-level="1">${buildOdtInlineXml(trimmed.slice(2), isoDate)}</text:h>`
+                    );
                 } else if (trimmed.startsWith("> ")) {
                     const st = consumeParagraphStyle("Quotations");
                     bodyParts.push(`<text:p text:style-name="${st}">${buildOdtInlineXml(trimmed.slice(2), isoDate)}</text:p>`);
@@ -15877,6 +16036,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `<style:style style:name="T_Underline" style:family="text"><style:text-properties style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style>` +
                 `<style:style style:name="T_Ins" style:family="text"><style:text-properties fo:color="#15803d" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="#15803d"/></style:style>` +
                 `<style:style style:name="T_Del" style:family="text"><style:text-properties fo:color="#b91c1c" style:text-line-through-style="solid" style:text-line-through-type="single"/></style:style>` +
+                `<style:style style:name="T_Link" style:family="text"><style:text-properties fo:color="#0563c1" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="#0563c1"/></style:style>` +
+                `<style:style style:name="T_Code" style:family="text"><style:text-properties fo:font-family="JetBrains Mono" fo:font-size="10pt"/></style:style>` +
                 `<style:style style:name="MWTable" style:family="table"><style:table-properties style:width="16cm" table:align="margins"/></style:style>` +
                 `<style:style style:name="MWTable_Landscape" style:family="table" style:master-page-name="Landscape"><style:table-properties style:width="25cm" table:align="margins"/></style:style>` +
                 `<style:style style:name="MWTable_Portrait" style:family="table" style:master-page-name="Standard"><style:table-properties style:width="16cm" table:align="margins"/></style:style>` +
@@ -21254,6 +21415,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
 /* {{WAVE_K_JS}} */
 /* {{WAVE_I_JS}} */
+/* {{WAVE_L_JS}} */
     </script>
 </body>
 </html>

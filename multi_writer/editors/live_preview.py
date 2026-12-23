@@ -22,12 +22,149 @@ Key Invariants & Design Notes:
 import os
 import re
 import html
-from typing import Optional, Dict
+from typing import Optional, Dict, List, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..export.mermaid_renderer import MermaidRenderer
 
 _logger = get_logger("editors.live_preview")
+
+_PREVIEW_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+_PREVIEW_HEADING_ANCHOR_RE = re.compile(r"\s*\{#([A-Za-z0-9_.:-]+)\}\s*$")
+_PREVIEW_URL_CTRL_WS_RE = re.compile(r"[\x00-\x20\x7f]+")
+_PREVIEW_EXT_URL_RE = re.compile(r"^(?:https?://\S|ftp://\S|mailto:\S)", re.IGNORECASE)
+_PREVIEW_MD_IMAGE_RE_STR = r"!\[[^\]]*\]\((?:[^()\n]|\([^()\n]*\))+\)"
+_PREVIEW_MD_LINK_RE_STR = r"(?<!\!)\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))+\)"
+_PREVIEW_ANGLE_AUTOLINK_RE_STR = r"<(?:https?://|mailto:|ftp://|javascript:|data:|vbscript:)[^<>\s]+>"
+_PREVIEW_BARE_URL_RE_STR = r"https?://[^\s<>\"']+"
+
+_PREVIEW_INLINE_PROTECT_RE = re.compile(
+    r"(`[^`\n]+?`|"
+    + _PREVIEW_MD_IMAGE_RE_STR + r"|"
+    + _PREVIEW_MD_LINK_RE_STR + r"|"
+    + _PREVIEW_ANGLE_AUTOLINK_RE_STR + r"|"
+    + _PREVIEW_BARE_URL_RE_STR + r")"
+)
+
+
+def _classify_preview_url(raw_url: str) -> Tuple[str, str]:
+    """Classify a Live Preview URL into `('external', url)`, `('ftp', url)`, `('internal', '#id')`, `('relative', path)`, or `('unsafe', '')`.
+
+    Allows ONLY `http://`, `https://`, `mailto:`, `ftp://`, `#anchor`, or safe relative paths without `:`.
+    Blocks `javascript:`, `data:`, `vbscript:`, `file:`, protocol-relative `//`, and entity/control smuggling.
+    """
+    if raw_url is None:
+        return ("unsafe", "")
+    raw = str(raw_url).strip()
+    if not raw or re.search(r"[\x00-\x1f\x7f]", raw):
+        return ("unsafe", "")
+
+    decoded = raw
+    for _ in range(5):
+        unesc = html.unescape(decoded)
+        if unesc == decoded:
+            break
+        decoded = unesc
+
+    compact = _PREVIEW_URL_CTRL_WS_RE.sub("", decoded).strip()
+    if not compact or compact.startswith("//"):
+        return ("unsafe", "")
+
+    if raw.startswith("#") and compact.startswith("#"):
+        if len(raw) > 1 and not re.search(r"[\s\x00-\x1f\x7f]", raw):
+            return ("internal", raw)
+        return ("unsafe", "")
+
+    prefix = re.split(r"[/?#]", compact, maxsplit=1)[0]
+    if ":" in prefix:
+        scheme = prefix.split(":", 1)[0].lower()
+        if not (_PREVIEW_EXT_URL_RE.match(raw) and _PREVIEW_EXT_URL_RE.match(compact)):
+            return ("unsafe", "")
+        if scheme == "ftp":
+            return ("ftp", raw)
+        if scheme in ("http", "https", "mailto"):
+            return ("external", raw)
+        return ("unsafe", "")
+
+    raw_prefix = re.split(r"[/?#]", raw, maxsplit=1)[0]
+    if ":" in raw_prefix:
+        return ("unsafe", "")
+    return ("relative", raw)
+
+
+def _parse_preview_md_link(tok: str) -> Optional[Tuple[str, str]]:
+    """Parse `[label](target "optional title")` or `![alt](target)` into `(label, target)`."""
+    if not tok or not tok.endswith(")"):
+        return None
+    start = 2 if tok.startswith("![") else (1 if tok.startswith("[") else -1)
+    if start < 0:
+        return None
+    sep_idx = tok.find("](", start)
+    if sep_idx < start:
+        return None
+    label = tok[start:sep_idx]
+    raw_dest = tok[sep_idx + 2 : -1].strip()
+    if not raw_dest:
+        return label, ""
+    if raw_dest.startswith("<") and ">" in raw_dest:
+        gt_idx = raw_dest.find(">")
+        target = raw_dest[1:gt_idx].strip()
+    else:
+        m_title = re.match(r"^(.*?)\s+(?:\"[^\"]*\"|'[^']*')\s*$", raw_dest)
+        target = m_title.group(1).strip() if m_title else raw_dest
+    return label, target
+
+
+def _split_preview_bare_url_punct(raw_url: str) -> Tuple[str, str]:
+    """Peel trailing sentence punctuation and unbalanced closing delimiters from a bare URL."""
+    url = str(raw_url or "")
+    trail: List[str] = []
+    while url:
+        last = url[-1]
+        if last in ".,;:!?'\"":
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == ")" and url.count(")") > url.count("("):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == "]" and url.count("]") > url.count("["):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        if last == "}" and url.count("}") > url.count("{"):
+            trail.append(last)
+            url = url[:-1]
+            continue
+        break
+    return url, "".join(reversed(trail))
+
+
+def _extract_preview_heading_and_id(raw_heading: str, seen_ids: set) -> Tuple[str, str]:
+    """Strip optional `{#id}` from a heading and allocate a unique HTML `id` anchor."""
+    s = (raw_heading or "").strip()
+    m = _PREVIEW_HEADING_ANCHOR_RE.search(s)
+    if m:
+        visible = s[: m.start()].rstrip()
+        base_id = m.group(1).strip()
+    else:
+        visible = s
+        plain = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", visible)
+        plain = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", plain)
+        plain = re.sub(r"[`*_~]", "", plain)
+        base_id = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-") or "section"
+
+    if base_id not in seen_ids:
+        seen_ids.add(base_id)
+        return visible, base_id
+    idx = 2
+    while True:
+        cand = f"{base_id}-{idx}"
+        if cand not in seen_ids:
+            seen_ids.add(cand)
+            return visible, cand
+        idx += 1
 
 
 class PreviewRenderer:
@@ -90,10 +227,12 @@ class PreviewRenderer:
             else:
                 md = md.replace(f"<!--MW_MATH_INLINE_{i}-->", f"MWPLACEHOLDERMATHINLINE{i}TOKEN")
 
-        # 4. Convert Markdown to HTML and sanitize
-        html_body = cls._markdown_to_html(md)
+        # 4. Convert Markdown to HTML and sanitize (preserving validated ftp:// links cleanly)
+        ftp_links_store: List[str] = []
+        html_body = cls._markdown_to_html(md, ftp_links_store=ftp_links_store)
         from ..core.security import HTMLSanitizer
         html_body = HTMLSanitizer.sanitize(html_body)
+        html_body = cls._postprocess_links_and_headings(html_body, ftp_links_store=ftp_links_store)
 
         # 5. Restore fenced code blocks (strictly HTML-escaped)
         for i, (lang, code_body) in enumerate(code_blocks):
@@ -183,11 +322,159 @@ class PreviewRenderer:
 
 
     @classmethod
-    def _markdown_to_html(cls, text: str) -> str:
+    def _postprocess_links_and_headings(
+        cls,
+        html_body: str,
+        ftp_links_store: Optional[List[str]] = None,
+    ) -> str:
+        """Harden links, ensure heading `id` anchors, autolink bare URLs safely, and restore validated `ftp://` anchors."""
+        if not html_body:
+            return ""
+
+        # 1. Strip href-less <a>...</a> remnants (left if HTMLSanitizer stripped an unsafe href) down to plain text
+        out = re.sub(
+            r"<a(?![^>]*\bhref\s*=)[^>]*>(.*?)</a>",
+            r"\1",
+            html_body,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+
+        # 2. Enforce target="_blank" rel="noopener noreferrer" on external <a href="..."> links and drop any unsafe href
+        def _harden_anchor_elem(match: re.Match) -> str:
+            attrs = match.group(1) or ""
+            inner = match.group(2) or ""
+            m_href = re.search(r'\bhref\s*=\s*"([^"]*)"', attrs, re.IGNORECASE)
+            if not m_href:
+                return inner
+            raw_href = html.unescape(m_href.group(1))
+            kind, _ = _classify_preview_url(raw_href)
+            if kind == "unsafe":
+                return inner
+            if kind in ("external", "ftp"):
+                clean_attrs = re.sub(r'\s*\b(?:target|rel)\s*=\s*"[^"]*"', "", attrs, flags=re.IGNORECASE)
+                return f'<a{clean_attrs} target="_blank" rel="noopener noreferrer">{inner}</a>'
+            return match.group(0)
+
+        out = re.sub(
+            r"<a\b([^>]*)>(.*?)</a>",
+            _harden_anchor_elem,
+            out,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+
+        # 3. Guarantee every <h1>-<h6> carries an id="..." anchor and strips any trailing {#custom-id}
+        seen_ids: set = set()
+        for m_existing in re.finditer(r'<h[1-6]\b[^>]*\bid="([^"]+)"', out, re.IGNORECASE):
+            seen_ids.add(m_existing.group(1))
+
+        def _ensure_heading_id(match: re.Match) -> str:
+            lvl = match.group(1)
+            attrs = match.group(2) or ""
+            inner = match.group(3) or ""
+            m_cid = _PREVIEW_HEADING_ANCHOR_RE.search(inner)
+            if m_cid:
+                custom_id = m_cid.group(1).strip()
+                inner = inner[: m_cid.start()].rstrip()
+                seen_ids.add(custom_id)
+                attrs_wo_id = re.sub(r'\s*\bid="[^"]*"', "", attrs, flags=re.IGNORECASE)
+                return f'<h{lvl}{attrs_wo_id} id="{html.escape(custom_id, quote=True)}">{inner}</h{lvl}>'
+            if re.search(r'\bid="[^"]+"', attrs, re.IGNORECASE):
+                return match.group(0)
+            plain_h = re.sub(r"<[^>]+>", "", html.unescape(inner))
+            base_slug = re.sub(r"[^a-z0-9]+", "-", plain_h.lower()).strip("-") or "section"
+            hid = base_slug
+            idx = 2
+            while hid in seen_ids:
+                hid = f"{base_slug}-{idx}"
+                idx += 1
+            seen_ids.add(hid)
+            return f'<h{lvl}{attrs} id="{html.escape(hid, quote=True)}">{inner}</h{lvl}>'
+
+        out = re.sub(
+            r"<h([1-6])\b([^>]*)>(.*?)</h\1>",
+            _ensure_heading_id,
+            out,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+
+        # 4. Autolink bare http(s):// URLs strictly in plain text nodes (never inside <a>, <code>, <pre>, or HTML tags)
+        bare_html_url_re = re.compile(
+            r"https?://(?:(?!&(?:quot|lt|gt|#x27|#39);)[^\s<>\"'])+",
+            re.IGNORECASE,
+        )
+
+        def _autolink_text_chunk(chunk: str) -> str:
+            def _repl_url(um: re.Match) -> str:
+                raw_u = html.unescape(um.group(0))
+                url_core, trail = _split_preview_bare_url_punct(raw_u)
+                kind, norm_u = _classify_preview_url(url_core)
+                if kind == "external":
+                    esc_href = html.escape(norm_u, quote=True)
+                    esc_disp = html.escape(norm_u, quote=False)
+                    esc_trail = html.escape(trail, quote=False)
+                    return f'<a href="{esc_href}" target="_blank" rel="noopener noreferrer">{esc_disp}</a>{esc_trail}'
+                return um.group(0)
+
+            return bare_html_url_re.sub(_repl_url, chunk)
+
+        segments = re.split(
+            r"(<a\b[^>]*>.*?</a>|<code\b[^>]*>.*?</code>|<pre\b[^>]*>.*?</pre>|<[^>]+>)",
+            out,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        for idx in range(0, len(segments), 2):
+            if "http://" in segments[idx].lower() or "https://" in segments[idx].lower():
+                segments[idx] = _autolink_text_chunk(segments[idx])
+        out = "".join(segments)
+
+        # 5. Restore pre-validated safe ftp:// anchors
+        if ftp_links_store:
+            for i, anchor_html in enumerate(ftp_links_store):
+                out = out.replace(f"MWPLACEHOLDERFTPLINK{i}TOKEN", anchor_html)
+
+        return out
+
+    @classmethod
+    def _markdown_to_html(cls, text: str, ftp_links_store: Optional[List[str]] = None) -> str:
         # Check if markdown package is available
         try:
             import markdown
-            return markdown.markdown(text, extensions=['tables', 'fenced_code', 'toc'])
+
+            md_in = text
+            if ftp_links_store is not None and "ftp://" in md_in.lower():
+                def _stash_ftp(match: re.Match) -> str:
+                    tok = match.group(0)
+                    if tok.startswith("`"):
+                        return tok
+                    if tok.startswith("["):
+                        parsed = _parse_preview_md_link(tok)
+                        if parsed is not None:
+                            kind, norm_u = _classify_preview_url(parsed[1])
+                            if kind == "ftp":
+                                idx_f = len(ftp_links_store)
+                                lbl_html = cls._format_link_label(parsed[0])
+                                ftp_links_store.append(
+                                    f'<a href="{html.escape(norm_u, quote=True)}" target="_blank" rel="noopener noreferrer">{lbl_html}</a>'
+                                )
+                                return f"MWPLACEHOLDERFTPLINK{idx_f}TOKEN"
+                    elif tok.startswith("<") and tok.endswith(">"):
+                        kind, norm_u = _classify_preview_url(tok[1:-1].strip())
+                        if kind == "ftp":
+                            idx_f = len(ftp_links_store)
+                            esc_u = html.escape(norm_u, quote=True)
+                            ftp_links_store.append(
+                                f'<a href="{esc_u}" target="_blank" rel="noopener noreferrer">{html.escape(norm_u, quote=False)}</a>'
+                            )
+                            return f"MWPLACEHOLDERFTPLINK{idx_f}TOKEN"
+                    return tok
+
+                md_in = re.sub(
+                    r"`[^`\n]+?`|" + _PREVIEW_MD_LINK_RE_STR + r"|<ftp://[^<>\s]+>",
+                    _stash_ftp,
+                    md_in,
+                    flags=re.IGNORECASE,
+                )
+            return markdown.markdown(md_in, extensions=['tables', 'fenced_code', 'toc'])
         except Exception as exc:
             log_suppressed(_logger, "Optional python-markdown unavailable; using pure-Python fallback", exc)
 
@@ -198,6 +485,7 @@ class PreviewRenderer:
         in_list = False
         in_table = False
         table_has_header = False
+        seen_heading_ids: set = set()
 
         def close_table():
             nonlocal in_table, table_has_header
@@ -241,10 +529,10 @@ class PreviewRenderer:
                 if not in_table:
                     in_table = True
                     table_has_header = True
-                    row_html = "".join(f"<th>{cls._format_inline(c)}</th>" for c in cells)
+                    row_html = "".join(f"<th>{cls._format_inline(c, ftp_links_store=ftp_links_store)}</th>" for c in cells)
                     out.append(f"<table><thead><tr>{row_html}</tr></thead><tbody>")
                 else:
-                    row_html = "".join(f"<td>{cls._format_inline(c)}</td>" for c in cells)
+                    row_html = "".join(f"<td>{cls._format_inline(c, ftp_links_store=ftp_links_store)}</td>" for c in cells)
                     out.append(f"<tr>{row_html}</tr>")
                 continue
             else:
@@ -254,23 +542,25 @@ class PreviewRenderer:
                 if not in_list:
                     out.append("<ul>")
                     in_list = True
-                item = cls._format_inline(stripped[2:])
+                item = cls._format_inline(stripped[2:], ftp_links_store=ftp_links_store)
                 out.append(f"<li>{item}</li>")
                 continue
             elif in_list:
                 out.append("</ul>")
                 in_list = False
 
-            if stripped.startswith("### "):
-                out.append(f"<h3>{cls._format_inline(stripped[4:])}</h3>")
-            elif stripped.startswith("## "):
-                out.append(f"<h2>{cls._format_inline(stripped[3:])}</h2>")
-            elif stripped.startswith("# "):
-                out.append(f"<h1>{cls._format_inline(stripped[2:])}</h1>")
+            h_match = _PREVIEW_HEADING_RE.match(stripped)
+            if h_match:
+                h_lvl = min(6, max(1, len(h_match.group(1))))
+                vis_h, hid = _extract_preview_heading_and_id(h_match.group(2), seen_heading_ids)
+                out.append(
+                    f'<h{h_lvl} id="{html.escape(hid, quote=True)}">'
+                    f'{cls._format_inline(vis_h, ftp_links_store=ftp_links_store)}</h{h_lvl}>'
+                )
             elif stripped.startswith("> "):
-                out.append(f"<blockquote>{cls._format_inline(stripped[2:])}</blockquote>")
+                out.append(f"<blockquote>{cls._format_inline(stripped[2:], ftp_links_store=ftp_links_store)}</blockquote>")
             else:
-                out.append(f"<p>{cls._format_inline(stripped)}</p>")
+                out.append(f"<p>{cls._format_inline(stripped, ftp_links_store=ftp_links_store)}</p>")
 
         close_table()
         if in_list:
@@ -281,20 +571,98 @@ class PreviewRenderer:
         return "\n".join(out)
 
     @staticmethod
-    def _format_inline(text: str) -> str:
-        t = html.escape(text)
+    def _format_link_label(label: str) -> str:
+        """Safely HTML-escape and format inline styling inside a link label without nested links."""
+        code_slots: List[str] = []
+
+        def _stash_code(m: re.Match) -> str:
+            idx = len(code_slots)
+            code_slots.append(f"<code>{html.escape(m.group(1), quote=False)}</code>")
+            return f"MWLBLCODE{idx}END"
+
+        work = re.sub(r"`([^`\n]+)`", _stash_code, label or "")
+        t = html.escape(work, quote=False)
+        t = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
+        t = re.sub(r"\*(.+?)\*", r"<em>\1</em>", t)
+        t = re.sub(r"~~(.+?)~~", r"<del>\1</del>", t)
+        for idx, c_html in enumerate(code_slots):
+            t = t.replace(f"MWLBLCODE{idx}END", c_html)
+        return t
+
+    @classmethod
+    def _format_inline(cls, text: str, ftp_links_store: Optional[List[str]] = None) -> str:
+        """Format inline Markdown with strict XSS-safe URL validation, autolinks, and code protection."""
+        protected: List[str] = []
+
+        def _stash(html_fragment: str) -> str:
+            idx = len(protected)
+            protected.append(html_fragment)
+            return f"MWINLINETOK{idx}END"
+
+        def _make_anchor(label_html: str, raw_url: str) -> str:
+            kind, norm_u = _classify_preview_url(raw_url)
+            if kind == "external":
+                esc_href = html.escape(norm_u, quote=True)
+                return f'<a href="{esc_href}" target="_blank" rel="noopener noreferrer">{label_html}</a>'
+            if kind == "ftp":
+                esc_href = html.escape(norm_u, quote=True)
+                tag = f'<a href="{esc_href}" target="_blank" rel="noopener noreferrer">{label_html}</a>'
+                if ftp_links_store is not None:
+                    idx_f = len(ftp_links_store)
+                    ftp_links_store.append(tag)
+                    return f"MWPLACEHOLDERFTPLINK{idx_f}TOKEN"
+                return tag
+            if kind in ("internal", "relative"):
+                esc_href = html.escape(norm_u, quote=True)
+                return f'<a href="{esc_href}">{label_html}</a>'
+            return label_html
+
+        def _replace_protected(match: re.Match) -> str:
+            tok = match.group(0)
+            if tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
+                return _stash(f"<code>{html.escape(tok[1:-1], quote=False)}</code>")
+            if tok.startswith("!["):
+                parsed = _parse_preview_md_link(tok)
+                if parsed is not None:
+                    alt_txt, src_url = parsed
+                    kind, norm_src = _classify_preview_url(src_url)
+                    if kind in ("external", "relative"):
+                        return _stash(
+                            f'<img src="{html.escape(norm_src, quote=True)}" alt="{html.escape(alt_txt, quote=True)}" />'
+                        )
+                    return _stash(html.escape(alt_txt, quote=False))
+                return _stash(html.escape(tok, quote=False))
+            if tok.startswith("["):
+                parsed = _parse_preview_md_link(tok)
+                if parsed is not None:
+                    lbl_txt, dest_url = parsed
+                    lbl_html = cls._format_link_label(lbl_txt)
+                    return _stash(_make_anchor(lbl_html, dest_url))
+                return _stash(html.escape(tok, quote=False))
+            if tok.startswith("<") and tok.endswith(">"):
+                inner_u = tok[1:-1].strip()
+                kind, norm_u = _classify_preview_url(inner_u)
+                if kind in ("external", "ftp"):
+                    disp_txt = norm_u[7:] if norm_u.lower().startswith("mailto:") else norm_u
+                    return _stash(_make_anchor(html.escape(disp_txt, quote=False), norm_u))
+                return _stash(html.escape(inner_u, quote=False))
+            if tok.lower().startswith(("http://", "https://")):
+                url_core, trail = _split_preview_bare_url_punct(tok)
+                anchor_html = _make_anchor(html.escape(url_core, quote=False), url_core)
+                return _stash(anchor_html + html.escape(trail, quote=False))
+            return _stash(html.escape(tok, quote=False))
+
+        staged = _PREVIEW_INLINE_PROTECT_RE.sub(_replace_protected, text or "")
+        t = html.escape(staged, quote=False)
         # Bold
         t = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', t)
         # Italic
         t = re.sub(r'\*(.+?)\*', r'<em>\1</em>', t)
         # Strikethrough
         t = re.sub(r'~~(.+?)~~', r'<del>\1</del>', t)
-        # Inline code
-        t = re.sub(r'`([^`]+)`', r'<code>\1</code>', t)
-        # Images before links
-        t = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', r'<img src="\2" alt="\1" />', t)
-        # Links
-        t = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)]+)\)', r'<a href="\2">\1</a>', t)
+        # Restore protected inline code, images, links, and autolinks
+        for idx, frag in enumerate(protected):
+            t = t.replace(f"MWINLINETOK{idx}END", frag)
         return t
 
     @classmethod
