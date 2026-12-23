@@ -24,6 +24,11 @@ import re
 import html
 from typing import Optional, Dict
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..export.mermaid_renderer import MermaidRenderer
+
+_logger = get_logger("editors.live_preview")
+
 
 class PreviewRenderer:
     """Renders Markdown + LaTeX Math + Citations + Mermaid into self-contained HTML."""
@@ -33,7 +38,15 @@ class PreviewRenderer:
                references: Optional[Dict[str, str]] = None,
                dark_mode: Optional[bool] = None,
                theme_mode: Optional[str] = None) -> str:
-        md = markdown_text
+        md = (markdown_text or "").replace("\r\n", "\n")
+
+        # Determine active palette for server-side offline Mermaid SVG rendering
+        if str(theme_mode or "").strip().lower() == "sepia":
+            mermaid_theme = "sepia"
+        elif dark_mode is True:
+            mermaid_theme = "dark"
+        else:
+            mermaid_theme = "light"
 
         # 1. Protect & extract Mermaid diagrams first: ```mermaid ... ```
         mermaid_blocks = []
@@ -41,9 +54,9 @@ class PreviewRenderer:
             idx = len(mermaid_blocks)
             mermaid_blocks.append(match.group(1).strip())
             return f"\n\nMWPLACEHOLDERMERMAID{idx}TOKEN\n\n"
-        md = re.sub(r'```mermaid\s*\n(.*?)\n```', save_mermaid, md, flags=re.DOTALL)
+        md = re.sub(r'```mermaid[ \t]*\n(.*?)\n[ \t]*```', save_mermaid, md, flags=re.DOTALL)
 
-        # 2. Protect non-mermaid fenced code blocks before math extraction
+        # 2. Protect non-mermaid fenced code blocks before math & section-break extraction
         code_blocks = []
         def save_code_block(match):
             idx = len(code_blocks)
@@ -52,6 +65,19 @@ class PreviewRenderer:
             code_blocks.append((lang, code_body))
             return f"\n\nMWPLACEHOLDERCODE{idx}TOKEN\n\n"
         md = re.sub(r'```([^\n]*)\n(.*?)\n```', save_code_block, md, flags=re.DOTALL)
+
+        # 2b. Protect mid-document Portrait <-> Landscape section break markers before HTMLSanitizer
+        section_breaks = []
+        def save_section_break(match):
+            idx = len(section_breaks)
+            section_breaks.append(match.group(1).strip().lower())
+            return f"\n\nMWPLACEHOLDERSECBREAK{idx}TOKEN\n\n"
+        md = re.sub(
+            r'<!--\s*section\s*:\s*(landscape|portrait)\s*-->',
+            save_section_break,
+            md,
+            flags=re.IGNORECASE,
+        )
 
         # 3. Protect & extract LaTeX math (environments, display math, inline math)
         from .latex_math import LaTeXMathRenderer
@@ -78,11 +104,39 @@ class PreviewRenderer:
             html_body = html_body.replace(f"<p>{tok}</p>", tag)
             html_body = html_body.replace(tok, tag)
 
-        # 6. Restore Mermaid (HTML-escaped in <pre>; mermaid.min.js also escapes SVG labels)
+        # 6. Restore Mermaid pre-rendered server-side into true inline vector <svg>
+        #    (inert <template> preserves escaped source compatibility with mermaid.min.js)
         for i, code in enumerate(mermaid_blocks):
             clean_code = html.escape(code)
-            tag = f'<div class="mermaid-container"><pre class="mermaid">{clean_code}</pre></div>'
+            try:
+                svg_markup = MermaidRenderer.render_svg(code, theme=mermaid_theme)
+                tag = (
+                    '<div class="mermaid-container">'
+                    f'<div class="mermaid-rendered">{svg_markup}</div>'
+                    f'<template class="mermaid-source" hidden="hidden"><pre class="mermaid">{clean_code}</pre></template>'
+                    '</div>'
+                )
+            except Exception as exc:
+                log_suppressed(_logger, "Server-side Mermaid SVG rendering failed; falling back to JS stub", exc)
+                tag = f'<div class="mermaid-container"><pre class="mermaid">{clean_code}</pre></div>'
             tok = f"MWPLACEHOLDERMERMAID{i}TOKEN"
+            html_body = html_body.replace(f"<p>{tok}</p>", tag)
+            html_body = html_body.replace(tok, tag)
+
+        # 6b. Restore Portrait <-> Landscape section break visual divider badges
+        for i, orientation in enumerate(section_breaks):
+            if orientation == "landscape":
+                label = "── Section Break: Landscape Page ──"
+                cls_mod = "section-break-landscape"
+            else:
+                label = "── Section Break: Portrait Page ──"
+                cls_mod = "section-break-portrait"
+            tag = (
+                f'<div class="section-break-badge {cls_mod}" '
+                f'data-section-orientation="{html.escape(orientation, quote=True)}">'
+                f'{html.escape(label)}</div>'
+            )
+            tok = f"MWPLACEHOLDERSECBREAK{i}TOKEN"
             html_body = html_body.replace(f"<p>{tok}</p>", tag)
             html_body = html_body.replace(tok, tag)
 
@@ -94,15 +148,19 @@ class PreviewRenderer:
                 html_body = html_body.replace(f"<p>{tok}</p>", rendered_tag)
             html_body = html_body.replace(tok, rendered_tag)
 
-        # 8. Render citations: [@citekey] outside <code>/<pre> blocks
+        # 8. Render citations: [@citekey] outside <svg>/<template>/<pre>/<code> blocks
         def cite_replace(match):
             key = match.group(1)
             ref_info = references.get(key, "") if references else ""
             title_attr = f' title="{html.escape(ref_info, quote=True)}"' if ref_info else ""
             return f'<span class="citation-badge"{title_attr}>[@{html.escape(key)}]</span>'
 
-        # Split on <pre>/<code> spans so citation syntax inside literal code snippets is never altered
-        segments = re.split(r'(<pre>.*?</pre>|<code>.*?</code>)', html_body, flags=re.DOTALL | re.IGNORECASE)
+        # Split on <svg>/<template>/<pre>/<code> spans so diagram text and code snippets are never altered
+        segments = re.split(
+            r'(<svg\b[^>]*>.*?</svg>|<template\b[^>]*>.*?</template>|<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>)',
+            html_body,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
         for idx in range(0, len(segments), 2):
             segments[idx] = re.sub(r'\[@([a-zA-Z0-9_\-:]+)\]', cite_replace, segments[idx])
         html_body = "".join(segments)
@@ -130,8 +188,8 @@ class PreviewRenderer:
         try:
             import markdown
             return markdown.markdown(text, extensions=['tables', 'fenced_code', 'toc'])
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Optional python-markdown unavailable; using pure-Python fallback", exc)
 
         # Robust pure-Python fallback markdown converter
         lines = text.split("\n")
@@ -249,8 +307,8 @@ class PreviewRenderer:
             try:
                 with open(mermaid_path, "r", encoding="utf-8") as f:
                     mermaid_script = f"<script>\n{f.read()}\n</script>"
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, f"Could not read bundled offline mermaid.min.js at {mermaid_path}", exc)
 
         if str(theme_mode or "").strip().lower() == "sepia":
             bg_color = "#faf4e6"
@@ -465,6 +523,31 @@ class PreviewRenderer:
             border: 1px dashed var(--border-color);
             border-radius: 6px;
             padding: 16px;
+            overflow-x: auto;
+        }}
+        .mermaid-rendered svg {{
+            max-width: 100%;
+            height: auto;
+            display: block;
+            margin: 0 auto;
+        }}
+        .mermaid-source, template.mermaid-source {{
+            display: none !important;
+        }}
+        .section-break-badge {{
+            text-align: center;
+            margin: 1.6em 0;
+            padding: 6px 14px;
+            font-size: 0.82em;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            color: {link_color};
+            color: var(--link-color);
+            background-color: {code_bg};
+            background-color: var(--code-bg);
+            border: 1px dashed {border_color};
+            border: 1px dashed var(--border-color);
+            border-radius: 999px;
         }}
         hr {{
             border: none;

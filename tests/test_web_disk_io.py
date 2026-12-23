@@ -24,6 +24,7 @@ DOCS_SW = os.path.join(REPO_ROOT, "docs", "sw.js")
 ROOT_SW = os.path.join(REPO_ROOT, "sw.js")
 DOCS_MANIFEST = os.path.join(REPO_ROOT, "docs", "manifest.json")
 ROOT_MANIFEST = os.path.join(REPO_ROOT, "manifest.json")
+MERMAID_MIN_JS = os.path.join(REPO_ROOT, "multi_writer", "ui", "assets", "mermaid.min.js")
 
 
 def _sha256_file(path: str) -> str:
@@ -2067,6 +2068,603 @@ class TestWebDiskIO(unittest.TestCase):
             )
         finally:
             for p in (js_path, runner_path, svg_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveE_mermaid_min_js_syntax_six_families_themes_and_xss(self):
+        """Verify multi_writer/ui/assets/mermaid.min.js passes node --check, syncs verbatim into
+        docs/index.html, renders valid strict-XML SVGs across all 6 Mermaid diagram families and
+        3 themes (Light/Dark/Sepia), blocks XSS/CSS injection, and keeps zero external CDN calls."""
+        self.assertTrue(os.path.isfile(MERMAID_MIN_JS), "Missing multi_writer/ui/assets/mermaid.min.js")
+        with open(MERMAID_MIN_JS, "r", encoding="utf-8") as fh:
+            mermaid_src = fh.read()
+
+        # Air-gap & security static checks
+        for forbidden in ("cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "eval(", "new Function("):
+            self.assertNotIn(forbidden, mermaid_src, f"Forbidden token in mermaid.min.js: {forbidden}")
+        self.assertIn("window.mermaid = mermaid;", mermaid_src)
+
+        # Embedded Web Studio Mermaid engine must be synced verbatim with multi_writer/ui/assets/mermaid.min.js
+        m_emb = re.search(
+            r'<script\s+id="mw-offline-mermaid-engine">\s*([\s\S]*?)\s*</script>',
+            self.html,
+            re.IGNORECASE,
+        )
+        self.assertIsNotNone(m_emb, "Missing <script id='mw-offline-mermaid-engine'> in docs/index.html")
+        self.assertEqual(
+            m_emb.group(1).strip(),
+            mermaid_src.strip(),
+            "Embedded Web Studio Mermaid engine must match multi_writer/ui/assets/mermaid.min.js verbatim",
+        )
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        # 1. Syntax check with node --check
+        chk = subprocess.run(
+            [self.node_bin, "--check", MERMAID_MIN_JS],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(chk.returncode, 0, f"node --check failed on mermaid.min.js:\n{chk.stderr}")
+
+        # 2. Functional Node VM test across all 6 families, 3 themes, API surface & XSS
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const mjsSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const outJsonPath = process.argv[3];
+
+            const fakeEls = [{
+                textContent: 'flowchart LR\nA([Start]) --> B[(DB)]',
+                parentNode: { replaceChild(node) { this.replacedHtml = node.innerHTML; } }
+            }];
+            const sandbox = {
+                console,
+                document: {
+                    readyState: 'loading',
+                    documentElement: { getAttribute: () => 'light' },
+                    addEventListener() {},
+                    querySelectorAll: () => fakeEls,
+                    createElement: () => ({ style: {}, innerHTML: '' })
+                }
+            };
+            sandbox.window = sandbox;
+            vm.createContext(sandbox);
+            vm.runInContext(mjsSrc, sandbox);
+
+            const m = sandbox.window.mermaid;
+            assert.ok(m && typeof m.initialize === 'function' && typeof m.run === 'function' && typeof m.render === 'function' && typeof m.renderSvg === 'function');
+
+            // Verify mermaid.run() replaces pre/div.mermaid elements cleanly
+            m.run();
+            assert.ok(fakeEls[0].parentNode.replacedHtml.includes('<svg'));
+
+            // Verify mermaid.render(id, code, cb) callback + string return
+            let cbSvg = '';
+            const retSvg = m.render('diag1', 'graph BT\nX[One] --> Y[Two]', (s) => { cbSvg = s; });
+            assert.strictEqual(retSvg, cbSvg);
+            assert.ok(retSvg.includes('<svg'));
+
+            const cases = {
+                flowchart: [
+                    'flowchart TD',
+                    '    classDef hi fill:#fef08a,stroke:#ca8a04,stroke-width:2.5px,color:#422006,font-weight:bold',
+                    '    subgraph Outer ["Stage 1: Upstream"]',
+                    '        subgraph Inner ["QC Sub-Pipeline"]',
+                    '            A(["Start<br/>Batch #1"]) --> B[("Cohort DB")]',
+                    '            B -->|valid| C{"Depth >= 25x?"}',
+                    '        end',
+                    '        D[["Subroutine"]]',
+                    '    end',
+                    '    E(("Hub"))',
+                    '    F("Rounded"):::hi',
+                    '    G["Report [v2]\\nLine 2 & Info"]',
+                    '    C -- Yes --> D --> E',
+                    '    E & F ==> G',
+                    '    class D,E hi',
+                    '    style G fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px'
+                ].join('\n'),
+                sequence: [
+                    'sequenceDiagram',
+                    '    actor Clin as Clinical Geneticist',
+                    '    participant Pipe as Pipeline',
+                    '    Clin->>+Pipe: Submit WES Trio',
+                    '    Note right of Pipe: Validate BAM',
+                    '    loop Per Caller',
+                    '        Pipe->>Pipe: Score CNV',
+                    '    end',
+                    '    alt Pathogenic hit',
+                    '        Pipe-->>-Clin: Emit Tier 1',
+                    '    else Benign',
+                    '        Pipe-->Clin: Negative',
+                    '    end',
+                    '    opt QC',
+                    '        Note over Clin,Pipe: Orthogonal MLPA',
+                    '    end'
+                ].join('\n'),
+                state: [
+                    'stateDiagram-v2',
+                    '    [*] --> Queued',
+                    '    state "Running Pipeline" as Running {',
+                    '        [*] --> Calling',
+                    '        Calling --> Merging : done',
+                    '        Merging --> [*]',
+                    '    }',
+                    '    Queued --> Running : dispatch',
+                    '    Running --> Complete : exit 0',
+                    '    Complete : Verified VCF & SQLite',
+                    '    Complete --> [*]'
+                ].join('\n'),
+                classDiag: [
+                    'classDiagram',
+                    '    class CallerBase {',
+                    '        <<abstract>>',
+                    '        +String name',
+                    '        +call_cnvs(bam) List',
+                    '    }',
+                    '    class ExomeDepth {',
+                    '        +float bf_min',
+                    '        +run_hmm() VCF',
+                    '    }',
+                    '    CallerBase <|-- ExomeDepth : implements',
+                    '    Ensemble "1" *-- "1..*" CallerBase : orchestrates'
+                ].join('\n'),
+                er: [
+                    'erDiagram',
+                    '    SAMPLE {',
+                    '        string sample_id PK',
+                    '        string family_id FK',
+                    '    }',
+                    '    CNV_CALL {',
+                    '        int call_id PK',
+                    '        string svtype',
+                    '    }',
+                    '    SAMPLE ||--o{ CNV_CALL : generates'
+                ].join('\n'),
+                pie: [
+                    'pie showData title CNV Variant Classification',
+                    '    "Pathogenic" : 45',
+                    '    "Likely Pathogenic" : 25',
+                    '    "VUS" : 20',
+                    '    "Benign" : 10'
+                ].join('\n'),
+                pieSolo: 'pie title Solo\n    "All" : 100\n',
+                xss: [
+                    'flowchart LR',
+                    '    A["<script>alert(1)<\/script> & <img src=x onerror=alert(2)>"] -->|<b>lbl</b>| B["Safe"]',
+                    '    style A fill:#fff" onload="alert(3),stroke:#123456'
+                ].join('\n')
+            };
+
+            const results = {};
+            for (const [name, src] of Object.entries(cases)) {
+                results[name] = {};
+                for (const theme of ['light', 'dark', 'sepia']) {
+                    results[name][theme] = m.renderSvg(src, { theme });
+                }
+            }
+            for (const dir of ['TD', 'TB', 'BT', 'LR', 'RL']) {
+                results['dir_' + dir] = { light: m.renderSvg(`flowchart ${dir}\nA[One] --> B[Two] --> C[Three]`, { theme: 'light' }) };
+            }
+
+            fs.writeFileSync(outJsonPath, JSON.stringify(results), 'utf8');
+            console.log('MERMAID_MIN_JS_ALL_SIX_FAMILIES_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False) as out_tmp:
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            out_path = out_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, MERMAID_MIN_JS, out_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, f"mermaid.min.js Node probe failed:\n{proc.stderr}\n{proc.stdout}")
+            self.assertIn("MERMAID_MIN_JS_ALL_SIX_FAMILIES_PASSED", proc.stdout)
+
+            with open(out_path, "r", encoding="utf-8") as fh:
+                rendered = json.load(fh)
+
+            for name, theme_map in rendered.items():
+                for theme, svg in theme_map.items():
+                    root = ET.fromstring(svg)
+                    self.assertTrue(root.tag.endswith("svg"), f"{name}/{theme}: expected <svg>")
+                    vb = (root.attrib.get("viewBox") or "").split()
+                    self.assertEqual(len(vb), 4, f"{name}/{theme}: invalid viewBox")
+                    self.assertGreater(float(vb[2]), 0.0)
+                    self.assertGreater(float(vb[3]), 0.0)
+
+            # Content & theme checks
+            self.assertIn("Stage 1: Upstream", rendered["flowchart"]["light"])
+            self.assertIn("QC Sub-Pipeline", rendered["flowchart"]["light"])
+            self.assertIn('fill="#fef08a"', rendered["flowchart"]["light"])
+            self.assertIn('fill="#dbeafe"', rendered["flowchart"]["light"])
+            self.assertIn("#0f172a", rendered["flowchart"]["dark"])
+            self.assertIn("#faf4e6", rendered["flowchart"]["sepia"])
+
+            self.assertIn("Clinical Geneticist", rendered["sequence"]["light"])
+            self.assertIn("LOOP", rendered["sequence"]["light"])
+            self.assertIn("ALT", rendered["sequence"]["light"])
+            self.assertIn("OPT", rendered["sequence"]["light"])
+
+            self.assertIn("Running Pipeline", rendered["state"]["light"])
+            self.assertIn("<circle", rendered["state"]["light"])
+
+            self.assertIn("CallerBase", rendered["classDiag"]["light"])
+            self.assertIn("+call_cnvs(bam) List", rendered["classDiag"]["light"])
+
+            self.assertIn("SAMPLE", rendered["er"]["light"])
+            self.assertIn("PK", rendered["er"]["light"])
+
+            self.assertIn('<path d="M ', rendered["pie"]["light"])
+            self.assertIn(" A ", rendered["pie"]["light"])
+            self.assertIn("#0072B2", rendered["pie"]["light"])
+            self.assertIn("Pathogenic (45, 45.0%)", rendered["pie"]["light"])
+            self.assertIn("<circle", rendered["pieSolo"]["light"])
+            self.assertIn("100%", rendered["pieSolo"]["light"])
+
+            # Strict XSS closure
+            for theme in ("light", "dark", "sepia"):
+                xss_svg = rendered["xss"][theme]
+                self.assertNotIn("<script", xss_svg.lower())
+                self.assertNotIn("<img", xss_svg.lower())
+                self.assertNotIn("onload=", xss_svg.lower())
+                self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", xss_svg)
+                self.assertIn("&lt;b&gt;lbl&lt;/b&gt;", xss_svg)
+        finally:
+            for p in (runner_path, out_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveE_web_studio_mermaid_preview_landscape_sections_slash_cmds_and_sync(self):
+        """Verify Web Studio offline Mermaid rendering (flowchart w/ subgraph/classDef, sequence, pie,
+        XSS safety), Portrait<->Landscape section-break preview + wide landscape containers, LaTeX
+        \\begin{landscape}/\\end{landscape} preview & MD<->LaTeX<->Word sync, /landscape & /portrait
+        slash commands + toolbar buttons, OOXML landscape .docx export, and 100% SHA-256 parity."""
+        # 1. Verify 100% byte-identical SHA-256 mirror parity
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must remain 100% byte-identical SHA-256",
+        )
+
+        # 2. Verify Wave E controls, slash commands, CSS classes & #test-suite rows exist in docs/index.html
+        for token in (
+            'id="mw-offline-mermaid-engine"',
+            'id="md-editor-toolbar"',
+            'id="btn-md-landscape-break"',
+            'id="btn-md-portrait-break"',
+            'id="btn-latex-landscape-break"',
+            'id="btn-latex-portrait-break"',
+            'id="btn-docx-landscape-break"',
+            'id="btn-docx-portrait-break"',
+            'id="md-slash-menu"',
+            ".landscape-section-container",
+            ".section-break-landscape",
+            ".section-break-portrait",
+            'id="test-row-31"',
+            'id="test-row-32"',
+            "WEB_SLASH_COMMANDS",
+            "expandWebSlashCommand(",
+            "insertSectionBreak(",
+            "handleEditorSlashKeydown(",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave E Web Studio token in docs/index.html: {token}")
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        scripts = _extract_inline_scripts(self.html)
+        self.assertGreaterEqual(len(scripts), 2, "Expected embedded Mermaid script + main studio script")
+        inline_js = "\n".join(scripts)
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const outJsonPath = process.argv[3];
+            const outDocxPath = process.argv[4];
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    selectionStart: extra.selectionStart || 0,
+                    selectionEnd: extra.selectionEnd || 0,
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                    focus() {},
+                    querySelector() { return null; }
+                };
+            }
+
+            const docEl = makeEl('html', 'html');
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# Start' }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'editor-stats': makeEl('editor-stats', 'span'),
+                'md-slash-menu': makeEl('md-slash-menu', 'div'),
+                'live-latex-input': makeEl('live-latex-input', 'textarea', { value: '\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}' }),
+                'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                'latex-stats': makeEl('latex-stats', 'span'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '# Start Word' }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                'docx-stats': makeEl('docx-stats', 'span'),
+                'studio-window-doc-title': makeEl('studio-window-doc-title', 'span', { textContent: 'Wave E Test' }),
+                'detected-os-label': makeEl('detected-os-label', 'span'),
+                'smart-btn-icon': makeEl('smart-btn-icon', 'span'),
+                'smart-btn-text': makeEl('smart-btn-text', 'span'),
+                'smart-btn-sub': makeEl('smart-btn-sub', 'div'),
+                'smart-download-btn': makeEl('smart-download-btn', 'a'),
+                'terminal-cmd': makeEl('terminal-cmd', 'div'),
+                'copy-terminal-btn': makeEl('copy-terminal-btn', 'button'),
+                'mode-install-btn': makeEl('mode-install-btn', 'button'),
+                'mode-uninstall-btn': makeEl('mode-uninstall-btn', 'button'),
+                'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                'tab-latex': makeEl('tab-latex', 'div', { classes: ['studio-tab-content'] }),
+                'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content'] })
+            };
+
+            const storageMap = new Map();
+            const listeners = {};
+            const doc = {
+                documentElement: docEl,
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => makeEl('', tag),
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                    return [];
+                },
+                addEventListener: (evt, fn) => {
+                    listeners[evt] = listeners[evt] || [];
+                    listeners[evt].push(fn);
+                }
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                },
+                navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = (evt, fn) => {
+                listeners['win:' + evt] = listeners['win:' + evt] || [];
+                listeners['win:' + evt].push(fn);
+            };
+
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+            (listeners['win:DOMContentLoaded'] || []).forEach(fn => fn());
+
+            // 1. Offline Mermaid rendering inside Markdown Preview (flowchart + subgraph + classDef, sequence, pie, XSS)
+            const richMd = [
+                '# Architecture & Wide Table',
+                '',
+                '```mermaid',
+                'flowchart TD',
+                '    classDef accent fill:#fef08a,stroke:#ca8a04',
+                '    subgraph Core ["CNV Ensemble"]',
+                '        A(["BAM Input"]) -->|qc| B["8 Callers"]:::accent',
+                '    end',
+                '    B --> C["<script>alert(1)<\/script> & <img src=x onerror=alert(2)>"]',
+                '```',
+                '',
+                '```mermaid',
+                'sequenceDiagram',
+                '    actor User as Analyst',
+                '    participant App as Studio',
+                '    User->>App: Render Offline',
+                '    App-->>User: Vector SVG',
+                '```',
+                '',
+                '```mermaid',
+                'pie showData title Variant Classes',
+                '    "DEL" : 60',
+                '    "DUP" : 40',
+                '```',
+                '',
+                '<!-- section:landscape -->',
+                '',
+                '| Caller | Recall | Precision | F1 |',
+                '| :--- | :---: | :---: | :---: |',
+                '| Ensemble | 0.96 | 0.94 | 0.95 |',
+                '',
+                '<!-- section:portrait -->',
+                '',
+                '```markdown',
+                '<!-- section:landscape -->',
+                '```',
+                '',
+                'Closing portrait paragraph.'
+            ].join('\n');
+
+            elements['live-markdown-input'].value = richMd;
+            sandbox.updateLivePreview();
+            const mdPreviewHtml = elements['live-rendered-preview'].innerHTML;
+
+            // Must render 3 crisp SVGs, zero script/img XSS, 1 landscape divider, 1 landscape container, 1 portrait divider
+            const svgMatches = mdPreviewHtml.match(/<svg[\s\S]*?<\/svg>/g) || [];
+            assert.strictEqual(svgMatches.length, 3, `Expected 3 Mermaid SVGs in preview, got ${svgMatches.length}`);
+            assert.ok(!mdPreviewHtml.includes('<script'), 'Raw <script> leaked in Markdown preview');
+            assert.ok(!mdPreviewHtml.includes('<img'), 'Raw <img> leaked in Markdown preview');
+            assert.ok(mdPreviewHtml.includes('CNV Ensemble') && mdPreviewHtml.includes('#fef08a'));
+            assert.ok(mdPreviewHtml.includes('Analyst') && mdPreviewHtml.includes('Vector SVG'));
+            assert.ok(mdPreviewHtml.includes('Variant Classes') && mdPreviewHtml.includes('<path d="M '));
+            assert.strictEqual((mdPreviewHtml.match(/data-section-orientation="landscape"/g) || []).length, 1, 'Code-fenced section marker must NOT render as divider');
+            assert.strictEqual((mdPreviewHtml.match(/data-section-orientation="portrait"/g) || []).length, 1);
+            assert.ok(mdPreviewHtml.includes('class="landscape-section-container"'));
+            assert.ok(mdPreviewHtml.includes('&lt;!-- section:landscape --&gt;'), 'Code-fenced comment must stay escaped');
+
+            // 2. Theme reactivity: switching to dark & sepia re-renders Mermaid SVGs with dark/sepia backgrounds
+            sandbox.applyWebTheme('dark', false);
+            assert.ok(elements['live-rendered-preview'].innerHTML.includes('#0f172a'), 'Dark theme must update Mermaid SVG bg');
+            sandbox.applyWebTheme('sepia', false);
+            assert.ok(elements['live-rendered-preview'].innerHTML.includes('#faf4e6'), 'Sepia theme must update Mermaid SVG bg');
+            sandbox.applyWebTheme('light', false);
+
+            // 3. MD -> LaTeX -> Word sync preserves landscape/portrait section breaks & pdflscape
+            sandbox.showStudioTab('editor');
+            sandbox.syncPreviewEditorsFromActive();
+            const syncedLatex = elements['live-latex-input'].value;
+            assert.ok(syncedLatex.includes('\\usepackage{pdflscape}'), 'Sync to LaTeX must inject pdflscape');
+            assert.ok(syncedLatex.includes('\\begin{landscape}'), 'Sync to LaTeX must emit \\begin{landscape}');
+            assert.ok(syncedLatex.includes('\\end{landscape}'), 'Sync to LaTeX must emit \\end{landscape}');
+            assert.ok(elements['live-latex-preview'].innerHTML.includes('landscape-section-container'), 'LaTeX preview must render wide landscape container');
+            assert.ok(elements['live-docx-preview'].innerHTML.includes('landscape-section-container'), 'Word preview must render wide landscape container');
+
+            // Reverse sync LaTeX -> MD recovers <!-- section:landscape --> and <!-- section:portrait -->
+            sandbox.showStudioTab('latex');
+            sandbox.syncPreviewEditorsFromActive();
+            assert.ok(elements['live-markdown-input'].value.includes('<!-- section:landscape -->'));
+            assert.ok(elements['live-markdown-input'].value.includes('<!-- section:portrait -->'));
+
+            // Portrait-only Markdown must NOT inject unused pdflscape
+            const plainLatex = sandbox.convertMarkdownToQuickLatex('# Portrait Only\n\nSimple text.', 'Plain');
+            assert.ok(!plainLatex.includes('pdflscape'), 'Portrait-only doc must not emit unused pdflscape');
+
+            // 4. Slash commands /landscape & /portrait (and URL non-trigger guard)
+            assert.strictEqual(sandbox.expandWebSlashCommand('/landscape', 'markdown'), '\n<!-- section:landscape -->\n');
+            assert.strictEqual(sandbox.expandWebSlashCommand('/portrait', 'markdown'), '\n<!-- section:portrait -->\n');
+            assert.strictEqual(sandbox.expandWebSlashCommand('/landscape', 'latex'), '\n\\begin{landscape}\n');
+            assert.strictEqual(sandbox.expandWebSlashCommand('/portrait', 'latex'), '\n\\end{landscape}\n');
+            assert.strictEqual(sandbox.getWebSlashCandidates('Visit https://example.com/landscape').token, '', 'Slash commands must not misfire inside URLs');
+
+            const mdTa = elements['live-markdown-input'];
+            mdTa.value = 'Intro text\n/landscape';
+            mdTa.selectionStart = mdTa.value.length;
+            mdTa.selectionEnd = mdTa.value.length;
+            let prevented = false;
+            assert.strictEqual(sandbox.handleEditorSlashKeydown({ key: 'Enter', preventDefault: () => { prevented = true; } }, mdTa, 'markdown'), true);
+            assert.strictEqual(prevented, true);
+            assert.ok(mdTa.value.includes('<!-- section:landscape -->'));
+
+            // 5. Toolbar insertSectionBreak() across Markdown, LaTeX (auto pdflscape) & Word
+            elements['live-latex-input'].value = '\\documentclass{article}\n\\begin{document}\nBody\n\\end{document}';
+            elements['live-latex-input'].selectionStart = 0;
+            sandbox.insertSectionBreak('landscape', 'latex');
+            assert.ok(elements['live-latex-input'].value.includes('\\usepackage{pdflscape}'));
+            assert.ok(elements['live-latex-input'].value.includes('\\begin{landscape}'));
+
+            // 6. Export OOXML .docx with Portrait -> Landscape -> Portrait section breaks
+            const docxMd = '# Portrait Intro\n\n<!-- section:landscape -->\n\nWide Landscape Table\n\n<!-- section:portrait -->\n\nPortrait Outro';
+            const docxBytes = sandbox.buildWordExportDocxBytes(docxMd);
+            fs.writeFileSync(outDocxPath, Buffer.from(Uint8Array.from(docxBytes)));
+
+            fs.writeFileSync(outJsonPath, JSON.stringify({ svgs: svgMatches }), 'utf8');
+            console.log('ALL_WAVEE_WEB_STUDIO_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False) as json_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".docx", delete=False) as docx_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            json_path = json_tmp.name
+            docx_path = docx_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, json_path, docx_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave E Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEE_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
+
+            # Strictly validate every SVG emitted by Web Studio Markdown Preview using Python ElementTree
+            with open(json_path, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+            self.assertEqual(len(payload["svgs"]), 3)
+            for idx, svg_xml in enumerate(payload["svgs"]):
+                root = ET.fromstring(svg_xml)
+                self.assertTrue(root.tag.endswith("svg"), f"SVG #{idx} root is not <svg>")
+                vb = (root.attrib.get("viewBox") or "").split()
+                self.assertEqual(len(vb), 4, f"SVG #{idx} missing valid viewBox")
+                self.assertGreater(float(vb[2]), 0.0)
+                self.assertGreater(float(vb[3]), 0.0)
+
+            # Strictly validate OOXML landscape section breaks inside exported .docx
+            self.assertTrue(zipfile.is_zipfile(docx_path))
+            with zipfile.ZipFile(docx_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                ET.fromstring(doc_xml)
+                self.assertIn('w:orient="landscape"', doc_xml)
+                self.assertIn('w:w="15840" w:h="12240"', doc_xml)
+                self.assertIn('w:w="12240" w:h="15840"', doc_xml)
+        finally:
+            for p in (js_path, runner_path, json_path, docx_path):
                 if os.path.exists(p):
                     os.unlink(p)
 

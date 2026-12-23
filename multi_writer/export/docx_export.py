@@ -57,6 +57,18 @@ except Exception:
 _MD_IMAGE_LINE_RE = re.compile(
     r'^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|\'[^\']*\'))?\s*\)$'
 )
+_SECTION_ORIENT_RE = re.compile(
+    r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
+    re.IGNORECASE,
+)
+_MERMAID_CAPTION_COMMENT_RE = re.compile(
+    r"^<!--\s*(?:caption|figure)\s*:\s*(.+?)\s*-->$",
+    re.IGNORECASE,
+)
+_ITALIC_FIGURE_CAPTION_RE = re.compile(
+    r"^[*_]\s*((?:Figure|Fig\.?)\s+[^*_]+?)\s*[*_]$",
+    re.IGNORECASE,
+)
 _SUPPORTED_LOCAL_IMAGE_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"})
 _REMOTE_URI_PREFIXES = ("http://", "https://", "ftp://", "data:", "file://", "mailto:")
 
@@ -314,70 +326,201 @@ class DocxEngine:
         code_body = "\n".join(code_paras)
         return f"\n```{lang}\n{code_body}\n```\n"
 
+    @classmethod
+    def _sectpr_orientation(cls, sect_pr) -> str:
+        """Return 'landscape' if `<w:sectPr><w:pgSz>` specifies landscape geometry, else 'portrait'."""
+        if sect_pr is None:
+            return "portrait"
+        w = cls._W_NS
+        pg_sz = sect_pr.find(f"{w}pgSz")
+        if pg_sz is None:
+            return "portrait"
+        orient = (pg_sz.get(f"{w}orient") or "").strip().lower()
+        if orient == "landscape":
+            return "landscape"
+        if orient == "portrait":
+            return "portrait"
+        try:
+            w_val = int(pg_sz.get(f"{w}w") or 0)
+            h_val = int(pg_sz.get(f"{w}h") or 0)
+            if w_val > 0 and h_val > 0 and w_val > h_val:
+                return "landscape"
+        except ValueError as exc:
+            log_suppressed(_logger, "Ignored non-integer pgSz dimensions in sectPr", exc)
+        return "portrait"
+
+    @classmethod
+    def _partition_body_by_sections(cls, body_elem) -> List[Tuple[str, List[Any]]]:
+        """Partition `<w:body>` children into `[(orientation, [elements...]), ...]`.
+
+        In ISO/IEC 29500 WordprocessingML, a paragraph whose `<w:pPr>` holds a
+        `<w:sectPr>` terminates the section that ends AT that paragraph (so that
+        `<w:sectPr>` defines the page orientation of the preceding section). The
+        trailing direct `<w:body>/<w:sectPr>` defines the final section.
+        """
+        w = cls._W_NS
+        sections: List[Tuple[str, List[Any]]] = []
+        current_elems: List[Any] = []
+        final_sect_pr = None
+
+        for child in body_elem:
+            if child.tag == f"{w}sectPr":
+                final_sect_pr = child
+                continue
+            current_elems.append(child)
+            if child.tag == f"{w}p":
+                p_pr = child.find(f"{w}pPr")
+                sect_pr = p_pr.find(f"{w}sectPr") if p_pr is not None else None
+                if sect_pr is not None:
+                    sections.append((cls._sectpr_orientation(sect_pr), current_elems))
+                    current_elems = []
+
+        if current_elems or not sections:
+            sections.append((cls._sectpr_orientation(final_sect_pr), current_elems))
+        return sections
+
+    @classmethod
+    def _paragraph_has_sectpr(cls, p_elem) -> bool:
+        w = cls._W_NS
+        p_pr = p_elem.find(f"{w}pPr")
+        return p_pr is not None and p_pr.find(f"{w}sectPr") is not None
+
+    @classmethod
+    def _extract_mermaid_caption(
+        cls,
+        mermaid_code: str,
+        fig_num: int,
+        explicit_caption: Optional[str] = None,
+    ) -> str:
+        """Resolve a figure caption for a Mermaid block, defaulting to `Figure N: Mermaid diagram`."""
+        if explicit_caption and explicit_caption.strip():
+            return explicit_caption.strip()
+        for raw_ln in (mermaid_code or "").splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            m_acc = re.match(r"^accTitle\s*:\s*(.+)$", ln, re.IGNORECASE)
+            if m_acc and m_acc.group(1).strip():
+                return f"Figure {fig_num}: {m_acc.group(1).strip()}"
+            m_cmt = re.match(r"^%%\s*(?:title|caption)\s*:\s*(.+)$", ln, re.IGNORECASE)
+            if m_cmt and m_cmt.group(1).strip():
+                return f"Figure {fig_num}: {m_cmt.group(1).strip()}"
+            m_pie = re.match(r"^pie\b.*?\btitle\s+(.+)$", ln, re.IGNORECASE)
+            if m_pie and m_pie.group(1).strip():
+                return f"Figure {fig_num}: {m_pie.group(1).strip()}"
+        return f"Figure {fig_num}: Mermaid diagram"
+
+    @classmethod
+    def _render_mermaid_to_svg_and_png(
+        cls,
+        mermaid_code: str,
+        tmp_dir: str,
+        idx: int,
+        theme: str = "light",
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Render a fenced Mermaid block into temporary `.svg` and 600-DPI `.png` fallback files."""
+        try:
+            from .mermaid_renderer import MermaidRenderer
+            from multiwriter.docx_engine.svg_vector import rasterize_svg_to_png
+
+            svg_xml = MermaidRenderer.render_svg(mermaid_code, theme=theme)
+            if not svg_xml or "<svg" not in svg_xml:
+                return None, None
+            svg_path = os.path.join(tmp_dir, f"mermaid_{idx:02d}.svg")
+            png_path = os.path.join(tmp_dir, f"mermaid_{idx:02d}.png")
+            with open(svg_path, "w", encoding="utf-8") as fh_s:
+                fh_s.write(svg_xml)
+
+            png_ready = False
+            try:
+                rendered_png = MermaidRenderer.svg_to_png(svg_path, png_path, dpi=600)
+                if rendered_png and os.path.isfile(rendered_png) and os.path.getsize(rendered_png) >= 64:
+                    png_ready = True
+            except Exception as exc:
+                log_suppressed(_logger, f"MermaidRenderer.svg_to_png failed for diagram {idx}; trying svg_vector", exc)
+
+            if not png_ready:
+                if rasterize_svg_to_png(svg_path, png_path, dpi=600) and os.path.isfile(png_path):
+                    png_ready = True
+
+            if png_ready and os.path.isfile(svg_path):
+                return svg_path, png_path
+            return None, None
+        except Exception as exc:
+            log_suppressed(_logger, f"Mermaid SVG/PNG rendering failed for DOCX diagram {idx}", exc)
+            return None, None
+
     # -------------------------------------------------------------------------
     # 1. Document Import (.docx & .odt)
     # -------------------------------------------------------------------------
     @classmethod
     def import_docx(cls, filepath: str) -> str:
-        """Reads a .docx file and returns formatted Markdown text preserving inline runs and code blocks."""
+        """Reads a .docx file and returns formatted Markdown text preserving inline runs, code blocks, and Portrait <-> Landscape section breaks."""
         if cls.is_available():
             try:
                 import docx
                 from docx.text.paragraph import Paragraph
                 doc = docx.Document(filepath)
-                md_lines = []
+                md_lines: List[str] = []
                 w_ns = cls._W_NS
-                for child in doc.element.body:
-                    if child.tag == f"{w_ns}p":
-                        p = Paragraph(child, doc)
-                        style_name = (p.style.name or "").lower() if p.style else ""
-                        is_heading = (
-                            "heading 1" in style_name
-                            or "heading 2" in style_name
-                            or "heading 3" in style_name
-                            or style_name == "title"
-                        )
-                        text = cls._extract_markdown_from_ooxml_paragraph(child, is_heading=is_heading)
-                        if not text:
-                            md_lines.append("")
-                            continue
+                sections = cls._partition_body_by_sections(doc.element.body)
+                active_orient = "portrait"
+                for sec_orient, sec_elems in sections:
+                    if sec_orient != active_orient:
+                        md_lines.append(f"\n<!-- section:{sec_orient} -->\n")
+                        active_orient = sec_orient
+                    for child in sec_elems:
+                        if child.tag == f"{w_ns}p":
+                            p = Paragraph(child, doc)
+                            style_name = (p.style.name or "").lower() if p.style else ""
+                            is_heading = (
+                                "heading 1" in style_name
+                                or "heading 2" in style_name
+                                or "heading 3" in style_name
+                                or style_name == "title"
+                            )
+                            text = cls._extract_markdown_from_ooxml_paragraph(child, is_heading=is_heading)
+                            if not text:
+                                if not cls._paragraph_has_sectpr(child):
+                                    md_lines.append("")
+                                continue
 
-                        if "heading 1" in style_name or style_name == "title":
-                            md_lines.append(f"# {text}\n")
-                        elif "heading 2" in style_name:
-                            md_lines.append(f"## {text}\n")
-                        elif "heading 3" in style_name:
-                            md_lines.append(f"### {text}\n")
-                        elif "list bullet" in style_name:
-                            md_lines.append(f"- {text}")
-                        elif "list number" in style_name:
-                            md_lines.append(f"1. {text}")
-                        elif text.startswith("• "):
-                            md_lines.append(f"- {text[2:]}")
-                        else:
-                            md_lines.append(f"{text}\n")
-                    elif child.tag == f"{w_ns}tbl":
-                        code_fence = cls._extract_code_block_from_ooxml_table(child)
-                        if code_fence is not None:
-                            md_lines.append(code_fence)
-                            continue
-                        table_md = []
-                        rows = child.findall(f"./{w_ns}tr")
-                        for i, tr in enumerate(rows):
-                            row_cells = []
-                            for tc in tr.findall(f"./{w_ns}tc"):
-                                cell_paras = [
-                                    cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
-                                    for cp in tc.findall(f"./{w_ns}p")
-                                ]
-                                cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
-                                row_cells.append(cell_text)
-                            if row_cells:
-                                table_md.append("| " + " | ".join(row_cells) + " |")
-                                if i == 0:
-                                    table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
-                        if table_md:
-                            md_lines.append("\n" + "\n".join(table_md) + "\n")
+                            if "heading 1" in style_name or style_name == "title":
+                                md_lines.append(f"# {text}\n")
+                            elif "heading 2" in style_name:
+                                md_lines.append(f"## {text}\n")
+                            elif "heading 3" in style_name:
+                                md_lines.append(f"### {text}\n")
+                            elif "list bullet" in style_name:
+                                md_lines.append(f"- {text}")
+                            elif "list number" in style_name:
+                                md_lines.append(f"1. {text}")
+                            elif text.startswith("• "):
+                                md_lines.append(f"- {text[2:]}")
+                            else:
+                                md_lines.append(f"{text}\n")
+                        elif child.tag == f"{w_ns}tbl":
+                            code_fence = cls._extract_code_block_from_ooxml_table(child)
+                            if code_fence is not None:
+                                md_lines.append(code_fence)
+                                continue
+                            table_md = []
+                            rows = child.findall(f"./{w_ns}tr")
+                            for i, tr in enumerate(rows):
+                                row_cells = []
+                                for tc in tr.findall(f"./{w_ns}tc"):
+                                    cell_paras = [
+                                        cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
+                                        for cp in tc.findall(f"./{w_ns}p")
+                                    ]
+                                    cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
+                                    row_cells.append(cell_text)
+                                if row_cells:
+                                    table_md.append("| " + " | ".join(row_cells) + " |")
+                                    if i == 0:
+                                        table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
+                            if table_md:
+                                md_lines.append("\n" + "\n".join(table_md) + "\n")
 
                 return "\n".join(md_lines)
             except Exception as exc:
@@ -388,7 +531,7 @@ class DocxEngine:
 
     @classmethod
     def _import_via_xml(cls, filepath: str) -> str:
-        """Extracts text, inline styles, headings, code blocks, and tables from .docx via zipfile & XML."""
+        """Extracts text, inline styles, headings, code blocks, tables, and Portrait <-> Landscape section breaks from .docx via zipfile & XML."""
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
 
@@ -406,60 +549,66 @@ class DocxEngine:
         if body is None:
             body = root
 
-        md_lines = []
-        # Iterate direct children of <w:body> so <w:p> inside <w:tbl> are NOT duplicated as loose body paragraphs
-        for child in body:
-            if child.tag == f"{w_ns}p":
-                p = child
-                p_style = p.find(".//w:pStyle", ns)
-                style_val = p_style.get(f"{w_ns}val", "").lower() if p_style is not None else ""
-                is_heading = (
-                    "heading1" in style_val
-                    or "heading2" in style_val
-                    or "heading3" in style_val
-                    or style_val == "title"
-                )
+        md_lines: List[str] = []
+        sections = cls._partition_body_by_sections(body)
+        active_orient = "portrait"
+        # Iterate section-partitioned direct children of <w:body> so <w:p> inside <w:tbl> are NOT duplicated
+        for sec_orient, sec_elems in sections:
+            if sec_orient != active_orient:
+                md_lines.append(f"\n<!-- section:{sec_orient} -->\n")
+                active_orient = sec_orient
+            for child in sec_elems:
+                if child.tag == f"{w_ns}p":
+                    p = child
+                    p_style = p.find(".//w:pStyle", ns)
+                    style_val = p_style.get(f"{w_ns}val", "").lower() if p_style is not None else ""
+                    is_heading = (
+                        "heading1" in style_val
+                        or "heading2" in style_val
+                        or "heading3" in style_val
+                        or style_val == "title"
+                    )
 
-                p_text = cls._extract_markdown_from_ooxml_paragraph(p, is_heading=is_heading)
-                if not p_text:
-                    continue
+                    p_text = cls._extract_markdown_from_ooxml_paragraph(p, is_heading=is_heading)
+                    if not p_text:
+                        continue
 
-                if "heading1" in style_val or style_val == "title":
-                    md_lines.append(f"# {p_text}\n")
-                elif "heading2" in style_val:
-                    md_lines.append(f"## {p_text}\n")
-                elif "heading3" in style_val:
-                    md_lines.append(f"### {p_text}\n")
-                elif "listbullet" in style_val:
-                    md_lines.append(f"- {p_text}")
-                elif "listnumber" in style_val:
-                    md_lines.append(f"1. {p_text}")
-                elif p_text.startswith("• "):
-                    md_lines.append(f"- {p_text[2:]}")
-                else:
-                    md_lines.append(f"{p_text}\n")
-            elif child.tag == f"{w_ns}tbl":
-                code_fence = cls._extract_code_block_from_ooxml_table(child)
-                if code_fence is not None:
-                    md_lines.append(code_fence)
-                    continue
-                table_md = []
-                rows = child.findall("./w:tr", ns)
-                for i, tr in enumerate(rows):
-                    cells = []
-                    for tc in tr.findall("./w:tc", ns):
-                        cell_paras = [
-                            cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
-                            for cp in tc.findall("./w:p", ns)
-                        ]
-                        cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
-                        cells.append(cell_text)
-                    if cells:
-                        table_md.append("| " + " | ".join(cells) + " |")
-                        if i == 0:
-                            table_md.append("| " + " | ".join(["---"] * len(cells)) + " |")
-                if table_md:
-                    md_lines.append("\n" + "\n".join(table_md) + "\n")
+                    if "heading1" in style_val or style_val == "title":
+                        md_lines.append(f"# {p_text}\n")
+                    elif "heading2" in style_val:
+                        md_lines.append(f"## {p_text}\n")
+                    elif "heading3" in style_val:
+                        md_lines.append(f"### {p_text}\n")
+                    elif "listbullet" in style_val:
+                        md_lines.append(f"- {p_text}")
+                    elif "listnumber" in style_val:
+                        md_lines.append(f"1. {p_text}")
+                    elif p_text.startswith("• "):
+                        md_lines.append(f"- {p_text[2:]}")
+                    else:
+                        md_lines.append(f"{p_text}\n")
+                elif child.tag == f"{w_ns}tbl":
+                    code_fence = cls._extract_code_block_from_ooxml_table(child)
+                    if code_fence is not None:
+                        md_lines.append(code_fence)
+                        continue
+                    table_md = []
+                    rows = child.findall("./w:tr", ns)
+                    for i, tr in enumerate(rows):
+                        cells = []
+                        for tc in tr.findall("./w:tc", ns):
+                            cell_paras = [
+                                cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
+                                for cp in tc.findall("./w:p", ns)
+                            ]
+                            cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
+                            cells.append(cell_text)
+                        if cells:
+                            table_md.append("| " + " | ".join(cells) + " |")
+                            if i == 0:
+                                table_md.append("| " + " | ".join(["---"] * len(cells)) + " |")
+                    if table_md:
+                        md_lines.append("\n" + "\n".join(table_md) + "\n")
 
         return "\n".join(md_lines)
 
@@ -832,6 +981,7 @@ class DocxEngine:
     ):
         import docx
         from docx.shared import Pt, Inches, RGBColor
+        from docx.enum.section import WD_ORIENT, WD_SECTION
         from docx.enum.text import WD_ALIGN_PARAGRAPH
         from docx.oxml import parse_xml
         from docx.oxml.ns import nsdecls
@@ -862,12 +1012,15 @@ class DocxEngine:
         # Parse Markdown
         lines = markdown_text.split("\n")
         in_code_block = False
-        code_lines = []
+        code_lines: List[str] = []
         code_lang = ""
         in_table = False
-        table_lines = []
+        table_lines: List[str] = []
         svg_tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_md_svg_")
         svg_counter = 0
+        mermaid_counter = 0
+        current_orientation = "portrait"
+        pending_caption: Optional[str] = None
 
         def _flush_table():
             nonlocal in_table, table_lines
@@ -903,17 +1056,101 @@ class DocxEngine:
             table_lines = []
             in_table = False
 
+        def _switch_section_orientation(target_orient: str) -> None:
+            nonlocal current_orientation
+            norm_orient = "landscape" if str(target_orient).strip().lower() == "landscape" else "portrait"
+            if norm_orient == current_orientation:
+                return
+            new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
+            if norm_orient == "landscape":
+                new_sec.orientation = WD_ORIENT.LANDSCAPE
+                if new_sec.page_width < new_sec.page_height:
+                    new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
+            else:
+                new_sec.orientation = WD_ORIENT.PORTRAIT
+                if new_sec.page_width > new_sec.page_height:
+                    new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
+            new_sec.top_margin = Inches(1.0)
+            new_sec.bottom_margin = Inches(1.0)
+            new_sec.left_margin = Inches(1.0)
+            new_sec.right_margin = Inches(1.0)
+            new_sec.header.is_linked_to_previous = False
+            new_sec.footer.is_linked_to_previous = False
+            current_orientation = norm_orient
+
+        def _peek_following_caption(start_idx: int) -> Tuple[Optional[str], int]:
+            j = start_idx
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines):
+                cand = lines[j].strip()
+                m_cmt = _MERMAID_CAPTION_COMMENT_RE.match(cand)
+                if m_cmt:
+                    return m_cmt.group(1).strip(), j + 1
+                m_fig = _ITALIC_FIGURE_CAPTION_RE.match(cand)
+                if m_fig:
+                    return m_fig.group(1).strip(), j + 1
+            return None, start_idx
+
+        def _embed_mermaid_block(mermaid_src: str, explicit_cap: Optional[str]) -> None:
+            nonlocal mermaid_counter
+            mermaid_counter += 1
+            svg_p, png_p = cls._render_mermaid_to_svg_and_png(
+                mermaid_src, svg_tmp_ctx.name, mermaid_counter, theme="light"
+            )
+            if svg_p and png_p:
+                from multiwriter.docx_engine.svg_vector import embed_svg_blip_in_docx_run
+
+                max_w = 8.5 if current_orientation == "landscape" else 6.0
+                max_h = 5.5 if current_orientation == "landscape" else 7.5
+                fit_w, _ = _fit_docx_image_dimensions_in(png_p, max_w_in=max_w, max_h_in=max_h)
+                caption_text = cls._extract_mermaid_caption(mermaid_src, mermaid_counter, explicit_cap)
+
+                p_img = doc.add_paragraph(style="Caption")
+                p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_img.paragraph_format.keep_with_next = True
+                p_img.paragraph_format.widow_control = True
+                ok_svg = embed_svg_blip_in_docx_run(p_img.add_run(), svg_p, png_p, fit_w)
+                if not ok_svg:
+                    p_img.add_run().add_picture(png_p, width=Inches(fit_w))
+
+                p_cap = doc.add_paragraph(style="Caption")
+                p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_cap.paragraph_format.widow_control = True
+                r_cap = p_cap.add_run(caption_text)
+                r_cap.font.name = "Georgia"
+                r_cap.font.size = Pt(9.5)
+                r_cap.italic = True
+                return
+            cls._add_docx_code_block(doc, mermaid_src, "mermaid")
+
         try:
-            for line in lines:
+            line_idx = 0
+            while line_idx < len(lines):
+                line = lines[line_idx]
+                line_idx += 1
                 stripped = line.strip()
                 if stripped.startswith("```"):
                     if in_table:
                         _flush_table()
                     if in_code_block:
                         in_code_block = False
-                        cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
+                        block_src = "\n".join(code_lines)
+                        block_lang = code_lang
                         code_lines = []
                         code_lang = ""
+                        if block_lang.strip().lower() == "mermaid":
+                            cap_to_use = pending_caption
+                            pending_caption = None
+                            if not cap_to_use:
+                                follow_cap, next_idx = _peek_following_caption(line_idx)
+                                if follow_cap:
+                                    cap_to_use = follow_cap
+                                    line_idx = next_idx
+                            _embed_mermaid_block(block_src, cap_to_use)
+                        else:
+                            pending_caption = None
+                            cls._add_docx_code_block(doc, block_src, block_lang)
                     else:
                         in_code_block = True
                         code_lines = []
@@ -926,6 +1163,7 @@ class DocxEngine:
 
                 # Markdown pipe table accumulation
                 if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+                    pending_caption = None
                     in_table = True
                     table_lines.append(stripped)
                     continue
@@ -935,8 +1173,22 @@ class DocxEngine:
                 if not stripped:
                     continue
 
+                # Mid-document Portrait <-> Landscape section break markers
+                sec_m = _SECTION_ORIENT_RE.match(stripped)
+                if sec_m:
+                    pending_caption = None
+                    _switch_section_orientation(sec_m.group(1).lower())
+                    continue
+
+                # Explicit preceding caption comment for an upcoming Mermaid diagram
+                cap_m = _MERMAID_CAPTION_COMMENT_RE.match(stripped)
+                if cap_m:
+                    pending_caption = cap_m.group(1).strip()
+                    continue
+
                 img_m = _MD_IMAGE_LINE_RE.match(stripped)
                 if img_m:
+                    pending_caption = None
                     alt_text = (img_m.group(1) or "").strip()
                     raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
                     primary_path, svg_path = cls._resolve_local_image_asset(
@@ -944,6 +1196,8 @@ class DocxEngine:
                     )
                     if primary_path:
                         embedded_ok = False
+                        max_w = 8.5 if current_orientation == "landscape" else 6.0
+                        max_h = 5.5 if current_orientation == "landscape" else 7.5
                         p_img = doc.add_paragraph(style="Caption")
                         p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
                         p_img.paragraph_format.keep_with_next = bool(alt_text)
@@ -962,7 +1216,7 @@ class DocxEngine:
                                 if not rasterize_svg_to_png(svg_path, png_fallback, dpi=600):
                                     png_fallback = ""
                             if png_fallback and os.path.isfile(png_fallback):
-                                fit_w, _ = _fit_docx_image_dimensions_in(png_fallback, max_w_in=6.0, max_h_in=7.5)
+                                fit_w, _ = _fit_docx_image_dimensions_in(png_fallback, max_w_in=max_w, max_h_in=max_h)
                                 embedded_ok = embed_svg_blip_in_docx_run(
                                     p_img.add_run(), svg_path, png_fallback, fit_w
                                 )
@@ -970,7 +1224,7 @@ class DocxEngine:
                                     p_img.add_run().add_picture(png_fallback, width=Inches(fit_w))
                                     embedded_ok = True
                         else:
-                            fit_w, _ = _fit_docx_image_dimensions_in(primary_path, max_w_in=6.0, max_h_in=7.5)
+                            fit_w, _ = _fit_docx_image_dimensions_in(primary_path, max_w_in=max_w, max_h_in=max_h)
                             p_img.add_run().add_picture(primary_path, width=Inches(fit_w))
                             embedded_ok = True
 
@@ -985,6 +1239,7 @@ class DocxEngine:
                         if embedded_ok:
                             continue
 
+                pending_caption = None
                 if stripped.startswith("### "):
                     p = doc.add_heading(level=3)
                     p.paragraph_format.keep_with_next = True
@@ -1017,7 +1272,10 @@ class DocxEngine:
                     cls._add_styled_runs(p, stripped)
 
             if in_code_block and code_lines:
-                cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
+                if code_lang.strip().lower() == "mermaid":
+                    _embed_mermaid_block("\n".join(code_lines), pending_caption)
+                else:
+                    cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
 
             if in_table:
                 _flush_table()
@@ -1662,14 +1920,21 @@ class DocxEngine:
 
             return "".join(xml_runs)
 
+        sections_data: List[Tuple[str, List[str]]] = []
+        current_orientation = "portrait"
         body_elements: List[str] = []
 
         def add_p(text: str, style: Optional[str] = None, align: Optional[str] = None,
                   bold: bool = False, italic: bool = False, size_pt: int = 11,
-                  font: str = "Georgia", raw_runs: Optional[str] = None):
+                  font: str = "Georgia", raw_runs: Optional[str] = None,
+                  keep_next: bool = False, widow_control: bool = False):
             p_pr = []
             if style:
                 p_pr.append(f'<w:pStyle w:val="{html.escape(style)}"/>')
+            if keep_next:
+                p_pr.append("<w:keepNext/>")
+            if widow_control:
+                p_pr.append("<w:widowControl/>")
             if align:
                 p_pr.append(f'<w:jc w:val="{align}"/>')
             p_pr_xml = f"<w:pPr>{''.join(p_pr)}</w:pPr>" if p_pr else ""
@@ -1678,12 +1943,21 @@ class DocxEngine:
             )
             body_elements.append(f"<w:p>{p_pr_xml}{inner}</w:p>")
 
+        def _switch_pure_section(target_orient: str) -> None:
+            nonlocal current_orientation, body_elements
+            norm_orient = "landscape" if str(target_orient).strip().lower() == "landscape" else "portrait"
+            if norm_orient == current_orientation:
+                return
+            sections_data.append((current_orientation, body_elements))
+            body_elements = []
+            current_orientation = norm_orient
+
         # Title & Author use Title/Subtitle styles for clean OpenXML body-font consistency
         add_p(title, style="Title", align="center", bold=True, size_pt=24)
         add_p(author, style="Subtitle", align="center", italic=True, size_pt=13)
         add_p("", raw_runs="")
 
-        # Media & drawing registry for local Markdown images (including native <asvg:svgBlip>)
+        # Media & drawing registry for local Markdown images & Mermaid diagrams (native <asvg:svgBlip>)
         media_binary_parts: Dict[str, bytes] = {}
         media_rels: List[Tuple[str, str, str]] = []
         media_ct_defaults: Dict[str, str] = {}
@@ -1691,10 +1965,111 @@ class DocxEngine:
         media_raster_idx = [0]
         media_svg_idx = [0]
         drawing_id_counter = [1]
+        mermaid_counter = [0]
 
         def _alloc_media_rid() -> str:
             media_rid_counter[0] += 1
             return f"rIdM{media_rid_counter[0]}"
+
+        def _embed_pure_image_files(
+            raster_path: str,
+            svg_path: Optional[str],
+            alt_text: str,
+        ) -> bool:
+            if not raster_path or not os.path.isfile(raster_path):
+                return False
+            with open(raster_path, "rb") as fh_r:
+                raster_bytes = fh_r.read()
+            if not raster_bytes:
+                return False
+
+            r_ext = os.path.splitext(raster_path)[1].lower().lstrip(".") or "png"
+            if r_ext == "jpg":
+                r_ext = "jpeg"
+            mime_map = {
+                "png": "image/png",
+                "jpeg": "image/jpeg",
+                "gif": "image/gif",
+                "bmp": "image/bmp",
+                "webp": "image/webp",
+            }
+            media_ct_defaults[r_ext] = mime_map.get(r_ext, "image/png")
+
+            media_raster_idx[0] += 1
+            raster_member = f"word/media/image{media_raster_idx[0]}.{r_ext}"
+            media_binary_parts[raster_member] = raster_bytes
+            raster_rid = _alloc_media_rid()
+            media_rels.append((
+                raster_rid,
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                f"media/image{media_raster_idx[0]}.{r_ext}",
+            ))
+
+            ext_lst_xml = ""
+            if svg_path and os.path.isfile(svg_path):
+                from multiwriter.docx_engine.svg_vector import (
+                    ASVG_NS,
+                    A_NS,
+                    R_NS,
+                    SVG_CONTENT_TYPE,
+                    SVG_EXT_URI,
+                )
+
+                with open(svg_path, "rb") as fh_s:
+                    svg_bytes = fh_s.read()
+                if svg_bytes:
+                    media_svg_idx[0] += 1
+                    svg_member = f"word/media/image_vec_{media_svg_idx[0]}.svg"
+                    media_binary_parts[svg_member] = svg_bytes
+                    svg_rid = _alloc_media_rid()
+                    media_rels.append((
+                        svg_rid,
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                        f"media/image_vec_{media_svg_idx[0]}.svg",
+                    ))
+                    media_ct_defaults["svg"] = SVG_CONTENT_TYPE
+                    ext_lst_xml = (
+                        f'<a:extLst xmlns:a="{A_NS}">'
+                        f'<a:ext uri="{SVG_EXT_URI}">'
+                        f'<asvg:svgBlip xmlns:asvg="{ASVG_NS}" xmlns:r="{R_NS}" r:embed="{svg_rid}"/>'
+                        f"</a:ext></a:extLst>"
+                    )
+
+            max_w = 8.5 if current_orientation == "landscape" else 6.0
+            max_h = 5.5 if current_orientation == "landscape" else 7.5
+            fit_w_in, fit_h_in = _fit_docx_image_dimensions_in(raster_path, max_w_in=max_w, max_h_in=max_h)
+            cx = max(91440, int(round(fit_w_in * 914400)))
+            cy = max(91440, int(round(fit_h_in * 914400)))
+            did = drawing_id_counter[0]
+            drawing_id_counter[0] += 1
+            pic_name = html.escape(os.path.basename(svg_path or raster_path))
+            drawing_xml = (
+                "<w:r><w:drawing>"
+                '<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+                'distT="0" distB="0" distL="0" distR="0">'
+                f'<wp:extent cx="{cx}" cy="{cy}"/>'
+                f'<wp:docPr id="{did}" name="{pic_name}"/>'
+                '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                f'<pic:nvPicPr><pic:cNvPr id="{did}" name="{pic_name}"/><pic:cNvPicPr/></pic:nvPicPr>'
+                f'<pic:blipFill><a:blip r:embed="{raster_rid}">{ext_lst_xml}</a:blip>'
+                '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+                f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+                '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+                "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+            )
+            add_p(
+                "",
+                style="Caption",
+                align="center",
+                raw_runs=drawing_xml,
+                keep_next=bool(alt_text),
+                widow_control=True,
+            )
+            if alt_text:
+                add_p(alt_text, style="Caption", align="center", italic=True, size_pt=10, widow_control=True)
+            return True
 
         def _embed_pure_markdown_image(raw_target: str, alt_text: str) -> bool:
             primary_path, svg_path = cls._resolve_local_image_asset(
@@ -1705,14 +2080,7 @@ class DocxEngine:
             tmp_ctx: Optional[tempfile.TemporaryDirectory] = None
             try:
                 if svg_path:
-                    from multiwriter.docx_engine.svg_vector import (
-                        ASVG_NS,
-                        A_NS,
-                        R_NS,
-                        SVG_CONTENT_TYPE,
-                        SVG_EXT_URI,
-                        rasterize_svg_to_png,
-                    )
+                    from multiwriter.docx_engine.svg_vector import rasterize_svg_to_png
 
                     if primary_path.lower().endswith(".png"):
                         raster_path = primary_path
@@ -1724,83 +2092,7 @@ class DocxEngine:
                 else:
                     raster_path = primary_path
 
-                if not os.path.isfile(raster_path):
-                    return False
-                with open(raster_path, "rb") as fh_r:
-                    raster_bytes = fh_r.read()
-                if not raster_bytes:
-                    return False
-
-                r_ext = os.path.splitext(raster_path)[1].lower().lstrip(".") or "png"
-                if r_ext == "jpg":
-                    r_ext = "jpeg"
-                mime_map = {
-                    "png": "image/png",
-                    "jpeg": "image/jpeg",
-                    "gif": "image/gif",
-                    "bmp": "image/bmp",
-                    "webp": "image/webp",
-                }
-                media_ct_defaults[r_ext] = mime_map.get(r_ext, "image/png")
-
-                media_raster_idx[0] += 1
-                raster_member = f"word/media/image{media_raster_idx[0]}.{r_ext}"
-                media_binary_parts[raster_member] = raster_bytes
-                raster_rid = _alloc_media_rid()
-                media_rels.append((
-                    raster_rid,
-                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
-                    f"media/image{media_raster_idx[0]}.{r_ext}",
-                ))
-
-                ext_lst_xml = ""
-                if svg_path and os.path.isfile(svg_path):
-                    with open(svg_path, "rb") as fh_s:
-                        svg_bytes = fh_s.read()
-                    if svg_bytes:
-                        media_svg_idx[0] += 1
-                        svg_member = f"word/media/image_vec_{media_svg_idx[0]}.svg"
-                        media_binary_parts[svg_member] = svg_bytes
-                        svg_rid = _alloc_media_rid()
-                        media_rels.append((
-                            svg_rid,
-                            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
-                            f"media/image_vec_{media_svg_idx[0]}.svg",
-                        ))
-                        media_ct_defaults["svg"] = SVG_CONTENT_TYPE
-                        ext_lst_xml = (
-                            f'<a:extLst xmlns:a="{A_NS}">'
-                            f'<a:ext uri="{SVG_EXT_URI}">'
-                            f'<asvg:svgBlip xmlns:asvg="{ASVG_NS}" xmlns:r="{R_NS}" r:embed="{svg_rid}"/>'
-                            f"</a:ext></a:extLst>"
-                        )
-
-                fit_w_in, fit_h_in = _fit_docx_image_dimensions_in(raster_path, max_w_in=6.0, max_h_in=7.5)
-                cx = max(91440, int(round(fit_w_in * 914400)))
-                cy = max(91440, int(round(fit_h_in * 914400)))
-                did = drawing_id_counter[0]
-                drawing_id_counter[0] += 1
-                pic_name = html.escape(os.path.basename(svg_path or raster_path))
-                drawing_xml = (
-                    "<w:r><w:drawing>"
-                    '<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
-                    'distT="0" distB="0" distL="0" distR="0">'
-                    f'<wp:extent cx="{cx}" cy="{cy}"/>'
-                    f'<wp:docPr id="{did}" name="{pic_name}"/>'
-                    '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-                    '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-                    '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
-                    f'<pic:nvPicPr><pic:cNvPr id="{did}" name="{pic_name}"/><pic:cNvPicPr/></pic:nvPicPr>'
-                    f'<pic:blipFill><a:blip r:embed="{raster_rid}">{ext_lst_xml}</a:blip>'
-                    '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
-                    f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
-                    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
-                    "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
-                )
-                add_p("", style="Caption", align="center", raw_runs=drawing_xml)
-                if alt_text:
-                    add_p(alt_text, style="Caption", align="center", italic=True, size_pt=10)
-                return True
+                return _embed_pure_image_files(raster_path, svg_path, alt_text)
             except Exception as exc:
                 log_suppressed(_logger, f"Pure OOXML image embedding failed for {raw_target!r}", exc)
                 return False
@@ -1811,6 +2103,20 @@ class DocxEngine:
                     except OSError as exc:
                         log_suppressed(_logger, "Failed cleaning up temporary pure OOXML SVG directory", exc)
 
+        mermaid_tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_pure_mermaid_")
+
+        def _embed_pure_mermaid_block(mermaid_src: str, explicit_cap: Optional[str]) -> None:
+            mermaid_counter[0] += 1
+            fig_idx = mermaid_counter[0]
+            svg_p, png_p = cls._render_mermaid_to_svg_and_png(
+                mermaid_src, mermaid_tmp_ctx.name, fig_idx, theme="light"
+            )
+            if svg_p and png_p:
+                caption_text = cls._extract_mermaid_caption(mermaid_src, fig_idx, explicit_cap)
+                if _embed_pure_image_files(png_p, svg_p, caption_text):
+                    return
+            body_elements.append(_build_ooxml_code_block(mermaid_src, "mermaid"))
+
         # Parse Markdown body
         lines = cleaned_body.split("\n")
         in_table = False
@@ -1818,73 +2124,127 @@ class DocxEngine:
         in_code = False
         code_buf: List[str] = []
         code_lang = ""
+        pending_caption: Optional[str] = None
 
-        for line in lines:
-            stripped = line.strip()
+        def _peek_following_pure_caption(start_idx: int) -> Tuple[Optional[str], int]:
+            j = start_idx
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines):
+                cand = lines[j].strip()
+                m_cmt = _MERMAID_CAPTION_COMMENT_RE.match(cand)
+                if m_cmt:
+                    return m_cmt.group(1).strip(), j + 1
+                m_fig = _ITALIC_FIGURE_CAPTION_RE.match(cand)
+                if m_fig:
+                    return m_fig.group(1).strip(), j + 1
+            return None, start_idx
 
-            if stripped.startswith("```"):
-                if in_table:
+        try:
+            line_idx = 0
+            while line_idx < len(lines):
+                line = lines[line_idx]
+                line_idx += 1
+                stripped = line.strip()
+
+                if stripped.startswith("```"):
+                    if in_table:
+                        in_table = False
+                        body_elements.append(cls._build_ooxml_table(table_rows))
+                        table_rows = []
+                    if in_code:
+                        in_code = False
+                        block_src = "\n".join(code_buf)
+                        block_lang = code_lang
+                        code_buf = []
+                        code_lang = ""
+                        if block_lang.strip().lower() == "mermaid":
+                            cap_to_use = pending_caption
+                            pending_caption = None
+                            if not cap_to_use:
+                                follow_cap, next_idx = _peek_following_pure_caption(line_idx)
+                                if follow_cap:
+                                    cap_to_use = follow_cap
+                                    line_idx = next_idx
+                            _embed_pure_mermaid_block(block_src, cap_to_use)
+                        else:
+                            pending_caption = None
+                            body_elements.append(_build_ooxml_code_block(block_src, block_lang))
+                    else:
+                        in_code = True
+                        code_buf = []
+                        code_lang = stripped[3:].strip()
+                    continue
+
+                if in_code:
+                    code_buf.append(line)
+                    continue
+
+                if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+                    pending_caption = None
+                    if not in_table:
+                        in_table = True
+                        table_rows = []
+                    table_rows.append(stripped)
+                    continue
+                elif in_table:
                     in_table = False
                     body_elements.append(cls._build_ooxml_table(table_rows))
                     table_rows = []
-                if in_code:
-                    in_code = False
-                    body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
-                    code_buf = []
-                    code_lang = ""
-                else:
-                    in_code = True
-                    code_buf = []
-                    code_lang = stripped[3:].strip()
-                continue
 
-            if in_code:
-                code_buf.append(line)
-                continue
-
-            if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
-                if not in_table:
-                    in_table = True
-                    table_rows = []
-                table_rows.append(stripped)
-                continue
-            elif in_table:
-                in_table = False
-                body_elements.append(cls._build_ooxml_table(table_rows))
-                table_rows = []
-
-            if not stripped:
-                continue
-
-            img_m = _MD_IMAGE_LINE_RE.match(stripped)
-            if img_m:
-                alt_text = (img_m.group(1) or "").strip()
-                raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
-                if _embed_pure_markdown_image(raw_target, alt_text):
+                if not stripped:
                     continue
 
-            if stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
-                body_elements.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
-            elif stripped.startswith("### "):
-                add_p(stripped[4:], style="Heading3", bold=True, size_pt=13)
-            elif stripped.startswith("## "):
-                add_p(stripped[3:], style="Heading2", bold=True, size_pt=16)
-            elif stripped.startswith("# "):
-                add_p(stripped[2:], style="Heading1", bold=True, size_pt=20)
-            elif stripped.startswith("> "):
-                add_p(stripped[2:], italic=True, size_pt=11)
-            elif stripped.startswith("- ") or stripped.startswith("* "):
-                add_p("• " + stripped[2:], size_pt=11)
-            elif re.match(r"^\d+\.\s", stripped):
-                add_p(stripped, size_pt=11)
-            else:
-                add_p(stripped, size_pt=11)
+                sec_m = _SECTION_ORIENT_RE.match(stripped)
+                if sec_m:
+                    pending_caption = None
+                    _switch_pure_section(sec_m.group(1).lower())
+                    continue
 
-        if in_code and code_buf:
-            body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
+                cap_m = _MERMAID_CAPTION_COMMENT_RE.match(stripped)
+                if cap_m:
+                    pending_caption = cap_m.group(1).strip()
+                    continue
 
-        if in_table and table_rows:
-            body_elements.append(cls._build_ooxml_table(table_rows))
+                img_m = _MD_IMAGE_LINE_RE.match(stripped)
+                if img_m:
+                    pending_caption = None
+                    alt_text = (img_m.group(1) or "").strip()
+                    raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
+                    if _embed_pure_markdown_image(raw_target, alt_text):
+                        continue
+
+                pending_caption = None
+                if stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
+                    body_elements.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+                elif stripped.startswith("### "):
+                    add_p(stripped[4:], style="Heading3", bold=True, size_pt=13)
+                elif stripped.startswith("## "):
+                    add_p(stripped[3:], style="Heading2", bold=True, size_pt=16)
+                elif stripped.startswith("# "):
+                    add_p(stripped[2:], style="Heading1", bold=True, size_pt=20)
+                elif stripped.startswith("> "):
+                    add_p(stripped[2:], italic=True, size_pt=11)
+                elif stripped.startswith("- ") or stripped.startswith("* "):
+                    add_p("• " + stripped[2:], size_pt=11)
+                elif re.match(r"^\d+\.\s", stripped):
+                    add_p(stripped, size_pt=11)
+                else:
+                    add_p(stripped, size_pt=11)
+
+            if in_code and code_buf:
+                if code_lang.strip().lower() == "mermaid":
+                    _embed_pure_mermaid_block("\n".join(code_buf), pending_caption)
+                else:
+                    body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
+
+            if in_table and table_rows:
+                body_elements.append(cls._build_ooxml_table(table_rows))
+        finally:
+            try:
+                mermaid_tmp_ctx.cleanup()
+            except OSError as exc:
+                log_suppressed(_logger, "Failed cleaning up temporary pure OOXML Mermaid directory", exc)
 
         # Place any remaining unanchored explicit track_changes as tracked revision paragraphs
         for tc in pending_revisions:
@@ -1930,6 +2290,8 @@ class DocxEngine:
             for ref_line in bibliography.split("\n"):
                 if ref_line.strip():
                     add_p(ref_line.strip(), size_pt=10)
+
+        sections_data.append((current_orientation, body_elements))
 
         # Relationships & Content Types assembly
         doc_rels: List[Tuple[str, str, str]] = [
@@ -2008,56 +2370,94 @@ class DocxEngine:
                 "</w:footnotes>"
             )
 
-        # Header & Footer parts
-        sect_refs = []
-        if header_text:
-            h_rid = f"rId{next_rid}"
-            next_rid += 1
-            doc_rels.append((
-                h_rid,
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
-                "header1.xml",
-            ))
-            ct_overrides.append((
-                "/word/header1.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
-            ))
-            extra_parts["word/header1.xml"] = cls._build_header_footer_xml("hdr", header_text, title, author)
-            sect_refs.append(f'<w:headerReference w:type="default" r:id="{h_rid}"/>')
-
-        if footer_text:
-            ft_rid = f"rId{next_rid}"
-            next_rid += 1
-            doc_rels.append((
-                ft_rid,
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
-                "footer1.xml",
-            ))
-            ct_overrides.append((
-                "/word/footer1.xml",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
-            ))
-            extra_parts["word/footer1.xml"] = cls._build_header_footer_xml("ftr", footer_text, title, author)
-            sect_refs.append(f'<w:footerReference w:type="default" r:id="{ft_rid}"/>')
-
         margins = cls._normalize_margins_twips(page_margins_in)
-        sect_pr = (
-            "<w:sectPr>"
-            + "".join(sect_refs)
-            + '<w:pgSz w:w="12240" w:h="15840"/>'
-            + f'<w:pgMar w:top="{margins["top"]}" w:right="{margins["right"]}" '
-            + f'w:bottom="{margins["bottom"]}" w:left="{margins["left"]}" '
-            + 'w:header="720" w:footer="720" w:gutter="0"/>'
-            "</w:sectPr>"
-        )
+
+        def _build_empty_hf_xml(root_tag: str) -> str:
+            return (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<w:{root_tag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
+                '  <w:p/>\n'
+                f'</w:{root_tag}>'
+            )
+
+        assembled_body: List[str] = []
+        final_sect_pr = ""
+        n_sections = len(sections_data)
+
+        for sec_idx, (sec_orient, sec_elems) in enumerate(sections_data, 1):
+            assembled_body.extend(sec_elems)
+            sec_hf_refs: List[str] = []
+
+            if header_text or sec_idx > 1:
+                h_rid = f"rId{next_rid}"
+                next_rid += 1
+                h_fname = f"header{sec_idx}.xml"
+                doc_rels.append((
+                    h_rid,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+                    h_fname,
+                ))
+                ct_overrides.append((
+                    f"/word/{h_fname}",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+                ))
+                extra_parts[f"word/{h_fname}"] = (
+                    cls._build_header_footer_xml("hdr", header_text, title, author)
+                    if header_text
+                    else _build_empty_hf_xml("hdr")
+                )
+                sec_hf_refs.append(f'<w:headerReference w:type="default" r:id="{h_rid}"/>')
+
+            if footer_text or sec_idx > 1:
+                ft_rid = f"rId{next_rid}"
+                next_rid += 1
+                ft_fname = f"footer{sec_idx}.xml"
+                doc_rels.append((
+                    ft_rid,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+                    ft_fname,
+                ))
+                ct_overrides.append((
+                    f"/word/{ft_fname}",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+                ))
+                extra_parts[f"word/{ft_fname}"] = (
+                    cls._build_header_footer_xml("ftr", footer_text, title, author)
+                    if footer_text
+                    else _build_empty_hf_xml("ftr")
+                )
+                sec_hf_refs.append(f'<w:footerReference w:type="default" r:id="{ft_rid}"/>')
+
+            type_xml = '<w:type w:val="nextPage"/>' if sec_idx > 1 else ""
+            if sec_orient == "landscape":
+                pg_sz_xml = '<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>'
+            else:
+                pg_sz_xml = '<w:pgSz w:w="12240" w:h="15840"/>'
+
+            sect_pr_xml = (
+                "<w:sectPr>"
+                + "".join(sec_hf_refs)
+                + type_xml
+                + pg_sz_xml
+                + f'<w:pgMar w:top="{margins["top"]}" w:right="{margins["right"]}" '
+                + f'w:bottom="{margins["bottom"]}" w:left="{margins["left"]}" '
+                + 'w:header="720" w:footer="720" w:gutter="0"/>'
+                "</w:sectPr>"
+            )
+
+            if sec_idx < n_sections:
+                assembled_body.append(f"<w:p><w:pPr>{sect_pr_xml}</w:pPr></w:p>")
+            else:
+                final_sect_pr = sect_pr_xml
 
         doc_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
             "<w:body>\n"
-            + "\n".join(body_elements) + "\n"
-            + sect_pr + "\n"
+            + "\n".join(assembled_body) + "\n"
+            + final_sect_pr + "\n"
             "</w:body>\n</w:document>"
         )
 

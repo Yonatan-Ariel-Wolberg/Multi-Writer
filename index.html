@@ -1269,6 +1269,206 @@
         .word-page-break { border-top: 1px dashed #94a3b8; margin: 24px 0; text-align: center; position: relative; }
         .word-page-break::after { content: "Page Break"; background: #ffffff; color: #64748b; font-size: 0.72rem; padding: 0 8px; position: relative; top: -9px; }
 
+        /* Wave E: Markdown Toolbar, Slash Commands, Offline Mermaid SVG & Portrait<->Landscape Section Breaks */
+        .md-editor-toolbar {
+            background: var(--bg-surface-alt);
+            padding: 8px 14px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .section-break-btn {
+            background: var(--primary-soft);
+            border: 1px solid var(--primary-border);
+            color: var(--primary);
+            padding: 4px 10px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .section-break-btn:hover {
+            background: var(--primary);
+            color: #ffffff;
+            border-color: var(--primary);
+        }
+        .section-break-btn.portrait-btn {
+            background: var(--emerald-soft);
+            border-color: var(--emerald);
+            color: var(--emerald-text);
+        }
+        .section-break-btn.portrait-btn:hover {
+            background: var(--emerald);
+            color: #ffffff;
+        }
+        .slash-cmd-hint {
+            margin-left: auto;
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 2px 10px;
+            font-family: "JetBrains Mono", Consolas, monospace;
+        }
+        .slash-cmd-menu {
+            display: none;
+            position: absolute;
+            left: 14px;
+            top: 42px;
+            z-index: 30;
+            min-width: 260px;
+            background: var(--bg-card);
+            border: 1px solid var(--border-highlight);
+            border-radius: 8px;
+            box-shadow: var(--shadow-soft);
+            padding: 4px;
+        }
+        .slash-cmd-menu.open { display: block; }
+        .slash-cmd-option {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            gap: 10px;
+            border: none;
+            background: transparent;
+            color: var(--text-main);
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            cursor: pointer;
+            text-align: left;
+        }
+        .slash-cmd-option:hover, .slash-cmd-option.active {
+            background: var(--primary-soft);
+            color: var(--primary);
+        }
+        .slash-cmd-option code {
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-weight: 700;
+            color: var(--primary);
+        }
+        .mermaid-container {
+            text-align: center;
+            margin: 14px 0;
+            padding: 12px;
+            background: var(--bg-surface);
+            border: 1px dashed var(--border-highlight);
+            border-radius: 8px;
+            overflow-x: auto;
+        }
+        .mermaid-rendered svg {
+            max-width: 100%;
+            height: auto;
+            display: block;
+            margin: 0 auto;
+        }
+        .section-break-divider {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin: 18px 0 10px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            border: 1px dashed var(--border-highlight);
+        }
+        .section-break-landscape {
+            background: var(--primary-soft);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+        .section-break-portrait {
+            background: var(--emerald-soft);
+            border-color: var(--emerald);
+            color: var(--emerald-text);
+        }
+        .landscape-section-container {
+            position: relative;
+            margin: 10px 0 18px;
+            padding: 28px 16px 16px;
+            border: 1.5px dashed var(--primary-border);
+            border-left: 4px solid var(--primary);
+            border-radius: 8px;
+            background: var(--bg-surface);
+            overflow-x: auto;
+        }
+        .landscape-section-container::before {
+            content: "⇄ LANDSCAPE PAGE SECTION · WIDE LAYOUT";
+            position: absolute;
+            top: 6px;
+            right: 10px;
+            font-size: 0.66rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            color: var(--primary);
+            background: var(--primary-soft);
+            border: 1px solid var(--primary-border);
+            border-radius: 4px;
+            padding: 1px 7px;
+        }
+        .word-page-sheet .landscape-section-container {
+            background: #f8fafc;
+            border-color: rgba(37, 99, 235, 0.45);
+            border-left-color: #2563eb;
+            color: #1e293b;
+        }
+        .word-page-sheet .section-break-landscape {
+            background: rgba(37, 99, 235, 0.08);
+            border-color: rgba(37, 99, 235, 0.35);
+            color: #1d4ed8;
+        }
+        .word-page-sheet .section-break-portrait {
+            background: rgba(16, 185, 129, 0.08);
+            border-color: rgba(16, 185, 129, 0.35);
+            color: #047857;
+        }
+        .pane-rendered table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 14px 0;
+            font-size: 0.86rem;
+        }
+        .pane-rendered th, .pane-rendered td {
+            border: 1px solid var(--border);
+            padding: 7px 10px;
+            text-align: left;
+        }
+        .pane-rendered th {
+            background: var(--bg-surface-alt);
+            color: var(--text-strong);
+            font-weight: 600;
+        }
+        .pane-rendered pre {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin: 12px 0;
+            overflow-x: auto;
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.84rem;
+        }
+        .pane-rendered code {
+            background: var(--bg-surface-alt);
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.86em;
+        }
+        .pane-rendered pre code {
+            background: transparent;
+            padding: 0;
+        }
+
         /* Data Studio & Tableau Analytics Styles */
         .data-studio-grid {
             display: grid;
@@ -2398,13 +2598,23 @@
 
             <!-- Tab 1: Live Markdown & LaTeX Math Editor -->
             <div id="tab-editor" class="studio-tab-content active">
-                <div class="split-view">
-                    <div class="split-pane">
-                        <div class="pane-header">
-                            <span>Markdown & LaTeX Input</span>
-                            <span id="editor-stats">32 words • 218 chars</span>
-                        </div>
-                        <textarea id="live-markdown-input" class="pane-textarea" oninput="updateLivePreview()"># The Quantum Horizon
+                <div style="background:var(--bg-canvas); border:1px solid var(--border); border-radius:12px; overflow:hidden;">
+                    <div class="md-editor-toolbar" id="md-editor-toolbar">
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownWrap('**', '**')"><b>B</b> Bold</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownWrap('*', '*')"><i>I</i> Italic</button>
+                        <button type="button" id="btn-md-insert-mermaid" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownSnippet(WEB_SLASH_COMMANDS['/mermaid'].markdown)">◇ Mermaid Diagram</button>
+                        <button type="button" id="btn-md-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'markdown')" title="Insert mid-document Landscape Page Section Break (/landscape)">⇄ Landscape Break</button>
+                        <button type="button" id="btn-md-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'markdown')" title="Return to Portrait Page Section Break (/portrait)">↕ Portrait Break</button>
+                        <span class="slash-cmd-hint" title="Type /landscape, /portrait, or /mermaid then press Enter or Tab">Slash: /landscape · /portrait · /mermaid</span>
+                    </div>
+                    <div class="split-view" style="border:none;">
+                        <div class="split-pane" style="position:relative; border-radius:0; border:none; border-right:1px solid var(--border);">
+                            <div class="pane-header">
+                                <span>Markdown &amp; LaTeX Input</span>
+                                <span id="editor-stats">32 words • 218 chars</span>
+                            </div>
+                            <div id="md-slash-menu" class="slash-cmd-menu" role="listbox" aria-label="Markdown Slash Commands"></div>
+                            <textarea id="live-markdown-input" class="pane-textarea" oninput="updateLivePreview(); updateSlashCommandMenu(this, 'markdown')" onkeydown="handleEditorSlashKeydown(event, this, 'markdown')"># The Quantum Horizon
 
 Euler's identity represents topological equilibrium:
 $$e^{i\pi} + 1 = 0$$
@@ -2413,15 +2623,16 @@ Furthermore, quantum relativistic field tensor [@hawking1988] validates this bou
 $$\int_{0}^{\infty} \psi(x) dx = 1$$
 
 Edit this live markdown text to test real-time preview rendering!</textarea>
-                    </div>
-
-                    <div class="split-pane">
-                        <div class="pane-header">
-                            <span>Rendered Preview</span>
-                            <span style="color: var(--emerald);">Live Synced</span>
                         </div>
-                        <div id="live-rendered-preview" class="pane-rendered">
-                            <!-- Populated dynamically via JS -->
+
+                        <div class="split-pane" style="border-radius:0; border:none;">
+                            <div class="pane-header">
+                                <span>Rendered Preview</span>
+                                <span style="color: var(--emerald);">Live Synced · Offline Mermaid SVG</span>
+                            </div>
+                            <div id="live-rendered-preview" class="pane-rendered">
+                                <!-- Populated dynamically via JS -->
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -2448,6 +2659,8 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
+                        <button type="button" id="btn-latex-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'latex')" title="Insert pdflscape \begin{landscape} section (/landscape)">⇄ Landscape</button>
+                        <button type="button" id="btn-latex-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'latex')" title="Insert \end{landscape} return to portrait (/portrait)">↕ Portrait</button>
                         <select id="latex-table-template-select" class="word-select" aria-label="Insert LaTeX Table Template" title="Insert publication LaTeX Table template" onchange="if (this.value) { insertTableTemplate(this.value); this.value = ''; }">
                             <option value="">▦ Table Template ▾</option>
                             <option value="booktabs">Booktabs</option>
@@ -2497,7 +2710,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                                 <span>LaTeX Document Source (\documentclass)</span>
                                 <span id="latex-stats">Overleaf Mode • 42 lines</span>
                             </div>
-                            <textarea id="live-latex-input" class="pane-textarea" style="font-family:'Consolas', monospace; color:var(--code-accent);" oninput="updateLiveLatexPreview()">\documentclass[11pt,a4paper]{article}
+                            <textarea id="live-latex-input" class="pane-textarea" style="font-family:'Consolas', monospace; color:var(--code-accent);" oninput="updateLiveLatexPreview()" onkeydown="handleEditorSlashKeydown(event, this, 'latex')">\documentclass[11pt,a4paper]{article}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{graphicx}
@@ -2567,6 +2780,8 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n1. ', '')">1. Number</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n| Metric | Baseline | Proposed |\n| :--- | :--- | :--- |\n| Latency | 45ms | 12ms |\n', '')">▦ Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
+                        <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
+                        <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(245,158,11,0.2); border:1px solid rgba(245,158,11,0.4);" onclick="runMailMergeDemo()">⚡ Mail Merge Batch</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(16,185,129,0.2); border:1px solid rgba(16,185,129,0.4);" onclick="inspectReadabilityScores()">📖 Readability Inspector</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary);" onclick="exportWordDocxToDisk()">⬇ Export Word (.docx)</button>
@@ -2580,7 +2795,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                                 <span>Word Document Source &amp; Formatting</span>
                                 <span style="color:var(--primary);">Split Editor</span>
                             </div>
-                            <textarea id="live-docx-input" class="pane-textarea" style="font-family:'Segoe UI', Calibri, sans-serif; font-size:0.95rem; color:var(--text-main);" oninput="updateLiveDocxPreview()"># Executive Summary: Neural Quantum Telemetry
+                            <textarea id="live-docx-input" class="pane-textarea" style="font-family:'Segoe UI', Calibri, sans-serif; font-size:0.95rem; color:var(--text-main);" oninput="updateLiveDocxPreview()" onkeydown="handleEditorSlashKeydown(event, this, 'docx')"># Executive Summary: Neural Quantum Telemetry
 
 This document outlines the operational deployment of our air-gapped quantum telemetry relay. Multi-Writer provides full Microsoft Word (.docx) document parity with pure-Python OpenXML generation.
 
@@ -3292,7 +3507,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 30 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 32 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -3423,6 +3638,14 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 <div class="test-item-row" id="test-row-30">
                     <span>test_knime_joiner_and_linear_regression (KNIME JoinerNode, Imputer, Deduplicator & OLS regression)</span>
                     <span class="test-status-badge status-pending" id="badge-30">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-31">
+                    <span>test_offline_mermaid_six_diagram_families (Flowchart subgraphs, Sequence, State, Class, ER, Pie &amp; XSS guard)</span>
+                    <span class="test-status-badge status-pending" id="badge-31">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-32">
+                    <span>test_landscape_portrait_section_breaks_and_slash_cmds (Wide landscape containers, pdflscape sync &amp; /landscape /portrait)</span>
+                    <span class="test-status-badge status-pending" id="badge-32">PENDING</span>
                 </div>
             </div>
         </div>
@@ -3741,6 +3964,2503 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <p>© 2026 Multi-Writer Project. Commercial-ready open-source licensing: MIT Core, Web PWA &amp; <code>nextgen/</code> + LGPLv3 dynamic-linked <code>PySide6</code> desktop GUI + Apache-2.0 Offline AI weights (see <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener"><code>THIRD_PARTY_NOTICES.md</code></a> &amp; <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/blob/main/SECURITY.md" target="_blank" rel="noopener"><code>SECURITY.md</code></a>) • <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" rel="noopener">View Source on GitHub</a></p>
         </div>
     </footer>
+
+    <!-- Embedded 100% Offline Pure-JS Mermaid SVG Engine (Synced Verbatim from multi_writer/ui/assets/mermaid.min.js) -->
+    <script id="mw-offline-mermaid-engine">
+/**
+ * Offline Standalone Mermaid.js Engine for Multi-Writer.
+ * License: MIT (100% Air-Gapped Pure-JS Vector SVG Diagram Compiler — Zero Network Calls)
+ *
+ * Supports all 6 core Mermaid diagram families with Light / Dark / Book Sepia themes
+ * and strict XML/HTML escaping (zero XSS injection):
+ *  1. flowchart / graph (TD, TB, BT, LR, RL; nested subgraph...end; classDef/class/style/:::;
+ *     quoted multiline & <br/> labels; 10 node shapes; chained edges & '&' joins; edge labels)
+ *  2. sequenceDiagram (participant/actor aliases, arrows, activations, Note left/right/over,
+ *     loop/alt/else/opt/par/critical/break/rect...end frames)
+ *  3. stateDiagram / stateDiagram-v2 ([*] start/end, descriptions, composite states, transitions)
+ *  4. classDiagram (3-compartment UML boxes, stereotypes, inheritance/composition/aggregation/association)
+ *  5. erDiagram (typed entity attribute boxes with PK/FK/UK badges & vector crow's-foot connectors)
+ *  6. pie (true SVG <path> arc slices, 100% single-slice <circle> guard, Okabe-Ito palette, legend)
+ */
+
+(function (window) {
+    'use strict';
+
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var FONT_FAMILY = 'DejaVu Sans, Liberation Sans, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif';
+    var MONO_FONT_FAMILY = 'DejaVu Sans Mono, Liberation Mono, Consolas, Courier New, monospace';
+
+    var OKABE_ITO_LIGHT = [
+        '#0072B2', '#E69F00', '#009E73', '#CC79A7',
+        '#56B4E9', '#D55E00', '#F0E442', '#334155'
+    ];
+    var OKABE_ITO_DARK = [
+        '#38BDF8', '#F59E0B', '#34D399', '#F472B6',
+        '#60A5FA', '#FB923C', '#FDE047', '#CBD5E1'
+    ];
+
+    var THEMES = {
+        light: {
+            bg: '#ffffff',
+            nodeFill: '#f8fafc',
+            nodeStroke: '#2563eb',
+            nodeText: '#0f172a',
+            edgeStroke: '#475569',
+            edgeLabelBg: '#ffffff',
+            edgeLabelBorder: '#cbd5e1',
+            edgeLabelText: '#334155',
+            subgraphFills: ['#f1f5f9', '#eff6ff', '#f8fafc', '#fefce8'],
+            subgraphStroke: '#94a3b8',
+            subgraphTitle: '#1e3a8a',
+            headerFill: '#dbeafe',
+            headerText: '#1e3a8a',
+            divider: '#cbd5e1',
+            lifeline: '#94a3b8',
+            noteFill: '#fef9c3',
+            noteStroke: '#ca8a04',
+            noteText: '#422006',
+            frameFill: '#eff6ff',
+            frameFillOpacity: '0.45',
+            frameStroke: '#3b82f6',
+            frameBadgeFill: '#2563eb',
+            frameBadgeText: '#ffffff',
+            activationFill: '#bfdbfe',
+            activationStroke: '#2563eb',
+            stateDot: '#0f172a',
+            stateCompFill: '#f1f5f9',
+            mutedText: '#64748b',
+            keyBadgeFill: '#e0e7ff',
+            keyBadgeText: '#3730a3',
+            pieColors: OKABE_ITO_LIGHT
+        },
+        dark: {
+            bg: '#0f172a',
+            nodeFill: '#1e293b',
+            nodeStroke: '#60a5fa',
+            nodeText: '#f1f5f9',
+            edgeStroke: '#94a3b8',
+            edgeLabelBg: '#0f172a',
+            edgeLabelBorder: '#334155',
+            edgeLabelText: '#e2e8f0',
+            subgraphFills: ['#152033', '#1a2842', '#1e293b', '#243047'],
+            subgraphStroke: '#475569',
+            subgraphTitle: '#93c5fd',
+            headerFill: '#1e3a5f',
+            headerText: '#bfdbfe',
+            divider: '#334155',
+            lifeline: '#64748b',
+            noteFill: '#422006',
+            noteStroke: '#eab308',
+            noteText: '#fef08a',
+            frameFill: '#1e3a8a',
+            frameFillOpacity: '0.22',
+            frameStroke: '#60a5fa',
+            frameBadgeFill: '#2563eb',
+            frameBadgeText: '#ffffff',
+            activationFill: '#1d4ed8',
+            activationStroke: '#93c5fd',
+            stateDot: '#f1f5f9',
+            stateCompFill: '#152033',
+            mutedText: '#94a3b8',
+            keyBadgeFill: '#312e81',
+            keyBadgeText: '#c7d2fe',
+            pieColors: OKABE_ITO_DARK
+        },
+        sepia: {
+            bg: '#faf4e6',
+            nodeFill: '#fffdf8',
+            nodeStroke: '#994c24',
+            nodeText: '#2f251b',
+            edgeStroke: '#6b5340',
+            edgeLabelBg: '#faf4e6',
+            edgeLabelBorder: '#d4c6ab',
+            edgeLabelText: '#4a3728',
+            subgraphFills: ['#f3ead8', '#efe2ca', '#f7f0e2', '#ebe0cc'],
+            subgraphStroke: '#bfa78a',
+            subgraphTitle: '#7c3a18',
+            headerFill: '#eddcc7',
+            headerText: '#7c3a18',
+            divider: '#d4c6ab',
+            lifeline: '#a89278',
+            noteFill: '#fbf0cc',
+            noteStroke: '#b45309',
+            noteText: '#451a03',
+            frameFill: '#eddcc7',
+            frameFillOpacity: '0.38',
+            frameStroke: '#994c24',
+            frameBadgeFill: '#994c24',
+            frameBadgeText: '#fffdf8',
+            activationFill: '#e5cdb3',
+            activationStroke: '#994c24',
+            stateDot: '#2f251b',
+            stateCompFill: '#f3ead8',
+            mutedText: '#78624e',
+            keyBadgeFill: '#e8d5bd',
+            keyBadgeText: '#7c3a18',
+            pieColors: OKABE_ITO_LIGHT
+        }
+    };
+
+    var SAFE_COLOR_RE = /^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{2,24}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|none|transparent)$/;
+    var SAFE_NUM_PX_RE = /^\d+(?:\.\d+)?(?:px)?$/;
+    var SAFE_DASH_RE = /^[\d.,\s]+$/;
+    var SAFE_FONT_WEIGHT_RE = /^(?:normal|bold|bolder|lighter|[1-9]00)$/i;
+
+    var runtimeConfig = {
+        theme: 'auto',
+        securityLevel: 'strict'
+    };
+
+    function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function fmtNum(v) {
+        if (!isFinite(v)) return '0';
+        return String(Math.round(v * 100) / 100);
+    }
+
+    function hashUid(str) {
+        var h = 2166136261;
+        for (var i = 0; i < str.length; i++) {
+            h ^= str.charCodeAt(i);
+            h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+        }
+        return ('00000000' + h.toString(16)).slice(-8);
+    }
+
+    function resolveThemeName(explicitTheme) {
+        var raw = explicitTheme;
+        if (!raw || raw === 'auto') {
+            raw = runtimeConfig.theme;
+        }
+        if (raw && raw !== 'auto') {
+            var low = String(raw).trim().toLowerCase();
+            if (low === 'dark' || low === 'night') return 'dark';
+            if (low === 'sepia' || low === 'warm') return 'sepia';
+            if (low === 'light' || low === 'default' || low === 'neutral') return 'light';
+        }
+        try {
+            if (typeof document !== 'undefined' && document && document.documentElement) {
+                var docEl = document.documentElement;
+                if (typeof docEl.getAttribute === 'function') {
+                    var dt = (docEl.getAttribute('data-theme') || '').toLowerCase();
+                    if (dt === 'dark' || dt === 'sepia' || dt === 'light') return dt;
+                }
+                if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+                    var cs = window.getComputedStyle(docEl);
+                    var bg = cs && cs.getPropertyValue ? (cs.getPropertyValue('--bg-color') || cs.getPropertyValue('--bg-body') || '').trim().toLowerCase() : '';
+                    if (bg === '#0f172a' || bg === '#14171d') return 'dark';
+                    if (bg === '#faf4e6' || bg === '#eee6d4') return 'sepia';
+                }
+            }
+        } catch (_err) {
+            // Safe fallback in minimal non-DOM environments
+        }
+        return 'light';
+    }
+
+    function paletteFor(themeName) {
+        return THEMES[resolveThemeName(themeName)] || THEMES.light;
+    }
+
+    function measureTextPx(text, fontSize, bold) {
+        if (!text) return 0;
+        var fs = fontSize || 12;
+        var total = 0;
+        for (var i = 0; i < text.length; i++) {
+            var ch = text.charAt(i);
+            if ('ilIjft1.,;:\'|!()[] '.indexOf(ch) !== -1) total += 0.38;
+            else if ('WMm@#%&$GDOQ'.indexOf(ch) !== -1) total += 0.80;
+            else if (ch >= 'A' && ch <= 'Z') total += 0.68;
+            else total += 0.58;
+        }
+        return total * fs * (bold ? 1.07 : 1.0);
+    }
+
+    function splitLabelLines(rawLabel, maxChars) {
+        var limit = maxChars || 48;
+        if (rawLabel === null || rawLabel === undefined) return [''];
+        var text = String(rawLabel)
+            .replace(/\r\n/g, '\n')
+            .replace(/\r/g, '\n')
+            .replace(/\x1f/g, '\n')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/\\n/g, '\n');
+        var rawLines = text.split('\n');
+        var out = [];
+        for (var i = 0; i < rawLines.length; i++) {
+            var ln = rawLines[i].trim();
+            if (!ln) continue;
+            if (ln.length <= limit) {
+                out.push(ln);
+                continue;
+            }
+            var words = ln.split(' ');
+            var cur = '';
+            for (var j = 0; j < words.length; j++) {
+                var w = words[j];
+                if (!cur) cur = w;
+                else if (cur.length + 1 + w.length <= limit) cur += ' ' + w;
+                else {
+                    out.push(cur);
+                    cur = w;
+                }
+            }
+            if (cur) out.push(cur);
+        }
+        return out.length ? out : [String(rawLabel).trim()];
+    }
+
+    function unquoteLabel(raw) {
+        var s = String(raw || '').trim();
+        if (s.length >= 2 && s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') {
+            return s.slice(1, -1);
+        }
+        return s;
+    }
+
+    function parseCssStyleProps(propStr) {
+        var props = {};
+        if (!propStr) return props;
+        var parts = [];
+        var buf = '';
+        var depth = 0;
+        for (var i = 0; i < propStr.length; i++) {
+            var ch = propStr.charAt(i);
+            if (ch === '(') { depth++; buf += ch; }
+            else if (ch === ')') { depth = Math.max(0, depth - 1); buf += ch; }
+            else if ((ch === ',' || ch === ';') && depth === 0) {
+                if (buf.trim()) parts.push(buf.trim());
+                buf = '';
+            } else {
+                buf += ch;
+            }
+        }
+        if (buf.trim()) parts.push(buf.trim());
+
+        for (var p = 0; p < parts.length; p++) {
+            var idx = parts[p].indexOf(':');
+            if (idx === -1) continue;
+            var k = parts[p].slice(0, idx).trim().toLowerCase();
+            var v = parts[p].slice(idx + 1).trim().replace(/;+$/, '').trim();
+            if (k === 'fill' || k === 'stroke' || k === 'color') {
+                if (SAFE_COLOR_RE.test(v)) props[k] = v;
+            } else if (k === 'stroke-width') {
+                if (SAFE_NUM_PX_RE.test(v)) props[k] = v.replace(/px$/i, '');
+            } else if (k === 'stroke-dasharray') {
+                if (SAFE_DASH_RE.test(v)) props[k] = v.trim().replace(/\s+/g, ',');
+            } else if (k === 'font-weight') {
+                if (SAFE_FONT_WEIGHT_RE.test(v)) props[k] = v.toLowerCase();
+            } else if (k === 'font-size') {
+                if (SAFE_NUM_PX_RE.test(v)) props[k] = v.replace(/px$/i, '');
+            }
+        }
+        return props;
+    }
+
+    function stripFrontmatterAndInit(code) {
+        var text = String(code || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/^\uFEFF/, '');
+        text = text.replace(/^\s*---\s*\n[\s\S]*?\n---\s*\n?/, '');
+        text = text.replace(/%%\{[\s\S]*?\}%%/g, '');
+        return text.trim();
+    }
+
+    function detectDiagramType(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var lines = cleaned.split('\n');
+        for (var i = 0; i < lines.length; i++) {
+            var s = lines[i].trim();
+            if (!s || s.indexOf('%%') === 0) continue;
+            var low = s.toLowerCase();
+            if (/^(?:flowchart|graph)\b/.test(low)) return 'flowchart';
+            if (/^sequencediagram\b/.test(low)) return 'sequenceDiagram';
+            if (/^statediagram(?:-v2)?\b/.test(low)) return 'stateDiagram-v2';
+            if (/^classdiagram\b/.test(low)) return 'classDiagram';
+            if (/^erdiagram\b/.test(low)) return 'erDiagram';
+            if (/^pie\b/.test(low)) return 'pie';
+            break;
+        }
+        return 'unknown';
+    }
+
+    function hexLuminance(hexColor) {
+        var c = String(hexColor || '').trim().replace(/^#/, '');
+        if (c.length === 3) c = c[0] + c[0] + c[1] + c[1] + c[2] + c[2];
+        if (c.length !== 6) return 0.5;
+        var r = parseInt(c.slice(0, 2), 16) / 255;
+        var g = parseInt(c.slice(2, 4), 16) / 255;
+        var b = parseInt(c.slice(4, 6), 16) / 255;
+        if (isNaN(r) || isNaN(g) || isNaN(b)) return 0.5;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    function renderPlaceholderSVG(message, themeName) {
+        var pal = paletteFor(themeName);
+        var lines = splitLabelLines(message || 'Empty Mermaid diagram', 56);
+        var maxW = 180;
+        for (var i = 0; i < lines.length; i++) {
+            maxW = Math.max(maxW, measureTextPx(lines[i], 12, false) + 48);
+        }
+        var w = Math.max(260, Math.min(640, maxW));
+        var h = Math.max(76, 36 + lines.length * 18);
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(w) + ' ' + fmtNum(h) + '" width="' + Math.round(w) + '" height="' + Math.round(h) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<rect x="1" y="1" width="' + fmtNum(w - 2) + '" height="' + fmtNum(h - 2) + '" rx="8" fill="' + pal.nodeFill + '" stroke="' + pal.subgraphStroke + '" stroke-dasharray="5,4" stroke-width="1.4"/>'
+        ];
+        var startY = (h - (lines.length - 1) * 18) / 2 + 4;
+        for (var j = 0; j < lines.length; j++) {
+            svg.push('<text x="' + fmtNum(w / 2) + '" y="' + fmtNum(startY + j * 18) + '" font-size="12" text-anchor="middle" fill="' + pal.mutedText + '">' + escapeHtml(lines[j]) + '</text>');
+        }
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // SHARED HIERARCHICAL SUGIYAMA LAYERED DAG LAYOUT ENGINE
+    // =========================================================================
+
+    function sugiyamaLayout(items, edges, direction, layerGap, siblingGap) {
+        if (!items || items.length === 0) return { width: 0, height: 0 };
+        var lGap = layerGap || 54;
+        var sGap = siblingGap || 34;
+        var byId = {};
+        var orderIdx = {};
+        var adj = {};
+        var rawIn = {};
+        var i, u, v;
+
+        for (i = 0; i < items.length; i++) {
+            byId[items[i].id] = items[i];
+            orderIdx[items[i].id] = i;
+            adj[items[i].id] = [];
+            rawIn[items[i].id] = 0;
+        }
+        for (i = 0; i < edges.length; i++) {
+            u = edges[i][0];
+            v = edges[i][1];
+            if (byId[u] && byId[v] && u !== v && adj[u].indexOf(v) === -1) {
+                adj[u].push(v);
+                rawIn[v]++;
+            }
+        }
+
+        // Cycle breaking DFS
+        var color = {};
+        var dagAdj = {};
+        var dagRev = {};
+        for (i = 0; i < items.length; i++) {
+            color[items[i].id] = 0;
+            dagAdj[items[i].id] = [];
+            dagRev[items[i].id] = [];
+        }
+
+        function dfs(nodeId) {
+            color[nodeId] = 1;
+            var nbrs = adj[nodeId];
+            for (var k = 0; k < nbrs.length; k++) {
+                var nxt = nbrs[k];
+                if (color[nxt] === 0) {
+                    dagAdj[nodeId].push(nxt);
+                    dagRev[nxt].push(nodeId);
+                    dfs(nxt);
+                } else if (color[nxt] === 2) {
+                    dagAdj[nodeId].push(nxt);
+                    dagRev[nxt].push(nodeId);
+                }
+            }
+            color[nodeId] = 2;
+        }
+
+        var roots = [];
+        for (i = 0; i < items.length; i++) {
+            if (rawIn[items[i].id] === 0) roots.push(items[i].id);
+        }
+        for (i = 0; i < roots.length; i++) {
+            if (color[roots[i]] === 0) dfs(roots[i]);
+        }
+        for (i = 0; i < items.length; i++) {
+            if (color[items[i].id] === 0) dfs(items[i].id);
+        }
+
+        // Longest-path topological ranking
+        var inDeg = {};
+        var rank = {};
+        var queue = [];
+        for (i = 0; i < items.length; i++) {
+            u = items[i].id;
+            inDeg[u] = dagRev[u].length;
+            rank[u] = 0;
+            if (inDeg[u] === 0) queue.push(u);
+        }
+        while (queue.length > 0) {
+            u = queue.shift();
+            for (i = 0; i < dagAdj[u].length; i++) {
+                v = dagAdj[u][i];
+                if (rank[u] + 1 > rank[v]) rank[v] = rank[u] + 1;
+                inDeg[v]--;
+                if (inDeg[v] === 0) queue.push(v);
+            }
+        }
+
+        // Pull source nodes closer to first successor
+        for (i = 0; i < items.length; i++) {
+            u = items[i].id;
+            if (dagRev[u].length === 0 && dagAdj[u].length > 0) {
+                var minSucc = Infinity;
+                for (var s = 0; s < dagAdj[u].length; s++) {
+                    if (rank[dagAdj[u][s]] < minSucc) minSucc = rank[dagAdj[u][s]];
+                }
+                if (minSucc > 1 && isFinite(minSucc)) rank[u] = minSucc - 1;
+            }
+        }
+
+        // Normalize ranks into dense layers
+        var rankSet = {};
+        var uniqueRanks = [];
+        for (i = 0; i < items.length; i++) {
+            var r = rank[items[i].id];
+            if (!rankSet[r]) {
+                rankSet[r] = true;
+                uniqueRanks.push(r);
+            }
+        }
+        uniqueRanks.sort(function (a, b) { return a - b; });
+        var rankRemap = {};
+        var layers = [];
+        for (i = 0; i < uniqueRanks.length; i++) {
+            rankRemap[uniqueRanks[i]] = i;
+            layers.push([]);
+        }
+        for (i = 0; i < items.length; i++) {
+            layers[rankRemap[rank[items[i].id]]].push(items[i].id);
+        }
+
+        // Barycenter crossing reduction (3 sweeps)
+        for (var sweep = 0; sweep < 3; sweep++) {
+            var li, idx, prevPos, nextPos;
+            for (li = 1; li < layers.length; li++) {
+                prevPos = {};
+                for (idx = 0; idx < layers[li - 1].length; idx++) prevPos[layers[li - 1][idx]] = idx;
+                layers[li].sort(function (a, b) {
+                    var pa = barycenter(dagRev[a], prevPos, orderIdx[a]);
+                    var pb = barycenter(dagRev[b], prevPos, orderIdx[b]);
+                    return pa !== pb ? pa - pb : orderIdx[a] - orderIdx[b];
+                });
+            }
+            for (li = layers.length - 2; li >= 0; li--) {
+                nextPos = {};
+                for (idx = 0; idx < layers[li + 1].length; idx++) nextPos[layers[li + 1][idx]] = idx;
+                layers[li].sort(function (a, b) {
+                    var pa = barycenter(dagAdj[a], nextPos, orderIdx[a]);
+                    var pb = barycenter(dagAdj[b], nextPos, orderIdx[b]);
+                    return pa !== pb ? pa - pb : orderIdx[a] - orderIdx[b];
+                });
+            }
+        }
+
+        function barycenter(nbrs, posMap, fallback) {
+            var sum = 0;
+            var cnt = 0;
+            for (var k = 0; k < nbrs.length; k++) {
+                if (posMap[nbrs[k]] !== undefined) {
+                    sum += posMap[nbrs[k]];
+                    cnt++;
+                }
+            }
+            return cnt > 0 ? sum / cnt : fallback;
+        }
+
+        var dUp = String(direction || 'TD').toUpperCase();
+        var isHoriz = (dUp === 'LR' || dUp === 'RL');
+        var isRev = (dUp === 'BT' || dUp === 'RL');
+        var orderedLayers = isRev ? layers.slice().reverse() : layers;
+        var lyr, lw, lh, totalW, totalH, curX, curY, it;
+
+        if (!isHoriz) {
+            var lWidths = [];
+            var lHeights = [];
+            totalW = 0;
+            for (i = 0; i < orderedLayers.length; i++) {
+                lyr = orderedLayers[i];
+                lw = 0;
+                lh = 0;
+                for (var k = 0; k < lyr.length; k++) {
+                    it = byId[lyr[k]];
+                    lw += it.width;
+                    if (it.height > lh) lh = it.height;
+                }
+                lw += sGap * Math.max(0, lyr.length - 1);
+                lWidths.push(lw);
+                lHeights.push(lh);
+                if (lw > totalW) totalW = lw;
+            }
+            curY = 0;
+            for (i = 0; i < orderedLayers.length; i++) {
+                lyr = orderedLayers[i];
+                curX = (totalW - lWidths[i]) / 2;
+                for (var j = 0; j < lyr.length; j++) {
+                    it = byId[lyr[j]];
+                    it.x = curX;
+                    it.y = curY + (lHeights[i] - it.height) / 2;
+                    curX += it.width + sGap;
+                }
+                curY += lHeights[i] + lGap;
+            }
+            totalH = Math.max(0, curY - lGap);
+            return { width: totalW, height: totalH };
+        } else {
+            var hWidths = [];
+            var hHeights = [];
+            totalH = 0;
+            for (i = 0; i < orderedLayers.length; i++) {
+                lyr = orderedLayers[i];
+                lw = 0;
+                lh = 0;
+                for (var m = 0; m < lyr.length; m++) {
+                    it = byId[lyr[m]];
+                    if (it.width > lw) lw = it.width;
+                    lh += it.height;
+                }
+                lh += sGap * Math.max(0, lyr.length - 1);
+                hWidths.push(lw);
+                hHeights.push(lh);
+                if (lh > totalH) totalH = lh;
+            }
+            curX = 0;
+            for (i = 0; i < orderedLayers.length; i++) {
+                lyr = orderedLayers[i];
+                curY = (totalH - hHeights[i]) / 2;
+                for (var n = 0; n < lyr.length; n++) {
+                    it = byId[lyr[n]];
+                    it.x = curX + (hWidths[i] - it.width) / 2;
+                    it.y = curY;
+                    curY += it.height + sGap;
+                }
+                curX += hWidths[i] + lGap;
+            }
+            totalW = Math.max(0, curX - lGap);
+            return { width: totalW, height: totalH };
+        }
+    }
+
+    function clipToBoxBoundary(cx, cy, halfW, halfH, tx, ty) {
+        var dx = tx - cx;
+        var dy = ty - cy;
+        if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return { x: cx, y: cy };
+        var sx = Math.abs(dx) > 1e-6 ? halfW / Math.abs(dx) : Infinity;
+        var sy = Math.abs(dy) > 1e-6 ? halfH / Math.abs(dy) : Infinity;
+        var t = Math.min(sx, sy);
+        return { x: cx + dx * t, y: cy + dy * t };
+    }
+
+    // =========================================================================
+    // 1. FLOWCHART / GRAPH PARSER & HIERARCHICAL SUBGRAPH SVG RENDERER
+    // =========================================================================
+
+    var FLOW_SHAPES = [
+        ['([', '])', 'stadium'],
+        ['[(', ')]', 'cylinder'],
+        ['((', '))', 'circle'],
+        ['{{', '}}', 'hexagon'],
+        ['[[', ']]', 'subroutine'],
+        ['[/', '/]', 'parallelogram'],
+        ['[\\', '\\]', 'parallelogram_alt'],
+        ['{', '}', 'diamond'],
+        ['(', ')', 'round'],
+        ['[', ']', 'rect']
+    ];
+
+    var FLOW_EDGE_OP_RE = /^(?:(<-\.+->)|(<==+>)|(<--+>)|(-\.\s+([^.\n]+?)\s+\.->)|(-\.\s+([^.\n]+?)\s+\.-)|(==+\s+([^=\n]+?)\s+==+>)|(==+\s+([^=\n]+?)\s+===+)|(--+\s+([^-\n>]+?)\s+--+>)|(--+\s+([^-\n>]+?)\s+---+)|(-\.+->)|(-\.+-)|(==+>)|(===+)|(--+>)|(--+o)|(--+x)|(---+))(?:\s*\|([^|]*)\|)?/;
+
+    function joinLogicalFlowchartLines(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var statements = [];
+        var buf = '';
+        var inQuote = false;
+        var i = 0;
+        var n = cleaned.length;
+        while (i < n) {
+            var ch = cleaned.charAt(i);
+            if (ch === '\\' && inQuote && i + 1 < n && cleaned.charAt(i + 1) === '"') {
+                buf += '"';
+                i += 2;
+                continue;
+            }
+            if (ch === '"') {
+                inQuote = !inQuote;
+                buf += ch;
+                i++;
+                continue;
+            }
+            if (!inQuote && ch === '%' && i + 1 < n && cleaned.charAt(i + 1) === '%') {
+                var nl = cleaned.indexOf('\n', i);
+                if (nl === -1) break;
+                i = nl;
+                continue;
+            }
+            if (ch === '\n') {
+                if (inQuote) {
+                    buf += '\x1f';
+                } else {
+                    if (buf.trim()) statements.push(buf.trim());
+                    buf = '';
+                }
+                i++;
+                continue;
+            }
+            if (ch === ';' && !inQuote) {
+                if (buf.trim()) statements.push(buf.trim());
+                buf = '';
+                i++;
+                continue;
+            }
+            buf += ch;
+            i++;
+        }
+        if (buf.trim()) statements.push(buf.trim());
+        return statements;
+    }
+
+    function parseSingleNodeExpr(expr) {
+        var s = String(expr || '').trim();
+        if (!s) return null;
+        var inlineClasses = [];
+        if (s.indexOf(':::') !== -1) {
+            var inQ = false;
+            var splitAt = -1;
+            for (var idx = 0; idx <= s.length - 3; idx++) {
+                if (s.charAt(idx) === '"') inQ = !inQ;
+                else if (!inQ && s.slice(idx, idx + 3) === ':::') splitAt = idx;
+            }
+            if (splitAt !== -1) {
+                var tail = s.slice(splitAt + 3).trim();
+                if (tail) {
+                    inlineClasses = tail.split(',').map(function (c) { return c.trim(); }).filter(Boolean);
+                }
+                s = s.slice(0, splitAt).trim();
+            }
+        }
+        var mId = s.match(/^([A-Za-z0-9_.\-]+)\s*([\s\S]*)$/);
+        if (!mId) return null;
+        var nid = mId[1];
+        var rest = mId[2].trim();
+        if (!rest) return { id: nid, label: null, shape: null, classes: inlineClasses };
+
+        for (var i = 0; i < FLOW_SHAPES.length; i++) {
+            var opener = FLOW_SHAPES[i][0];
+            var closer = FLOW_SHAPES[i][1];
+            var shape = FLOW_SHAPES[i][2];
+            if (rest.length >= opener.length + closer.length &&
+                rest.slice(0, opener.length) === opener &&
+                rest.slice(rest.length - closer.length) === closer) {
+                var inner = rest.slice(opener.length, rest.length - closer.length);
+                return { id: nid, label: unquoteLabel(inner), shape: shape, classes: inlineClasses };
+            }
+        }
+        return null;
+    }
+
+    function splitTopLevelAnd(segment) {
+        var parts = [];
+        var buf = '';
+        var inQ = false;
+        var depth = 0;
+        for (var i = 0; i < segment.length; i++) {
+            var ch = segment.charAt(i);
+            if (ch === '"') { inQ = !inQ; buf += ch; }
+            else if (!inQ && (ch === '(' || ch === '[' || ch === '{')) { depth++; buf += ch; }
+            else if (!inQ && (ch === ')' || ch === ']' || ch === '}')) { depth = Math.max(0, depth - 1); buf += ch; }
+            else if (!inQ && depth === 0 && ch === '&') {
+                if (buf.trim()) parts.push(buf.trim());
+                buf = '';
+            } else {
+                buf += ch;
+            }
+        }
+        if (buf.trim()) parts.push(buf.trim());
+        return parts;
+    }
+
+    function splitFlowchartChain(stmt) {
+        var groups = [];
+        var ops = [];
+        var inQ = false;
+        var depth = 0;
+        var segStart = 0;
+        var i = 0;
+        var n = stmt.length;
+
+        while (i < n) {
+            var ch = stmt.charAt(i);
+            if (ch === '"') { inQ = !inQ; i++; continue; }
+            if (!inQ) {
+                if (ch === '(' || ch === '[' || ch === '{') { depth++; i++; continue; }
+                if (ch === ')' || ch === ']' || ch === '}') { depth = Math.max(0, depth - 1); i++; continue; }
+                if (depth === 0 && (ch === '-' || ch === '=' || ch === '<')) {
+                    // Guard against hyphen inside identifier like `node-a --> node-b`
+                    var prevCh = i > 0 ? stmt.charAt(i - 1) : ' ';
+                    var looksLikeIdentHyphen = (ch === '-' && /[A-Za-z0-9_.]/.test(prevCh) && stmt.slice(i, i + 2) !== '--' && stmt.slice(i, i + 2) !== '-.');
+                    if (!looksLikeIdentHyphen) {
+                        var m = FLOW_EDGE_OP_RE.exec(stmt.slice(i));
+                        if (m) {
+                            var leftPart = stmt.slice(segStart, i).trim();
+                            if (leftPart) {
+                                var lineStyle = 'solid';
+                                var arrowEnd = true;
+                                var arrowStart = false;
+                                var label = '';
+                                if (m[1]) { lineStyle = 'dotted'; arrowStart = true; arrowEnd = true; }
+                                else if (m[2]) { lineStyle = 'thick'; arrowStart = true; arrowEnd = true; }
+                                else if (m[3]) { lineStyle = 'solid'; arrowStart = true; arrowEnd = true; }
+                                else if (m[4]) { lineStyle = 'dotted'; arrowEnd = true; label = m[5]; }
+                                else if (m[6]) { lineStyle = 'dotted'; arrowEnd = false; label = m[7]; }
+                                else if (m[8]) { lineStyle = 'thick'; arrowEnd = true; label = m[9]; }
+                                else if (m[10]) { lineStyle = 'thick'; arrowEnd = false; label = m[11]; }
+                                else if (m[12]) { lineStyle = 'solid'; arrowEnd = true; label = m[13]; }
+                                else if (m[14]) { lineStyle = 'solid'; arrowEnd = false; label = m[15]; }
+                                else if (m[16]) { lineStyle = 'dotted'; arrowEnd = true; }
+                                else if (m[17]) { lineStyle = 'dotted'; arrowEnd = false; }
+                                else if (m[18]) { lineStyle = 'thick'; arrowEnd = true; }
+                                else if (m[19]) { lineStyle = 'thick'; arrowEnd = false; }
+                                else if (m[20] || m[21] || m[22]) { lineStyle = 'solid'; arrowEnd = true; }
+                                else if (m[23]) { lineStyle = 'solid'; arrowEnd = false; }
+                                if (m[24] !== undefined) label = m[24].trim();
+
+                                groups.push(leftPart);
+                                ops.push({
+                                    lineStyle: lineStyle,
+                                    arrowEnd: arrowEnd,
+                                    arrowStart: arrowStart,
+                                    label: unquoteLabel(label)
+                                });
+                                i += m[0].length;
+                                segStart = i;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            i++;
+        }
+        var tail = stmt.slice(segStart).trim();
+        if (tail) groups.push(tail);
+        return { groups: groups, ops: ops };
+    }
+
+    function parseFlowchart(code) {
+        var stmts = joinLogicalFlowchartLines(code);
+        var ast = {
+            type: 'flowchart',
+            direction: 'TD',
+            nodes: {},
+            nodeOrder: [],
+            edges: [],
+            subgraphs: {},
+            rootSubgraphs: [],
+            classDefs: {}
+        };
+        var sgStack = [];
+        var sgCounter = 0;
+
+        function ensureNode(id, label, shape, classes, insideFlow) {
+            var nid = String(id).trim();
+            var curSg = sgStack.length > 0 ? sgStack[sgStack.length - 1] : null;
+            if (!ast.nodes[nid]) {
+                ast.nodes[nid] = {
+                    id: nid,
+                    label: label !== null && label !== undefined ? label : nid,
+                    shape: shape || 'rect',
+                    explicit: label !== null && label !== undefined,
+                    subgraphId: insideFlow ? curSg : null,
+                    classes: [],
+                    style: {},
+                    x: 0, y: 0, width: 120, height: 42,
+                    lines: []
+                };
+                ast.nodeOrder.push(nid);
+                if (insideFlow && curSg && ast.subgraphs[curSg].nodeIds.indexOf(nid) === -1) {
+                    ast.subgraphs[curSg].nodeIds.push(nid);
+                }
+            } else {
+                var nd = ast.nodes[nid];
+                if (label !== null && label !== undefined) {
+                    nd.label = label;
+                    nd.explicit = true;
+                }
+                if (shape) nd.shape = shape;
+                if (insideFlow && curSg && !nd.subgraphId) {
+                    nd.subgraphId = curSg;
+                    if (ast.subgraphs[curSg].nodeIds.indexOf(nid) === -1) {
+                        ast.subgraphs[curSg].nodeIds.push(nid);
+                    }
+                }
+            }
+            if (classes && classes.length) {
+                for (var c = 0; c < classes.length; c++) {
+                    if (ast.nodes[nid].classes.indexOf(classes[c]) === -1) {
+                        ast.nodes[nid].classes.push(classes[c]);
+                    }
+                }
+            }
+            return ast.nodes[nid];
+        }
+
+        for (var i = 0; i < stmts.length; i++) {
+            var stmt = stmts[i];
+            if (!stmt) continue;
+
+            // Header: flowchart TD / graph LR
+            var mHdr = stmt.match(/^(?:flowchart|graph)(?:\s+(TD|TB|BT|LR|RL))?\b/i);
+            if (mHdr && i === 0) {
+                if (mHdr[1]) {
+                    var d = mHdr[1].toUpperCase();
+                    ast.direction = d === 'TB' ? 'TD' : d;
+                }
+                continue;
+            }
+
+            // Direction inside subgraph or top-level
+            var mDir = stmt.match(/^direction\s+(TD|TB|BT|LR|RL)\b/i);
+            if (mDir) {
+                var dv = mDir[1].toUpperCase();
+                dv = dv === 'TB' ? 'TD' : dv;
+                if (sgStack.length > 0) ast.subgraphs[sgStack[sgStack.length - 1]].direction = dv;
+                else ast.direction = dv;
+                continue;
+            }
+
+            // Subgraph open
+            var mSg = stmt.match(/^subgraph\b\s*(.*)$/i);
+            if (mSg) {
+                var rest = mSg[1].trim();
+                var sgId = '';
+                var sgTitle = '';
+                var mSgBracket = rest.match(/^([A-Za-z0-9_.\-]+)\s*\[([\s\S]+)\]$/);
+                if (mSgBracket) {
+                    sgId = mSgBracket[1].trim();
+                    sgTitle = unquoteLabel(mSgBracket[2].trim());
+                } else if (rest) {
+                    sgTitle = unquoteLabel(rest);
+                    sgId = /^[A-Za-z0-9_.\-]+$/.test(sgTitle) ? sgTitle : ('sg_' + (++sgCounter));
+                } else {
+                    sgId = 'sg_' + (++sgCounter);
+                    sgTitle = sgId;
+                }
+                if (ast.subgraphs[sgId]) sgId = sgId + '_' + (++sgCounter);
+                var parentId = sgStack.length > 0 ? sgStack[sgStack.length - 1] : null;
+                ast.subgraphs[sgId] = {
+                    id: sgId,
+                    title: sgTitle,
+                    parentId: parentId,
+                    direction: null,
+                    childSubgraphs: [],
+                    nodeIds: [],
+                    style: {},
+                    x: 0, y: 0, width: 0, height: 0
+                };
+                if (parentId) ast.subgraphs[parentId].childSubgraphs.push(sgId);
+                else ast.rootSubgraphs.push(sgId);
+                sgStack.push(sgId);
+                continue;
+            }
+
+            // Subgraph close
+            if (/^end$/i.test(stmt)) {
+                if (sgStack.length > 0) sgStack.pop();
+                continue;
+            }
+
+            // classDef
+            var mCd = stmt.match(/^classDef\s+([A-Za-z0-9_\-]+)\s+(.+)$/i);
+            if (mCd) {
+                ast.classDefs[mCd[1].trim()] = parseCssStyleProps(mCd[2].trim());
+                continue;
+            }
+
+            // class id1,id2 className
+            var mCl = stmt.match(/^class\s+([A-Za-z0-9_.,\-\s]+?)\s+([A-Za-z0-9_\-]+)$/i);
+            if (mCl) {
+                var ids = mCl[1].split(',');
+                var clsName = mCl[2].trim();
+                for (var ci = 0; ci < ids.length; ci++) {
+                    var tid = ids[ci].trim();
+                    if (!tid) continue;
+                    var tnode = ensureNode(tid, null, null, [clsName], false);
+                    if (tnode.classes.indexOf(clsName) === -1) tnode.classes.push(clsName);
+                }
+                continue;
+            }
+
+            // style nodeId props
+            var mSt = stmt.match(/^style\s+([A-Za-z0-9_.\-]+)\s+(.+)$/i);
+            if (mSt) {
+                var stTarget = mSt[1].trim();
+                var stProps = parseCssStyleProps(mSt[2].trim());
+                if (ast.subgraphs[stTarget]) {
+                    Object.assign(ast.subgraphs[stTarget].style, stProps);
+                } else {
+                    var sn = ensureNode(stTarget, null, null, [], false);
+                    Object.assign(sn.style, stProps);
+                }
+                continue;
+            }
+
+            // Skip click / linkStyle directives
+            if (/^(?:linkStyle|click)\b/i.test(stmt)) continue;
+
+            // Chain of edges or standalone node(s)
+            var chain = splitFlowchartChain(stmt);
+            if (chain.ops.length > 0 && chain.groups.length === chain.ops.length + 1) {
+                var parsedGroups = [];
+                for (var g = 0; g < chain.groups.length; g++) {
+                    var pieces = splitTopLevelAnd(chain.groups[g]);
+                    var gNodes = [];
+                    for (var pi = 0; pi < pieces.length; pi++) {
+                        var pn = parseSingleNodeExpr(pieces[pi]);
+                        if (pn) {
+                            gNodes.push(ensureNode(pn.id, pn.label, pn.shape, pn.classes, true));
+                        }
+                    }
+                    parsedGroups.push(gNodes);
+                }
+                for (var oi = 0; oi < chain.ops.length; oi++) {
+                    var lefts = parsedGroups[oi];
+                    var rights = parsedGroups[oi + 1];
+                    var spec = chain.ops[oi];
+                    for (var li = 0; li < lefts.length; li++) {
+                        for (var ri = 0; ri < rights.length; ri++) {
+                            ast.edges.push({
+                                from: lefts[li].id,
+                                to: rights[ri].id,
+                                label: spec.label,
+                                lineStyle: spec.lineStyle,
+                                arrowEnd: spec.arrowEnd,
+                                arrowStart: spec.arrowStart
+                            });
+                        }
+                    }
+                }
+            } else {
+                var singlePieces = splitTopLevelAnd(stmt);
+                for (var sp = 0; sp < singlePieces.length; sp++) {
+                    var snp = parseSingleNodeExpr(singlePieces[sp]);
+                    if (snp) ensureNode(snp.id, snp.label, snp.shape, snp.classes, true);
+                }
+            }
+        }
+
+        // Resolve classDefs onto nodes (explicit inline style overrides classDef)
+        for (var ni = 0; ni < ast.nodeOrder.length; ni++) {
+            var ndObj = ast.nodes[ast.nodeOrder[ni]];
+            var merged = {};
+            for (var cj = 0; cj < ndObj.classes.length; cj++) {
+                var cdef = ast.classDefs[ndObj.classes[cj]];
+                if (cdef) Object.assign(merged, cdef);
+            }
+            Object.assign(merged, ndObj.style);
+            ndObj.style = merged;
+        }
+
+        return ast;
+    }
+
+    function sizeFlowNode(n) {
+        n.lines = splitLabelLines(n.label, 38);
+        var fs = parseFloat(n.style['font-size']) || 12;
+        var isBold = n.style['font-weight'] === 'bold' || parseInt(n.style['font-weight'], 10) >= 600;
+        var maxLineW = 40;
+        for (var i = 0; i < n.lines.length; i++) {
+            maxLineW = Math.max(maxLineW, measureTextPx(n.lines[i], fs, isBold));
+        }
+        var lineH = Math.max(16, fs * 1.38);
+        var padX = 28;
+        var padY = 18;
+        var w = Math.max(84, maxLineW + padX);
+        var h = Math.max(38, n.lines.length * lineH + padY);
+        if (n.shape === 'diamond') {
+            w = Math.max(w * 1.28, 108);
+            h = Math.max(h * 1.38, 62);
+        } else if (n.shape === 'circle') {
+            var diam = Math.max(w, h, 56);
+            w = diam;
+            h = diam;
+        } else if (n.shape === 'cylinder') {
+            h += 14;
+        } else if (n.shape === 'hexagon' || n.shape === 'parallelogram' || n.shape === 'parallelogram_alt') {
+            w += 22;
+        } else if (n.shape === 'subroutine') {
+            w += 18;
+        }
+        n.width = Math.round(w * 10) / 10;
+        n.height = Math.round(h * 10) / 10;
+    }
+
+    function renderFlowchartSVG(ast, themeName, uid) {
+        var pal = paletteFor(themeName);
+        var nodeKeys = ast.nodeOrder || Object.keys(ast.nodes);
+        if (nodeKeys.length === 0) return renderPlaceholderSVG('Empty flowchart', themeName);
+
+        for (var i = 0; i < nodeKeys.length; i++) {
+            sizeFlowNode(ast.nodes[nodeKeys[i]]);
+        }
+
+        // Map any node to its ancestor container at a given parent level
+        function ancestorAtParent(nodeId, parentSgId) {
+            var nd = ast.nodes[nodeId];
+            if (!nd) return null;
+            if (!nd.subgraphId) return parentSgId === null ? ('node:' + nodeId) : null;
+            var cur = nd.subgraphId;
+            while (cur) {
+                var sg = ast.subgraphs[cur];
+                if (!sg) return null;
+                if (sg.parentId === parentSgId) return 'sg:' + cur;
+                cur = sg.parentId;
+            }
+            return null;
+        }
+
+        function shiftSubtree(itemKey, dx, dy) {
+            if (itemKey.indexOf('node:') === 0) {
+                var nd = ast.nodes[itemKey.slice(5)];
+                if (nd) { nd.x += dx; nd.y += dy; }
+            } else if (itemKey.indexOf('sg:') === 0) {
+                var sg = ast.subgraphs[itemKey.slice(3)];
+                if (!sg) return;
+                sg.x += dx;
+                sg.y += dy;
+                for (var ni = 0; ni < sg.nodeIds.length; ni++) {
+                    ast.nodes[sg.nodeIds[ni]].x += dx;
+                    ast.nodes[sg.nodeIds[ni]].y += dy;
+                }
+                for (var ci = 0; ci < sg.childSubgraphs.length; ci++) {
+                    shiftSubtree('sg:' + sg.childSubgraphs[ci], dx, dy);
+                }
+            }
+        }
+
+        function layoutContainer(sgId, inheritedDir) {
+            var isRoot = sgId === null;
+            var sg = isRoot ? null : ast.subgraphs[sgId];
+            var dir = (!isRoot && sg.direction) ? sg.direction : inheritedDir;
+            var childSgs = isRoot ? ast.rootSubgraphs : sg.childSubgraphs;
+            var directNodes = isRoot
+                ? nodeKeys.filter(function (id) { return !ast.nodes[id].subgraphId; })
+                : sg.nodeIds;
+
+            // Recursively layout child subgraphs first (bottom-up sizing)
+            var layoutItems = [];
+            for (var c = 0; c < childSgs.length; c++) {
+                var csgId = childSgs[c];
+                layoutContainer(csgId, dir);
+                var csg = ast.subgraphs[csgId];
+                layoutItems.push({ id: 'sg:' + csgId, width: csg.width, height: csg.height, x: 0, y: 0 });
+            }
+            for (var n = 0; n < directNodes.length; n++) {
+                var dn = ast.nodes[directNodes[n]];
+                layoutItems.push({ id: 'node:' + dn.id, width: dn.width, height: dn.height, x: 0, y: 0 });
+            }
+
+            // Lift edges to this container level
+            var liftedEdges = [];
+            for (var e = 0; e < ast.edges.length; e++) {
+                var ed = ast.edges[e];
+                var a = ancestorAtParent(ed.from, sgId);
+                var b = ancestorAtParent(ed.to, sgId);
+                if (a && b && a !== b) liftedEdges.push([a, b]);
+            }
+
+            var dims = sugiyamaLayout(layoutItems, liftedEdges, dir, 54, 34);
+            var padX = isRoot ? 28 : 22;
+            var padTop = isRoot ? 28 : 38;
+            var padBottom = isRoot ? 28 : 22;
+            var titleMinW = isRoot ? 0 : (measureTextPx(sg.title, 12.5, true) + 38);
+
+            var contentW = Math.max(dims.width, titleMinW - padX * 2, 120);
+            var offsetX = (contentW - dims.width) / 2;
+
+            for (var k = 0; k < layoutItems.length; k++) {
+                var it = layoutItems[k];
+                shiftSubtree(it.id, padX + offsetX + it.x, padTop + it.y);
+            }
+
+            var totalW = contentW + padX * 2;
+            var totalH = Math.max(dims.height, 44) + padTop + padBottom;
+            if (!isRoot) {
+                sg.x = 0;
+                sg.y = 0;
+                sg.width = totalW;
+                sg.height = totalH;
+            }
+            return { width: totalW, height: totalH };
+        }
+
+        var canvas = layoutContainer(null, ast.direction);
+        var canvasW = Math.max(220, canvas.width);
+        var canvasH = Math.max(120, canvas.height);
+
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(canvasW) + ' ' + fmtNum(canvasH) + '" width="' + Math.round(canvasW) + '" height="' + Math.round(canvasH) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<defs>',
+            '  <marker id="mw-arr-' + uid + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">',
+            '    <path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="' + pal.edgeStroke + '"/>',
+            '  </marker>',
+            '</defs>',
+            '<rect x="0" y="0" width="' + fmtNum(canvasW) + '" height="' + fmtNum(canvasH) + '" fill="' + pal.bg + '" rx="6"/>'
+        ];
+
+        // Render subgraphs outer-to-inner
+        function renderSubgraphRecursive(sgId, depth) {
+            var sg = ast.subgraphs[sgId];
+            if (!sg) return;
+            var fill = sg.style.fill || pal.subgraphFills[depth % pal.subgraphFills.length];
+            var stroke = sg.style.stroke || pal.subgraphStroke;
+            var sw = sg.style['stroke-width'] || '1.4';
+            var titleCol = sg.style.color || pal.subgraphTitle;
+            svg.push('<g class="mermaid-subgraph" data-subgraph-id="' + escapeHtml(sg.id) + '">');
+            svg.push('<rect x="' + fmtNum(sg.x) + '" y="' + fmtNum(sg.y) + '" width="' + fmtNum(sg.width) + '" height="' + fmtNum(sg.height) + '" rx="8" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '" stroke-dasharray="' + (sg.style['stroke-dasharray'] || '5,3') + '"/>');
+            svg.push('<text x="' + fmtNum(sg.x + 12) + '" y="' + fmtNum(sg.y + 22) + '" font-size="12" font-weight="700" fill="' + titleCol + '">' + escapeHtml(sg.title) + '</text>');
+            svg.push('</g>');
+            for (var c = 0; c < sg.childSubgraphs.length; c++) {
+                renderSubgraphRecursive(sg.childSubgraphs[c], depth + 1);
+            }
+        }
+        for (var rs = 0; rs < ast.rootSubgraphs.length; rs++) {
+            renderSubgraphRecursive(ast.rootSubgraphs[rs], 0);
+        }
+
+        // Render edges
+        for (var ei = 0; ei < ast.edges.length; ei++) {
+            var e = ast.edges[ei];
+            var n1 = ast.nodes[e.from];
+            var n2 = ast.nodes[e.to];
+            if (!n1 || !n2) continue;
+
+            var swAttr = e.lineStyle === 'thick' ? '2.8' : '1.6';
+            var dashAttr = e.lineStyle === 'dotted' ? ' stroke-dasharray="5,4"' : '';
+            var endAttr = e.arrowEnd ? ' marker-end="url(#mw-arr-' + uid + ')"' : '';
+            var startAttr = e.arrowStart ? ' marker-start="url(#mw-arr-' + uid + ')"' : '';
+
+            var mx, my, dPath;
+            if (n1.id === n2.id) {
+                var sx = n1.x + n1.width;
+                var sy = n1.y + n1.height * 0.35;
+                var ex = n1.x + n1.width;
+                var ey = n1.y + n1.height * 0.72;
+                dPath = 'M ' + fmtNum(sx) + ' ' + fmtNum(sy) + ' C ' + fmtNum(sx + 34) + ' ' + fmtNum(sy - 18) + ', ' + fmtNum(ex + 34) + ' ' + fmtNum(ey + 18) + ', ' + fmtNum(ex) + ' ' + fmtNum(ey);
+                mx = sx + 30;
+                my = (sy + ey) / 2;
+            } else {
+                var c1x = n1.x + n1.width / 2;
+                var c1y = n1.y + n1.height / 2;
+                var c2x = n2.x + n2.width / 2;
+                var c2y = n2.y + n2.height / 2;
+                var p1 = clipToBoxBoundary(c1x, c1y, n1.width / 2, n1.height / 2, c2x, c2y);
+                var p2 = clipToBoxBoundary(c2x, c2y, n2.width / 2, n2.height / 2, c1x, c1y);
+                var dx = p2.x - p1.x;
+                var dy = p2.y - p1.y;
+                if (Math.abs(dy) >= Math.abs(dx)) {
+                    var cyMid = (p1.y + p2.y) / 2;
+                    dPath = 'M ' + fmtNum(p1.x) + ' ' + fmtNum(p1.y) + ' C ' + fmtNum(p1.x) + ' ' + fmtNum(cyMid) + ', ' + fmtNum(p2.x) + ' ' + fmtNum(cyMid) + ', ' + fmtNum(p2.x) + ' ' + fmtNum(p2.y);
+                } else {
+                    var cxMid = (p1.x + p2.x) / 2;
+                    dPath = 'M ' + fmtNum(p1.x) + ' ' + fmtNum(p1.y) + ' C ' + fmtNum(cxMid) + ' ' + fmtNum(p1.y) + ', ' + fmtNum(cxMid) + ' ' + fmtNum(p2.y) + ', ' + fmtNum(p2.x) + ' ' + fmtNum(p2.y);
+                }
+                mx = (p1.x + p2.x) / 2;
+                my = (p1.y + p2.y) / 2;
+            }
+
+            svg.push('<path d="' + dPath + '" fill="none" stroke="' + pal.edgeStroke + '" stroke-width="' + swAttr + '"' + dashAttr + startAttr + endAttr + '/>');
+
+            if (e.label) {
+                var elines = splitLabelLines(e.label, 28);
+                var elW = 24;
+                for (var li = 0; li < elines.length; li++) {
+                    elW = Math.max(elW, measureTextPx(elines[li], 10.5, false) + 14);
+                }
+                var elH = elines.length * 14 + 6;
+                svg.push('<rect x="' + fmtNum(mx - elW / 2) + '" y="' + fmtNum(my - elH / 2) + '" width="' + fmtNum(elW) + '" height="' + fmtNum(elH) + '" rx="4" fill="' + pal.edgeLabelBg + '" stroke="' + pal.edgeLabelBorder + '" stroke-width="1"/>');
+                if (elines.length === 1) {
+                    svg.push('<text x="' + fmtNum(mx) + '" y="' + fmtNum(my + 3.5) + '" font-size="10.5" font-weight="500" text-anchor="middle" fill="' + pal.edgeLabelText + '">' + escapeHtml(e.label) + '</text>');
+                } else {
+                    var eStartY = my - ((elines.length - 1) * 14) / 2 + 3.5;
+                    for (var lj = 0; lj < elines.length; lj++) {
+                        svg.push('<text x="' + fmtNum(mx) + '" y="' + fmtNum(eStartY + lj * 14) + '" font-size="10.5" font-weight="500" text-anchor="middle" fill="' + pal.edgeLabelText + '">' + escapeHtml(elines[lj]) + '</text>');
+                    }
+                }
+            }
+        }
+
+        // Render nodes
+        for (var ni = 0; ni < nodeKeys.length; ni++) {
+            var n = ast.nodes[nodeKeys[ni]];
+            var fill = n.style.fill || pal.nodeFill;
+            var stroke = n.style.stroke || pal.nodeStroke;
+            var sw = n.style['stroke-width'] || '1.6';
+            var textCol = n.style.color || pal.nodeText;
+            var fs = parseFloat(n.style['font-size']) || 12;
+            var fw = n.style['font-weight'] || '600';
+            var dash = n.style['stroke-dasharray'] ? ' stroke-dasharray="' + n.style['stroke-dasharray'] + '"' : '';
+            var cx = n.x + n.width / 2;
+            var cy = n.y + n.height / 2;
+
+            svg.push('<g class="mermaid-node" data-node-id="' + escapeHtml(n.id) + '">');
+            if (n.shape === 'diamond') {
+                var dPts = fmtNum(cx) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width) + ',' + fmtNum(cy) + ' ' + fmtNum(cx) + ',' + fmtNum(n.y + n.height) + ' ' + fmtNum(n.x) + ',' + fmtNum(cy);
+                svg.push('<polygon points="' + dPts + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            } else if (n.shape === 'hexagon') {
+                var inset = 14;
+                var hPts = fmtNum(n.x + inset) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width - inset) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width) + ',' + fmtNum(cy) + ' ' + fmtNum(n.x + n.width - inset) + ',' + fmtNum(n.y + n.height) + ' ' + fmtNum(n.x + inset) + ',' + fmtNum(n.y + n.height) + ' ' + fmtNum(n.x) + ',' + fmtNum(cy);
+                svg.push('<polygon points="' + hPts + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            } else if (n.shape === 'parallelogram') {
+                var sk = 12;
+                var pPts = fmtNum(n.x + sk) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width - sk) + ',' + fmtNum(n.y + n.height) + ' ' + fmtNum(n.x) + ',' + fmtNum(n.y + n.height);
+                svg.push('<polygon points="' + pPts + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            } else if (n.shape === 'parallelogram_alt') {
+                var sk2 = 12;
+                var paPts = fmtNum(n.x) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width - sk2) + ',' + fmtNum(n.y) + ' ' + fmtNum(n.x + n.width) + ',' + fmtNum(n.y + n.height) + ' ' + fmtNum(n.x + sk2) + ',' + fmtNum(n.y + n.height);
+                svg.push('<polygon points="' + paPts + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            } else if (n.shape === 'circle') {
+                svg.push('<circle cx="' + fmtNum(cx) + '" cy="' + fmtNum(cy) + '" r="' + fmtNum(n.width / 2) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            } else if (n.shape === 'cylinder') {
+                var rxC = n.width / 2;
+                var ryC = 7;
+                var topY = n.y + ryC;
+                var botY = n.y + n.height - ryC;
+                var cPath = 'M ' + fmtNum(n.x) + ' ' + fmtNum(topY) + ' L ' + fmtNum(n.x) + ' ' + fmtNum(botY) + ' A ' + fmtNum(rxC) + ' ' + fmtNum(ryC) + ' 0 0 0 ' + fmtNum(n.x + n.width) + ' ' + fmtNum(botY) + ' L ' + fmtNum(n.x + n.width) + ' ' + fmtNum(topY) + ' Z';
+                svg.push('<path d="' + cPath + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+                svg.push('<ellipse cx="' + fmtNum(cx) + '" cy="' + fmtNum(topY) + '" rx="' + fmtNum(rxC) + '" ry="' + fmtNum(ryC) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            } else if (n.shape === 'subroutine') {
+                svg.push('<rect x="' + fmtNum(n.x) + '" y="' + fmtNum(n.y) + '" width="' + fmtNum(n.width) + '" height="' + fmtNum(n.height) + '" rx="4" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+                svg.push('<line x1="' + fmtNum(n.x + 8) + '" y1="' + fmtNum(n.y) + '" x2="' + fmtNum(n.x + 8) + '" y2="' + fmtNum(n.y + n.height) + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>');
+                svg.push('<line x1="' + fmtNum(n.x + n.width - 8) + '" y1="' + fmtNum(n.y) + '" x2="' + fmtNum(n.x + n.width - 8) + '" y2="' + fmtNum(n.y + n.height) + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>');
+            } else {
+                var rx = n.shape === 'stadium' ? (n.height / 2) : (n.shape === 'round' ? 12 : 5);
+                svg.push('<rect x="' + fmtNum(n.x) + '" y="' + fmtNum(n.y) + '" width="' + fmtNum(n.width) + '" height="' + fmtNum(n.height) + '" rx="' + fmtNum(rx) + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"' + dash + '/>');
+            }
+
+            var lineH = Math.max(16, fs * 1.38);
+            var yShift = n.shape === 'cylinder' ? 4 : 0;
+            if (n.lines.length <= 1 && String(n.label).indexOf('\n') === -1 && !/<br\s*\/?>/i.test(String(n.label)) && String(n.label).indexOf('\x1f') === -1) {
+                svg.push('<text x="' + fmtNum(cx) + '" y="' + fmtNum(cy + yShift + fs * 0.35) + '" font-size="' + fmtNum(fs) + '" font-weight="' + fw + '" text-anchor="middle" fill="' + textCol + '">' + escapeHtml(n.label) + '</text>');
+            } else {
+                var tStartY = cy + yShift - ((n.lines.length - 1) * lineH) / 2 + fs * 0.35;
+                for (var tl = 0; tl < n.lines.length; tl++) {
+                    svg.push('<text x="' + fmtNum(cx) + '" y="' + fmtNum(tStartY + tl * lineH) + '" font-size="' + fmtNum(fs) + '" font-weight="' + fw + '" text-anchor="middle" fill="' + textCol + '">' + escapeHtml(n.lines[tl]) + '</text>');
+                }
+            }
+            svg.push('</g>');
+        }
+
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // 2. SEQUENCE DIAGRAM PARSER & SVG RENDERER
+    // =========================================================================
+
+    function parseSequence(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var lines = cleaned.split('\n');
+        var participants = {};
+        var pOrder = [];
+        var events = [];
+
+        function ensureP(pid, label, isActor) {
+            if (!participants[pid]) {
+                participants[pid] = { id: pid, label: label || pid, isActor: !!isActor };
+                pOrder.push(pid);
+            } else {
+                if (label) participants[pid].label = label;
+                if (isActor) participants[pid].isActor = true;
+            }
+        }
+
+        for (var i = 0; i < lines.length; i++) {
+            var s = lines[i].trim();
+            if (!s || s.indexOf('%%') === 0 || /^sequenceDiagram\b/i.test(s) || /^(?:autonumber|title)\b/i.test(s)) continue;
+
+            var mPa = s.match(/^(participant|actor)\s+([A-Za-z0-9_.\-]+)(?:\s+as\s+(.+))?$/i);
+            if (mPa) {
+                ensureP(mPa[2].trim(), mPa[3] ? unquoteLabel(mPa[3].trim()) : mPa[2].trim(), mPa[1].toLowerCase() === 'actor');
+                continue;
+            }
+
+            var mAct = s.match(/^(activate|deactivate)\s+([A-Za-z0-9_.\-]+)$/i);
+            if (mAct) {
+                ensureP(mAct[2].trim());
+                events.push({ kind: mAct[1].toLowerCase(), dst: mAct[2].trim() });
+                continue;
+            }
+
+            var mNote = s.match(/^Note\s+(left of|right of|over)\s+([^:]+?)\s*:\s*(.*)$/i);
+            if (mNote) {
+                var posRaw = mNote[1].toLowerCase();
+                var pos = posRaw.indexOf('left') !== -1 ? 'left' : (posRaw.indexOf('right') !== -1 ? 'right' : 'over');
+                var tgts = mNote[2].split(',').map(function (t) { return t.trim(); }).filter(Boolean);
+                for (var t = 0; t < tgts.length; t++) ensureP(tgts[t]);
+                events.push({ kind: 'note', position: pos, targets: tgts, text: mNote[3].trim() });
+                continue;
+            }
+
+            var mFr = s.match(/^(loop|alt|opt|par|critical|break|rect)\b\s*(.*)$/i);
+            if (mFr) {
+                events.push({ kind: 'frame_start', frameType: mFr[1].toLowerCase(), text: mFr[2].trim() });
+                continue;
+            }
+
+            var mElse = s.match(/^(else|and|option)\b\s*(.*)$/i);
+            if (mElse) {
+                events.push({ kind: 'frame_else', frameType: mElse[1].toLowerCase(), text: mElse[2].trim() });
+                continue;
+            }
+
+            if (/^end$/i.test(s)) {
+                events.push({ kind: 'frame_end' });
+                continue;
+            }
+
+            var mMsg = s.match(/^([A-Za-z0-9_.\-]+?)\s*(-->>|->>|-->|->|--x|-x|--\)|-\))\s*([+-])?\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)\s*:\s*(.*)$/);
+            if (mMsg) {
+                var src = mMsg[1].trim();
+                var arr = mMsg[2].trim();
+                var actFlag = mMsg[3] || '';
+                var dst = mMsg[4].trim();
+                var txt = mMsg[5].trim();
+                ensureP(src);
+                ensureP(dst);
+                events.push({
+                    kind: 'message',
+                    src: src,
+                    dst: dst,
+                    arrow: arr,
+                    text: txt,
+                    activateDelta: actFlag === '+' ? 1 : (actFlag === '-' ? -1 : 0)
+                });
+            }
+        }
+
+        return {
+            participants: pOrder.map(function (id) { return participants[id]; }),
+            events: events
+        };
+    }
+
+    function renderSequenceDiagramSVG(code, themeName, uid) {
+        var pal = paletteFor(themeName);
+        var parsed = parseSequence(code);
+        var parts = parsed.participants;
+        var events = parsed.events;
+        if (parts.length === 0) return renderPlaceholderSVG('Empty sequenceDiagram', themeName);
+
+        var hasActor = parts.some(function (pt) { return pt.isActor; });
+        var topHdrH = hasActor ? 68 : 42;
+        var partWidths = [];
+        var partX = {};
+        var curX = 36;
+        var colGap = 48;
+        var i;
+
+        for (i = 0; i < parts.length; i++) {
+            var pw = Math.max(106, measureTextPx(parts[i].label, 12, true) + 28);
+            partWidths.push(pw);
+            partX[parts[i].id] = curX + pw / 2;
+            curX += pw + colGap;
+        }
+        var totalW = Math.max(340, curX - colGap + 36);
+
+        // First pass: layout Y coordinates for events, frames, and activations
+        var y = 20 + topHdrH + 22;
+        var frameStack = [];
+        var closedFrames = [];
+        var activeStack = {};
+        var activeSpans = [];
+        var drawOps = [];
+
+        for (i = 0; i < events.length; i++) {
+            var ev = events[i];
+            if (ev.kind === 'frame_start') {
+                y += 8;
+                var fObj = {
+                    frameType: ev.frameType,
+                    text: ev.text,
+                    depth: frameStack.length,
+                    yStart: y,
+                    yEnd: y + 36,
+                    dividers: []
+                };
+                frameStack.push(fObj);
+                y += 30;
+            } else if (ev.kind === 'frame_else') {
+                if (frameStack.length > 0) {
+                    y += 8;
+                    frameStack[frameStack.length - 1].dividers.push({ y: y, label: ev.text, kind: ev.frameType });
+                    y += 24;
+                }
+            } else if (ev.kind === 'frame_end') {
+                if (frameStack.length > 0) {
+                    var doneF = frameStack.pop();
+                    doneF.yEnd = y + 8;
+                    closedFrames.push(doneF);
+                    y += 18;
+                }
+            } else if (ev.kind === 'activate') {
+                activeStack[ev.dst] = activeStack[ev.dst] || [];
+                activeStack[ev.dst].push(y - 10);
+            } else if (ev.kind === 'deactivate') {
+                if (activeStack[ev.dst] && activeStack[ev.dst].length > 0) {
+                    activeSpans.push({ pid: ev.dst, y1: activeStack[ev.dst].pop(), y2: y });
+                }
+            } else if (ev.kind === 'note') {
+                var nLines = splitLabelLines(ev.text, 34);
+                var nH = Math.max(28, nLines.length * 15 + 12);
+                drawOps.push({ kind: 'note', ev: ev, lines: nLines, y: y, h: nH });
+                y += nH + 16;
+            } else if (ev.kind === 'message') {
+                var isSelf = ev.src === ev.dst;
+                var msgY = y + 10;
+                drawOps.push({ kind: 'message', m: ev, y: msgY, isSelf: isSelf });
+                if (ev.activateDelta > 0) {
+                    activeStack[ev.dst] = activeStack[ev.dst] || [];
+                    activeStack[ev.dst].push(msgY);
+                } else if (ev.activateDelta < 0 && activeStack[ev.src] && activeStack[ev.src].length > 0) {
+                    activeSpans.push({ pid: ev.src, y1: activeStack[ev.src].pop(), y2: msgY });
+                }
+                y += isSelf ? 48 : 38;
+            }
+        }
+
+        // Close any unclosed frames/activations gracefully
+        while (frameStack.length > 0) {
+            var remF = frameStack.pop();
+            remF.yEnd = y + 8;
+            closedFrames.push(remF);
+            y += 12;
+        }
+        Object.keys(activeStack).forEach(function (pid) {
+            while (activeStack[pid].length > 0) {
+                activeSpans.push({ pid: pid, y1: activeStack[pid].pop(), y2: y });
+            }
+        });
+
+        var lifelineEndY = y + 14;
+        var totalH = lifelineEndY + 26;
+
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(totalW) + ' ' + fmtNum(totalH) + '" width="' + Math.round(totalW) + '" height="' + Math.round(totalH) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<defs>',
+            '  <marker id="mw-seq-arr-' + uid + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="' + pal.edgeStroke + '"/></marker>',
+            '  <marker id="mw-seq-open-' + uid + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="' + pal.edgeStroke + '" stroke-width="1.6"/></marker>',
+            '</defs>',
+            '<rect x="0" y="0" width="' + fmtNum(totalW) + '" height="' + fmtNum(totalH) + '" fill="' + pal.bg + '" rx="6"/>'
+        ];
+
+        // Frames (behind lifelines/messages)
+        for (i = 0; i < closedFrames.length; i++) {
+            var fr = closedFrames[i];
+            var inset = 14 + fr.depth * 10;
+            var fx = inset;
+            var fw = totalW - inset * 2;
+            var fh = Math.max(30, fr.yEnd - fr.yStart);
+            var tagTxt = fr.frameType.toUpperCase();
+            var tagW = Math.max(44, measureTextPx(tagTxt, 10, true) + 16);
+            svg.push('<rect x="' + fmtNum(fx) + '" y="' + fmtNum(fr.yStart) + '" width="' + fmtNum(fw) + '" height="' + fmtNum(fh) + '" rx="4" fill="' + pal.frameFill + '" fill-opacity="' + pal.frameFillOpacity + '" stroke="' + pal.frameStroke + '" stroke-width="1.3"/>');
+            svg.push('<polygon points="' + fmtNum(fx) + ',' + fmtNum(fr.yStart) + ' ' + fmtNum(fx + tagW) + ',' + fmtNum(fr.yStart) + ' ' + fmtNum(fx + tagW) + ',' + fmtNum(fr.yStart + 14) + ' ' + fmtNum(fx + tagW - 6) + ',' + fmtNum(fr.yStart + 20) + ' ' + fmtNum(fx) + ',' + fmtNum(fr.yStart + 20) + '" fill="' + pal.frameBadgeFill + '"/>');
+            svg.push('<text x="' + fmtNum(fx + tagW / 2 - 2) + '" y="' + fmtNum(fr.yStart + 13.5) + '" font-size="10" font-weight="700" text-anchor="middle" fill="' + pal.frameBadgeText + '">' + escapeHtml(tagTxt) + '</text>');
+            if (fr.text) {
+                svg.push('<text x="' + fmtNum(fx + tagW + 8) + '" y="' + fmtNum(fr.yStart + 14) + '" font-size="10.5" font-weight="600" fill="' + pal.nodeText + '">[' + escapeHtml(fr.text) + ']</text>');
+            }
+            for (var d = 0; d < fr.dividers.length; d++) {
+                var dv = fr.dividers[d];
+                svg.push('<line x1="' + fmtNum(fx) + '" y1="' + fmtNum(dv.y) + '" x2="' + fmtNum(fx + fw) + '" y2="' + fmtNum(dv.y) + '" stroke="' + pal.frameStroke + '" stroke-width="1.1" stroke-dasharray="4,3"/>');
+                if (dv.label) {
+                    svg.push('<text x="' + fmtNum(fx + 10) + '" y="' + fmtNum(dv.y + 14) + '" font-size="10.5" font-weight="600" fill="' + pal.mutedText + '">[' + escapeHtml(dv.kind + ': ' + dv.label) + ']</text>');
+                }
+            }
+        }
+
+        // Lifelines & Participant headers
+        for (i = 0; i < parts.length; i++) {
+            var part = parts[i];
+            var p = part.label;
+            var px = partX[part.id];
+            var pwBox = partWidths[i];
+            var lineStartY = 20 + topHdrH;
+            svg.push('<line x1="' + fmtNum(px) + '" y1="' + fmtNum(lineStartY) + '" x2="' + fmtNum(px) + '" y2="' + fmtNum(lifelineEndY) + '" stroke="' + pal.lifeline + '" stroke-dasharray="5,4" stroke-width="1.3"/>');
+
+            if (part.isActor) {
+                var cyHead = 28;
+                svg.push('<circle cx="' + fmtNum(px) + '" cy="' + fmtNum(cyHead) + '" r="8" fill="' + pal.nodeFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                svg.push('<line x1="' + fmtNum(px) + '" y1="' + fmtNum(cyHead + 8) + '" x2="' + fmtNum(px) + '" y2="' + fmtNum(cyHead + 26) + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                svg.push('<line x1="' + fmtNum(px - 11) + '" y1="' + fmtNum(cyHead + 15) + '" x2="' + fmtNum(px + 11) + '" y2="' + fmtNum(cyHead + 15) + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                svg.push('<line x1="' + fmtNum(px) + '" y1="' + fmtNum(cyHead + 26) + '" x2="' + fmtNum(px - 9) + '" y2="' + fmtNum(cyHead + 38) + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                svg.push('<line x1="' + fmtNum(px) + '" y1="' + fmtNum(cyHead + 26) + '" x2="' + fmtNum(px + 9) + '" y2="' + fmtNum(cyHead + 38) + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                svg.push('<text x="' + fmtNum(px) + '" y="' + fmtNum(lineStartY - 4) + '" font-size="11.5" font-weight="700" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(p) + '</text>');
+            } else {
+                var boxY = lineStartY - 36;
+                svg.push('<rect x="' + fmtNum(px - pwBox / 2) + '" y="' + fmtNum(boxY) + '" width="' + fmtNum(pwBox) + '" height="36" rx="5" fill="' + pal.nodeFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.5"/>');
+                svg.push('<text x="' + fmtNum(px) + '" y="' + fmtNum(boxY + 22) + '" font-size="12" font-weight="600" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(p) + '</text>');
+            }
+        }
+
+        // Activation bars
+        for (i = 0; i < activeSpans.length; i++) {
+            var sp = activeSpans[i];
+            var ax = partX[sp.pid];
+            if (ax !== undefined) {
+                svg.push('<rect x="' + fmtNum(ax - 5) + '" y="' + fmtNum(sp.y1) + '" width="10" height="' + fmtNum(Math.max(14, sp.y2 - sp.y1)) + '" rx="2" fill="' + pal.activationFill + '" stroke="' + pal.activationStroke + '" stroke-width="1.2"/>');
+            }
+        }
+
+        // Messages & Notes
+        for (i = 0; i < drawOps.length; i++) {
+            var op = drawOps[i];
+            if (op.kind === 'message') {
+                var m = op.m;
+                var x1 = partX[m.src];
+                var x2 = partX[m.dst];
+                var isDashed = m.arrow.indexOf('--') === 0;
+                var isOpen = m.arrow === '->' || m.arrow === '-->' || m.arrow === '-)' || m.arrow === '--)';
+                var dash = isDashed ? ' stroke-dasharray="5,4"' : '';
+                var marker = isOpen ? 'url(#mw-seq-open-' + uid + ')' : 'url(#mw-seq-arr-' + uid + ')';
+
+                if (op.isSelf) {
+                    var sd = 'M ' + fmtNum(x1) + ' ' + fmtNum(op.y) + ' L ' + fmtNum(x1 + 38) + ' ' + fmtNum(op.y) + ' L ' + fmtNum(x1 + 38) + ' ' + fmtNum(op.y + 22) + ' L ' + fmtNum(x1 + 2) + ' ' + fmtNum(op.y + 22);
+                    svg.push('<path d="' + sd + '" fill="none" stroke="' + pal.edgeStroke + '" stroke-width="1.6"' + dash + ' marker-end="' + marker + '"/>');
+                    svg.push('<text x="' + fmtNum(x1 + 44) + '" y="' + fmtNum(op.y + 14) + '" font-size="11" font-weight="500" text-anchor="start" fill="' + pal.nodeText + '">' + escapeHtml(m.text) + '</text>');
+                } else {
+                    svg.push('<line x1="' + fmtNum(x1) + '" y1="' + fmtNum(op.y) + '" x2="' + fmtNum(x2) + '" y2="' + fmtNum(op.y) + '" stroke="' + pal.edgeStroke + '" stroke-width="1.6"' + dash + ' marker-end="' + marker + '"/>');
+                    svg.push('<text x="' + fmtNum((x1 + x2) / 2) + '" y="' + fmtNum(op.y - 6) + '" font-size="11" font-weight="500" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(m.text) + '</text>');
+                }
+            } else if (op.kind === 'note') {
+                var nev = op.ev;
+                var maxNW = 90;
+                for (var nl = 0; nl < op.lines.length; nl++) {
+                    maxNW = Math.max(maxNW, measureTextPx(op.lines[nl], 10.5, false) + 20);
+                }
+                var nx;
+                if (nev.position === 'left') {
+                    nx = Math.max(12, partX[nev.targets[0]] - maxNW - 14);
+                } else if (nev.position === 'right') {
+                    nx = Math.min(totalW - maxNW - 12, partX[nev.targets[0]] + 14);
+                } else {
+                    var minTX = Infinity;
+                    var maxTX = -Infinity;
+                    for (var ti = 0; ti < nev.targets.length; ti++) {
+                        var tx = partX[nev.targets[ti]];
+                        if (tx < minTX) minTX = tx;
+                        if (tx > maxTX) maxTX = tx;
+                    }
+                    if (nev.targets.length > 1) {
+                        maxNW = Math.max(maxNW, (maxTX - minTX) + 56);
+                    }
+                    nx = (minTX + maxTX) / 2 - maxNW / 2;
+                    nx = Math.max(12, Math.min(totalW - maxNW - 12, nx));
+                }
+                var fold = 8;
+                var npPts = fmtNum(nx) + ',' + fmtNum(op.y) + ' ' + fmtNum(nx + maxNW - fold) + ',' + fmtNum(op.y) + ' ' + fmtNum(nx + maxNW) + ',' + fmtNum(op.y + fold) + ' ' + fmtNum(nx + maxNW) + ',' + fmtNum(op.y + op.h) + ' ' + fmtNum(nx) + ',' + fmtNum(op.y + op.h);
+                svg.push('<polygon points="' + npPts + '" fill="' + pal.noteFill + '" stroke="' + pal.noteStroke + '" stroke-width="1.2"/>');
+                var nyBase = op.y + (op.h - (op.lines.length - 1) * 15) / 2 + 4;
+                for (var nj = 0; nj < op.lines.length; nj++) {
+                    svg.push('<text x="' + fmtNum(nx + maxNW / 2) + '" y="' + fmtNum(nyBase + nj * 15) + '" font-size="10.5" text-anchor="middle" fill="' + pal.noteText + '">' + escapeHtml(op.lines[nj]) + '</text>');
+                }
+            }
+        }
+
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // 3. STATE DIAGRAM (v1 / v2) PARSER & COMPOSITE SVG RENDERER
+    // =========================================================================
+
+    function parseStateDiagram(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var lines = cleaned.split('\n');
+        var direction = 'TD';
+        var states = {};
+        var edges = [];
+        var rootStates = [];
+        var compStack = [];
+        var pseudoCounter = 0;
+
+        function ensureState(sid, label, kind) {
+            var parent = compStack.length > 0 ? compStack[compStack.length - 1] : null;
+            if (!states[sid]) {
+                states[sid] = {
+                    id: sid,
+                    label: label !== null && label !== undefined ? label : sid,
+                    kind: kind || 'state',
+                    descriptions: [],
+                    parentId: parent,
+                    isComposite: false,
+                    childStates: [],
+                    x: 0, y: 0, width: 110, height: 42
+                };
+                if (parent) {
+                    if (states[parent].childStates.indexOf(sid) === -1) states[parent].childStates.push(sid);
+                } else if (rootStates.indexOf(sid) === -1) {
+                    rootStates.push(sid);
+                }
+            } else {
+                if (label !== null && label !== undefined) states[sid].label = label;
+                if (kind && kind !== 'state') states[sid].kind = kind;
+            }
+            return states[sid];
+        }
+
+        function resolveEndpoint(tok, isSrc) {
+            var t = tok.trim();
+            if (t === '[*]') {
+                pseudoCounter++;
+                var ptag = compStack.length > 0 ? compStack[compStack.length - 1] : 'root';
+                var k = isSrc ? 'start' : 'end';
+                var pid = '__' + k + '_' + ptag + '_' + pseudoCounter;
+                ensureState(pid, '', k);
+                return pid;
+            }
+            ensureState(t, null, 'state');
+            return t;
+        }
+
+        for (var i = 0; i < lines.length; i++) {
+            var s = lines[i].trim();
+            if (!s || s.indexOf('%%') === 0 || /^stateDiagram(?:-v2)?\b/i.test(s) || /^note\b/i.test(s) || /^end note$/i.test(s)) continue;
+
+            var mDir = s.match(/^direction\s+(TD|TB|BT|LR|RL)\b/i);
+            if (mDir) {
+                direction = mDir[1].toUpperCase() === 'TB' ? 'TD' : mDir[1].toUpperCase();
+                continue;
+            }
+            if (s === '}') {
+                if (compStack.length > 0) compStack.pop();
+                continue;
+            }
+            var mCompAs = s.match(/^state\s+"([^"]+)"\s+as\s+([A-Za-z0-9_.\-]+)\s*\{$/i);
+            if (mCompAs) {
+                var ca = ensureState(mCompAs[2].trim(), mCompAs[1].trim(), 'state');
+                ca.isComposite = true;
+                compStack.push(ca.id);
+                continue;
+            }
+            var mComp = s.match(/^state\s+([A-Za-z0-9_.\-]+)\s*\{$/i);
+            if (mComp) {
+                var cm = ensureState(mComp[1].trim(), null, 'state');
+                cm.isComposite = true;
+                compStack.push(cm.id);
+                continue;
+            }
+            var mStereo = s.match(/^state\s+([A-Za-z0-9_.\-]+)\s+<<(choice|fork|join)>>$/i);
+            if (mStereo) {
+                ensureState(mStereo[1].trim(), '', mStereo[2].toLowerCase());
+                continue;
+            }
+            var mAlias = s.match(/^state\s+"([^"]+)"\s+as\s+([A-Za-z0-9_.\-]+)$/i);
+            if (mAlias) {
+                ensureState(mAlias[2].trim(), mAlias[1].trim(), 'state');
+                continue;
+            }
+            var mTr = s.match(/^(\[\*\]|[A-Za-z0-9_.\-]+?)\s*(?:-->|->)\s*(\[\*\]|[A-Za-z0-9_.][A-Za-z0-9_.\-]*)(?:\s*:\s*(.*))?$/);
+            if (mTr) {
+                edges.push({
+                    src: resolveEndpoint(mTr[1], true),
+                    dst: resolveEndpoint(mTr[2], false),
+                    label: (mTr[3] || '').trim()
+                });
+                continue;
+            }
+            var mDesc = s.match(/^([A-Za-z0-9_.\-]+)\s*:\s*(.+)$/);
+            if (mDesc) {
+                ensureState(mDesc[1].trim(), null, 'state').descriptions.push(mDesc[2].trim());
+            }
+        }
+
+        return { direction: direction, states: states, edges: edges, rootStates: rootStates };
+    }
+
+    function renderStateDiagramSVG(code, themeName, uid) {
+        var pal = paletteFor(themeName);
+        var parsed = parseStateDiagram(code);
+        var states = parsed.states;
+        var edges = parsed.edges;
+        var rootStates = parsed.rootStates;
+        if (Object.keys(states).length === 0) return renderPlaceholderSVG('Empty stateDiagram', themeName);
+
+        function shiftState(sid, dx, dy) {
+            var st = states[sid];
+            if (!st) return;
+            st.x += dx;
+            st.y += dy;
+            for (var c = 0; c < st.childStates.length; c++) shiftState(st.childStates[c], dx, dy);
+        }
+
+        function ancestorAt(sid, parentId) {
+            var cur = sid;
+            while (cur && states[cur]) {
+                if (states[cur].parentId === parentId) return cur;
+                cur = states[cur].parentId;
+            }
+            return null;
+        }
+
+        function layoutScope(parentId) {
+            var children = parentId === null ? rootStates : states[parentId].childStates;
+            var items = [];
+            for (var i = 0; i < children.length; i++) {
+                var st = states[children[i]];
+                if (st.isComposite && st.childStates.length > 0) {
+                    layoutScope(st.id);
+                } else if (st.kind === 'start' || st.kind === 'end') {
+                    st.width = 22;
+                    st.height = 22;
+                } else if (st.kind === 'choice') {
+                    st.width = 34;
+                    st.height = 34;
+                } else if (st.kind === 'fork' || st.kind === 'join') {
+                    st.width = 68;
+                    st.height = 10;
+                } else {
+                    var w = Math.max(92, measureTextPx(st.label, 12, true) + 30);
+                    for (var d = 0; d < st.descriptions.length; d++) {
+                        w = Math.max(w, measureTextPx(st.descriptions[d], 10.5, false) + 26);
+                    }
+                    var h = st.descriptions.length > 0 ? (34 + st.descriptions.length * 16 + 10) : 40;
+                    st.width = w;
+                    st.height = h;
+                }
+                items.push({ id: st.id, width: st.width, height: st.height, x: 0, y: 0 });
+            }
+
+            var scopeEdges = [];
+            for (var e = 0; e < edges.length; e++) {
+                var a = ancestorAt(edges[e].src, parentId);
+                var b = ancestorAt(edges[e].dst, parentId);
+                if (a && b && a !== b) scopeEdges.push([a, b]);
+            }
+
+            var dims = sugiyamaLayout(items, scopeEdges, parsed.direction, 50, 32);
+            var padX = parentId === null ? 28 : 20;
+            var padTop = parentId === null ? 28 : 38;
+            var padBot = parentId === null ? 28 : 20;
+            var titleW = parentId === null ? 0 : (measureTextPx(states[parentId].label, 12, true) + 34);
+            var contentW = Math.max(dims.width, titleW - padX * 2, 100);
+            var offX = (contentW - dims.width) / 2;
+
+            for (var k = 0; k < items.length; k++) {
+                shiftState(items[k].id, padX + offX + items[k].x, padTop + items[k].y);
+            }
+
+            var tw = contentW + padX * 2;
+            var th = Math.max(dims.height, 44) + padTop + padBot;
+            if (parentId !== null) {
+                states[parentId].x = 0;
+                states[parentId].y = 0;
+                states[parentId].width = tw;
+                states[parentId].height = th;
+            }
+            return { width: tw, height: th };
+        }
+
+        var canvas = layoutScope(null);
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(canvas.width) + ' ' + fmtNum(canvas.height) + '" width="' + Math.round(canvas.width) + '" height="' + Math.round(canvas.height) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<defs><marker id="mw-st-arr-' + uid + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1.2 L 10 5 L 0 8.8 z" fill="' + pal.edgeStroke + '"/></marker></defs>',
+            '<rect x="0" y="0" width="' + fmtNum(canvas.width) + '" height="' + fmtNum(canvas.height) + '" fill="' + pal.bg + '" rx="6"/>'
+        ];
+
+        function drawStateRecursive(sid) {
+            var st = states[sid];
+            var cx = st.x + st.width / 2;
+            var cy = st.y + st.height / 2;
+            if (st.isComposite) {
+                svg.push('<rect x="' + fmtNum(st.x) + '" y="' + fmtNum(st.y) + '" width="' + fmtNum(st.width) + '" height="' + fmtNum(st.height) + '" rx="10" fill="' + pal.stateCompFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                svg.push('<line x1="' + fmtNum(st.x) + '" y1="' + fmtNum(st.y + 28) + '" x2="' + fmtNum(st.x + st.width) + '" y2="' + fmtNum(st.y + 28) + '" stroke="' + pal.divider + '" stroke-width="1.1"/>');
+                svg.push('<text x="' + fmtNum(cx) + '" y="' + fmtNum(st.y + 18.5) + '" font-size="12" font-weight="700" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(st.label) + '</text>');
+                for (var c = 0; c < st.childStates.length; c++) drawStateRecursive(st.childStates[c]);
+            } else if (st.kind === 'start') {
+                svg.push('<circle cx="' + fmtNum(cx) + '" cy="' + fmtNum(cy) + '" r="9" fill="' + pal.stateDot + '"/>');
+            } else if (st.kind === 'end') {
+                svg.push('<circle cx="' + fmtNum(cx) + '" cy="' + fmtNum(cy) + '" r="10" fill="none" stroke="' + pal.stateDot + '" stroke-width="2"/>');
+                svg.push('<circle cx="' + fmtNum(cx) + '" cy="' + fmtNum(cy) + '" r="5.5" fill="' + pal.stateDot + '"/>');
+            } else if (st.kind === 'choice') {
+                var pts = fmtNum(cx) + ',' + fmtNum(st.y) + ' ' + fmtNum(st.x + st.width) + ',' + fmtNum(cy) + ' ' + fmtNum(cx) + ',' + fmtNum(st.y + st.height) + ' ' + fmtNum(st.x) + ',' + fmtNum(cy);
+                svg.push('<polygon points="' + pts + '" fill="' + pal.nodeFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+            } else if (st.kind === 'fork' || st.kind === 'join') {
+                svg.push('<rect x="' + fmtNum(st.x) + '" y="' + fmtNum(st.y) + '" width="' + fmtNum(st.width) + '" height="' + fmtNum(st.height) + '" rx="3" fill="' + pal.stateDot + '"/>');
+            } else {
+                svg.push('<rect x="' + fmtNum(st.x) + '" y="' + fmtNum(st.y) + '" width="' + fmtNum(st.width) + '" height="' + fmtNum(st.height) + '" rx="10" fill="' + pal.nodeFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+                if (st.descriptions.length > 0) {
+                    svg.push('<text x="' + fmtNum(cx) + '" y="' + fmtNum(st.y + 20) + '" font-size="12" font-weight="700" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(st.label) + '</text>');
+                    svg.push('<line x1="' + fmtNum(st.x) + '" y1="' + fmtNum(st.y + 28) + '" x2="' + fmtNum(st.x + st.width) + '" y2="' + fmtNum(st.y + 28) + '" stroke="' + pal.divider + '" stroke-width="1"/>');
+                    for (var d = 0; d < st.descriptions.length; d++) {
+                        svg.push('<text x="' + fmtNum(st.x + 12) + '" y="' + fmtNum(st.y + 44 + d * 16) + '" font-size="10.5" fill="' + pal.mutedText + '">' + escapeHtml(st.descriptions[d]) + '</text>');
+                    }
+                } else {
+                    svg.push('<text x="' + fmtNum(cx) + '" y="' + fmtNum(cy + 4) + '" font-size="12" font-weight="600" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(st.label) + '</text>');
+                }
+            }
+        }
+
+        for (var r = 0; r < rootStates.length; r++) drawStateRecursive(rootStates[r]);
+
+        // Render transitions
+        for (var ei = 0; ei < edges.length; ei++) {
+            var ed = edges[ei];
+            var s1 = states[ed.src];
+            var s2 = states[ed.dst];
+            if (!s1 || !s2) continue;
+            var c1x = s1.x + s1.width / 2, c1y = s1.y + s1.height / 2;
+            var c2x = s2.x + s2.width / 2, c2y = s2.y + s2.height / 2;
+            var p1 = clipToBoxBoundary(c1x, c1y, s1.width / 2, s1.height / 2, c2x, c2y);
+            var p2 = clipToBoxBoundary(c2x, c2y, s2.width / 2, s2.height / 2, c1x, c1y);
+            var cyM = (p1.y + p2.y) / 2;
+            svg.push('<path d="M ' + fmtNum(p1.x) + ' ' + fmtNum(p1.y) + ' C ' + fmtNum(p1.x) + ' ' + fmtNum(cyM) + ', ' + fmtNum(p2.x) + ' ' + fmtNum(cyM) + ', ' + fmtNum(p2.x) + ' ' + fmtNum(p2.y) + '" fill="none" stroke="' + pal.edgeStroke + '" stroke-width="1.6" marker-end="url(#mw-st-arr-' + uid + ')"/>');
+            if (ed.label) {
+                var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+                var lw = measureTextPx(ed.label, 10.5, false) + 14;
+                svg.push('<rect x="' + fmtNum(mx - lw / 2) + '" y="' + fmtNum(my - 9) + '" width="' + fmtNum(lw) + '" height="18" rx="4" fill="' + pal.edgeLabelBg + '" stroke="' + pal.edgeLabelBorder + '" stroke-width="1"/>');
+                svg.push('<text x="' + fmtNum(mx) + '" y="' + fmtNum(my + 3.5) + '" font-size="10.5" text-anchor="middle" fill="' + pal.edgeLabelText + '">' + escapeHtml(ed.label) + '</text>');
+            }
+        }
+
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // 4. CLASS DIAGRAM PARSER & 3-COMPARTMENT UML SVG RENDERER
+    // =========================================================================
+
+    var CLASS_REL_RE = /^([A-Za-z0-9_~]+)\s*(?:"([^"]*)")?\s*(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o|-->|<--|\.\.>|\.\.|<\.\.|--)\s*(?:"([^"]*)")?\s*([A-Za-z0-9_~]+)(?:\s*:\s*(.*))?$/;
+
+    function parseClassDiagram(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var lines = cleaned.split('\n');
+        var direction = 'TD';
+        var classes = {};
+        var classOrder = [];
+        var rels = [];
+        var curClass = null;
+
+        function ensureCls(name, display) {
+            var key = name.trim();
+            if (!classes[key]) {
+                classes[key] = {
+                    name: key,
+                    displayName: display || key,
+                    stereotypes: [],
+                    fields: [],
+                    methods: [],
+                    x: 0, y: 0, width: 150, height: 70
+                };
+                classOrder.push(key);
+            } else if (display) {
+                classes[key].displayName = display;
+            }
+            return classes[key];
+        }
+
+        function addMember(cObj, member) {
+            var m = member.trim();
+            if (!m) return;
+            var mSt = m.match(/^<<([^>]+)>>$/);
+            if (mSt) {
+                var stLbl = mSt[1].trim();
+                if (cObj.stereotypes.indexOf(stLbl) === -1) cObj.stereotypes.push(stLbl);
+                return;
+            }
+            if (m.indexOf('(') !== -1 && m.indexOf(')') !== -1) cObj.methods.push(m);
+            else cObj.fields.push(m);
+        }
+
+        for (var i = 0; i < lines.length; i++) {
+            var s = lines[i].trim();
+            if (!s || s.indexOf('%%') === 0 || /^classDiagram\b/i.test(s)) continue;
+            var mDir = s.match(/^direction\s+(TD|TB|BT|LR|RL)\b/i);
+            if (mDir) {
+                direction = mDir[1].toUpperCase() === 'TB' ? 'TD' : mDir[1].toUpperCase();
+                continue;
+            }
+            if (curClass) {
+                if (s === '}') curClass = null;
+                else addMember(curClass, s);
+                continue;
+            }
+            var mOpen = s.match(/^class\s+([A-Za-z0-9_~]+)(?:\s*\["([^"]+)"\])?\s*\{$/);
+            if (mOpen) { curClass = ensureCls(mOpen[1], mOpen[2]); continue; }
+            var mSingle = s.match(/^class\s+([A-Za-z0-9_~]+)(?:\s*\["([^"]+)"\])?(?:\s*\{\s*\})?$/);
+            if (mSingle) { ensureCls(mSingle[1], mSingle[2]); continue; }
+            var mExt = s.match(/^<<([^>]+)>>\s+([A-Za-z0-9_~]+)$/);
+            if (mExt) {
+                var ec = ensureCls(mExt[2]);
+                if (ec.stereotypes.indexOf(mExt[1].trim()) === -1) ec.stereotypes.push(mExt[1].trim());
+                continue;
+            }
+            var mRel = CLASS_REL_RE.exec(s);
+            if (mRel) {
+                ensureCls(mRel[1]);
+                ensureCls(mRel[5]);
+                rels.push({
+                    left: mRel[1],
+                    leftCard: mRel[2] || '',
+                    op: mRel[3],
+                    rightCard: mRel[4] || '',
+                    right: mRel[5],
+                    label: (mRel[6] || '').trim()
+                });
+                continue;
+            }
+            var mMem = s.match(/^([A-Za-z0-9_~]+)\s*:\s*(.+)$/);
+            if (mMem) addMember(ensureCls(mMem[1]), mMem[2]);
+        }
+        return { direction: direction, classes: classes, classOrder: classOrder, rels: rels };
+    }
+
+    function renderClassDiagramSVG(code, themeName, uid) {
+        var pal = paletteFor(themeName);
+        var parsed = parseClassDiagram(code);
+        var classOrder = parsed.classOrder;
+        if (classOrder.length === 0) return renderPlaceholderSVG('Empty classDiagram', themeName);
+
+        var items = [];
+        var i;
+        for (i = 0; i < classOrder.length; i++) {
+            var c = parsed.classes[classOrder[i]];
+            var w = Math.max(144, measureTextPx(c.displayName, 12.5, true) + 32);
+            for (var s = 0; s < c.stereotypes.length; s++) w = Math.max(w, measureTextPx('\u00AB' + c.stereotypes[s] + '\u00BB', 10.5, false) + 24);
+            for (var f = 0; f < c.fields.length; f++) w = Math.max(w, measureTextPx(c.fields[f], 11, false) + 28);
+            for (var m = 0; m < c.methods.length; m++) w = Math.max(w, measureTextPx(c.methods[m], 11, false) + 28);
+            var hdrH = 30 + c.stereotypes.length * 15;
+            var fldH = Math.max(22, c.fields.length * 17 + 10);
+            var mthH = Math.max(22, c.methods.length * 17 + 10);
+            c.hdrH = hdrH;
+            c.fldH = fldH;
+            c.mthH = mthH;
+            c.width = Math.round(w);
+            c.height = hdrH + fldH + mthH;
+            items.push({ id: c.name, width: c.width, height: c.height, x: 0, y: 0 });
+        }
+
+        var layoutEdges = parsed.rels.map(function (r) { return [r.left, r.right]; });
+        var dims = sugiyamaLayout(items, layoutEdges, parsed.direction, 62, 42);
+        var pad = 32;
+        for (i = 0; i < items.length; i++) {
+            parsed.classes[items[i].id].x = items[i].x + pad;
+            parsed.classes[items[i].id].y = items[i].y + pad;
+        }
+        var totalW = Math.max(240, dims.width + pad * 2);
+        var totalH = Math.max(140, dims.height + pad * 2);
+
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(totalW) + ' ' + fmtNum(totalH) + '" width="' + Math.round(totalW) + '" height="' + Math.round(totalH) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<defs>',
+            '  <marker id="mw-cls-tri-' + uid + '" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M 1 1 L 11 6 L 1 11 Z" fill="' + pal.bg + '" stroke="' + pal.edgeStroke + '" stroke-width="1.5"/></marker>',
+            '  <marker id="mw-cls-comp-' + uid + '" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="10" markerHeight="8" orient="auto-start-reverse"><path d="M 1 5 L 7 1 L 13 5 L 7 9 Z" fill="' + pal.edgeStroke + '" stroke="' + pal.edgeStroke + '" stroke-width="1.2"/></marker>',
+            '  <marker id="mw-cls-agg-' + uid + '" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="10" markerHeight="8" orient="auto-start-reverse"><path d="M 1 5 L 7 1 L 13 5 L 7 9 Z" fill="' + pal.bg + '" stroke="' + pal.edgeStroke + '" stroke-width="1.4"/></marker>',
+            '  <marker id="mw-cls-arr-' + uid + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5" fill="none" stroke="' + pal.edgeStroke + '" stroke-width="1.6"/></marker>',
+            '</defs>',
+            '<rect x="0" y="0" width="' + fmtNum(totalW) + '" height="' + fmtNum(totalH) + '" fill="' + pal.bg + '" rx="6"/>'
+        ];
+
+        // Relationships
+        for (i = 0; i < parsed.rels.length; i++) {
+            var rel = parsed.rels[i];
+            var c1 = parsed.classes[rel.left];
+            var c2 = parsed.classes[rel.right];
+            if (!c1 || !c2) continue;
+            var p1 = clipToBoxBoundary(c1.x + c1.width / 2, c1.y + c1.height / 2, c1.width / 2, c1.height / 2, c2.x + c2.width / 2, c2.y + c2.height / 2);
+            var p2 = clipToBoxBoundary(c2.x + c2.width / 2, c2.y + c2.height / 2, c2.width / 2, c2.height / 2, c1.x + c1.width / 2, c1.y + c1.height / 2);
+            var isDash = rel.op.indexOf('..') !== -1;
+            var dashAttr = isDash ? ' stroke-dasharray="5,4"' : '';
+            var mStart = '';
+            var mEnd = '';
+            if (rel.op === '<|--' || rel.op === '<|..') mStart = ' marker-start="url(#mw-cls-tri-' + uid + ')"';
+            else if (rel.op === '--|>' || rel.op === '..|>') mEnd = ' marker-end="url(#mw-cls-tri-' + uid + ')"';
+            else if (rel.op === '*--') mStart = ' marker-start="url(#mw-cls-comp-' + uid + ')"';
+            else if (rel.op === '--*') mEnd = ' marker-end="url(#mw-cls-comp-' + uid + ')"';
+            else if (rel.op === 'o--') mStart = ' marker-start="url(#mw-cls-agg-' + uid + ')"';
+            else if (rel.op === '--o') mEnd = ' marker-end="url(#mw-cls-agg-' + uid + ')"';
+            else if (rel.op === '-->' || rel.op === '..>') mEnd = ' marker-end="url(#mw-cls-arr-' + uid + ')"';
+            else if (rel.op === '<--' || rel.op === '<..') mStart = ' marker-start="url(#mw-cls-arr-' + uid + ')"';
+
+            svg.push('<line x1="' + fmtNum(p1.x) + '" y1="' + fmtNum(p1.y) + '" x2="' + fmtNum(p2.x) + '" y2="' + fmtNum(p2.y) + '" stroke="' + pal.edgeStroke + '" stroke-width="1.6"' + dashAttr + mStart + mEnd + '/>');
+            if (rel.label) {
+                var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+                var lw = measureTextPx(rel.label, 10.5, false) + 14;
+                svg.push('<rect x="' + fmtNum(mx - lw / 2) + '" y="' + fmtNum(my - 9) + '" width="' + fmtNum(lw) + '" height="18" rx="4" fill="' + pal.edgeLabelBg + '" stroke="' + pal.edgeLabelBorder + '" stroke-width="1"/>');
+                svg.push('<text x="' + fmtNum(mx) + '" y="' + fmtNum(my + 3.5) + '" font-size="10.5" text-anchor="middle" fill="' + pal.edgeLabelText + '">' + escapeHtml(rel.label) + '</text>');
+            }
+            if (rel.leftCard) {
+                svg.push('<text x="' + fmtNum(p1.x + (p2.x - p1.x) * 0.16) + '" y="' + fmtNum(p1.y + (p2.y - p1.y) * 0.16 - 5) + '" font-size="10" font-weight="600" fill="' + pal.mutedText + '">' + escapeHtml(rel.leftCard) + '</text>');
+            }
+            if (rel.rightCard) {
+                svg.push('<text x="' + fmtNum(p1.x + (p2.x - p1.x) * 0.84) + '" y="' + fmtNum(p1.y + (p2.y - p1.y) * 0.84 - 5) + '" font-size="10" font-weight="600" fill="' + pal.mutedText + '">' + escapeHtml(rel.rightCard) + '</text>');
+            }
+        }
+
+        // 3-compartment UML Class Boxes
+        for (i = 0; i < classOrder.length; i++) {
+            var cls = parsed.classes[classOrder[i]];
+            svg.push('<g class="mermaid-class" data-class="' + escapeHtml(cls.name) + '">');
+            svg.push('<rect x="' + fmtNum(cls.x) + '" y="' + fmtNum(cls.y) + '" width="' + fmtNum(cls.width) + '" height="' + fmtNum(cls.height) + '" rx="5" fill="' + pal.nodeFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+            svg.push('<rect x="' + fmtNum(cls.x) + '" y="' + fmtNum(cls.y) + '" width="' + fmtNum(cls.width) + '" height="' + fmtNum(cls.hdrH) + '" rx="5" fill="' + pal.headerFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.2"/>');
+            var hy = cls.y + 16;
+            for (var si = 0; si < cls.stereotypes.length; si++) {
+                svg.push('<text x="' + fmtNum(cls.x + cls.width / 2) + '" y="' + fmtNum(hy) + '" font-size="10" font-style="italic" text-anchor="middle" fill="' + pal.headerText + '">\u00AB' + escapeHtml(cls.stereotypes[si]) + '\u00BB</text>');
+                hy += 14;
+            }
+            svg.push('<text x="' + fmtNum(cls.x + cls.width / 2) + '" y="' + fmtNum(cls.y + cls.hdrH - 10) + '" font-size="12.5" font-weight="700" text-anchor="middle" fill="' + pal.headerText + '">' + escapeHtml(cls.displayName) + '</text>');
+
+            // Fields compartment
+            var fyLine = cls.y + cls.hdrH;
+            svg.push('<line x1="' + fmtNum(cls.x) + '" y1="' + fmtNum(fyLine) + '" x2="' + fmtNum(cls.x + cls.width) + '" y2="' + fmtNum(fyLine) + '" stroke="' + pal.divider + '" stroke-width="1.2"/>');
+            for (var fi = 0; fi < cls.fields.length; fi++) {
+                svg.push('<text x="' + fmtNum(cls.x + 10) + '" y="' + fmtNum(fyLine + 16 + fi * 17) + '" font-size="11" font-family="' + MONO_FONT_FAMILY + '" fill="' + pal.nodeText + '">' + escapeHtml(cls.fields[fi]) + '</text>');
+            }
+
+            // Methods compartment
+            var myLine = fyLine + cls.fldH;
+            svg.push('<line x1="' + fmtNum(cls.x) + '" y1="' + fmtNum(myLine) + '" x2="' + fmtNum(cls.x + cls.width) + '" y2="' + fmtNum(myLine) + '" stroke="' + pal.divider + '" stroke-width="1.2"/>');
+            for (var mi = 0; mi < cls.methods.length; mi++) {
+                svg.push('<text x="' + fmtNum(cls.x + 10) + '" y="' + fmtNum(myLine + 16 + mi * 17) + '" font-size="11" font-family="' + MONO_FONT_FAMILY + '" fill="' + pal.nodeText + '">' + escapeHtml(cls.methods[mi]) + '</text>');
+            }
+            svg.push('</g>');
+        }
+
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // 5. ER DIAGRAM PARSER & CROW'S-FOOT CARDINALITY SVG RENDERER
+    // =========================================================================
+
+    var ER_REL_RE = /^("[^"]+"|[A-Za-z0-9_\-]+)\s+([|{}o]{2})(--|\.\.)([|{}o]{2})\s+("[^"]+"|[A-Za-z0-9_\-]+)\s*:\s*(.*)$/;
+
+    function parseERDiagram(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var lines = cleaned.split('\n');
+        var entities = {};
+        var entOrder = [];
+        var rels = [];
+        var curEnt = null;
+
+        function ensureEnt(rawName) {
+            var name = unquoteLabel(rawName.trim());
+            if (!entities[name]) {
+                entities[name] = { name: name, attrs: [], x: 0, y: 0, width: 160, height: 50 };
+                entOrder.push(name);
+            }
+            return entities[name];
+        }
+
+        for (var i = 0; i < lines.length; i++) {
+            var s = lines[i].trim();
+            if (!s || s.indexOf('%%') === 0 || /^erDiagram\b/i.test(s)) continue;
+            if (curEnt) {
+                if (s === '}') { curEnt = null; continue; }
+                var mAttr = s.match(/^([A-Za-z0-9_\[\]()<>]+)\s+([A-Za-z0-9_\-]+)(?:\s+((?:PK|FK|UK)(?:\s*,\s*(?:PK|FK|UK))*))?(?:\s+"([^"]*)")?$/);
+                if (mAttr) {
+                    curEnt.attrs.push({
+                        type: mAttr[1],
+                        name: mAttr[2],
+                        keys: (mAttr[3] || '').replace(/\s+/g, ''),
+                        comment: mAttr[4] || ''
+                    });
+                } else {
+                    var parts = s.split(/\s+/);
+                    curEnt.attrs.push({ type: parts[0] || '', name: parts.slice(1).join(' '), keys: '', comment: '' });
+                }
+                continue;
+            }
+            var mOpen = s.match(/^("[^"]+"|[A-Za-z0-9_\-]+)\s*\{$/);
+            if (mOpen) { curEnt = ensureEnt(mOpen[1]); continue; }
+            var mRel = ER_REL_RE.exec(s);
+            if (mRel) {
+                var lEnt = ensureEnt(mRel[1]);
+                var rEnt = ensureEnt(mRel[5]);
+                rels.push({
+                    left: lEnt.name,
+                    leftCard: mRel[2],
+                    line: mRel[3],
+                    rightCard: mRel[4],
+                    right: rEnt.name,
+                    label: unquoteLabel(mRel[6].trim())
+                });
+                continue;
+            }
+            if (/^("[^"]+"|[A-Za-z0-9_\-]+)$/.test(s)) ensureEnt(s);
+        }
+
+        return { entities: entities, entOrder: entOrder, rels: rels };
+    }
+
+    function drawCrowsFoot(ax, ay, ux, uy, card, strokeCol, bgCol) {
+        var px = -uy;
+        var py = ux;
+        var out = [];
+        var hasMany = card.indexOf('{') !== -1 || card.indexOf('}') !== -1;
+        var hasZero = card.indexOf('o') !== -1;
+        var barCount = (card.match(/\|/g) || []).length;
+
+        if (hasMany) {
+            var baseX = ax + ux * 12;
+            var baseY = ay + uy * 12;
+            out.push('<line x1="' + fmtNum(baseX) + '" y1="' + fmtNum(baseY) + '" x2="' + fmtNum(ax + px * 7) + '" y2="' + fmtNum(ay + py * 7) + '" stroke="' + strokeCol + '" stroke-width="1.5"/>');
+            out.push('<line x1="' + fmtNum(baseX) + '" y1="' + fmtNum(baseY) + '" x2="' + fmtNum(ax) + '" y2="' + fmtNum(ay) + '" stroke="' + strokeCol + '" stroke-width="1.5"/>');
+            out.push('<line x1="' + fmtNum(baseX) + '" y1="' + fmtNum(baseY) + '" x2="' + fmtNum(ax - px * 7) + '" y2="' + fmtNum(ay - py * 7) + '" stroke="' + strokeCol + '" stroke-width="1.5"/>');
+        }
+        var dOff = hasMany ? 14 : 7;
+        for (var b = 0; b < barCount; b++) {
+            var bx = ax + ux * (dOff + b * 5);
+            var by = ay + uy * (dOff + b * 5);
+            out.push('<line x1="' + fmtNum(bx + px * 6) + '" y1="' + fmtNum(by + py * 6) + '" x2="' + fmtNum(bx - px * 6) + '" y2="' + fmtNum(by - py * 6) + '" stroke="' + strokeCol + '" stroke-width="1.5"/>');
+        }
+        if (hasZero) {
+            var ox = ax + ux * (dOff + barCount * 5 + 4);
+            var oy = ay + uy * (dOff + barCount * 5 + 4);
+            out.push('<circle cx="' + fmtNum(ox) + '" cy="' + fmtNum(oy) + '" r="4.5" fill="' + bgCol + '" stroke="' + strokeCol + '" stroke-width="1.5"/>');
+        }
+        return out.join('\n');
+    }
+
+    function renderERDiagramSVG(code, themeName) {
+        var pal = paletteFor(themeName);
+        var parsed = parseERDiagram(code);
+        var entOrder = parsed.entOrder;
+        if (entOrder.length === 0) return renderPlaceholderSVG('Empty erDiagram', themeName);
+
+        var items = [];
+        var i;
+        for (i = 0; i < entOrder.length; i++) {
+            var ent = parsed.entities[entOrder[i]];
+            var w = Math.max(168, measureTextPx(ent.name, 12.5, true) + 34);
+            for (var a = 0; a < ent.attrs.length; a++) {
+                var rowTxt = ent.attrs[a].type + '  ' + ent.attrs[a].name + (ent.attrs[a].keys ? '  ' + ent.attrs[a].keys : '');
+                w = Math.max(w, measureTextPx(rowTxt, 11, false) + 36);
+            }
+            ent.width = Math.round(w);
+            ent.height = 32 + Math.max(1, ent.attrs.length) * 20 + 8;
+            items.push({ id: ent.name, width: ent.width, height: ent.height, x: 0, y: 0 });
+        }
+
+        var layoutEdges = parsed.rels.map(function (r) { return [r.left, r.right]; });
+        var dims = sugiyamaLayout(items, layoutEdges, 'LR', 90, 44);
+        var pad = 32;
+        for (i = 0; i < items.length; i++) {
+            parsed.entities[items[i].id].x = items[i].x + pad;
+            parsed.entities[items[i].id].y = items[i].y + pad;
+        }
+        var totalW = Math.max(280, dims.width + pad * 2);
+        var totalH = Math.max(140, dims.height + pad * 2);
+
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(totalW) + ' ' + fmtNum(totalH) + '" width="' + Math.round(totalW) + '" height="' + Math.round(totalH) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<rect x="0" y="0" width="' + fmtNum(totalW) + '" height="' + fmtNum(totalH) + '" fill="' + pal.bg + '" rx="6"/>'
+        ];
+
+        // Relationships & crow's-foot connectors
+        for (i = 0; i < parsed.rels.length; i++) {
+            var r = parsed.rels[i];
+            var e1 = parsed.entities[r.left];
+            var e2 = parsed.entities[r.right];
+            if (!e1 || !e2) continue;
+            var c1x = e1.x + e1.width / 2, c1y = e1.y + e1.height / 2;
+            var c2x = e2.x + e2.width / 2, c2y = e2.y + e2.height / 2;
+            var p1 = clipToBoxBoundary(c1x, c1y, e1.width / 2, e1.height / 2, c2x, c2y);
+            var p2 = clipToBoxBoundary(c2x, c2y, e2.width / 2, e2.height / 2, c1x, c1y);
+            var dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+            var ux = (p2.x - p1.x) / dist;
+            var uy = (p2.y - p1.y) / dist;
+            var dash = r.line === '..' ? ' stroke-dasharray="5,4"' : '';
+
+            svg.push('<line x1="' + fmtNum(p1.x) + '" y1="' + fmtNum(p1.y) + '" x2="' + fmtNum(p2.x) + '" y2="' + fmtNum(p2.y) + '" stroke="' + pal.edgeStroke + '" stroke-width="1.6"' + dash + '/>');
+            svg.push(drawCrowsFoot(p1.x, p1.y, ux, uy, r.leftCard, pal.edgeStroke, pal.bg));
+            svg.push(drawCrowsFoot(p2.x, p2.y, -ux, -uy, r.rightCard, pal.edgeStroke, pal.bg));
+
+            if (r.label) {
+                var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+                var lw = measureTextPx(r.label, 10.5, false) + 14;
+                svg.push('<rect x="' + fmtNum(mx - lw / 2) + '" y="' + fmtNum(my - 9) + '" width="' + fmtNum(lw) + '" height="18" rx="4" fill="' + pal.edgeLabelBg + '" stroke="' + pal.edgeLabelBorder + '" stroke-width="1"/>');
+                svg.push('<text x="' + fmtNum(mx) + '" y="' + fmtNum(my + 3.5) + '" font-size="10.5" text-anchor="middle" fill="' + pal.edgeLabelText + '">' + escapeHtml(r.label) + '</text>');
+            }
+        }
+
+        // Entity boxes
+        for (i = 0; i < entOrder.length; i++) {
+            var entity = parsed.entities[entOrder[i]];
+            svg.push('<g class="mermaid-er-entity" data-entity="' + escapeHtml(entity.name) + '">');
+            svg.push('<rect x="' + fmtNum(entity.x) + '" y="' + fmtNum(entity.y) + '" width="' + fmtNum(entity.width) + '" height="' + fmtNum(entity.height) + '" rx="5" fill="' + pal.nodeFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.6"/>');
+            svg.push('<rect x="' + fmtNum(entity.x) + '" y="' + fmtNum(entity.y) + '" width="' + fmtNum(entity.width) + '" height="30" rx="5" fill="' + pal.headerFill + '" stroke="' + pal.nodeStroke + '" stroke-width="1.2"/>');
+            svg.push('<text x="' + fmtNum(entity.x + entity.width / 2) + '" y="' + fmtNum(entity.y + 19.5) + '" font-size="12" font-weight="700" text-anchor="middle" fill="' + pal.headerText + '">' + escapeHtml(entity.name) + '</text>');
+            for (var ai = 0; ai < entity.attrs.length; ai++) {
+                var at = entity.attrs[ai];
+                var ry = entity.y + 30 + ai * 20;
+                if (ai > 0) {
+                    svg.push('<line x1="' + fmtNum(entity.x) + '" y1="' + fmtNum(ry) + '" x2="' + fmtNum(entity.x + entity.width) + '" y2="' + fmtNum(ry) + '" stroke="' + pal.divider + '" stroke-width="0.8"/>');
+                }
+                svg.push('<text x="' + fmtNum(entity.x + 10) + '" y="' + fmtNum(ry + 14) + '" font-size="10.5" font-family="' + MONO_FONT_FAMILY + '" fill="' + pal.mutedText + '">' + escapeHtml(at.type) + '</text>');
+                var nameX = entity.x + 10 + Math.max(46, measureTextPx(at.type, 10.5, false) + 10);
+                svg.push('<text x="' + fmtNum(nameX) + '" y="' + fmtNum(ry + 14) + '" font-size="11" font-weight="600" fill="' + pal.nodeText + '">' + escapeHtml(at.name) + '</text>');
+                if (at.keys) {
+                    var kw = measureTextPx(at.keys, 9.5, true) + 10;
+                    var kx = entity.x + entity.width - kw - 6;
+                    svg.push('<rect x="' + fmtNum(kx) + '" y="' + fmtNum(ry + 3) + '" width="' + fmtNum(kw) + '" height="14" rx="3" fill="' + pal.keyBadgeFill + '"/>');
+                    svg.push('<text x="' + fmtNum(kx + kw / 2) + '" y="' + fmtNum(ry + 13) + '" font-size="9" font-weight="700" text-anchor="middle" fill="' + pal.keyBadgeText + '">' + escapeHtml(at.keys) + '</text>');
+                }
+            }
+            svg.push('</g>');
+        }
+
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // 6. PIE CHART PARSER & OKABE-ITO SVG ARC RENDERER
+    // =========================================================================
+
+    function parsePie(code) {
+        var cleaned = stripFrontmatterAndInit(code);
+        var lines = cleaned.split('\n');
+        var title = '';
+        var showData = false;
+        var slices = [];
+
+        for (var i = 0; i < lines.length; i++) {
+            var s = lines[i].trim();
+            if (!s || s.indexOf('%%') === 0) continue;
+            var mHdr = s.match(/^pie\b(.*)$/i);
+            if (mHdr) {
+                var rest = mHdr[1].trim();
+                if (/\bshowData\b/i.test(rest)) {
+                    showData = true;
+                    rest = rest.replace(/\bshowData\b/ig, '').trim();
+                }
+                var mT = rest.match(/^title\s+(.+)$/i);
+                if (mT) title = unquoteLabel(mT[1].trim());
+                continue;
+            }
+            var mTitle = s.match(/^title\s+(.+)$/i);
+            if (mTitle) {
+                title = unquoteLabel(mTitle[1].trim());
+                continue;
+            }
+            var mSlice = s.match(/^"([^"]+)"\s*:\s*([+-]?\d+(?:\.\d+)?)$/);
+            if (mSlice) {
+                var val = parseFloat(mSlice[2]);
+                if (isFinite(val) && val > 0) {
+                    slices.push({ label: mSlice[1].trim(), value: val });
+                }
+            }
+        }
+        return { title: title, showData: showData, slices: slices };
+    }
+
+    function renderPieSVG(code, themeName) {
+        var pal = paletteFor(themeName);
+        var parsed = parsePie(code);
+        var slices = parsed.slices;
+        if (slices.length === 0) return renderPlaceholderSVG('Empty pie chart', themeName);
+
+        var total = 0;
+        var i;
+        for (i = 0; i < slices.length; i++) total += slices[i].value;
+        if (total <= 0) return renderPlaceholderSVG('Empty pie chart', themeName);
+
+        var colors = pal.pieColors;
+        var r = 112;
+        var topPad = parsed.title ? 50 : 24;
+        var cx = 148;
+        var cy = topPad + r + 8;
+
+        var legendEntries = [];
+        var maxLegW = 120;
+        for (i = 0; i < slices.length; i++) {
+            var pct = (slices[i].value / total) * 100;
+            var entry = parsed.showData
+                ? (slices[i].label + ' (' + slices[i].value + ', ' + pct.toFixed(1) + '%)')
+                : (slices[i].label + ' (' + pct.toFixed(1) + '%)');
+            legendEntries.push(entry);
+            maxLegW = Math.max(maxLegW, measureTextPx(entry, 11.5, false));
+        }
+
+        var legX = cx + r + 38;
+        var legRowH = 24;
+        var legTotalH = slices.length * legRowH;
+        var canvasW = Math.max(440, legX + 24 + maxLegW + 24);
+        var canvasH = Math.max(cy + r + 28, topPad + legTotalH + 32);
+
+        var svg = [
+            '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + fmtNum(canvasW) + ' ' + fmtNum(canvasH) + '" width="' + Math.round(canvasW) + '" height="' + Math.round(canvasH) + '" style="max-width:100%;height:auto;font-family:' + FONT_FAMILY + ';">',
+            '<rect x="0" y="0" width="' + fmtNum(canvasW) + '" height="' + fmtNum(canvasH) + '" fill="' + pal.bg + '" rx="6"/>'
+        ];
+
+        if (parsed.title) {
+            svg.push('<text x="' + fmtNum(canvasW / 2) + '" y="30" font-size="15" font-weight="700" text-anchor="middle" fill="' + pal.nodeText + '">' + escapeHtml(parsed.title) + '</text>');
+        }
+
+        var angle = -Math.PI / 2;
+        for (i = 0; i < slices.length; i++) {
+            var frac = slices[i].value / total;
+            var pctVal = frac * 100;
+            var col = colors[i % colors.length];
+            var sweep = frac * 2 * Math.PI;
+            var midX, midY;
+
+            if (slices.length === 1 || frac >= 0.9999) {
+                svg.push('<circle cx="' + fmtNum(cx) + '" cy="' + fmtNum(cy) + '" r="' + fmtNum(r) + '" fill="' + col + '" stroke="' + pal.bg + '" stroke-width="2"/>');
+                midX = cx;
+                midY = cy;
+            } else {
+                var x1 = cx + r * Math.cos(angle);
+                var y1 = cy + r * Math.sin(angle);
+                var endAngle = angle + sweep;
+                var x2 = cx + r * Math.cos(endAngle);
+                var y2 = cy + r * Math.sin(endAngle);
+                var largeArc = sweep > Math.PI ? 1 : 0;
+                var dArc = 'M ' + fmtNum(cx) + ' ' + fmtNum(cy) + ' L ' + fmtNum(x1) + ' ' + fmtNum(y1) + ' A ' + fmtNum(r) + ' ' + fmtNum(r) + ' 0 ' + largeArc + ' 1 ' + fmtNum(x2) + ' ' + fmtNum(y2) + ' Z';
+                svg.push('<path d="' + dArc + '" fill="' + col + '" stroke="' + pal.bg + '" stroke-width="2"/>');
+                var midAng = angle + sweep / 2;
+                midX = cx + r * 0.62 * Math.cos(midAng);
+                midY = cy + r * 0.62 * Math.sin(midAng);
+                angle = endAngle;
+            }
+
+            if (pctVal >= 6.5) {
+                var txtCol = hexLuminance(col) > 0.56 ? '#0f172a' : '#ffffff';
+                svg.push('<text x="' + fmtNum(midX) + '" y="' + fmtNum(midY + 4) + '" font-size="11.5" font-weight="700" text-anchor="middle" fill="' + txtCol + '">' + Math.round(pctVal) + '%</text>');
+            }
+        }
+
+        // Legend
+        var legStartY = Math.max(topPad + 8, cy - legTotalH / 2);
+        for (i = 0; i < legendEntries.length; i++) {
+            var lCol = colors[i % colors.length];
+            var ly = legStartY + i * legRowH;
+            svg.push('<rect x="' + fmtNum(legX) + '" y="' + fmtNum(ly) + '" width="14" height="14" rx="3" fill="' + lCol + '"/>');
+            svg.push('<text x="' + fmtNum(legX + 22) + '" y="' + fmtNum(ly + 11.5) + '" font-size="11.5" fill="' + pal.nodeText + '">' + escapeHtml(legendEntries[i]) + '</text>');
+        }
+
+        svg.push('</svg>');
+        return svg.join('\n');
+    }
+
+    // =========================================================================
+    // PUBLIC API
+    // =========================================================================
+
+    function renderSvg(code, optsOrTheme) {
+        var raw = String(code || '');
+        var themeArg = typeof optsOrTheme === 'string'
+            ? optsOrTheme
+            : (optsOrTheme && optsOrTheme.theme ? optsOrTheme.theme : 'auto');
+        var themeName = resolveThemeName(themeArg);
+        var uid = hashUid(themeName + '\0' + raw);
+        var kind = detectDiagramType(raw);
+
+        try {
+            if (kind === 'flowchart') {
+                return renderFlowchartSVG(parseFlowchart(raw), themeName, uid);
+            }
+            if (kind === 'sequenceDiagram') {
+                return renderSequenceDiagramSVG(raw, themeName, uid);
+            }
+            if (kind === 'stateDiagram-v2') {
+                return renderStateDiagramSVG(raw, themeName, uid);
+            }
+            if (kind === 'classDiagram') {
+                return renderClassDiagramSVG(raw, themeName, uid);
+            }
+            if (kind === 'erDiagram') {
+                return renderERDiagramSVG(raw, themeName);
+            }
+            if (kind === 'pie') {
+                return renderPieSVG(raw, themeName);
+            }
+            // Fallback: attempt flowchart parse if arrow tokens appear
+            if (/-->|---|-\.->|==>/.test(raw)) {
+                return renderFlowchartSVG(parseFlowchart('flowchart TD\n' + raw), themeName, uid);
+            }
+            return renderPlaceholderSVG('Unsupported Mermaid syntax: ' + raw.slice(0, 60), themeName);
+        } catch (_err) {
+            return renderPlaceholderSVG('Mermaid render fallback', themeName);
+        }
+    }
+
+    var mermaid = {
+        version: 'offline-2.0.0',
+        OKABE_ITO_LIGHT: OKABE_ITO_LIGHT,
+        OKABE_ITO_DARK: OKABE_ITO_DARK,
+        detectType: detectDiagramType,
+        initialize: function (config) {
+            if (config && typeof config === 'object') {
+                if (config.theme !== undefined) runtimeConfig.theme = config.theme;
+                if (config.securityLevel !== undefined) runtimeConfig.securityLevel = config.securityLevel;
+            }
+        },
+        init: function () {
+            this.run();
+        },
+        renderSvg: renderSvg,
+        render: function (idOrCode, maybeCode, cbOrOpts) {
+            var code = maybeCode !== undefined ? maybeCode : idOrCode;
+            var opts = (cbOrOpts && typeof cbOrOpts === 'object') ? cbOrOpts : undefined;
+            var svgOut = renderSvg(code, opts);
+            if (typeof cbOrOpts === 'function') {
+                cbOrOpts(svgOut);
+            }
+            return svgOut;
+        },
+        run: function (options) {
+            if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') return;
+            var elements = document.querySelectorAll('pre.mermaid, div.mermaid');
+            var themeOpt = options && options.theme ? options.theme : 'auto';
+            for (var i = 0; i < elements.length; i++) {
+                var el = elements[i];
+                if (!el || !el.parentNode) continue;
+                var raw = el.textContent || el.innerText || '';
+                var svgOut = renderSvg(raw, themeOpt);
+                if (svgOut) {
+                    var container = document.createElement('div');
+                    container.className = 'mermaid-rendered';
+                    if (container.style) {
+                        container.style.textAlign = 'center';
+                        container.style.margin = '1.2em 0';
+                    }
+                    container.innerHTML = svgOut;
+                    el.parentNode.replaceChild(container, el);
+                }
+            }
+        }
+    };
+
+    window.mermaid = mermaid;
+
+    if (typeof document !== 'undefined' && document) {
+        if (document.readyState === 'complete' || document.readyState === 'interactive') {
+            if (typeof setTimeout === 'function') {
+                setTimeout(function () { mermaid.run(); }, 1);
+            }
+        } else if (typeof document.addEventListener === 'function') {
+            document.addEventListener('DOMContentLoaded', function () {
+                mermaid.run();
+            });
+        }
+    }
+
+})(typeof window !== 'undefined' ? window : this);
+    </script>
 
     <!-- Interactive Script -->
     <script>
@@ -4475,14 +7195,261 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             });
         }
 
+        function getActiveWebTheme() {
+            const raw = (document.documentElement && typeof document.documentElement.getAttribute === "function" && document.documentElement.getAttribute("data-theme")) || "light";
+            return (raw === "dark" || raw === "sepia") ? raw : "light";
+        }
+
+        const WEB_SLASH_COMMANDS = {
+            "/landscape": {
+                label: "Landscape Section Break",
+                description: "Switch to landscape page layout (pdflscape / OOXML)",
+                markdown: "\n<!-- section:landscape -->\n",
+                latex: "\n\\begin{landscape}\n",
+                docx: "\n<!-- section:landscape -->\n"
+            },
+            "/portrait": {
+                label: "Portrait Section Break",
+                description: "Return to portrait page layout",
+                markdown: "\n<!-- section:portrait -->\n",
+                latex: "\n\\end{landscape}\n",
+                docx: "\n<!-- section:portrait -->\n"
+            },
+            "/mermaid": {
+                label: "Mermaid Diagram",
+                description: "Insert an offline vector Mermaid flowchart",
+                markdown: "\n```mermaid\nflowchart TD\n    A[Input] --> B[Process]\n    B --> C[Output]\n```\n",
+                latex: "\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.92\\linewidth]{figures/mermaid_fig_01.png}\n  \\caption{Workflow Diagram}\n  \\label{fig:workflow}\n\\end{figure}\n",
+                docx: "\n```mermaid\nflowchart TD\n    A[Input] --> B[Process]\n    B --> C[Output]\n```\n"
+            },
+            "/pagebreak": {
+                label: "Page Break",
+                description: "Insert a manual page break",
+                markdown: "\n\\newpage\n",
+                latex: "\n\\clearpage\n",
+                docx: "\n\n---pagebreak---\n\n"
+            },
+            "/table": {
+                label: "Markdown / Booktabs Table",
+                description: "Insert a structured comparison table",
+                markdown: "\n| Metric | Baseline | Proposed |\n| :--- | :---: | :---: |\n| Recall | 0.88 | 0.96 |\n",
+                latex: "\n\\begin{table}[htbp]\n  \\centering\n  \\caption{Results Summary}\n  \\begin{tabular}{lcc}\n    \\toprule\n    Metric & Baseline & Proposed \\\\\n    \\midrule\n    Recall & 0.88 & 0.96 \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}\n",
+                docx: "\n| Metric | Baseline | Proposed |\n| :--- | :---: | :---: |\n| Recall | 0.88 | 0.96 |\n"
+            },
+            "/equation": {
+                label: "Display Equation",
+                description: "Insert a display math equation block",
+                markdown: "\n$$\nE = mc^2\n$$\n",
+                latex: "\n\\begin{equation}\n  E = mc^2\n\\end{equation}\n",
+                docx: "\n$$\nE = mc^2\n$$\n"
+            }
+        };
+        window.WEB_SLASH_COMMANDS = WEB_SLASH_COMMANDS;
+
+        function expandWebSlashCommand(cmd, mode = "markdown") {
+            if (!cmd) return null;
+            let norm = String(cmd).trim().toLowerCase();
+            if (!norm.startsWith("/")) norm = "/" + norm;
+            const entry = WEB_SLASH_COMMANDS[norm];
+            if (!entry) return null;
+            const target = (mode === "latex" || mode === "docx") ? mode : "markdown";
+            return entry[target] || entry.markdown;
+        }
+
+        function getWebSlashCandidates(textBeforeCursor) {
+            const raw = String(textBeforeCursor || "");
+            const m = raw.match(/(?:^|[\s\n])(\/([a-zA-Z]*))$/);
+            if (!m) return { token: "", matches: [] };
+            const tok = m[1].toLowerCase();
+            const matches = Object.keys(WEB_SLASH_COMMANDS).sort().filter((k) => k.startsWith(tok));
+            return { token: m[1], matches };
+        }
+
+        function ensureLatexPdflscapePreamble(texSource) {
+            const src = String(texSource || "");
+            if (src.includes("\\usepackage{pdflscape}")) return src;
+            const docIdx = src.indexOf("\\begin{document}");
+            if (docIdx !== -1) {
+                return src.slice(0, docIdx) + "\\usepackage{pdflscape}\n" + src.slice(docIdx);
+            }
+            return src;
+        }
+
+        function insertMarkdownSnippet(snippet) {
+            const ta = document.getElementById("live-markdown-input");
+            if (!ta || !snippet) return snippet || "";
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+            const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+            ta.value = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+            const nextPos = start + snippet.length;
+            ta.selectionStart = nextPos;
+            ta.selectionEnd = nextPos;
+            updateLivePreview();
+            return snippet;
+        }
+
+        function insertMarkdownWrap(before, after) {
+            const ta = document.getElementById("live-markdown-input");
+            if (!ta) return;
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+            const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+            const sel = ta.value.slice(start, end) || "text";
+            ta.value = ta.value.slice(0, start) + before + sel + after + ta.value.slice(end);
+            updateLivePreview();
+        }
+
+        function insertSectionBreak(orientation, mode) {
+            const orient = String(orientation || "landscape").toLowerCase() === "portrait" ? "portrait" : "landscape";
+            const activeTab = getActiveStudioTabId();
+            const resolvedMode = mode || (activeTab === "latex" ? "latex" : (activeTab === "docx" ? "docx" : "markdown"));
+            const cmd = orient === "landscape" ? "/landscape" : "/portrait";
+            const snippet = expandWebSlashCommand(cmd, resolvedMode);
+
+            if (resolvedMode === "latex") {
+                const ta = document.getElementById("live-latex-input");
+                if (ta) {
+                    if (orient === "landscape") {
+                        ta.value = ensureLatexPdflscapePreamble(ta.value);
+                    }
+                    insertLatexBlockSafely(snippet.trim());
+                }
+            } else if (resolvedMode === "docx") {
+                const ta = document.getElementById("live-docx-input");
+                if (ta) {
+                    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+                    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+                    ta.value = ta.value.slice(0, start) + snippet + ta.value.slice(end);
+                    updateLiveDocxPreview();
+                }
+            } else {
+                insertMarkdownSnippet(snippet);
+            }
+            const label = orient === "landscape" ? "Landscape Page Section Break" : "Portrait Page Section Break";
+            setAutosaveStatus(`● Inserted ${label}`);
+            showStudioToast(label, `Inserted ${cmd} marker (${snippet.trim()}) into ${resolvedMode.toUpperCase()} editor.`);
+            return snippet;
+        }
+
+        function hideSlashCommandMenu() {
+            const menu = document.getElementById("md-slash-menu");
+            if (menu && menu.classList) menu.classList.remove("open");
+        }
+
+        function applySlashCandidateToTextarea(textarea, cmd, mode) {
+            if (!textarea) return false;
+            const snippet = expandWebSlashCommand(cmd, mode);
+            if (!snippet) return false;
+            const pos = typeof textarea.selectionStart === "number" ? textarea.selectionStart : textarea.value.length;
+            const before = textarea.value.slice(0, pos);
+            const after = textarea.value.slice(pos);
+            const info = getWebSlashCandidates(before);
+            const replaceLen = info.token ? info.token.length : 0;
+            const nextBefore = before.slice(0, before.length - replaceLen) + snippet;
+            textarea.value = nextBefore + after;
+            textarea.selectionStart = nextBefore.length;
+            textarea.selectionEnd = nextBefore.length;
+            if (mode === "latex") {
+                if (cmd === "/landscape") textarea.value = ensureLatexPdflscapePreamble(textarea.value);
+                updateLiveLatexPreview();
+            } else if (mode === "docx") {
+                updateLiveDocxPreview();
+            } else {
+                updateLivePreview();
+            }
+            hideSlashCommandMenu();
+            setAutosaveStatus(`● Expanded ${cmd}`);
+            return true;
+        }
+
+        function updateSlashCommandMenu(textarea, mode = "markdown") {
+            const menu = document.getElementById("md-slash-menu");
+            if (!menu || !textarea) return [];
+            const pos = typeof textarea.selectionStart === "number" ? textarea.selectionStart : textarea.value.length;
+            const info = getWebSlashCandidates(textarea.value.slice(0, pos));
+            if (!info.token || info.matches.length === 0) {
+                hideSlashCommandMenu();
+                return [];
+            }
+            menu.innerHTML = "";
+            if (Array.isArray(menu.children)) menu.children.length = 0;
+            info.matches.forEach((cmd, idx) => {
+                const meta = WEB_SLASH_COMMANDS[cmd];
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = idx === 0 ? "slash-cmd-option active" : "slash-cmd-option";
+                const cEl = document.createElement("code");
+                cEl.textContent = cmd;
+                const dEl = document.createElement("span");
+                dEl.textContent = meta.label;
+                btn.appendChild(cEl);
+                btn.appendChild(dEl);
+                btn.onclick = () => applySlashCandidateToTextarea(textarea, cmd, mode);
+                menu.appendChild(btn);
+            });
+            if (menu.classList) menu.classList.add("open");
+            return info.matches;
+        }
+
+        function handleEditorSlashKeydown(event, textarea, mode = "markdown") {
+            if (!event || !textarea) return false;
+            if (event.key === "Escape") {
+                hideSlashCommandMenu();
+                return false;
+            }
+            if (event.key !== "Enter" && event.key !== "Tab" && event.key !== " ") return false;
+            const pos = typeof textarea.selectionStart === "number" ? textarea.selectionStart : textarea.value.length;
+            const info = getWebSlashCandidates(textarea.value.slice(0, pos));
+            if (!info.token || info.matches.length === 0) return false;
+            const exact = WEB_SLASH_COMMANDS[info.token.toLowerCase()] ? info.token.toLowerCase() : null;
+            const chosen = exact || ((event.key === "Enter" || event.key === "Tab") && info.token.length >= 2 ? info.matches[0] : null);
+            if (!chosen) return false;
+            if (typeof event.preventDefault === "function") event.preventDefault();
+            return applySlashCandidateToTextarea(textarea, chosen, mode);
+        }
+
         function convertMarkdownToQuickLatex(mdText, title) {
-            const body = String(mdText || "")
+            let hasLandscape = false;
+            let inLandscape = false;
+            const lines = String(mdText || "").replace(/\r\n/g, "\n").split("\n");
+            const outLines = [];
+            let inFence = false;
+            for (let i = 0; i < lines.length; i++) {
+                const ln = lines[i];
+                if (/^\s*```/.test(ln)) {
+                    inFence = !inFence;
+                    outLines.push(ln);
+                    continue;
+                }
+                if (!inFence) {
+                    const secM = ln.match(/^\s*<!--\s*section\s*:\s*(landscape|portrait)\s*-->\s*$/i);
+                    if (secM) {
+                        const orient = secM[1].toLowerCase();
+                        if (orient === "landscape") {
+                            hasLandscape = true;
+                            if (!inLandscape) {
+                                outLines.push("\\begin{landscape}");
+                                inLandscape = true;
+                            }
+                        } else if (inLandscape) {
+                            outLines.push("\\end{landscape}");
+                            inLandscape = false;
+                        }
+                        continue;
+                    }
+                }
+                outLines.push(ln);
+            }
+            if (inLandscape) {
+                outLines.push("\\end{landscape}");
+            }
+            const body = outLines.join("\n")
                 .replace(/^### (.*)$/gm, "\\subsubsection{$1}")
                 .replace(/^## (.*)$/gm, "\\subsection{$1}")
                 .replace(/^# (.*)$/gm, "\\section{$1}")
                 .replace(/\*\*(.*?)\*\*/g, "\\textbf{$1}")
                 .replace(/\[@([a-zA-Z0-9_-]+)\]/g, "\\parencite{$1}");
-            return `\\documentclass[12pt]{article}\n\\usepackage{amsmath}\n\\title{${title || "Multi-Writer Manuscript"}}\n\\begin{document}\n${body}\n\\end{document}`;
+            const lscapePkg = hasLandscape ? "\\usepackage{pdflscape}\n" : "";
+            return `\\documentclass[12pt]{article}\n\\usepackage{amsmath}\n${lscapePkg}\\title{${title || "Multi-Writer Manuscript"}}\n\\begin{document}\n${body}\n\\end{document}`;
         }
 
         function syncPreviewEditorsFromActive() {
@@ -4499,8 +7466,12 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 canonicalMd = texEl.value
                     .replace(/\\documentclass[\s\S]*?\\begin\{document\}/g, "")
                     .replace(/\\end\{document\}/g, "")
-                    .replace(/\\section\*?\{([^}]+)\}/g, "# $1")
+                    .replace(/\\maketitle/g, "")
+                    .replace(/\\begin\{landscape\}/g, "\n<!-- section:landscape -->\n")
+                    .replace(/\\end\{landscape\}/g, "\n<!-- section:portrait -->\n")
+                    .replace(/\\subsubsection\*?\{([^}]+)\}/g, "### $1")
                     .replace(/\\subsection\*?\{([^}]+)\}/g, "## $1")
+                    .replace(/\\section\*?\{([^}]+)\}/g, "# $1")
                     .replace(/\\textbf\{([^}]+)\}/g, "**$1**")
                     .replace(/\\(?:paren|text)?cite\{([^}]+)\}/g, "[@$1]")
                     .trim();
@@ -4614,6 +7585,9 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             { id: "ui-binder", cat: "View", label: "Toggle Project Binder Sidebar", run: () => togglePreviewBinder() },
             { id: "ui-inspector", cat: "View", label: "Toggle Right Inspector & Offline AI Dock", run: () => togglePreviewInspector() },
             { id: "ui-sync", cat: "Sync", label: "Sync Document across Markdown, LaTeX & Word", run: () => syncPreviewEditorsFromActive() },
+            { id: "sec-landscape", cat: "Layout", label: "Insert Landscape Page Section Break (/landscape)", run: () => insertSectionBreak("landscape") },
+            { id: "sec-portrait", cat: "Layout", label: "Insert Portrait Page Section Break (/portrait)", run: () => insertSectionBreak("portrait") },
+            { id: "ins-mermaid", cat: "Diagram", label: "Insert Offline Vector Mermaid Diagram (/mermaid)", run: () => { showStudioTab("editor"); insertMarkdownSnippet(WEB_SLASH_COMMANDS["/mermaid"].markdown); } },
             { id: "theme-light", cat: "Theme", label: "Appearance: Warm Paper (Light)", run: () => applyWebTheme("light", true) },
             { id: "theme-dark", cat: "Theme", label: "Appearance: Midnight Slate (Dark)", run: () => applyWebTheme("dark", true) },
             { id: "theme-sepia", cat: "Theme", label: "Appearance: Book Sepia (Warm)", run: () => applyWebTheme("sepia", true) },
@@ -4925,11 +7899,71 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             return renderOfflineMathHtml(latex, isDisplay);
         }
 
-        // Live Markdown Previewer (XSS-safe: escape raw user HTML BEFORE Markdown/HTML rendering)
+        // Live Markdown Previewer (XSS-safe: offline Mermaid SVG, Portrait<->Landscape sections, fenced code, tables & math)
         function renderMarkdownPreviewHtml(rawInput) {
-            const input = String(rawInput || "");
+            const input = String(rawInput || "").replace(/\r\n/g, "\n");
+            const activeTheme = getActiveWebTheme();
 
-            // 1. Extract math blocks before escaping so KaTeX receives clean LaTeX (and always escapes fallback)
+            // 1. Extract fenced ```mermaid blocks FIRST -> 100% offline vector SVG
+            const mermaidTokens = [];
+            const stashMermaid = (htmlFragment) => {
+                const token = `@@MWMERMAID${mermaidTokens.length}@@`;
+                mermaidTokens.push(htmlFragment);
+                return token;
+            };
+
+            let tokenized = input.replace(/^[ \t]*```mermaid[ \t]*\n([\s\S]*?)\n[ \t]*```[ \t]*$/gm, (_match, diagCode) => {
+                const codeBody = String(diagCode || "").trim();
+                let svgOut = "";
+                if (window.mermaid && typeof window.mermaid.renderSvg === "function") {
+                    svgOut = window.mermaid.renderSvg(codeBody, { theme: activeTheme });
+                } else {
+                    svgOut = `<pre class="mermaid">${escapeHtml(codeBody)}</pre>`;
+                }
+                return stashMermaid(`<div class="mermaid-container" data-mermaid-theme="${escapeHtml(activeTheme)}"><div class="mermaid-rendered">${svgOut}</div></div>`);
+            });
+
+            // 2. Extract non-mermaid fenced code blocks BEFORE section breaks & math so literal comments stay escaped
+            const codeTokens = [];
+            const stashCode = (htmlFragment) => {
+                const token = `@@MWCODE${codeTokens.length}@@`;
+                codeTokens.push(htmlFragment);
+                return token;
+            };
+            tokenized = tokenized.replace(/^[ \t]*```([^\n]*)\n([\s\S]*?)\n[ \t]*```[ \t]*$/gm, (_match, lang, body) => {
+                const safeLang = String(lang || "").trim().replace(/[^a-zA-Z0-9_\-+]/g, "");
+                const clsAttr = safeLang ? ` class="language-${safeLang}"` : "";
+                return stashCode(`<pre><code${clsAttr}>${escapeHtml(body)}</code></pre>`);
+            });
+
+            // 3. Extract Portrait <-> Landscape section breaks and wrap landscape regions in styled wide containers
+            const sectionTokens = [];
+            const stashSection = (htmlFragment) => {
+                const token = `@@MWSECBREAK${sectionTokens.length}@@`;
+                sectionTokens.push(htmlFragment);
+                return token;
+            };
+            let inLandscape = false;
+            tokenized = tokenized.replace(/<!--\s*section\s*:\s*(landscape|portrait)\s*-->/gi, (_match, orientRaw) => {
+                const orient = String(orientRaw || "").toLowerCase();
+                if (orient === "landscape") {
+                    const closePrev = inLandscape ? "</div>" : "";
+                    inLandscape = true;
+                    return stashSection(
+                        `${closePrev}<div class="section-break-divider section-break-landscape" data-section-orientation="landscape"><span>⇄ Section Break: Landscape Page</span></div><div class="landscape-section-container" data-orientation="landscape">`
+                    );
+                }
+                const closeWrap = inLandscape ? "</div>" : "";
+                inLandscape = false;
+                return stashSection(
+                    `${closeWrap}<div class="section-break-divider section-break-portrait" data-section-orientation="portrait"><span>↕ Section Break: Portrait Page</span></div>`
+                );
+            });
+            if (inLandscape) {
+                tokenized += "\n" + stashSection("</div>");
+            }
+
+            // 4. Extract math blocks before escaping so KaTeX receives clean LaTeX (and always escapes fallback)
             const mathTokens = [];
             const stashMath = (htmlFragment) => {
                 const token = `@@MWMATH${mathTokens.length}@@`;
@@ -4937,7 +7971,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 return token;
             };
 
-            let tokenized = input
+            tokenized = tokenized
                 .replace(/\\begin\{equation\*?\}([\s\S]*?)\\end\{equation\*?\}/g, (match, p1) => {
                     return stashMath(`<div class="math-block" style="text-align:center; padding:12px; background:var(--bg-surface); border:1px solid var(--border); border-radius:6px; margin:14px 0;">${renderMathSafely(p1, true)}</div>`);
                 })
@@ -4948,17 +7982,45 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     return stashMath(`<span class="math-inline">${renderMathSafely(p1, false)}</span>`);
                 });
 
-            // 2. Escape ALL remaining user-supplied raw HTML
-            let html = escapeHtml(tokenized)
-                .replace(/^# (.*$)/gim, '<h2>$1</h2>')
+            // 5. Escape ALL remaining user-supplied raw HTML
+            let html = escapeHtml(tokenized);
+
+            // 6. Render Markdown tables cleanly (cells already escaped)
+            html = html.replace(/((?:^\|[^\n]+\|\s*$\n?){2,})/gm, (match) => {
+                const rows = match.trim().split("\n").map((r) => r.trim()).filter((r) => r.startsWith("|") && r.endsWith("|"));
+                const dataRows = rows.filter((r) => !/^\|\s*[:\-]+\s*(\|\s*[:\-]+\s*)+\|?$/.test(r));
+                if (dataRows.length === 0) return match;
+                const hdr = dataRows[0].split("|").slice(1, -1).map((c) => `<th>${c.trim()}</th>`).join("");
+                let tbl = `<table><thead><tr>${hdr}</tr></thead><tbody>`;
+                for (let ri = 1; ri < dataRows.length; ri++) {
+                    const cells = dataRows[ri].split("|").slice(1, -1).map((c) => `<td>${c.trim()}</td>`).join("");
+                    tbl += `<tr>${cells}</tr>`;
+                }
+                tbl += "</tbody></table>";
+                return tbl;
+            });
+
+            html = html
+                .replace(/^### (.*$)/gim, '<h4 style="color:var(--text-strong); margin: 10px 0 4px;">$1</h4>')
                 .replace(/^## (.*$)/gim, '<h3 style="color:var(--text-strong); margin: 12px 0 6px;">$1</h3>')
+                .replace(/^# (.*$)/gim, '<h2>$1</h2>')
                 .replace(/\*\*(.*?)\*\*/g, '<b>$1</b>')
+                .replace(/`([^`\n]+)`/g, '<code>$1</code>')
                 .replace(/\[@([a-zA-Z0-9_-]+)\]/g, '<span class="citation-badge">[@$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
 
-            // 3. Restore safe KaTeX / escaped math fragments
+            // 7. Restore safe math, section break, code & Mermaid SVG fragments
             mathTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWMATH${idx}@@`).join(frag);
+            });
+            sectionTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWSECBREAK${idx}@@`).join(frag);
+            });
+            codeTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWCODE${idx}@@`).join(frag);
+            });
+            mermaidTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWMERMAID${idx}@@`).join(frag);
             });
 
             return html;
@@ -5155,22 +8217,52 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 return stashFigure(figHtml);
             });
 
+            // 2c. Stash \begin{landscape} / \end{landscape} section breaks into wide visual containers
+            const landscapeTokens = [];
+            const stashLandscape = (frag) => {
+                const token = `@@MWLXLSCAPE${landscapeTokens.length}@@`;
+                landscapeTokens.push(frag);
+                return token;
+            };
+            let lxInLandscape = false;
+            body = body.replace(/\\(begin|end)\{landscape\}/g, (_match, kind) => {
+                if (kind === "begin") {
+                    const closePrev = lxInLandscape ? "</div>" : "";
+                    lxInLandscape = true;
+                    return stashLandscape(
+                        `${closePrev}<div class="section-break-divider section-break-landscape" data-section-orientation="landscape"><span>⇄ LaTeX Landscape Section (\\begin{landscape})</span></div><div class="landscape-section-container" data-orientation="landscape">`
+                    );
+                }
+                const closeWrap = lxInLandscape ? "</div>" : "";
+                lxInLandscape = false;
+                return stashLandscape(
+                    `${closeWrap}<div class="section-break-divider section-break-portrait" data-section-orientation="portrait"><span>↕ Return to Portrait (\\end{landscape})</span></div>`
+                );
+            });
+            if (lxInLandscape) {
+                body += "\n" + stashLandscape("</div>");
+            }
+
             // 3. Escape ALL remaining user-supplied raw HTML
             let html = escapeHtml(body)
                 .replace(/\\chapter\*?\{([^}]+)\}/g, '<h1 style="color:var(--text-strong); border-bottom:2px solid var(--border-highlight); padding-bottom:6px; margin:18px 0 12px;">$1</h1>')
                 .replace(/\\section\*?\{([^}]+)\}/g, '<h2 style="color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin:16px 0 10px;">$1</h2>')
                 .replace(/\\subsection\*?\{([^}]+)\}/g, '<h3 style="color:var(--primary-light); margin:14px 0 8px;">$1</h3>')
+                .replace(/\\subsubsection\*?\{([^}]+)\}/g, '<h4 style="color:var(--text-strong); margin:12px 0 6px;">$1</h4>')
                 .replace(/\\textbf\{([^}]+)\}/g, '<b>$1</b>')
                 .replace(/\\textit\{([^}]+)\}/g, '<i>$1</i>')
                 .replace(/\\cite\{([^}]+)\}/g, '<span class="citation-badge">[$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
 
-            // 4. Restore safe tables, figures & math tokens
+            // 4. Restore safe tables, figures, landscape wrappers & math tokens
             tableTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWLXTAB${idx}@@`).join(frag);
             });
             figureTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWLXFIG${idx}@@`).join(frag);
+            });
+            landscapeTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWLXLSCAPE${idx}@@`).join(frag);
             });
             mathTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWLXMATH${idx}@@`).join(frag);
@@ -6963,22 +10055,74 @@ Leadership approved the cross-editor template library and multi-panel figure com
         function transferLatexToMarkdown() {
             const latex = document.getElementById("live-latex-input").value;
             let md = latex
-                .replace(/\\documentclass[\s\S]*?\\begin\{document\}\s*\\maketitle\s*/, '')
+                .replace(/\\documentclass[\s\S]*?\\begin\{document\}\s*(?:\\maketitle\s*)?/, '')
                 .replace(/\\end\{document\}/, '')
-                .replace(/\\section\*?\{([^}]+)\}/g, '# $1')
+                .replace(/\\begin\{landscape\}/g, '\n<!-- section:landscape -->\n')
+                .replace(/\\end\{landscape\}/g, '\n<!-- section:portrait -->\n')
+                .replace(/\\subsubsection\*?\{([^}]+)\}/g, '### $1')
                 .replace(/\\subsection\*?\{([^}]+)\}/g, '## $1')
-                .replace(/\\cite\{([^}]+)\}/g, '[@$1]');
+                .replace(/\\section\*?\{([^}]+)\}/g, '# $1')
+                .replace(/\\(?:paren|text)?cite\{([^}]+)\}/g, '[@$1]');
             document.getElementById("live-markdown-input").value = md.trim();
             showStudioTab('editor');
             updateLivePreview();
         }
 
-        // 2. Word (.docx) Live Studio Functions (XSS-safe: escape raw user HTML BEFORE formatting)
+        // 2. Word (.docx) Live Studio Functions (XSS-safe: offline Mermaid SVG + Portrait<->Landscape sections)
         function renderDocxPreviewHtml(rawInput) {
-            const input = String(rawInput || "");
+            const input = String(rawInput || "").replace(/\r\n/g, "\n");
+            const docxMermaidTokens = [];
+            const stashDocxMermaid = (frag) => {
+                const tok = `@@MWDXMERMAID${docxMermaidTokens.length}@@`;
+                docxMermaidTokens.push(frag);
+                return tok;
+            };
+            let tokenized = input.replace(/^[ \t]*```mermaid[ \t]*\n([\s\S]*?)\n[ \t]*```[ \t]*$/gm, (_m, diagCode) => {
+                const codeBody = String(diagCode || "").trim();
+                const svgOut = (window.mermaid && typeof window.mermaid.renderSvg === "function")
+                    ? window.mermaid.renderSvg(codeBody, { theme: "light" })
+                    : `<pre class="mermaid">${escapeHtml(codeBody)}</pre>`;
+                return stashDocxMermaid(`<div class="mermaid-container"><div class="mermaid-rendered">${svgOut}</div></div>`);
+            });
+
+            const docxCodeTokens = [];
+            const stashDocxCode = (frag) => {
+                const tok = `@@MWDXCODE${docxCodeTokens.length}@@`;
+                docxCodeTokens.push(frag);
+                return tok;
+            };
+            tokenized = tokenized.replace(/^[ \t]*```([^\n]*)\n([\s\S]*?)\n[ \t]*```[ \t]*$/gm, (_m, _lang, body) => {
+                return stashDocxCode(`<pre><code>${escapeHtml(body)}</code></pre>`);
+            });
+
+            const docxSecTokens = [];
+            const stashDocxSec = (frag) => {
+                const tok = `@@MWDXSEC${docxSecTokens.length}@@`;
+                docxSecTokens.push(frag);
+                return tok;
+            };
+            let dxInLandscape = false;
+            tokenized = tokenized.replace(/<!--\s*section\s*:\s*(landscape|portrait)\s*-->/gi, (_m, orientRaw) => {
+                const orient = String(orientRaw || "").toLowerCase();
+                if (orient === "landscape") {
+                    const closePrev = dxInLandscape ? "</div>" : "";
+                    dxInLandscape = true;
+                    return stashDocxSec(
+                        `${closePrev}<div class="section-break-divider section-break-landscape" data-section-orientation="landscape"><span>⇄ Section Break: Landscape Page</span></div><div class="landscape-section-container" data-orientation="landscape">`
+                    );
+                }
+                const closeWrap = dxInLandscape ? "</div>" : "";
+                dxInLandscape = false;
+                return stashDocxSec(
+                    `${closeWrap}<div class="section-break-divider section-break-portrait" data-section-orientation="portrait"><span>↕ Section Break: Portrait Page</span></div>`
+                );
+            });
+            if (dxInLandscape) {
+                tokenized += "\n" + stashDocxSec("</div>");
+            }
 
             // Escape ALL raw user HTML FIRST
-            let html = escapeHtml(input)
+            let html = escapeHtml(tokenized)
                 .replace(/^# (.*$)/gim, '<h1>$1</h1>')
                 .replace(/^## (.*$)/gim, '<h2>$1</h2>')
                 .replace(/^### (.*$)/gim, '<h3>$1</h3>')
@@ -7008,6 +10152,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/^- (.*$)/gim, '<li>$1</li>')
                 .replace(/^\d+\. (.*$)/gim, '<li>$1</li>')
                 .replace(/\n\n/g, '<p></p>');
+
+            docxSecTokens.forEach((frag, idx) => { html = html.split(`@@MWDXSEC${idx}@@`).join(frag); });
+            docxCodeTokens.forEach((frag, idx) => { html = html.split(`@@MWDXCODE${idx}@@`).join(frag); });
+            docxMermaidTokens.forEach((frag, idx) => { html = html.split(`@@MWDXMERMAID${idx}@@`).join(frag); });
 
             return html;
         }
@@ -8859,7 +12007,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     });
                     const offlineMath = renderOfflineMathHtml("\\int_0^\\infty \\psi(x) dx = 1", true);
                     const offlineSafe = !renderOfflineMathHtml(xssPayload, false).includes("<script");
-                    return hasSw && allPinnedSri && offlineMath.includes("∫") && offlineMath.includes("∞") && offlineMath.includes("ψ") && offlineSafe;
+                    const mermaidSvg = (window.mermaid && typeof window.mermaid.renderSvg === "function")
+                        ? window.mermaid.renderSvg('flowchart LR\nA["Start"] --> B["End"]', { theme: "light" })
+                        : "";
+                    return hasSw && allPinnedSri && offlineMath.includes("∫") && offlineMath.includes("∞") && offlineMath.includes("ψ") && offlineSafe &&
+                        mermaidSvg.includes("<svg") && mermaidSvg.includes("viewBox=");
                 }},
                 { id: 21, run: () => {
                     const stats = document.getElementById("docx-stats");
@@ -8894,6 +12046,42 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const metaTheme = document.querySelector('meta[name="theme-color"]');
                     const iosCapable = document.querySelector('meta[name="apple-mobile-web-app-capable"]');
                     return !!metaTheme && ["#f3f2ee", "#14171d", "#eee6d4"].includes(metaTheme.content) && !!iosCapable && iosCapable.content === "yes";
+                }},
+                { id: 31, run: () => {
+                    if (!window.mermaid || typeof window.mermaid.renderSvg !== "function") return false;
+                    const flowSvg = window.mermaid.renderSvg('flowchart TD\nclassDef hi fill:#fef08a,stroke:#ca8a04\nsubgraph S1 ["Stage 1"]\nA[Input] -->|ok| B{Check}:::hi\nend\nB --> C["Done"]', { theme: "light" });
+                    const seqSvg = window.mermaid.renderSvg('sequenceDiagram\nactor U as User\nparticipant S as Server\nU->>S: Request\nNote right of S: Validate\nalt OK\nS-->>U: 200\nelse Err\nS-->U: 500\nend', { theme: "dark" });
+                    const stSvg = window.mermaid.renderSvg('stateDiagram-v2\n[*] --> Active\nActive --> [*]', { theme: "sepia" });
+                    const clsSvg = window.mermaid.renderSvg('classDiagram\nclass Base {\n+int id\n+run() void\n}\nBase <|-- Child', { theme: "light" });
+                    const erSvg = window.mermaid.renderSvg('erDiagram\nSAMPLE {\nstring id PK\n}\nSAMPLE ||--o{ CALL : has', { theme: "light" });
+                    const pieSvg = window.mermaid.renderSvg('pie title Split\n"DEL" : 60\n"DUP" : 40', { theme: "light" });
+                    const soloPie = window.mermaid.renderSvg('pie title Solo\n"All" : 100', { theme: "light" });
+                    const xssSvg = window.mermaid.renderSvg(`flowchart LR\nA["${xssPayload}"] --> B[Safe]`, { theme: "light" });
+                    return flowSvg.includes("<svg") && flowSvg.includes("Stage 1") && flowSvg.includes("#fef08a") &&
+                        seqSvg.includes("<svg") && seqSvg.includes("ALT") && seqSvg.includes("#0f172a") &&
+                        stSvg.includes("<svg") && stSvg.includes("#faf4e6") &&
+                        clsSvg.includes("<svg") && clsSvg.includes("Base") &&
+                        erSvg.includes("<svg") && erSvg.includes("PK") &&
+                        pieSvg.includes("<path d=\"M ") && pieSvg.includes("#0072B2") &&
+                        soloPie.includes("<circle") &&
+                        !xssSvg.includes("<script") && !xssSvg.includes("<img");
+                }},
+                { id: 32, run: () => {
+                    const mdSample = "# Portrait\n\n<!-- section:landscape -->\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n<!-- section:portrait -->\n\nClosing text.";
+                    const mdHtml = renderMarkdownPreviewHtml(mdSample);
+                    const texOut = convertMarkdownToQuickLatex(mdSample, "Orientation Test");
+                    const lxHtml = renderLatexPreviewHtml(texOut);
+                    const slashL = expandWebSlashCommand("/landscape", "markdown");
+                    const slashP = expandWebSlashCommand("/portrait", "latex");
+                    return mdHtml.includes("section-break-landscape") &&
+                        mdHtml.includes("landscape-section-container") &&
+                        mdHtml.includes("section-break-portrait") &&
+                        texOut.includes("\\usepackage{pdflscape}") &&
+                        texOut.includes("\\begin{landscape}") &&
+                        texOut.includes("\\end{landscape}") &&
+                        lxHtml.includes("landscape-section-container") &&
+                        slashL === "\n<!-- section:landscape -->\n" &&
+                        slashP === "\n\\end{landscape}\n";
                 }}
             ];
 
@@ -9150,12 +12338,30 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
             const bodyXml = [];
             let i = 0;
+            let currentOrientation = "portrait";
+
+            const makeSectPrXml = (orient) => {
+                if (orient === "landscape") {
+                    return '<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>';
+                }
+                return '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>';
+            };
 
             while (i < lines.length) {
                 const line = lines[i];
                 const trimmed = line.trim();
 
                 if (!trimmed) {
+                    i++;
+                    continue;
+                }
+                const secBreakMatch = trimmed.match(/^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$/i);
+                if (secBreakMatch) {
+                    const nextOrient = secBreakMatch[1].toLowerCase();
+                    if (nextOrient !== currentOrientation) {
+                        bodyXml.push(`<w:p><w:pPr>${makeSectPrXml(currentOrientation)}</w:pPr></w:p>`);
+                        currentOrientation = nextOrient;
+                    }
                     i++;
                     continue;
                 }
@@ -9219,7 +12425,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
                 `<w:body>${bodyXml.join("")}` +
-                `<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>` +
+                `${makeSectPrXml(currentOrientation)}` +
                 `</w:body></w:document>`;
         }
 
@@ -9803,6 +13009,12 @@ Leadership approved the cross-editor template library and multi-panel figure com
             }
             if (typeof renderTableauChart === "function") {
                 try { renderTableauChart(); } catch (_) {}
+            }
+            if (playgroundHydrated && typeof updateLivePreview === "function") {
+                try { updateLivePreview(); } catch (_) {}
+            }
+            if (playgroundHydrated && typeof updateLiveLatexPreview === "function") {
+                try { updateLiveLatexPreview(); } catch (_) {}
             }
         }
 

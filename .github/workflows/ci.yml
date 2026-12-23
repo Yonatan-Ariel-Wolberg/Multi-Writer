@@ -75,6 +75,7 @@ jobs:
           python - <<'PYEOF'
           import os, re, subprocess, tempfile
           subprocess.run(["node", "--check", "docs/sw.js"], check=True)
+          subprocess.run(["node", "--check", "multi_writer/ui/assets/mermaid.min.js"], check=True)
           for html_path in ("docs/index.html", "index.html"):
               text = open(html_path, "r", encoding="utf-8").read()
               scripts = re.findall(r"<script(?:\s+[^>]*)?>([\s\S]*?)</script>", text, flags=re.IGNORECASE)
@@ -251,7 +252,9 @@ jobs:
             tests/test_waveB_shell_wiring_and_dialogs.py \
             tests/test_waveC_ops_packaging_and_security.py \
             tests/test_waveD_editor_templates_ui.py \
-            tests/test_waveD_multipanel_composer.py -v
+            tests/test_waveD_multipanel_composer.py \
+            tests/test_waveE_mermaid.py \
+            tests/test_waveE_sections_and_docx.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -272,6 +275,7 @@ jobs:
             tests/test_waveB_shell_wiring_and_dialogs.py \
             tests/test_waveD_editor_templates_ui.py \
             tests/test_waveD_multipanel_composer.py \
+            tests/test_waveE_sections_and_docx.py \
             tests/test_datastudio_persistence.py \
             tests/test_latex_editor_module.py \
             tests/test_phase0_core_hardening.py \

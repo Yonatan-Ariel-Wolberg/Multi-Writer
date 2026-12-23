@@ -43,6 +43,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write_bytes
 from ..utils.syntax_highlighter import format_inline_code_html, highlight_to_html
+from .mermaid_renderer import MermaidRenderer
 
 _logger = get_logger("export.epub_fountain")
 
@@ -464,8 +465,9 @@ def _markdown_chapter_to_xhtml(
     drop_caps: bool = True,
     scene_break: str = "* * *",
     image_resolver: Optional[Callable[[str], str]] = None,
+    mermaid_resolver: Optional[Callable[[str], Optional[Tuple[str, str]]]] = None,
 ) -> str:
-    """Converts chapter Markdown prose into strictly valid XHTML5 paragraphs, tables, figures, headings, lists, quotes, code blocks, and scene breaks."""
+    """Converts chapter Markdown prose into strictly valid XHTML5 paragraphs, tables, figures, Mermaid diagrams, headings, lists, quotes, code blocks, and scene breaks."""
     lines = (markdown_text or "").replace("\r\n", "\n").split("\n")
     blocks: List[str] = []
     para_buf: List[str] = []
@@ -475,6 +477,30 @@ def _markdown_chapter_to_xhtml(
     code_lang = ""
     code_lines: List[str] = []
     first_para_emitted = False
+
+    def _emit_code_or_mermaid(raw_body: str, lang: str) -> None:
+        if lang.strip().lower() == "mermaid" and mermaid_resolver is not None:
+            resolved = mermaid_resolver(raw_body)
+            if resolved is not None:
+                href_or_svg, alt_text = resolved
+                if href_or_svg.lstrip().startswith("<svg"):
+                    blocks.append(f'<figure class="epub-figure epub-mermaid">{href_or_svg}</figure>')
+                else:
+                    blocks.append(
+                        '<figure class="epub-figure epub-mermaid">'
+                        f'<img src="{html.escape(href_or_svg, quote=True)}" '
+                        f'alt="{html.escape(alt_text or "Mermaid diagram", quote=True)}"/>'
+                        '</figure>'
+                    )
+                return
+        blocks.append(
+            highlight_to_html(
+                raw_body,
+                lang,
+                dark=False,
+                include_language_badge=bool(lang),
+            )
+        )
 
     def _flush_para():
         nonlocal first_para_emitted
@@ -508,20 +534,13 @@ def _markdown_chapter_to_xhtml(
         line = lines[i]
         s = line.strip()
 
-        # Fenced code blocks (```lang ... ```) rendered via offline XHTML5 syntax highlighter
+        # Fenced code blocks (```lang ... ```) rendered via Mermaid SVG or offline XHTML5 syntax highlighter
         if s.startswith("```"):
             _flush_para()
             _close_lists()
             if in_code:
                 in_code = False
-                blocks.append(
-                    highlight_to_html(
-                        "\n".join(code_lines),
-                        code_lang,
-                        dark=False,
-                        include_language_badge=bool(code_lang),
-                    )
-                )
+                _emit_code_or_mermaid("\n".join(code_lines), code_lang)
                 code_lines = []
                 code_lang = ""
             else:
@@ -649,14 +668,7 @@ def _markdown_chapter_to_xhtml(
         i += 1
 
     if in_code and code_lines:
-        blocks.append(
-            highlight_to_html(
-                "\n".join(code_lines),
-                code_lang,
-                dark=False,
-                include_language_badge=bool(code_lang),
-            )
-        )
+        _emit_code_or_mermaid("\n".join(code_lines), code_lang)
     _flush_para()
     _close_lists()
     return "\n".join(blocks)
@@ -878,9 +890,24 @@ class Epub3Exporter:
             cover_mime, cover_ext = _detect_image_mime_and_ext(cover_bytes, hint_path=cover_hint)
             cover_href = f"images/cover{cover_ext}"
 
-        # Track packaged local images referenced by chapter Markdown: abs_path -> (item_id, href, mime, data)
+        # Track packaged local images referenced by chapter Markdown: key -> (item_id, href, mime, data)
         packaged_images: Dict[str, Tuple[str, str, str, bytes]] = {}
+        mermaid_counter = [0]
         base_search_dir = os.path.abspath(asset_base_dir) if asset_base_dir else None
+
+        def _render_and_package_mermaid(mermaid_code: str) -> Optional[Tuple[str, str]]:
+            try:
+                svg_str = MermaidRenderer.render_svg(mermaid_code, theme="light")
+                mermaid_counter[0] += 1
+                idx_m = mermaid_counter[0]
+                item_id = f"mermaid_{idx_m:03d}"
+                href = f"images/{item_id}.svg"
+                key = f"__mermaid__:{item_id}"
+                packaged_images[key] = (item_id, href, "image/svg+xml", svg_str.encode("utf-8"))
+                return (href, "Mermaid diagram")
+            except Exception as exc:
+                log_suppressed(_logger, "Failed rendering Mermaid diagram for EPUB chapter", exc)
+                return None
 
         def _resolve_and_package_image(raw_src: str) -> str:
             cleaned = (raw_src or "").strip()
@@ -1008,6 +1035,7 @@ class Epub3Exporter:
                 drop_caps=drop_caps,
                 scene_break=scene_break,
                 image_resolver=_resolve_and_package_image,
+                mermaid_resolver=_render_and_package_mermaid,
             )
             ch_body = f'<section class="chapter" id="{ch_id}">\n' + "\n".join(header_parts) + "\n" + prose_xhtml + "\n</section>"
             spine_docs.append((
@@ -1027,6 +1055,7 @@ class Epub3Exporter:
                     drop_caps=False,
                     scene_break=scene_break,
                     image_resolver=_resolve_and_package_image,
+                    mermaid_resolver=_render_and_package_mermaid,
                 )
                 + "</section>"
             )
@@ -1046,6 +1075,7 @@ class Epub3Exporter:
                     drop_caps=False,
                     scene_break=scene_break,
                     image_resolver=_resolve_and_package_image,
+                    mermaid_resolver=_render_and_package_mermaid,
                 )
                 + "</section>"
             )
@@ -1240,9 +1270,22 @@ class Epub3Exporter:
         desk_bg = "#0f172a" if dark else "#e2e8f0"
         badge_fg = "#e2e8f0" if dark else "#334155"
 
+        def _preview_mermaid_inline(mermaid_code: str) -> Optional[Tuple[str, str]]:
+            try:
+                svg_str = MermaidRenderer.render_svg(mermaid_code, theme="light")
+                return (svg_str, "Mermaid diagram")
+            except Exception as exc:
+                log_suppressed(_logger, "Failed rendering Mermaid diagram for EPUB device preview", exc)
+                return None
+
         chapter_sections: List[str] = []
         for idx, ch in enumerate(norm_chapters, 1):
-            prose = _markdown_chapter_to_xhtml(ch["content"], drop_caps=drop_caps, scene_break=scene_break)
+            prose = _markdown_chapter_to_xhtml(
+                ch["content"],
+                drop_caps=drop_caps,
+                scene_break=scene_break,
+                mermaid_resolver=_preview_mermaid_inline,
+            )
             chapter_sections.append(
                 f'<article class="preview-chapter" data-chapter="{idx}">'
                 '<header class="chapter-header">'

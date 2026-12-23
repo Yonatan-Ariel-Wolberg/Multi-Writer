@@ -35,13 +35,17 @@ import tempfile
 import zipfile
 import subprocess
 from typing import Optional, List, Dict, Any, Tuple, FrozenSet
+from ..core.logging_utils import get_logger, log_suppressed
 from .docx_export import DocxEngine
+from .mermaid_renderer import MermaidRenderer
 from ..utils.syntax_highlighter import (
     build_latex_lstset_preamble,
     escape_latex_inline_code,
     latex_listings_options,
     normalize_language,
 )
+
+_logger = get_logger("export.exporter")
 
 
 class ManuscriptExporter:
@@ -304,20 +308,59 @@ class ManuscriptExporter:
     def export_latex(cls, content: str, output_path: Optional[str] = None,
                      title: str = "Manuscript", author: str = "Author",
                      ref_manager=None, bib_filename: str = "references.bib",
-                     latex_envelope: Optional[Dict[str, Any]] = None) -> str:
+                     latex_envelope: Optional[Dict[str, Any]] = None,
+                     asset_dir: Optional[str] = None,
+                     render_mermaid: bool = True,
+                     mermaid_theme: str = "light",
+                     mermaid_prefix: str = "mermaid_fig") -> str:
         """
         Generates clean Overleaf-compatible LaTeX document.
         Converts Markdown headings, pipe tables (booktabs), figures with {#label opts},
-        bold/italics, lists, and citations ([@key] -> \\cite{key}; [pre @k1, post; @k2]
-        -> \\parencites[pre][post]{k1}{k2}). Preserves language-tagged fenced code blocks
-        as syntax-highlighted \\begin{lstlisting}[language=...] with xcolor/listings
-        preamble, untagged fences as \\begin{verbatim}...\\end{verbatim}, properly escapes
-        inline code in \\texttt{...}, preserves LaTeX math environments, and reattaches
-        an optional `latex_envelope` (original preamble, chapter hierarchy, bibliography)
+        bold/italics, lists, Portrait <-> Landscape section breaks (`<!-- section:landscape -->`
+        / `<!-- section:portrait -->` -> `\\begin{landscape}`/`\\end{landscape}` with
+        `\\usepackage{pdflscape}`), and citations ([@key] -> \\cite{key}; [pre @k1, post; @k2]
+        -> \\parencites[pre][post]{k1}{k2}). When `render_mermaid=True` and an asset directory
+        (`asset_dir` or `output_path` parent directory) is available, renders ```mermaid```
+        blocks into `.svg` (+ 600-DPI `.png` companion) figures with `\\includegraphics`.
+        Preserves language-tagged fenced code blocks as syntax-highlighted
+        \\begin{lstlisting}[language=...] with xcolor/listings preamble, untagged fences as
+        \\begin{verbatim}...\\end{verbatim}, properly escapes inline code in \\texttt{...},
+        preserves LaTeX math environments, and reattaches an optional `latex_envelope`
         for lossless LaTeX <-> Markdown <-> Word round-tripping.
         """
         envelope = dict(latex_envelope or {})
         uses_chapters = bool(envelope.get("uses_chapters", False))
+
+        normalized_input = content.replace("\r\n", "\n")
+
+        # 0. When asset_dir or output_path is provided and render_mermaid=True, convert
+        #    ```mermaid ... ``` fences into rendered .svg (+ 600-DPI .png companion) LaTeX figures.
+        target_mermaid_dir: Optional[str] = None
+        mermaid_rel_dir = ""
+        if render_mermaid and "```mermaid" in normalized_input:
+            if asset_dir:
+                target_mermaid_dir = os.path.abspath(asset_dir)
+                if output_path:
+                    out_parent = os.path.dirname(os.path.abspath(output_path))
+                    try:
+                        rel_cand = os.path.relpath(target_mermaid_dir, out_parent).replace("\\", "/")
+                        if not rel_cand.startswith("..") and not os.path.isabs(rel_cand):
+                            mermaid_rel_dir = "" if rel_cand == "." else rel_cand
+                    except ValueError as exc:
+                        log_suppressed(_logger, "Could not compute relative Mermaid asset path", exc)
+            elif output_path:
+                target_mermaid_dir = os.path.dirname(os.path.abspath(output_path))
+
+        if target_mermaid_dir:
+            normalized_input, _mermaid_assets = MermaidRenderer.extract_and_replace_mermaid_blocks(
+                normalized_input,
+                asset_dir=target_mermaid_dir,
+                prefix=mermaid_prefix,
+                fmt="latex",
+                theme=mermaid_theme,
+                emit_png_companion=True,
+                rel_dir=mermaid_rel_dir,
+            )
 
         # 1. Protect fenced code blocks FIRST (before math or inline Markdown regexes!)
         # Use Unicode PUA sentinels (\uE000...\uE001) so placeholders contain ZERO %, _, *, &, #
@@ -344,7 +387,6 @@ class ManuscriptExporter:
             code_placeholders.append((raw_lang, caption, code_body))
             return f"\n\uE000MWCODEEXP{idx}\uE001\n"
 
-        normalized_input = content.replace("\r\n", "\n")
         content_safe = re.sub(
             r'^[ \t]*```([^\n]*)\n(.*?)^[ \t]*```[ \t]*$',
             save_fenced_code,
@@ -365,6 +407,20 @@ class ManuscriptExporter:
             save_raw_latex,
             content_safe,
             flags=re.DOTALL,
+        )
+
+        # 1c. Protect mid-document Portrait <-> Landscape section break markers
+        content_safe = re.sub(
+            r'<!--\s*section\s*:\s*landscape\s*-->',
+            "\n\uE000MWSECLANDSCAPE\uE001\n",
+            content_safe,
+            flags=re.IGNORECASE,
+        )
+        content_safe = re.sub(
+            r'<!--\s*section\s*:\s*portrait\s*-->',
+            "\n\uE000MWSECPORTRAIT\uE001\n",
+            content_safe,
+            flags=re.IGNORECASE,
         )
 
         # 2. Protect inline `code` BEFORE math and Markdown bold/italic regexes so $ / * / _ stay intact
@@ -403,7 +459,8 @@ class ManuscriptExporter:
                 parsed_meta = json.loads(raw_json)
                 if not isinstance(parsed_meta, dict):
                     parsed_meta = {}
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Invalid mw-table JSON metadata comment; ignoring metadata", exc)
                 parsed_meta = {}
             table_meta_placeholders.append(parsed_meta)
             return f"\uE000MWTABMETA{idx}\uE001"
@@ -507,9 +564,11 @@ class ManuscriptExporter:
             return s
 
         # Build body lines BEFORE assembling the preamble so \usepackage{listings}/\usepackage{xcolor}
-        # and the \lstset theme block are emitted only when at least one code fence is present.
+        # and \usepackage{pdflscape} are emitted only when actually used.
         body_lines: List[str] = []
         has_code_blocks = bool(code_placeholders)
+        uses_landscape = False
+        in_landscape = False
         in_code = False
         in_code_env = "verbatim"
         in_itemize = False
@@ -522,6 +581,31 @@ class ManuscriptExporter:
             line = raw_lines[line_idx]
             stripped = line.strip()
             line_idx += 1
+
+            if stripped == "\uE000MWSECLANDSCAPE\uE001":
+                if in_itemize:
+                    body_lines.append("\\end{itemize}")
+                    in_itemize = False
+                if in_enumerate:
+                    body_lines.append("\\end{enumerate}")
+                    in_enumerate = False
+                if not in_landscape:
+                    body_lines.append("\\begin{landscape}")
+                    in_landscape = True
+                    uses_landscape = True
+                continue
+
+            if stripped == "\uE000MWSECPORTRAIT\uE001":
+                if in_itemize:
+                    body_lines.append("\\end{itemize}")
+                    in_itemize = False
+                if in_enumerate:
+                    body_lines.append("\\end{enumerate}")
+                    in_enumerate = False
+                if in_landscape:
+                    body_lines.append("\\end{landscape}")
+                    in_landscape = False
+                continue
 
             m_tmeta = re.fullmatch(r'\uE000MWTABMETA(\d+)\uE001', stripped)
             if m_tmeta:
@@ -740,10 +824,15 @@ class ManuscriptExporter:
             body_lines.append("\\end{enumerate}")
         if in_code:
             body_lines.append(f"\\end{{{in_code_env}}}")
+        if in_landscape:
+            body_lines.append("\\end{landscape}")
+            in_landscape = False
 
         preserved_preamble = str(envelope.get("preamble") or "").strip()
         if preserved_preamble:
             tex_lines = [preserved_preamble]
+            if uses_landscape and "\\usepackage{pdflscape}" not in preserved_preamble and "\\usepackage{lscape}" not in preserved_preamble:
+                tex_lines.append("\\usepackage{pdflscape}")
             if has_code_blocks and "\\usepackage{listings}" not in preserved_preamble:
                 tex_lines.append("\\usepackage{listings}")
                 if "\\usepackage{xcolor}" not in preserved_preamble:
@@ -763,6 +852,8 @@ class ManuscriptExporter:
                 "\\usepackage{booktabs}",
                 "\\usepackage{cite}",
             ]
+            if uses_landscape:
+                tex_lines.append("\\usepackage{pdflscape}")
             if has_code_blocks:
                 tex_lines.append("\\usepackage{listings}")
                 tex_lines.append("\\usepackage{xcolor}")
@@ -836,30 +927,108 @@ class ManuscriptExporter:
                 target_bib = os.path.join(out_dir, bib_filename)
                 try:
                     ref_manager.export_bibtex(target_bib)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, f"Could not export companion BibTeX to {target_bib}", exc)
 
         return raw_tex
+
+    @classmethod
+    def export_latex_with_mermaid_assets(
+        cls,
+        content: str,
+        output_dir: str,
+        *,
+        tex_filename: str = "manuscript.tex",
+        title: str = "Manuscript",
+        author: str = "Author",
+        ref_manager=None,
+        bib_filename: str = "references.bib",
+        latex_envelope: Optional[Dict[str, Any]] = None,
+        mermaid_theme: str = "light",
+        mermaid_prefix: str = "mermaid_fig",
+    ) -> Dict[str, Any]:
+        """
+        Export Markdown to Overleaf-ready LaTeX inside `output_dir`, rendering every
+        ```` ```mermaid ... ``` ```` diagram to vector `.svg` + 600-DPI `.png` companion
+        assets and returning the generated `.tex` path, TeX source, and asset lists.
+        """
+        os.makedirs(output_dir, exist_ok=True)
+        processed_md, assets = MermaidRenderer.extract_and_replace_mermaid_blocks(
+            content,
+            asset_dir=output_dir,
+            prefix=mermaid_prefix,
+            fmt="latex",
+            theme=mermaid_theme,
+            emit_png_companion=True,
+            rel_dir="",
+        )
+        tex_path = os.path.join(output_dir, tex_filename)
+        tex_content = cls.export_latex(
+            processed_md,
+            output_path=tex_path,
+            title=title,
+            author=author,
+            ref_manager=ref_manager,
+            bib_filename=bib_filename,
+            latex_envelope=latex_envelope,
+            render_mermaid=False,  # already rendered above so assets are not double-generated
+        )
+        return {
+            "tex_path": tex_path,
+            "tex_content": tex_content,
+            "assets": assets,
+            "svg_assets": [p for p in assets if p.lower().endswith(".svg")],
+            "png_assets": [p for p in assets if p.lower().endswith(".png")],
+        }
 
     @classmethod
     def export_overleaf_package(cls, content: str, output_zip_path: str,
                                 title: str = "Manuscript", author: str = "Author",
                                 ref_manager=None) -> str:
         """
-        Creates a complete Overleaf-ready project .zip package containing main.tex and references.bib.
+        Creates a complete Overleaf-ready project .zip package containing main.tex,
+        references.bib, and any rendered Mermaid `.svg`/600-DPI `.png` figures.
         Uploadable directly into Overleaf via 'Upload Project'.
         If `content` is already a complete LaTeX document (contains \\documentclass and
         \\begin{document}), writes it directly without double-wrapping.
         """
+        bundled_figures: List[Tuple[str, bytes]] = []
         # Pass complete standalone LaTeX sources through verbatim to avoid double \documentclass wrapping
         if r"\documentclass" in content and r"\begin{document}" in content:
             tex_content = content
+        elif "```mermaid" in content:
+            with tempfile.TemporaryDirectory(prefix="mw_overleaf_mmd_") as tmp_fig_dir:
+                fig_dir = os.path.join(tmp_fig_dir, "figures")
+                processed_md, assets = MermaidRenderer.extract_and_replace_mermaid_blocks(
+                    content,
+                    asset_dir=fig_dir,
+                    prefix="mermaid_fig",
+                    fmt="latex",
+                    emit_png_companion=True,
+                    rel_dir="figures",
+                )
+                for apath in assets:
+                    if os.path.isfile(apath):
+                        with open(apath, "rb") as fh:
+                            bundled_figures.append((f"figures/{os.path.basename(apath)}", fh.read()))
+                tex_content = cls.export_latex(
+                    processed_md,
+                    None,
+                    title=title,
+                    author=author,
+                    ref_manager=ref_manager,
+                    bib_filename="references.bib",
+                    render_mermaid=False,
+                )
         else:
             tex_content = cls.export_latex(content, None, title=title, author=author,
                                            ref_manager=ref_manager, bib_filename="references.bib")
 
         with zipfile.ZipFile(output_zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("main.tex", tex_content)
+
+            for arc_name, raw_bytes in bundled_figures:
+                zf.writestr(arc_name, raw_bytes)
 
             if ref_manager is not None:
                 import io
@@ -972,6 +1141,11 @@ class ManuscriptExporter:
 
         # Abstract
         body = re.sub(r'\\begin\{abstract\}(.*?)\\end\{abstract\}', r'> **Abstract:** \1\n\n', body, flags=re.DOTALL)
+
+        # Landscape section breaks: map \begin{landscape} / \end{landscape} to lossless Markdown comments
+        # while keeping inner tables, figures, equations, and prose completely intact!
+        body = re.sub(r'\\begin\{landscape\}', '\n\n\uE000MWLATEXLANDSCAPE\uE001\n\n', body)
+        body = re.sub(r'\\end\{landscape\}', '\n\n\uE000MWLATEXPORTRAIT\uE001\n\n', body)
 
         # Citations: \cite, Natbib \citep/\citet, and BibLaTeX \parencite(s)/\textcite(s)/\autocite(s)
         # Preserve optional [pre][post] arguments via Pandoc citation syntax while keeping plain keys as [@key]
@@ -1265,7 +1439,7 @@ class ManuscriptExporter:
         body = re.sub(r'\\clearpage|\\newpage|\\noindent', '', body)
 
         # Restore protected blocks in strict reverse order of extraction:
-        # raw_blocks first (may contain stashed math/inline-code sentinels), then inline code, math, and fenced code
+        # raw_blocks first (may contain stashed math/inline-code sentinels), then inline code, math, fenced code, and section breaks
         for i, rb in enumerate(raw_blocks):
             body = body.replace(f"\uE000MWLATEXRAW{i}\uE001", rb)
         for i, inl in enumerate(inl_code_blocks):
@@ -1274,6 +1448,8 @@ class ManuscriptExporter:
             body = body.replace(f"\uE000MWLATEXMATH{i}\uE001", eq)
         for i, cb in enumerate(code_blocks):
             body = body.replace(f"\uE000MWLATEXCODE{i}\uE001", cb)
+        body = body.replace("\uE000MWLATEXLANDSCAPE\uE001", "<!-- section:landscape -->")
+        body = body.replace("\uE000MWLATEXPORTRAIT\uE001", "<!-- section:portrait -->")
 
         # Normalize extra blank lines
         body = re.sub(r'\n{3,}', '\n\n', body).strip()
@@ -1537,5 +1713,6 @@ class ManuscriptExporter:
                 if os.path.isfile(rendered):
                     shutil.copy2(rendered, output_path)
                 return True
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, f"Quarto export failed for {output_path}", exc)
                 return False

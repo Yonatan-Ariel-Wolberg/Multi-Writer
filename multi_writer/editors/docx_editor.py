@@ -266,6 +266,14 @@ else:
                     owner._text += str(t)
                     if not owner._signals_blocked and "textChanged" in owner._signals:
                         owner._signals["textChanged"].emit()
+                def insertHtml(self, h=""):
+                    frag = str(h)
+                    if "</body>" in owner._html:
+                        owner._html = owner._html.replace("</body>", f"{frag}</body>", 1)
+                    else:
+                        owner._html += frag
+                    if not owner._signals_blocked and "textChanged" in owner._signals:
+                        owner._signals["textChanged"].emit()
                 def movePosition(self, *a, **k): pass
             return _C()
 
@@ -415,12 +423,60 @@ def _resolve_find_replace_bar():
     return FindReplaceBar
 
 
+_SECTION_BREAK_MD_RE = re.compile(
+    r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
+    re.IGNORECASE,
+)
+_SECTION_BREAK_BANNER_RE = re.compile(
+    r"^(?:\*\*|__)?──\s*Section\s+Break:\s*(Landscape|Portrait)\s+Page\s*──(?:\*\*|__)?$",
+    re.IGNORECASE,
+)
+
+
+def _section_break_theme_colors(theme_mode: Optional[str], orientation: str) -> Dict[str, str]:
+    """Return high-contrast section-break banner colors for Light, Dark, and Book Sepia themes."""
+    mode = normalize_theme_mode(mode=theme_mode, dark=(str(theme_mode or "").strip().lower() == "dark"))
+    is_land = str(orientation or "").strip().lower() == "landscape"
+    if mode == "sepia":
+        if is_land:
+            return {"bg": "#f3ead8", "border": "#994c24", "fg": "#7c3a18"}
+        return {"bg": "#ede2cc", "border": "#6b5340", "fg": "#4a3728"}
+    if mode == "dark":
+        if is_land:
+            return {"bg": "#1e293b", "border": "#3b82f6", "fg": "#93c5fd"}
+        return {"bg": "#132a2e", "border": "#14b8a6", "fg": "#5eead4"}
+    if is_land:
+        return {"bg": "#eff6ff", "border": "#2563eb", "fg": "#1d4ed8"}
+    return {"bg": "#f0fdfa", "border": "#0d9488", "fg": "#0f766e"}
+
+
+def _build_section_break_html(orientation: str, theme_mode: Optional[str] = "light") -> str:
+    """Build a clearly styled, machine-recoverable visual section-break banner block."""
+    orient = "landscape" if str(orientation or "").strip().lower() == "landscape" else "portrait"
+    label = (
+        "── Section Break: Landscape Page ──"
+        if orient == "landscape"
+        else "── Section Break: Portrait Page ──"
+    )
+    pal = _section_break_theme_colors(theme_mode, orient)
+    return (
+        f'<div class="section-break section-break-{orient}" '
+        f'data-section-orientation="{orient}" '
+        f'style="border-top: 2px dashed {pal["border"]}; border-bottom: 2px dashed {pal["border"]}; '
+        f'background-color: {pal["bg"]}; color: {pal["fg"]}; text-align: center; '
+        f'padding: 6px 12px; margin: 16px 0; font-weight: 600; font-size: 9pt; '
+        f'letter-spacing: 0.04em; border-radius: 4px;">'
+        f"{html.escape(label)}</div>"
+    )
+
+
 class _WysiwygHtmlToMarkdownParser(HTMLParser):
     """Clean-room HTML -> Markdown converter tailored for Qt QTextEdit WYSIWYG HTML output."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self._skip_depth = 0
+        self._skip_section_break_depth = 0
         self._blocks: List[str] = []
         self._cur: List[str] = []
         self._in_pre = False
@@ -439,6 +495,8 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         self._heading_prefix = ""
 
     def _emit(self, txt: str):
+        if self._skip_section_break_depth > 0:
+            return
         if self._span_stack and self._span_stack[-1][0] in ("comment", "bookmark"):
             self._span_stack[-1][2].append(txt)
             return
@@ -455,6 +513,11 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         text = text.strip()
         if not text:
             self._heading_prefix = ""
+            return
+        m_sb = _SECTION_BREAK_BANNER_RE.match(text)
+        if m_sb:
+            self._heading_prefix = ""
+            self._blocks.append(f"<!-- section:{m_sb.group(1).lower()} -->")
             return
         if self._heading_prefix:
             self._blocks.append(f"{self._heading_prefix}{text}")
@@ -474,8 +537,25 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
             return
         if self._skip_depth > 0:
             return
+        if self._skip_section_break_depth > 0:
+            if t not in ("br", "hr", "img", "input", "meta", "link"):
+                self._skip_section_break_depth += 1
+            return
 
         cls_name = attr_map.get("class", "").lower()
+        if t in ("div", "p"):
+            sec_orient = attr_map.get("data-section-orientation", "").strip().lower()
+            if not sec_orient:
+                if "section-break-landscape" in cls_name:
+                    sec_orient = "landscape"
+                elif "section-break-portrait" in cls_name:
+                    sec_orient = "portrait"
+            if sec_orient in ("landscape", "portrait"):
+                self._flush_block()
+                self._blocks.append(f"<!-- section:{sec_orient} -->")
+                self._skip_section_break_depth = 1
+                return
+
         if t == "div" and "page-break" in cls_name:
             self._flush_block()
             self._blocks.append("---pagebreak---")
@@ -620,6 +700,9 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
             return
         if self._skip_depth > 0:
             return
+        if self._skip_section_break_depth > 0:
+            self._skip_section_break_depth = max(0, self._skip_section_break_depth - 1)
+            return
 
         if t in ("h1", "h2", "h3", "h4", "p", "div", "li"):
             self._flush_block()
@@ -692,7 +775,7 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
                 self._emit(f"]({href})" if href else "]")
 
     def handle_data(self, data: str):
-        if self._skip_depth > 0:
+        if self._skip_depth > 0 or self._skip_section_break_depth > 0:
             return
         if self._in_pre:
             self._cur.append(data)
@@ -715,8 +798,8 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
 
 def _clean_wysiwyg_visual_markers(md_text: str) -> str:
     """
-    Ensures preview-only comment/bookmark marker prefixes (💬 / 🔖) are never
-    irreversibly baked into Markdown/Binder prose if Qt strips span metadata.
+    Ensures preview-only comment/bookmark/section-break visual banners are never
+    irreversibly baked into Markdown/Binder prose if Qt strips tag metadata.
     """
     if not md_text:
         return ""
@@ -724,20 +807,32 @@ def _clean_wysiwyg_visual_markers(md_text: str) -> str:
     # Restore bold-wrapped or bare visual bookmark badge '🔖 sec-id' -> '{#sec-id}'
     cleaned = re.sub(r"\*\*🔖\s*([a-zA-Z0-9_-]+)\*\*", r"{#\1}", cleaned)
     cleaned = re.sub(r"🔖\s*([a-zA-Z0-9_-]+)", r"{#\1}", cleaned)
+    # Restore visual section-break banner lines back to canonical Markdown markers
+    cleaned = re.sub(
+        r"(?im)^[ \t]*(?:\*\*|__)?──\s*Section\s+Break:\s*(Landscape|Portrait)\s+Page\s*──(?:\*\*|__)?[ \t]*$",
+        lambda m: f"<!-- section:{m.group(1).lower()} -->",
+        cleaned,
+    )
     # Strip leaked visual-only comment icon prefix if a comment span lost its attributes
     cleaned = re.sub(r"(^|[\s(>])💬\s+", r"\1", cleaned)
     return cleaned
 
 
-def markdown_to_wysiwyg_html(markdown_text: str) -> str:
+def markdown_to_wysiwyg_html(markdown_text: str, theme_mode: Optional[str] = "light") -> str:
     """Converts Markdown manuscript text into clean editable HTML for Qt QTextEdit WYSIWYG mode."""
-    body_html = WordPreviewRenderer._markdown_to_word_html(markdown_text or "")
+    norm_theme = normalize_theme_mode(mode=theme_mode, dark=(str(theme_mode or "").strip().lower() == "dark"))
+    body_html = WordPreviewRenderer._markdown_to_word_html(markdown_text or "", theme_mode=norm_theme)
+    body_fg = "#2f251b" if norm_theme == "sepia" else "#1e293b"
+    body_bg = "#faf4e6" if norm_theme == "sepia" else "#ffffff"
+    h1_fg = "#7c3a18" if norm_theme == "sepia" else "#1e3a8a"
+    h2_fg = "#994c24" if norm_theme == "sepia" else "#1e40af"
+    h3_fg = "#b45309" if norm_theme == "sepia" else "#3b82f6"
     return (
         '<html><head><meta charset="utf-8"><style>'
-        'body { font-family: "Calibri", "Segoe UI", Arial, sans-serif; font-size: 11pt; color: #1e293b; line-height: 1.5; }'
-        'h1 { font-family: "Georgia", serif; font-size: 20pt; color: #1e3a8a; font-weight: 600; }'
-        'h2 { font-family: "Georgia", serif; font-size: 16pt; color: #1e40af; font-weight: 600; }'
-        'h3 { font-family: "Georgia", serif; font-size: 13pt; color: #3b82f6; font-weight: 600; }'
+        f'body {{ font-family: "Calibri", "Segoe UI", Arial, sans-serif; font-size: 11pt; color: {body_fg}; background-color: {body_bg}; line-height: 1.5; }}'
+        f'h1 {{ font-family: "Georgia", serif; font-size: 20pt; color: {h1_fg}; font-weight: 600; }}'
+        f'h2 {{ font-family: "Georgia", serif; font-size: 16pt; color: {h2_fg}; font-weight: 600; }}'
+        f'h3 {{ font-family: "Georgia", serif; font-size: 13pt; color: {h3_fg}; font-weight: 600; }}'
         'blockquote { margin-left: 24px; color: #475569; font-style: italic; }'
         'table { border-collapse: collapse; width: 100%; }'
         'th, td { border: 1px solid #cbd5e1; padding: 6px 8px; }'
@@ -769,18 +864,33 @@ class WordPreviewRenderer:
         header_text: Optional[str] = None,
         footer_text: Optional[str] = None,
         page_margins_in: Optional[Dict[str, float]] = None,
+        theme_mode: Optional[str] = None,
     ) -> str:
+        norm_theme = normalize_theme_mode(mode=theme_mode, dark=bool(dark_mode))
         # Convert markdown text to clean HTML
-        html_body = cls._markdown_to_word_html(markdown_text)
+        html_body = cls._markdown_to_word_html(markdown_text, theme_mode=norm_theme)
 
-        if dark_mode is True:
+        if norm_theme == "sepia":
+            desk_bg = "#ebe1cc"
+            page_bg = "#faf4e6"
+            page_fg = "#2f251b"
+            page_border = "#d4c6ab"
+            page_shadow = "0 4px 16px rgba(68, 45, 22, 0.14), 0 1px 3px rgba(68, 45, 22, 0.08)"
+        elif norm_theme == "dark":
             desk_bg = "#0f172a"
+            page_bg = "#ffffff"
+            page_fg = "#1e293b"
             page_border = "#334155"
             page_shadow = "0 8px 28px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.30)"
         else:
             desk_bg = "#e2e8f0"
+            page_bg = "#ffffff"
+            page_fg = "#1e293b"
             page_border = "#cbd5e1"
             page_shadow = "0 4px 15px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05)"
+
+        sb_land = _section_break_theme_colors(norm_theme, "landscape")
+        sb_port = _section_break_theme_colors(norm_theme, "portrait")
 
         m = page_margins_in or {}
         pad_t = int(round(float(m.get("top", 1.0)) * 64))
@@ -821,8 +931,8 @@ class WordPreviewRenderer:
             justify-content: center;
         }}
         .word-page {{
-            background-color: #ffffff;
-            background: #ffffff;
+            background-color: {page_bg};
+            background: {page_bg};
             width: 100%;
             max-width: 750px;
             min-height: 1000px;
@@ -830,7 +940,7 @@ class WordPreviewRenderer:
             box-shadow: {page_shadow};
             border: 1px solid {page_border};
             box-sizing: border-box;
-            color: #1e293b;
+            color: {page_fg};
             line-height: 1.5;
             font-size: 11pt;
         }}
@@ -929,6 +1039,27 @@ class WordPreviewRenderer:
             position: relative;
             top: -9px;
         }}
+        .section-break {{
+            margin: 22px 0;
+            padding: 7px 14px;
+            text-align: center;
+            font-size: 9pt;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            border-radius: 4px;
+        }}
+        .section-break-landscape {{
+            background-color: {sb_land['bg']};
+            color: {sb_land['fg']};
+            border-top: 2px dashed {sb_land['border']};
+            border-bottom: 2px dashed {sb_land['border']};
+        }}
+        .section-break-portrait {{
+            background-color: {sb_port['bg']};
+            color: {sb_port['fg']};
+            border-top: 2px dashed {sb_port['border']};
+            border-bottom: 2px dashed {sb_port['border']};
+        }}
     </style>
 </head>
 <body>
@@ -942,7 +1073,7 @@ class WordPreviewRenderer:
 """
 
     @classmethod
-    def _markdown_to_word_html(cls, md: str) -> str:
+    def _markdown_to_word_html(cls, md: str, theme_mode: Optional[str] = "light") -> str:
         lines = md.split("\n")
         out = []
         in_table = False
@@ -1000,6 +1131,18 @@ class WordPreviewRenderer:
                 continue
             elif s == ":::":
                 out.append('</div>')
+                continue
+
+            # Mid-document Portrait <-> Landscape Section Breaks
+            sec_m = _SECTION_BREAK_MD_RE.match(s)
+            if sec_m:
+                if in_ul:
+                    in_ul = False
+                    out.append("</ul>")
+                if in_ol:
+                    in_ol = False
+                    out.append("</ol>")
+                out.append(_build_section_break_html(sec_m.group(1).lower(), theme_mode=theme_mode))
                 continue
 
             # Page Break
@@ -1351,6 +1494,26 @@ class DocxEditorTab(QWidget):
         btn_pagebreak.clicked.connect(self._insert_page_break)
         insert_layout.addWidget(btn_pagebreak)
 
+        self.btn_landscape_break = QPushButton("↔ Landscape Break")
+        self.btn_landscape_break.setObjectName("DocxLandscapeBreakBtn")
+        self.btn_landscape_break.setToolTip(
+            "Insert Landscape Section Break (<!-- section:landscape -->)"
+        )
+        self.btn_landscape_break.clicked.connect(
+            lambda _checked=False: self.insert_landscape_break()
+        )
+        insert_layout.addWidget(self.btn_landscape_break)
+
+        self.btn_portrait_break = QPushButton("↕ Portrait Break")
+        self.btn_portrait_break.setObjectName("DocxPortraitBreakBtn")
+        self.btn_portrait_break.setToolTip(
+            "Insert Portrait Section Break (<!-- section:portrait -->)"
+        )
+        self.btn_portrait_break.clicked.connect(
+            lambda _checked=False: self.insert_portrait_break()
+        )
+        insert_layout.addWidget(self.btn_portrait_break)
+
         btn_table = QPushButton("▦ 3x3 Table")
         btn_table.setToolTip("Insert 3x3 Table")
         btn_table.clicked.connect(self._insert_table)
@@ -1430,6 +1593,26 @@ class DocxEditorTab(QWidget):
         self.cb_orient.addItems(["Portrait", "Landscape"])
         layout_ribbon.addWidget(lbl_orient)
         layout_ribbon.addWidget(self.cb_orient)
+
+        self.btn_layout_landscape_break = QPushButton("↔ Landscape Break")
+        self.btn_layout_landscape_break.setObjectName("DocxLandscapeBreakBtn")
+        self.btn_layout_landscape_break.setToolTip(
+            "Insert Mid-Document Landscape Section Break (<!-- section:landscape -->)"
+        )
+        self.btn_layout_landscape_break.clicked.connect(
+            lambda _checked=False: self.insert_landscape_break()
+        )
+        layout_ribbon.addWidget(self.btn_layout_landscape_break)
+
+        self.btn_layout_portrait_break = QPushButton("↕ Portrait Break")
+        self.btn_layout_portrait_break.setObjectName("DocxPortraitBreakBtn")
+        self.btn_layout_portrait_break.setToolTip(
+            "Insert Mid-Document Portrait Section Break (<!-- section:portrait -->)"
+        )
+        self.btn_layout_portrait_break.clicked.connect(
+            lambda _checked=False: self.insert_portrait_break()
+        )
+        layout_ribbon.addWidget(self.btn_layout_portrait_break)
 
         lbl_size = QLabel("Size:")
         self.cb_page_size = QComboBox()
@@ -1717,6 +1900,9 @@ class DocxEditorTab(QWidget):
         )
         self.lbl_title.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {title_fg}; background: transparent;")
 
+        sb_land = _section_break_theme_colors(self._theme_mode, "landscape")
+        sb_port = _section_break_theme_colors(self._theme_mode, "portrait")
+
         self.ribbon_tabs.setStyleSheet(f"""
             QTabWidget#DocxRibbonTabs::pane {{
                 border: none;
@@ -1765,6 +1951,18 @@ class DocxEditorTab(QWidget):
             QWidget#DocxRibbonTabContent QPushButton:hover {{
                 background-color: {btn_hover};
                 border-color: {btn_border};
+            }}
+            QWidget#DocxRibbonTabContent QPushButton#DocxLandscapeBreakBtn {{
+                background-color: {sb_land['bg']};
+                color: {sb_land['fg']};
+                border: 1px dashed {sb_land['border']};
+                font-weight: 600;
+            }}
+            QWidget#DocxRibbonTabContent QPushButton#DocxPortraitBreakBtn {{
+                background-color: {sb_port['bg']};
+                color: {sb_port['fg']};
+                border: 1px dashed {sb_port['border']};
+                font-weight: 600;
             }}
             QWidget#DocxRibbonTabContent QComboBox {{
                 background-color: {btn_bg};
@@ -1825,6 +2023,15 @@ class DocxEditorTab(QWidget):
             )
 
         self._apply_editor_canvas_style(editor_bg, editor_fg, pane_border)
+        if self.is_wysiwyg_mode():
+            cur_md = self.get_text()
+            self._loading_document = True
+            try:
+                self.editor.blockSignals(True)
+                self.editor.setHtml(markdown_to_wysiwyg_html(cur_md, theme_mode=self._theme_mode))
+                self.editor.blockSignals(False)
+            finally:
+                self._loading_document = False
         # Desk surround around crisp Word paper sheet
         self.preview.setStyleSheet(f"QTextEdit {{ background-color: {desk_bg}; border: none; }}")
         self.status_bar_widget.setStyleSheet(
@@ -1874,7 +2081,8 @@ class DocxEditorTab(QWidget):
 
             self.editor.blockSignals(True)
             if target == "WYSIWYG Rich Text":
-                self.editor.setHtml(markdown_to_wysiwyg_html(current_md))
+                theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+                self.editor.setHtml(markdown_to_wysiwyg_html(current_md, theme_mode=theme_mode))
             else:
                 self.editor.setPlainText(current_md)
             self.editor.blockSignals(False)
@@ -2050,7 +2258,8 @@ class DocxEditorTab(QWidget):
             return
         self.editor.blockSignals(True)
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
-            self.editor.setHtml(markdown_to_wysiwyg_html(new_text))
+            theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+            self.editor.setHtml(markdown_to_wysiwyg_html(new_text, theme_mode=theme_mode))
         else:
             replaced_via_cursor = False
             if preserve_undo and hasattr(self.editor, "textCursor"):
@@ -2108,6 +2317,7 @@ class DocxEditorTab(QWidget):
 
     def _update_preview(self):
         txt = self.get_text()
+        theme_mode = getattr(self, "_theme_mode", "dark" if getattr(self, "_is_dark_theme", True) else "light")
         html_preview = WordPreviewRenderer.render(
             txt,
             title=self.current_filename,
@@ -2115,6 +2325,7 @@ class DocxEditorTab(QWidget):
             header_text=self.get_header_text() or None,
             footer_text=self.get_footer_text() or None,
             page_margins_in=self.get_page_margins(),
+            theme_mode=theme_mode,
         )
         vbar = self.preview.verticalScrollBar()
         old_val = vbar.value()
@@ -2242,6 +2453,41 @@ class DocxEditorTab(QWidget):
     def _insert_page_break(self):
         cursor = self.editor.textCursor()
         cursor.insertText("\n---pagebreak---\n")
+
+    def insert_section_break(self, orientation: str) -> str:
+        """Insert a Portrait <-> Landscape section break in Markdown Source or WYSIWYG Rich Text mode."""
+        orient = "landscape" if str(orientation or "").strip().lower() == "landscape" else "portrait"
+        marker = f"<!-- section:{orient} -->"
+        if self.is_wysiwyg_mode():
+            theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+            badge_html = _build_section_break_html(orient, theme_mode=theme_mode)
+            cursor = self.editor.textCursor()
+            if hasattr(cursor, "insertHtml"):
+                cursor.insertHtml(f"{badge_html}<p></p>")
+            else:
+                current_html = self.editor.toHtml() if hasattr(self.editor, "toHtml") else ""
+                if "</body>" in current_html:
+                    updated = current_html.replace("</body>", f"{badge_html}<p></p></body>", 1)
+                else:
+                    updated = f"{current_html}{badge_html}<p></p>"
+                self.editor.setHtml(updated)
+            if hasattr(self.editor, "setTextCursor"):
+                self.editor.setTextCursor(cursor)
+        else:
+            cursor = self.editor.textCursor()
+            cursor.insertText(f"\n\n{marker}\n\n")
+            if hasattr(self.editor, "setTextCursor"):
+                self.editor.setTextCursor(cursor)
+        self._update_preview()
+        return marker
+
+    def insert_landscape_break(self, _checked: bool = False) -> str:
+        """Insert a mid-document Landscape section break synced to `<!-- section:landscape -->`."""
+        return self.insert_section_break("landscape")
+
+    def insert_portrait_break(self, _checked: bool = False) -> str:
+        """Insert a mid-document Portrait section break synced to `<!-- section:portrait -->`."""
+        return self.insert_section_break("portrait")
 
     def _open_docx(self):
         path, _ = QFileDialog.getOpenFileName(

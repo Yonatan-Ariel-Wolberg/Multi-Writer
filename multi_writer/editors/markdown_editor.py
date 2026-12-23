@@ -463,11 +463,11 @@ SLASH_COMMANDS: Dict[str, Dict[str, str]] = {
         "label": "Mermaid Diagram",
         "description": "Insert a Mermaid flowchart diagram",
         "markdown": (
-            "\n```mermaid\n"
+            "\n\n```mermaid\n"
             "flowchart TD\n"
             "    A[Input] --> B[Process]\n"
             "    B --> C[Output]\n"
-            "```\n"
+            "```\n\n"
         ),
         "latex": (
             "\n% Mermaid flowchart block (export/render via Multi-Writer)\n"
@@ -507,14 +507,26 @@ SLASH_COMMANDS: Dict[str, Dict[str, str]] = {
         "markdown": "\n\\newpage\n",
         "latex": "\n\\clearpage\n",
     },
+    "/landscape": {
+        "label": "Landscape Section Break",
+        "description": "Start a landscape-oriented page section (Word, LaTeX, Preview)",
+        "markdown": "\n\n<!-- section:landscape -->\n\n",
+        "latex": "\n\n\\begin{landscape}\n\n",
+    },
+    "/portrait": {
+        "label": "Portrait Section Break",
+        "description": "Return to portrait page orientation (Word, LaTeX, Preview)",
+        "markdown": "\n\n<!-- section:portrait -->\n\n",
+        "latex": "\n\n\\end{landscape}\n\n",
+    },
 }
 
 
 def expand_slash_command(cmd: str, *, mode: str = "markdown") -> Optional[str]:
     """
     Expand a registered Notion-style slash command (e.g. `/table`, `/equation`, `/figure`,
-    `/citation`, `/mermaid`, `/callout`, `/todo`, `/footnote`, `/pagebreak`) into its
-    Markdown or LaTeX snippet. Returns `None` if unknown.
+    `/citation`, `/mermaid`, `/callout`, `/todo`, `/footnote`, `/pagebreak`, `/landscape`,
+    `/portrait`) into its Markdown or LaTeX snippet. Returns `None` if unknown.
     """
     if not cmd:
         return None
@@ -1777,15 +1789,27 @@ class OverleafMarkdownEditor(QWidget):
 
     def _insert_mermaid(self):
         diag = (
-            "\n```mermaid\n"
-            "graph TD\n"
+            "\n\n```mermaid\n"
+            "flowchart TD\n"
             "    A[Hypothesis] --> B(Experiment)\n"
             "    B --> C{Statistically Significant?}\n"
             "    C -- Yes --> D[Publish Findings]\n"
             "    C -- No --> E[Refine Hypothesis]\n"
-            "```\n"
+            "```\n\n"
         )
         self.insert_text_at_cursor(diag)
+
+    def insert_landscape_break(self) -> str:
+        """Insert a landscape section-break marker on clean blank-line boundaries."""
+        snippet = expand_slash_command("/landscape", mode="markdown") or "\n\n<!-- section:landscape -->\n\n"
+        self.insert_text_at_cursor(snippet)
+        return snippet
+
+    def insert_portrait_break(self) -> str:
+        """Insert a portrait section-break marker on clean blank-line boundaries."""
+        snippet = expand_slash_command("/portrait", mode="markdown") or "\n\n<!-- section:portrait -->\n\n"
+        self.insert_text_at_cursor(snippet)
+        return snippet
 
     def _insert_table(self):
         tbl = (
