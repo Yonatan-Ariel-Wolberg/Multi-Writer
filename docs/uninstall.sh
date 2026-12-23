@@ -4,6 +4,9 @@
 # Usage:
 #   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash
 # Options:
+#   --dry-run           Preview exact paths to remove without modifying disk
+#   --keep-config       Keep user preferences in ~/.config / Library/Preferences
+#   --prefix <dir>      Also cleanly remove a custom per-user install directory
 #   --purge-user-data   Also delete manuscripts in ~/Documents/Multi-Writer Projects
 #   -y, --yes           Skip interactive confirmation prompts
 #   -h, --help          Show this help message
@@ -18,18 +21,63 @@ NC='\033[0m'
 
 PURGE_USER_DATA=0
 ASSUME_YES=0
+DRY_RUN=0
+KEEP_CONFIG=0
+CUSTOM_PREFIX=""
+REMOVED_COUNT=0
 
-for arg in "$@"; do
+validate_safe_prefix() {
+    local val="$1"
+    if [ -z "$val" ] || [[ "$val" == *$'\n'* ]] || [[ "$val" == *$'\r'* ]]; then
+        echo -e "${RED}ERROR: Invalid --prefix path.${NC}" >&2
+        exit 2
+    fi
+    if [ "$val" = "/" ] || [ "$val" = "$HOME" ] || [ "$val" = "${HOME}/" ]; then
+        echo -e "${RED}ERROR: Refusing protected --prefix path: ${val}${NC}" >&2
+        exit 2
+    fi
+}
+
+while [ "$#" -gt 0 ]; do
+    arg="$1"
     case "$arg" in
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --keep-config)
+            KEEP_CONFIG=1
+            shift
+            ;;
+        --prefix)
+            shift
+            if [ "$#" -lt 1 ]; then
+                echo -e "${RED}ERROR: --prefix requires a directory argument.${NC}" >&2
+                exit 2
+            fi
+            validate_safe_prefix "$1"
+            CUSTOM_PREFIX="$1"
+            shift
+            ;;
+        --prefix=*)
+            CUSTOM_PREFIX="${arg#*=}"
+            validate_safe_prefix "$CUSTOM_PREFIX"
+            shift
+            ;;
         --purge-user-data)
             PURGE_USER_DATA=1
+            shift
             ;;
         -y|--yes)
             ASSUME_YES=1
+            shift
             ;;
         -h|--help)
             echo "Multi-Writer Clean Uninstaller (macOS & Linux)"
-            echo "Usage: uninstall.sh [--purge-user-data] [-y|--yes]"
+            echo "Usage: uninstall.sh [--dry-run] [--keep-config] [--prefix <dir>] [--purge-user-data] [-y|--yes]"
+            echo "  --dry-run           Preview exact items to remove without deleting anything"
+            echo "  --keep-config       Keep user preferences in ~/.config / Library/Preferences"
+            echo "  --prefix <dir>      Remove a custom per-user installation directory"
             echo "  --purge-user-data   Also remove user manuscripts in ~/Documents/Multi-Writer Projects"
             echo "  -y, --yes           Do not prompt for confirmation"
             exit 0
@@ -43,9 +91,19 @@ done
 
 remove_path_safely() {
     local target="$1"
+    if [ -z "$target" ] || [ "$target" = "/" ] || [ "$target" = "$HOME" ] || [ "$target" = "${HOME}/" ]; then
+        echo -e "  ${RED}! Refused protected path:${NC} $target" >&2
+        return 0
+    fi
     if [ -e "$target" ] || [ -L "$target" ]; then
-        if rm -rf "$target" 2>/dev/null; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo -e "  ${CYAN}[DRY-RUN would remove]:${NC} $target"
+            REMOVED_COUNT=$((REMOVED_COUNT + 1))
+            return 0
+        fi
+        if rm -rf -- "$target" 2>/dev/null; then
             echo -e "  ${GREEN}✓ Removed:${NC} $target"
+            REMOVED_COUNT=$((REMOVED_COUNT + 1))
         else
             echo -e "  ${YELLOW}! Could not remove (check permissions):${NC} $target"
         fi
@@ -80,8 +138,15 @@ stop_running_multi_writer() {
 echo -e "${CYAN}=== Multi-Writer Clean Uninstaller ===${NC}"
 OS="$(uname -s)"
 echo -e "Detected OS: ${GREEN}${OS}${NC}"
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo -e "${CYAN}Mode: DRY-RUN preview (zero files will be modified or deleted)${NC}"
+else
+    stop_running_multi_writer
+fi
 
-stop_running_multi_writer
+if [ -n "$CUSTOM_PREFIX" ]; then
+    remove_path_safely "$CUSTOM_PREFIX"
+fi
 
 if [ "$OS" = "Darwin" ]; then
     echo -e "${YELLOW}Removing macOS application bundle, launchers, and caches...${NC}"
@@ -104,17 +169,21 @@ if [ "$OS" = "Darwin" ]; then
     remove_path_safely "$HOME/.local/share/multi-writer"
     remove_path_safely "$HOME/.local/bin/multi-writer"
     remove_path_safely "$HOME/.local/bin/uninstall-multi-writer"
-    remove_path_safely "$HOME/Library/Application Support/MultiWriterStudio"
     remove_path_safely "$HOME/Library/Application Support/Multi-Writer/ollama_models"
     remove_path_safely "$HOME/Library/Application Support/Multi-Writer/ollama_bundle"
     remove_path_safely "$HOME/Library/Application Support/Multi-Writer/tex_bundle"
-    remove_path_safely "$HOME/Library/Application Support/Multi-Writer"
     remove_path_safely "$HOME/Library/Caches/MultiWriterStudio"
     remove_path_safely "$HOME/Library/Caches/Multi-Writer"
-    remove_path_safely "$HOME/Library/Preferences/com.multiwriterstudio.Multi-Writer.plist"
-    remove_path_safely "$HOME/Library/Preferences/com.yonatanwolberg.multiwriter.plist"
     remove_path_safely "$HOME/Library/Saved Application State/com.multiwriterstudio.Multi-Writer.savedState"
     remove_path_safely "$HOME/Library/Saved Application State/com.yonatanwolberg.multiwriter.savedState"
+    if [ "$KEEP_CONFIG" -eq 0 ]; then
+        remove_path_safely "$HOME/Library/Application Support/MultiWriterStudio"
+        remove_path_safely "$HOME/Library/Application Support/Multi-Writer"
+        remove_path_safely "$HOME/Library/Preferences/com.multiwriterstudio.Multi-Writer.plist"
+        remove_path_safely "$HOME/Library/Preferences/com.yonatanwolberg.multiwriter.plist"
+    else
+        echo -e "  ${CYAN}✓ Kept user preferences (--keep-config).${NC}"
+    fi
 
 elif [ "$OS" = "Linux" ]; then
     echo -e "${YELLOW}Removing Linux application files, offline AI models, desktop entries, icons, and caches...${NC}"
@@ -134,8 +203,12 @@ elif [ "$OS" = "Linux" ]; then
     done
     shopt -u nullglob
 
-    remove_path_safely "$HOME/.config/MultiWriterStudio"
-    remove_path_safely "$HOME/.config/Multi-Writer"
+    if [ "$KEEP_CONFIG" -eq 0 ]; then
+        remove_path_safely "$HOME/.config/MultiWriterStudio"
+        remove_path_safely "$HOME/.config/Multi-Writer"
+    else
+        echo -e "  ${CYAN}✓ Kept user preferences in ~/.config (--keep-config).${NC}"
+    fi
     remove_path_safely "$HOME/.cache/MultiWriterStudio"
     remove_path_safely "$HOME/.cache/Multi-Writer"
     remove_path_safely "$HOME/.local/share/MultiWriterStudio"
@@ -143,11 +216,13 @@ elif [ "$OS" = "Linux" ]; then
     remove_path_safely "$HOME/.local/share/Multi-Writer/ollama_bundle"
     remove_path_safely "$HOME/.local/share/Multi-Writer"
 
-    if [ -d "$HOME/.local/share/applications" ] && command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-    fi
-    if [ -d "$HOME/.local/share/icons/hicolor" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+    if [ "$DRY_RUN" -eq 0 ]; then
+        if [ -d "$HOME/.local/share/applications" ] && command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+        fi
+        if [ -d "$HOME/.local/share/icons/hicolor" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+        fi
     fi
 else
     echo -e "${YELLOW}Unrecognized Unix OS (${OS}); removing generic ~/.local/share/multi-writer paths...${NC}"
@@ -180,7 +255,11 @@ if [ "$PURGE_USER_DATA" -eq 1 ]; then
 fi
 
 echo ""
-echo -e "${GREEN}✓ Multi-Writer has been cleanly uninstalled!${NC}"
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo -e "${CYAN}✓ Dry-run complete: ${REMOVED_COUNT} item(s) would be removed (0 modified).${NC}"
+else
+    echo -e "${GREEN}✓ Multi-Writer has been cleanly uninstalled (${REMOVED_COUNT} item(s) removed)!${NC}"
+fi
 if [ "$PURGE_USER_DATA" -eq 1 ]; then
     echo -e "${YELLOW}User manuscripts were also removed (--purge-user-data).${NC}"
 else

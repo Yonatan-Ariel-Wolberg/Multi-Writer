@@ -4,14 +4,37 @@
 #   irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
 # Optional switches:
 #   .\install.ps1 -FromSource       Explicitly install from GitHub source into .venv
+#   .\install.ps1 -Prefix <dir>     Install into a custom rootless per-user directory
+#   .\install.ps1 -NoShortcuts      Skip Desktop and Start Menu shortcuts
+#   .\install.ps1 -DryRun           Preview exact actions without downloading or modifying disk
 #   .\install.ps1 -SkipChecksum     Bypass mandatory fail-closed SHA-256 verification (NOT recommended)
 # ==============================================================================
 param(
     [switch]$SkipChecksum,
-    [switch]$FromSource
+    [switch]$FromSource,
+    [switch]$DryRun,
+    [string]$Prefix = "",
+    [switch]$NoShortcuts
 )
 
 $ErrorActionPreference = "Stop"
+
+function Assert-SafePathArg {
+    param([string]$Label, [string]$Value)
+    if ($Value -match '[\r\n\x00]') {
+        throw "Unsafe control character detected in $Label."
+    }
+}
+
+function Format-QuotedArg {
+    param([string]$Value)
+    $escaped = $Value.Replace('"', '\"')
+    return '"' + $escaped + '"'
+}
+
+if ($Prefix) {
+    Assert-SafePathArg "Prefix" $Prefix
+}
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "         Multi-Writer Automated Windows Installer         " -ForegroundColor Cyan
@@ -24,6 +47,18 @@ $artifact = "Multi-Writer-Setup.exe"
 $downloadUrl = "https://github.com/$repo/releases/latest/download/$artifact"
 $sumsUrl = "https://github.com/$repo/releases/latest/download/SHA256SUMS.txt"
 $uninstallScriptUrl = "https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1"
+
+$InstallDir = if ($Prefix) { $Prefix } else { [System.IO.Path]::Combine($env:LOCALAPPDATA, "Multi-Writer") }
+
+if ($DryRun) {
+    Write-Host "[DRY-RUN] Windows rootless installation plan (zero files modified):" -ForegroundColor Cyan
+    Write-Host ("  Mode:        " + $(if ($FromSource) { "Source (.venv)" } else { "Verified Setup Wizard (.exe)" }))
+    Write-Host "  Install Dir: $InstallDir"
+    Write-Host ("  Shortcuts:   " + $(if ($NoShortcuts) { "Disabled (-NoShortcuts)" } else { "Desktop & Start Menu" }))
+    Write-Host ("  Checksum:    " + $(if ($SkipChecksum) { "Bypassed (-SkipChecksum)" } else { "Fail-closed SHA-256" }))
+    Write-Host "  HKCU Apps:   HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer"
+    return
+}
 
 function Assert-NativeSuccess {
     param(
@@ -100,7 +135,6 @@ if (-not ((Get-Command git -ErrorAction SilentlyContinue) -and (Get-Command pyth
 }
 
 try {
-    $InstallDir = [System.IO.Path]::Combine($env:LOCALAPPDATA, "Multi-Writer")
     $appDir = $InstallDir
     Write-Host "Configuring isolated virtual environment at $InstallDir..." -ForegroundColor Yellow
 
@@ -180,71 +214,90 @@ try {
     }
 
     # Create Desktop & Start Menu shortcuts (including Uninstall Multi-Writer.lnk)
-    $launcherExe = if (Test-Path $venvPythonw) { $venvPythonw } else { $venvPython }
+    $launcherExe = if (Test-Path -LiteralPath $venvPythonw) { $venvPythonw } else { $venvPython }
     $runPy = Join-Path $InstallDir "run.py"
+    $uninstallerGuiPy = Join-Path $InstallDir "uninstaller_gui.py"
     $iconPath = Join-Path $InstallDir "icon.ico"
     $docsDir = [Environment]::GetFolderPath('MyDocuments')
-    if (-not $docsDir -or -not (Test-Path $docsDir)) {
+    if (-not $docsDir -or -not (Test-Path -LiteralPath $docsDir)) {
         $docsDir = $env:USERPROFILE
     }
-    try {
-        $wsh = New-Object -ComObject WScript.Shell
-        $desktopDir = [Environment]::GetFolderPath('Desktop')
-        if ($desktopDir -and (Test-Path $desktopDir)) {
-            $desktopLnk = Join-Path $desktopDir "Multi-Writer.lnk"
-            $sc = $wsh.CreateShortcut($desktopLnk)
-            $sc.TargetPath = $launcherExe
-            $sc.Arguments = "`"$runPy`""
-            $sc.WorkingDirectory = $docsDir
-            if (Test-Path $iconPath) {
-                $sc.IconLocation = "$iconPath,0"
-            }
-            $sc.Save()
-        }
-
-        $startMenuPrograms = [Environment]::GetFolderPath('Programs')
-        if (-not $startMenuPrograms -and $env:APPDATA) {
-            $startMenuPrograms = [System.IO.Path]::Combine($env:APPDATA, "Microsoft", "Windows", "Start Menu", "Programs")
-        }
-        if ($startMenuPrograms) {
-            $menuFolder = Join-Path $startMenuPrograms "Multi-Writer"
-            if (-not (Test-Path $menuFolder)) {
-                New-Item -ItemType Directory -Path $menuFolder -Force | Out-Null
-            }
-            $menuLnk = Join-Path $menuFolder "Multi-Writer.lnk"
-            $scMenu = $wsh.CreateShortcut($menuLnk)
-            $scMenu.TargetPath = $launcherExe
-            $scMenu.Arguments = "`"$runPy`""
-            $scMenu.WorkingDirectory = $docsDir
-            if (Test-Path $iconPath) {
-                $scMenu.IconLocation = "$iconPath,0"
-            }
-            $scMenu.Save()
-
-            if (Test-Path $uninstallerPath) {
-                $uninsLnk = Join-Path $menuFolder "Uninstall Multi-Writer.lnk"
-                $scUnins = $wsh.CreateShortcut($uninsLnk)
-                $scUnins.TargetPath = "powershell.exe"
-                $scUnins.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$uninstallerPath`""
-                $scUnins.WorkingDirectory = $docsDir
-                if (Test-Path $iconPath) {
-                    $scUnins.IconLocation = "$iconPath,0"
+    if (-not $NoShortcuts) {
+        try {
+            $wsh = New-Object -ComObject WScript.Shell
+            $desktopDir = [Environment]::GetFolderPath('Desktop')
+            if ($desktopDir -and (Test-Path -LiteralPath $desktopDir)) {
+                $desktopLnk = Join-Path $desktopDir "Multi-Writer.lnk"
+                $sc = $wsh.CreateShortcut($desktopLnk)
+                $sc.TargetPath = $launcherExe
+                $sc.Arguments = (Format-QuotedArg $runPy)
+                $sc.WorkingDirectory = $docsDir
+                if (Test-Path -LiteralPath $iconPath) {
+                    $sc.IconLocation = "$iconPath,0"
                 }
-                $scUnins.Save()
+                $sc.Save()
             }
+
+            $startMenuPrograms = [Environment]::GetFolderPath('Programs')
+            if (-not $startMenuPrograms -and $env:APPDATA) {
+                $startMenuPrograms = [System.IO.Path]::Combine($env:APPDATA, "Microsoft", "Windows", "Start Menu", "Programs")
+            }
+            if ($startMenuPrograms) {
+                $menuFolder = Join-Path $startMenuPrograms "Multi-Writer"
+                if (-not (Test-Path -LiteralPath $menuFolder)) {
+                    New-Item -ItemType Directory -Path $menuFolder -Force | Out-Null
+                }
+                $menuLnk = Join-Path $menuFolder "Multi-Writer.lnk"
+                $scMenu = $wsh.CreateShortcut($menuLnk)
+                $scMenu.TargetPath = $launcherExe
+                $scMenu.Arguments = (Format-QuotedArg $runPy)
+                $scMenu.WorkingDirectory = $docsDir
+                if (Test-Path -LiteralPath $iconPath) {
+                    $scMenu.IconLocation = "$iconPath,0"
+                }
+                $scMenu.Save()
+
+                if (Test-Path -LiteralPath $uninstallerGuiPy) {
+                    $uninsLnk = Join-Path $menuFolder "Uninstall Multi-Writer.lnk"
+                    $scUnins = $wsh.CreateShortcut($uninsLnk)
+                    $scUnins.TargetPath = $launcherExe
+                    $scUnins.Arguments = (Format-QuotedArg $uninstallerGuiPy) + " --target-dir " + (Format-QuotedArg $InstallDir)
+                    $scUnins.WorkingDirectory = $docsDir
+                    if (Test-Path -LiteralPath $iconPath) {
+                        $scUnins.IconLocation = "$iconPath,0"
+                    }
+                    $scUnins.Save()
+                } elseif (Test-Path -LiteralPath $uninstallerPath) {
+                    $uninsLnk = Join-Path $menuFolder "Uninstall Multi-Writer.lnk"
+                    $scUnins = $wsh.CreateShortcut($uninsLnk)
+                    $scUnins.TargetPath = "powershell.exe"
+                    $scUnins.Arguments = "-NoProfile -ExecutionPolicy Bypass -File " + (Format-QuotedArg $uninstallerPath)
+                    $scUnins.WorkingDirectory = $docsDir
+                    if (Test-Path -LiteralPath $iconPath) {
+                        $scUnins.IconLocation = "$iconPath,0"
+                    }
+                    $scUnins.Save()
+                }
+            }
+            Write-Host "✓ Created Desktop and Start Menu shortcuts!" -ForegroundColor Green
+        } catch {
+            Write-Host "Notice: Could not create shortcuts automatically ($($_.Exception.Message))." -ForegroundColor Yellow
         }
-        Write-Host "✓ Created Desktop and Start Menu shortcuts!" -ForegroundColor Green
-    } catch {
-        Write-Host "Notice: Could not create shortcuts automatically ($($_.Exception.Message))." -ForegroundColor Yellow
     }
 
     # Register clean per-user Windows Settings -> Installed Apps Uninstall entry
+    # Points cleanly to uninstaller_gui.py when present, or uninstall.ps1 with safe quoting
     try {
         $uninstallRegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer"
-        if (-not (Test-Path $uninstallRegPath)) {
+        if (-not (Test-Path -LiteralPath $uninstallRegPath)) {
             New-Item -Path $uninstallRegPath -Force | Out-Null
         }
-        $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstallerPath`""
+        $psUninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File " + (Format-QuotedArg $uninstallerPath)
+        $uninstallCmd = if ((Test-Path -LiteralPath $uninstallerGuiPy) -and (Test-Path -LiteralPath $launcherExe)) {
+            (Format-QuotedArg $launcherExe) + " " + (Format-QuotedArg $uninstallerGuiPy) + " --target-dir " + (Format-QuotedArg $InstallDir)
+        } else {
+            $psUninstallCmd
+        }
         New-ItemProperty -Path $uninstallRegPath -Name "DisplayName" -Value "Multi-Writer" -PropertyType String -Force | Out-Null
         New-ItemProperty -Path $uninstallRegPath -Name "DisplayVersion" -Value $appVersion -PropertyType String -Force | Out-Null
         New-ItemProperty -Path $uninstallRegPath -Name "Publisher" -Value "Yonatan Ariel Wolberg" -PropertyType String -Force | Out-Null
@@ -253,6 +306,7 @@ try {
         New-ItemProperty -Path $uninstallRegPath -Name "NoModify" -Value 1 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path $uninstallRegPath -Name "NoRepair" -Value 1 -PropertyType DWord -Force | Out-Null
         New-ItemProperty -Path $uninstallRegPath -Name "UninstallString" -Value $uninstallCmd -PropertyType String -Force | Out-Null
+        New-ItemProperty -Path $uninstallRegPath -Name "QuietUninstallString" -Value ($psUninstallCmd + " -Yes") -PropertyType String -Force | Out-Null
         Write-Host "✓ Registered Multi-Writer in Windows Settings -> Installed Apps!" -ForegroundColor Green
     } catch {
         Write-Host "Notice: Could not register Windows Uninstall entry ($($_.Exception.Message))." -ForegroundColor Yellow

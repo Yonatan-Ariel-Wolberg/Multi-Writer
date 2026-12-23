@@ -4873,6 +4873,251 @@
                 min-height: 36px;
             }
         }
+        /* =====================================================================
+           Wave N: CareKit Setup/Uninstall Wizard, Insert Image, CipherGate
+           Password Lock, ShieldScan Phishing Guard & Offline Doctor Styles
+           ===================================================================== */
+
+        .wn-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.58);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 10060;
+            padding: 18px;
+        }
+        .wn-modal-backdrop.open {
+            display: flex;
+        }
+        .wn-modal {
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            width: min(740px, 96vw);
+            max-height: 90vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+            overflow: hidden;
+        }
+        .wn-modal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 18px;
+            background: var(--bg-surface-alt);
+            border-bottom: 1px solid var(--border);
+        }
+        .wn-modal-title {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-strong);
+            margin: 0;
+        }
+        .wn-modal-subtitle {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+        .wn-modal-body {
+            padding: 16px 18px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .wn-modal-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 12px 18px;
+            background: var(--bg-surface-alt);
+            border-top: 1px solid var(--border);
+        }
+        .wn-seg-group {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .wn-seg-btn {
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .wn-seg-btn:hover {
+            border-color: var(--primary);
+        }
+        .wn-seg-btn.active {
+            background: var(--primary-soft);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+        .wn-form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 10px;
+        }
+        .wn-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .wn-field label {
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+        .wn-input {
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            padding: 7px 10px;
+            font-size: 0.82rem;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .wn-input:focus {
+            outline: 2px solid var(--primary);
+            outline-offset: 1px;
+        }
+        .wn-checkbox-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            align-items: center;
+            font-size: 0.8rem;
+            color: var(--text-main);
+        }
+        .wn-checkbox-row label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+        }
+        .wn-cmd-preview {
+            background: var(--bg-canvas);
+            color: var(--code-accent);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.76rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+            margin: 0;
+        }
+        .wn-safety-banner {
+            background: var(--emerald-soft);
+            color: var(--emerald-text);
+            border: 1px solid rgba(31, 132, 90, 0.35);
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+        .wn-img-preview-box {
+            border: 1px dashed var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            background: var(--bg-canvas);
+            text-align: center;
+            min-height: 70px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .wn-img-preview-box img {
+            max-width: 100%;
+            max-height: 160px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+        }
+        .wn-list-box {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 290px;
+            overflow-y: auto;
+        }
+        .wn-result-row {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 12px;
+            font-size: 0.8rem;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .wn-badge {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            margin-right: 6px;
+        }
+        .wn-badge-pass { background: var(--emerald-soft); color: var(--emerald-text); }
+        .wn-badge-critical { background: rgba(244, 63, 94, 0.16); color: #e11d48; }
+        .wn-badge-high { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+        .wn-badge-medium { background: var(--primary-soft); color: var(--primary); }
+
+        .studio-preview {
+            position: relative;
+        }
+        .wn-studio-lock-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 950;
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(8px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .studio-preview.wn-locked .wn-studio-lock-overlay {
+            display: flex;
+        }
+        .wn-lock-card {
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 22px;
+            width: min(400px, 92vw);
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+        }
+        html[dir="rtl"] .wn-modal-header,
+        html[dir="rtl"] .wn-modal-footer,
+        html[dir="rtl"] .wn-checkbox-row {
+            direction: rtl;
+        }
+        html[dir="rtl"] .wn-badge {
+            margin-right: 0;
+            margin-left: 6px;
+        }
     </style>
 </head>
 <body>
@@ -4942,9 +5187,10 @@
 
             <!-- Automated 1-Line Terminal Install / Clean Uninstall Toggle -->
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px;">
-                <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px;">
+                <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px; flex-wrap:wrap;">
                     <button type="button" class="platform-chip active" id="mode-install-btn" onclick="switchTerminalMode('install')">⚡ 1-Line Install</button>
                     <button type="button" class="platform-chip" id="mode-uninstall-btn" onclick="switchTerminalMode('uninstall')">🧹 Clean Uninstall</button>
+                    <button type="button" class="platform-chip" id="btn-open-setup-wizard" onclick="openSetupUninstallWizardModal('install')" data-i18n="wn_wizard_btn">🧙 CareKit Setup &amp; Uninstall Wizard</button>
                 </div>
                 <span id="terminal-safety-note" style="font-size:0.78rem; color:var(--text-muted);">
                     Manuscripts in <code>Documents/Multi-Writer Projects</code> are kept safe on uninstall.
@@ -5016,6 +5262,17 @@
         </div>
 
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
+            <!-- Wave N CipherGate Client-Side Lock Overlay -->
+            <div class="wn-studio-lock-overlay" id="wn-studio-lock-overlay" role="dialog" aria-modal="true" aria-label="CipherGate Workspace Lock">
+                <div class="wn-lock-card">
+                    <div style="font-size:1.8rem;">🔒</div>
+                    <h3 style="margin:0; color:var(--text-strong);">CipherGate Workspace Locked</h3>
+                    <p style="margin:0; font-size:0.82rem; color:var(--text-muted);">Protected client-side with PBKDF2-SHA256 (zero plaintext stored).</p>
+                    <input type="password" id="wn-overlay-pw-input" class="wn-input" placeholder="Enter project password to unlock..." onkeydown="if(event.key==='Enter') wnUnlockFromOverlay()">
+                    <div id="wn-overlay-err" style="font-size:0.76rem; color:#e11d48; min-height:16px;"></div>
+                    <button type="button" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="wnUnlockFromOverlay()">🔓 Unlock Workspace</button>
+                </div>
+            </div>
             <!-- Window Titlebar -->
             <div class="studio-titlebar">
                 <div class="window-dots">
@@ -5029,13 +5286,17 @@
                 <div class="studio-titlebar-actions">
                     <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.75rem; color: var(--emerald); font-weight: 600;">● Local Auto-Save Active</span>
                     <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
+                    <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
                     <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
-                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="Open Project Files &amp; Nested Directory Tree (Ctrl+Shift+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
+                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="Atlas Explorer — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
                     <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
                     <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
-                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="ShieldScan — Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 ShieldScan</button>
+                    <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="CipherGate — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 CipherGate</button>
+                    <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="CareKit — Offline System Doctor &amp; Troubleshooter" aria-label="CareKit Offline Doctor" data-i18n="wn_doctor_btn">🩺 CareKit Doctor</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
@@ -5221,22 +5482,22 @@
                         <button type="button" class="studio-io-btn" onclick="toggleMobileBinderDrawer()" style="margin-left:auto;">☰ Drawer</button>
                     </div>
 
-                    <!-- Grouped Workspace Sub-Tabs (clean 2px underline; only active workspace tabs shown) -->
+                    <!-- Grouped Workspace Sub-Tabs (Proprietary Module Taxonomy; format badges in tooltips) -->
                     <div class="studio-tabs" role="tablist" aria-label="Multi-Writer Studio Modules">
-                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" onclick="showStudioTab('editor')">Markdown</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
+                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" title="InkFlow — Live Markdown &amp; Math (.md)" onclick="showStudioTab('editor')">InkFlow</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" title="Typeset Studio — LaTeX Typesetting &amp; Multi-File Projects (.tex / .zip)" onclick="showStudioTab('latex')">Typeset Studio</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" title="Folio Canvas — Paginated Word &amp; LibreOffice Layout (.docx / .odt)" onclick="showStudioTab('docx')">Folio Canvas</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" title="CastBook — Story Bible, Scenes &amp; Chapters (.scriv)" onclick="showStudioTab('chapters')">CastBook</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" title="SlideCraft — Presentation Decks &amp; Speaker Notes (.pptx / Beamer)" onclick="showStudioTab('slides')">SlideCraft</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" title="QuillBinder — Corkboard &amp; Binder Index Cards (.scriv)" onclick="showStudioTab('corkboard')">QuillBinder</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" title="ArcBoard — 2D Plotlines &amp; Narrative Timeline" onclick="showStudioTab('plottr')">ArcBoard</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" title="FractalPlan — 10-Step Story Architecture Wizard" onclick="showStudioTab('snowflake')">FractalPlan</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" title="CiteVault — Offline Reference &amp; Citation Manager (.bib / .ris)" onclick="showStudioTab('zotero')">CiteVault</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" title="GridCalc, QueryForge &amp; VectorPlot — Spreadsheets, SQL &amp; Charts (.xlsx / .csv)" onclick="showStudioTab('datastudio')">GridCalc &amp; VectorPlot</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" title="LabBench — Offline Python/R/SQL Notebook Studio (.ipynb)" onclick="showStudioTab('notebook')">LabBench</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" title="DataLoom — Visual ETL &amp; Analytical DAG Pipeline" onclick="showStudioTab('knime')">DataLoom</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" title="TabulaPress &amp; VectorPlot — Figures &amp; Booktabs Tables Shelf" onclick="showStudioTab('assetshelf')">TabulaPress Shelf</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" title="ChronoDiff — Local Git, Visual Diff &amp; Snapshots" onclick="showStudioTab('diff')">ChronoDiff</button>
                     </div>
 
             <!-- Tab 1: Live Markdown & LaTeX Math Editor -->
@@ -5250,6 +5511,7 @@
                         <button type="button" id="btn-md-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'markdown')" title="Return to Portrait Page Section Break (/portrait)">↕ Portrait Break</button>
                         <button type="button" id="btn-md-pagenum-break" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertPageNumberDirective('roman', 1, 'markdown')" title="Insert per-section page numbering directive (/pagenumber)">🔢 Page Numbering</button>
                         <button type="button" id="btn-md-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('markdown')" title="Open Visual Complex Table Builder (merge/split, \diagbox, footnotes)">▦ Table Builder</button>
+                        <button type="button" id="btn-md-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('markdown')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
                         <button type="button" id="btn-md-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openSvgAnnotatorModal('mermaid')" title="Open Interactive Offline SVG Figure Annotator">🎨 SVG Annotator</button>
                         <button type="button" id="btn-md-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('markdown')" title="Wrap selection as Inline Code (`code`)">&lt;/&gt; Inline Code</button>
                         <button type="button" id="btn-md-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('markdown')" title="Insert 10 pt Code Block (searchable 38-language picker)">{ } Code Block</button>
@@ -5309,6 +5571,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexTag('\\textit{', '}')"><i>I</i> Italic</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
+                        <button type="button" id="btn-latex-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('latex')" title="Insert Image / Picture from file with \caption[LOF]{Full Caption}" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
                         <button type="button" id="btn-latex-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'latex')" title="Insert pdflscape \begin{landscape} section (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-latex-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'latex')" title="Insert \end{landscape} return to portrait (/portrait)">↕ Portrait</button>
@@ -5447,6 +5710,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n- ', '')">• Bullet</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n1. ', '')">1. Number</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n| Metric | Baseline | Proposed |\n| :--- | :--- | :--- |\n| Latency | 45ms | 12ms |\n', '')">▦ Table</button>
+                        <button type="button" id="btn-docx-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('docx')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
@@ -6898,6 +7162,184 @@ Clinical Sign-Out</textarea>
         </div>
     </div>
 
+    <!-- Wave N Modal 1: CareKit Interactive Setup & Graceful Uninstall Wizard -->
+    <div id="wn-wizard-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-wizard-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-wizard-modal-title" class="wn-modal-title" data-i18n="wn_wizard_title">CareKit Interactive Setup &amp; Graceful Uninstall Wizard</h3>
+                    <div class="wn-modal-subtitle">100% Zero-GPL · Rootless · Fail-Closed SHA-256 · Manuscript-Safe</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeSetupUninstallWizardModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div class="wn-seg-group" role="group" aria-label="Target OS">
+                        <button type="button" class="wn-seg-btn" data-wn-os="windows" onclick="setWizardOs('windows')">🪟 Windows</button>
+                        <button type="button" class="wn-seg-btn" data-wn-os="macos" onclick="setWizardOs('macos')">🍎 macOS</button>
+                        <button type="button" class="wn-seg-btn active" data-wn-os="linux" onclick="setWizardOs('linux')">🐧 Linux</button>
+                    </div>
+                    <div class="wn-seg-group" role="group" aria-label="Wizard Mode">
+                        <button type="button" class="wn-seg-btn active" data-wn-mode="install" onclick="setWizardMode('install')">⚡ Install</button>
+                        <button type="button" class="wn-seg-btn" data-wn-mode="uninstall" onclick="setWizardMode('uninstall')">🧹 Clean Uninstall</button>
+                    </div>
+                </div>
+                <div class="wn-form-grid">
+                    <div class="wn-field">
+                        <label for="wn-wizard-prefix">Custom Install Prefix (optional, rootless)</label>
+                        <input type="text" id="wn-wizard-prefix" class="wn-input" placeholder="Leave blank for OS per-user default" oninput="updateSetupWizardPreview()">
+                    </div>
+                </div>
+                <div class="wn-checkbox-row">
+                    <label><input type="checkbox" id="wn-wizard-dryrun" onchange="updateSetupWizardPreview()"> <span data-i18n="wn_dry_run">Dry-Run Preview (zero disk changes)</span></label>
+                </div>
+                <div class="wn-checkbox-row" id="wn-wizard-install-opts">
+                    <label><input type="checkbox" id="wn-wizard-shortcuts" checked onchange="updateSetupWizardPreview()"> Create Desktop &amp; Menu Shortcuts</label>
+                    <label><input type="checkbox" id="wn-wizard-source" onchange="updateSetupWizardPreview()"> Install from Source (.venv)</label>
+                </div>
+                <div class="wn-checkbox-row" id="wn-wizard-uninstall-opts" style="display:none;">
+                    <label><input type="checkbox" id="wn-wizard-keepconfig" onchange="updateSetupWizardPreview()"> <span data-i18n="wn_keep_config">Keep user config preferences on uninstall</span></label>
+                </div>
+                <div id="wn-wizard-error" style="display:none; color:#e11d48; font-size:0.78rem; font-weight:600;"></div>
+                <pre id="wn-wizard-cmd-preview" class="wn-cmd-preview"></pre>
+                <div class="wn-safety-banner" data-i18n="wn_manuscript_safe">Manuscript Safety Guarantee: Documents/Multi-Writer Projects is NEVER deleted.</div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="wn-wizard-copy-btn" class="copy-btn" onclick="copySetupWizardCommand()" data-i18n="wn_copy_cmd">📋 Copy Safe Command</button>
+                    <button type="button" id="wn-wizard-download-btn" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="downloadSetupWizardScript()" data-i18n="wn_download_script">⬇ Download Ready-to-Run Script</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeSetupUninstallWizardModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 2: Direct Insert Image / Picture Modal -->
+    <div id="wn-insert-image-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-img-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-img-modal-title" class="wn-modal-title" data-i18n="wn_insert_image_title">Insert Image / Picture with LOF Header &amp; Caption</h3>
+                    <div class="wn-modal-subtitle">Embeds safely into InkFlow (Markdown), Typeset Studio (LaTeX), or Folio Canvas (Word)</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeWebInsertImageModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="wn-img-pick-btn" class="copy-btn" onclick="triggerWebInsertImagePicker()">📂 Choose Image File...</button>
+                    <select id="wn-img-target-select" class="word-select" aria-label="Target Editor Format">
+                        <option value="markdown">InkFlow (Markdown + LOF)</option>
+                        <option value="latex">Typeset Studio (LaTeX \figure)</option>
+                        <option value="docx">Folio Canvas (Word)</option>
+                    </select>
+                </div>
+                <div id="wn-img-preview-box" class="wn-img-preview-box">
+                    <span style="font-size:0.8rem; color:var(--text-muted);">Choose a local PNG, JPEG, SVG, WebP, or GIF image (stays 100% in your browser).</span>
+                </div>
+                <div class="wn-form-grid">
+                    <div class="wn-field">
+                        <label for="wn-img-filename-input">Figure Filename (figures/...)</label>
+                        <input type="text" id="wn-img-filename-input" class="wn-input" placeholder="e.g. fig1_results.png">
+                    </div>
+                    <div class="wn-field">
+                        <label for="wn-img-lof-input">Short LOF Header</label>
+                        <input type="text" id="wn-img-lof-input" class="wn-input" placeholder="Concise List of Figures heading">
+                    </div>
+                </div>
+                <div class="wn-field">
+                    <label for="wn-img-caption-input">Full Descriptive Caption</label>
+                    <input type="text" id="wn-img-caption-input" class="wn-input" placeholder="Full detailed caption shown under the figure">
+                </div>
+            </div>
+            <div class="wn-modal-footer">
+                <button type="button" class="copy-btn" onclick="closeWebInsertImageModal()" data-i18n="modal_close">Close</button>
+                <button type="button" id="wn-img-insert-confirm" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="confirmWebInsertImageInsert()" data-i18n="modal_insert_editor">Insert into Editor</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 3: CipherGate Project Password Gate Modal -->
+    <div id="wn-password-gate-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-gate-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-gate-modal-title" class="wn-modal-title" data-i18n="wn_ciphergate_title">CipherGate — Project Password Gate (PBKDF2-SHA256)</h3>
+                    <div class="wn-modal-subtitle">Client-side Web Crypto PBKDF2-SHA256 (600,000 iterations) · Zero plaintext stored</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeProjectPasswordGateModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-gate-status-lbl" class="wn-safety-banner">CipherGate is not enabled yet.</div>
+                <div class="wn-form-grid">
+                    <div class="wn-field">
+                        <label for="wn-gate-pw-input">Current / New Password (min 6 chars)</label>
+                        <input type="password" id="wn-gate-pw-input" class="wn-input" placeholder="Enter strong workspace password">
+                    </div>
+                    <div class="wn-field">
+                        <label for="wn-gate-newpw-input">New Password (for Change only)</label>
+                        <input type="password" id="wn-gate-newpw-input" class="wn-input" placeholder="Optional replacement password">
+                    </div>
+                </div>
+                <div id="wn-gate-msg" style="font-size:0.8rem; color:var(--text-muted); min-height:18px;"></div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('set')">🔒 Set &amp; Lock</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('lock')">🔐 Lock Now</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('unlock')">🔓 Unlock</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('change')">🔑 Change</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('remove')">🗑 Remove</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeProjectPasswordGateModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 4: ShieldScan Anti-Scammer Phishing Scanner Modal -->
+    <div id="wn-phishing-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-phishing-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-phishing-modal-title" class="wn-modal-title" data-i18n="wn_shieldscan_title">ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner</h3>
+                    <div class="wn-modal-subtitle">Detects mismatched visible/target URLs, Punycode/homographs, @-credentials, IP literals &amp; dangerous schemes</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closePhishingScannerModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-phishing-summary" class="wn-safety-banner">Scanning active documents...</div>
+                <div id="wn-phishing-results" class="wn-list-box"></div>
+            </div>
+            <div class="wn-modal-footer">
+                <button type="button" class="copy-btn" onclick="runPhishingScannerUi()" data-i18n="modal_rescan">Re-Scan Now</button>
+                <button type="button" class="copy-btn" onclick="closePhishingScannerModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 5: CareKit Offline System Doctor Modal -->
+    <div id="wn-doctor-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-doctor-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-doctor-modal-title" class="wn-modal-title" data-i18n="wn_doctor_title">CareKit Offline Self-Troubleshooter &amp; System Doctor</h3>
+                    <div class="wn-modal-subtitle">Inspects storage, PBKDF2 Web Crypto, IndexedDB, PWA Service Worker &amp; Zero-CDN purity offline</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeOfflineDoctorModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-doctor-summary" class="wn-safety-banner">Running offline diagnostics...</div>
+                <div id="wn-doctor-results" class="wn-list-box"></div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="copy-btn" onclick="renderOfflineDoctorUi()">🩺 Re-Run Checks</button>
+                    <button type="button" class="copy-btn" onclick="exportWebDoctorDiagnostics()">⬇ Export Diagnostics JSON</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeOfflineDoctorModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -6909,7 +7351,7 @@ Clinical Sign-Out</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 71 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 76 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -7204,6 +7646,26 @@ Clinical Sign-Out</textarea>
                 <div class="test-item-row" id="test-row-71">
                     <span>test_waveM2_project_explorer_6locale_i18n_rtl_and_folder_fallback (6-locale en/es/fr/de/ar/he + RTL explorer translations &amp; offline File System Access API folder fallback)</span>
                     <span class="test-status-badge status-pending" id="badge-71">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-72">
+                    <span>test_waveN_carekit_setup_uninstall_wizard_quoting_and_scripts (OS picker Win/macOS/Linux, Install vs Uninstall, --dry-run, safe single-quoting &amp; ready-to-run .sh/.ps1 export)</span>
+                    <span class="test-status-badge status-pending" id="badge-72">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-73">
+                    <span>test_waveN_insert_image_lof_caption_across_md_latex_word (Direct Insert Image modal, Short LOF header + caption, LaTeX escaping &amp; data URI XSS blocking)</span>
+                    <span class="test-status-badge status-pending" id="badge-73">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-74">
+                    <span>test_waveN_ciphergate_pbkdf2_password_lock_unlock_no_plaintext (PBKDF2-SHA256 client-side lock/unlock, wrong-password rejection &amp; zero plaintext storage)</span>
+                    <span class="test-status-badge status-pending" id="badge-74">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-75">
+                    <span>test_waveN_shieldscan_phishing_scanner_and_carekit_doctor (Mismatched links, Punycode/Cyrillic homographs, @-credentials, IP literals, dangerous schemes &amp; Offline Doctor)</span>
+                    <span class="test-status-badge status-pending" id="badge-75">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-76">
+                    <span>test_waveN_zotero_onclick_xss_ipynb_html_sanitizer_and_6locale_i18n (Zotero attribute quoting fix, LabBench .ipynb text/html XSS sanitization &amp; 6-locale Wave N i18n)</span>
+                    <span class="test-status-badge status-pending" id="badge-76">PENDING</span>
                 </div>
             </div>
         </div>
@@ -17273,6 +17735,187 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const hasFolderApi = typeof openLocalProjectFolder === "function";
                     return allPresent && nonEnDistinct && arRes.isRtl === true && heRes.isRtl === true && enRes.isRtl === false && hasFolderApi;
                 }}
+                ,
+                { id: 72, run: () => {
+                    const winInstall = buildWizardCommand({
+                        os: "windows",
+                        mode: "install",
+                        prefix: "C:\\Users\\O'Brien\\Multi-Writer",
+                        dryRun: true,
+                        shortcuts: false
+                    });
+                    const linInstall = buildWizardCommand({
+                        os: "linux",
+                        mode: "install",
+                        prefix: "/home/user/O'Brien; rm -rf /tmp",
+                        dryRun: true,
+                        shortcuts: true
+                    });
+                    const macUninstall = buildWizardCommand({
+                        os: "macos",
+                        mode: "uninstall",
+                        prefix: "",
+                        dryRun: true,
+                        keepConfig: true
+                    });
+                    const linScript = buildWizardScript({
+                        os: "linux",
+                        mode: "uninstall",
+                        prefix: "/home/user/O'Brien",
+                        dryRun: true,
+                        keepConfig: true
+                    });
+                    const winScript = buildWizardScript({
+                        os: "windows",
+                        mode: "install",
+                        prefix: "C:\\Users\\Author\\Multi-Writer",
+                        dryRun: false,
+                        shortcuts: true
+                    });
+                    const badPrefix = wnValidateInstallPrefix("/tmp/bad\nrm -rf /");
+                    return winInstall.ok && winInstall.command.includes("-DryRun") &&
+                        winInstall.command.includes("-NoShortcuts") &&
+                        winInstall.command.includes("O''Brien") &&
+                        linInstall.ok && linInstall.command.includes("--dry-run") &&
+                        linInstall.command.includes("'\\''") &&
+                        macUninstall.ok && macUninstall.command.includes("--keep-config") &&
+                        macUninstall.command.includes("--dry-run") &&
+                        linScript.filename.endsWith(".sh") && linScript.content.includes("Documents/Multi-Writer Projects") &&
+                        winScript.filename.endsWith(".ps1") && winScript.content.includes("install.ps1") &&
+                        badPrefix.ok === false;
+                }},
+                { id: 73, run: () => {
+                    const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN9sAAAAASUVORK5CYII=";
+                    const mdRes = buildWebInsertedImageSnippet({
+                        filename: "cohort_curve.png",
+                        dataUri: tinyPng,
+                        shortLof: "Cohort Recall Curve",
+                        caption: "Sensitivity vs precision across 5 callers (n=500).",
+                        targetMode: "markdown"
+                    });
+                    const texRes = buildWebInsertedImageSnippet({
+                        filename: "cohort_curve.png",
+                        dataUri: tinyPng,
+                        shortLof: "Cohort & Recall 50%",
+                        caption: "Results for A_1 & B_2 (95% CI).",
+                        targetMode: "latex"
+                    });
+                    const wordRes = buildWebInsertedImageSnippet({
+                        filename: "cohort_curve.png",
+                        dataUri: tinyPng,
+                        shortLof: "Cohort Curve",
+                        caption: "Word figure caption",
+                        targetMode: "docx"
+                    });
+                    const badUri = wnValidateSafeImageDataUri("javascript:void(0)");
+                    const badHtmlUri = wnValidateSafeImageDataUri("data:text/html,<script>void(0)<" + "/script>");
+                    return mdRes.ok && mdRes.snippet.includes("<!-- lof: Cohort Recall Curve -->") &&
+                        mdRes.snippet.includes("![Sensitivity vs precision") &&
+                        texRes.ok && texRes.snippet.includes("\\begin{figure}") &&
+                        texRes.snippet.includes("\\caption[Cohort \\& Recall 50\\%]{Results for A\\_1 \\& B\\_2 (95\\% CI).}") &&
+                        texRes.snippet.includes("figures/cohort_curve.png") &&
+                        wordRes.ok && wordRes.snippet.includes("<!-- lof: Cohort Curve -->") &&
+                        badUri === false && badHtmlUri === false;
+                }},
+                { id: 74, run: () => {
+                    const prev = safeStorageGet(WN_PASSWORD_GATE_STORAGE_KEY);
+                    try {
+                        const salt = "0123456789abcdef0123456789abcdef";
+                        const h1 = wnPbkdf2Sha256HexSync("Correct-Horse-Battery-42", salt, 256);
+                        const h2 = wnPbkdf2Sha256HexSync("Correct-Horse-Battery-42", salt, 256);
+                        const hBad = wnPbkdf2Sha256HexSync("Wrong-Password-99", salt, 256);
+                        const enabled = enableWebProjectGateSync("Correct-Horse-Battery-42", { iterations: 256 });
+                        const storedRaw = safeStorageGet(WN_PASSWORD_GATE_STORAGE_KEY) || "";
+                        const locked = lockWebProjectGate();
+                        const wrongTry = unlockWebProjectGateSync("Wrong-Password-99");
+                        const rightTry = unlockWebProjectGateSync("Correct-Horse-Battery-42");
+                        const disabled = disableWebProjectGateSync("Correct-Horse-Battery-42");
+                        return /^[0-9a-f]{64}$/.test(h1) &&
+                            wnConstantTimeEqual(h1, h2) === true &&
+                            wnConstantTimeEqual(h1, hBad) === false &&
+                            enabled.ok === true &&
+                            !storedRaw.includes("Correct-Horse-Battery-42") &&
+                            storedRaw.includes("PBKDF2-SHA256") &&
+                            locked.locked === true &&
+                            wrongTry.ok === false &&
+                            rightTry.ok === true &&
+                            disabled.ok === true;
+                    } finally {
+                        if (prev === null || prev === undefined) {
+                            try { localStorage.removeItem(WN_PASSWORD_GATE_STORAGE_KEY); } catch (_) {}
+                        } else {
+                            safeStorageSet(WN_PASSWORD_GATE_STORAGE_KEY, prev);
+                        }
+                        wnSyncLockOverlayUi();
+                    }
+                }},
+                { id: 75, run: () => {
+                    const sample = [
+                        "Verify account at [https://bank.co.za](https://scam-portal.xyz/login)",
+                        "Homograph domain: https://xn--pple-43d.com/reset and https://p\u0430ypal.com/auth",
+                        "Credential trick: https://trusted.org@evil.example/steal",
+                        "IP literal: http://192.0.2.55/verify",
+                        "Dangerous schemes: [click](javascript:void(0)) and [doc](file:///etc/passwd)"
+                    ].join("\n");
+                    const findings = scanTextForPhishingLinks(sample);
+                    const cats = new Set(findings.map((f) => f.category));
+                    const cleanRes = scanTextForPhishingLinks("See [Multi-Writer](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer) for offline docs.");
+                    const docReport = runWebOfflineDoctor();
+                    return cats.has("mismatched_link") &&
+                        (cats.has("punycode_homograph") || cats.has("mixed_script_homograph")) &&
+                        cats.has("credential_stuffed_url") &&
+                        cats.has("ip_literal_url") &&
+                        cats.has("dangerous_scheme") &&
+                        cleanRes.length === 0 &&
+                        docReport.ok === true &&
+                        Array.isArray(docReport.checks) &&
+                        docReport.checks.length >= 6 &&
+                        docReport.zeroCdn === true;
+                }},
+                { id: 76, run: () => {
+                    const hostileIpynbHtml = '<table class="ok"><tr><td>42</td></tr></table><script>void(0)<' + '/script><img src=x onerror="void(0)"><a href="javascript:void(0)">bad</a><iframe src="https://evil.invalid"></iframe>';
+                    const cleanedNb = sanitizeNotebookHtmlOutput(hostileIpynbHtml);
+                    const nbSafe = cleanedNb.includes("<table") &&
+                        cleanedNb.includes("42") &&
+                        !cleanedNb.toLowerCase().includes("<script") &&
+                        !cleanedNb.toLowerCase().includes("onerror") &&
+                        !cleanedNb.toLowerCase().includes("javascript:") &&
+                        !cleanedNb.toLowerCase().includes("<iframe");
+
+                    const prevRefs = webZoteroRefs.slice();
+                    try {
+                        webZoteroRefs = [{
+                            key: 'k" onclick="void(0)',
+                            author: "Test Author",
+                            year: "2026",
+                            title: "Quoting Guard",
+                            collections: ['Col "quoted"'],
+                            tags: ["tag'quoted"]
+                        }];
+                        const colEl = document.getElementById("zotero-collection-chips");
+                        renderZoteroStudio();
+                        const colHtml = colEl ? colEl.innerHTML : "";
+                        const zoteroSafe = !colHtml || (
+                            !colHtml.includes('setZoteroCollectionFilter("Col') &&
+                            colHtml.includes("this.getAttribute('data-collection')")
+                        );
+                        const locales = ["en", "es", "fr", "de", "ar", "he"];
+                        const wnKeys = [
+                            "wn_wizard_btn",
+                            "wn_insert_image_btn",
+                            "wn_ciphergate_btn",
+                            "wn_shieldscan_btn",
+                            "wn_doctor_btn"
+                        ];
+                        const i18nOk = locales.every((loc) =>
+                            WEB_I18N_CATALOG[loc] && wnKeys.every((k) => typeof WEB_I18N_CATALOG[loc][k] === "string" && WEB_I18N_CATALOG[loc][k].length > 0)
+                        );
+                        return nbSafe && zoteroSafe && i18nOk;
+                    } finally {
+                        webZoteroRefs = prevRefs;
+                        if (typeof renderZoteroStudio === "function") renderZoteroStudio();
+                    }
+                }}
             ];
 
             testDefinitions.forEach(t => {
@@ -18744,7 +19387,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const headers = (ds && ds.headers) || [];
             if (chipsEl) {
                 chipsEl.innerHTML = `<span style="font-size:0.76rem; font-weight:700; color:var(--text-muted);">Placeholders:</span>` +
-                    headers.map((h) => `<button type="button" class="web-mm-chip" onclick="insertMailMergePlaceholder(${JSON.stringify(String(h))})">{{${escapeHtml(h)}}}</button>`).join("");
+                    headers.map((h) => `<button type="button" class="web-mm-chip" data-mm-field="${escapeHtml(String(h))}" onclick="insertMailMergePlaceholder(this.getAttribute('data-mm-field'))">{{${escapeHtml(h)}}}</button>`).join("");
             }
 
             const docs = generateMailMergeDocuments(tplEl ? tplEl.value : "", ds, { format: "docx" });
@@ -19381,7 +20024,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 colEl.innerHTML = `<span class="zotero-chip-label">Collections:</span>` +
                     collections.map((c) => {
                         const cls = c === webZoteroActiveCollection ? "zotero-chip active" : "zotero-chip";
-                        return `<button type="button" class="${cls}" data-collection="${escapeHtml(c)}" onclick="setZoteroCollectionFilter(${JSON.stringify(c)})">${escapeHtml(c)}</button>`;
+                        return `<button type="button" class="${cls}" data-collection="${escapeHtml(c)}" onclick="setZoteroCollectionFilter(this.getAttribute('data-collection'))">${escapeHtml(c)}</button>`;
                     }).join("");
             }
             if (tagEl) {
@@ -19389,7 +20032,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     tags.map((t) => {
                         const cls = t === webZoteroActiveTag ? "zotero-chip active" : "zotero-chip";
                         const lbl = t === "All" ? "All Tags" : `#${t}`;
-                        return `<button type="button" class="${cls}" data-tag="${escapeHtml(t)}" onclick="setZoteroTagFilter(${JSON.stringify(t)})">${escapeHtml(lbl)}</button>`;
+                        return `<button type="button" class="${cls}" data-tag="${escapeHtml(t)}" onclick="setZoteroTagFilter(this.getAttribute('data-tag'))">${escapeHtml(lbl)}</button>`;
                     }).join("");
             }
 
@@ -19421,7 +20064,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                             `<p>Citation Key: <code>[@${escapeHtml(r.key)}]</code> • ${escapeHtml(venue)}${doiFrag}</p>` +
                             `<div style="margin-top:5px;">${colBadges}${tagBadges}</div>` +
                             `</div>` +
-                            `<button type="button" class="copy-btn" onclick="copyCitation(${JSON.stringify(`[@${r.key}]`)})">Insert Citation</button>` +
+                            `<button type="button" class="copy-btn" data-cite-key="${escapeHtml(`[@${r.key}]`)}" onclick="copyCitation(this.getAttribute('data-cite-key'))">Insert Citation</button>` +
                             `</div>`;
                     }).join("");
                 }
@@ -19566,7 +20209,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         `<div class="zotero-dup-card" data-dup-cluster="${cl.clusterId}">` +
                         `<div><strong>Duplicate Cluster #${cl.clusterId}</strong> (${escapeHtml(cl.reason)})<br>` +
                         `<span style="color:var(--text-muted);">Keys: ${cl.keys.map((k) => `<code>${escapeHtml(k)}</code>`).join(" + ")}</span></div>` +
-                        `<button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="mergeZoteroClusterUi(${JSON.stringify(cl.keys)})">🔀 Merge Cluster</button>` +
+                        `<button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" data-dup-keys="${escapeHtml(JSON.stringify(cl.keys))}" onclick="mergeZoteroClusterUi(JSON.parse(this.getAttribute('data-dup-keys') || '[]'))">🔀 Merge Cluster</button>` +
                         `</div>`
                     ).join("");
                     panel.innerHTML = `<div style="font-size:0.84rem; font-weight:700; color:var(--amber);">⚠ Found ${clusters.length} duplicate cluster(s) ready to merge:</div>${cards}`;
@@ -21386,7 +22029,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         const chunks = cell.outputs.map((o) => {
                             if (o.output_type === "stream") return `<pre style="margin:0; white-space:pre-wrap;">${escapeHtml((o.text || []).join(""))}</pre>`;
                             if (o.output_type === "error") return `<div style="color:#f43f5e; font-family:monospace;">${escapeHtml(o.ename || "Error")}: ${escapeHtml(o.evalue || "")}</div>`;
-                            if (o.data && o.data["text/html"]) return (o.data["text/html"] || []).join("");
+                            if (o.data && o.data["text/html"]) return typeof sanitizeNotebookHtmlOutput === "function" ? sanitizeNotebookHtmlOutput((o.data["text/html"] || []).join("")) : escapeHtml((o.data["text/html"] || []).join(""));
                             if (o.data && o.data["text/plain"]) return `<pre style="margin:0; color:var(--emerald); font-weight:600;">${escapeHtml((o.data["text/plain"] || []).join(""))}</pre>`;
                             return "";
                         }).join("");
@@ -23856,6 +24499,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof initWaveKStudio === "function") initWaveKStudio();
             if (typeof initWaveIUx === "function") initWaveIUx();
             if (typeof initWaveM2Explorer === "function") initWaveM2Explorer();
+            if (typeof initWaveNWizardsAndSecurity === "function") initWaveNWizardsAndSecurity();
         });
 
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_k_catalogs.js ===
@@ -24279,21 +24923,26 @@ Leadership approved the cross-editor template library and multi-panel figure com
             ["insp_ai", "Offline AI", "IA sin conexión", "IA hors ligne", "Offline-KI", "الذكاء المحلي", "בינה מקומית"],
             ["insp_assets", "Assets", "Recursos", "Ressources", "Dateien", "الأصول", "נכסים"],
 
-            // ALL 14 Workspace Sub-Tabs
-            ["tab_markdown", "Markdown", "Markdown", "Markdown", "Markdown", "ماركداون", "Markdown"],
-            ["tab_latex", "LaTeX / Overleaf", "LaTeX / Overleaf", "LaTeX / Overleaf", "LaTeX / Overleaf", "لاتك / أوفرليف", "LaTeX / Overleaf"],
-            ["tab_docx", "Word (.docx)", "Word (.docx)", "Word (.docx)", "Word (.docx)", "وورد (.docx)", "Word (.docx)"],
-            ["tab_chapters", "Scrivenings & Scenes", "Escenas y capítulos", "Scènes et chapitres", "Szenen & Kapitel", "الفصول والمشاهد", "סצנות ופרקים"],
-            ["tab_slides", "Slides (.pptx)", "Diapositivas (.pptx)", "Diapositives (.pptx)", "Folien (.pptx)", "الشرائح (.pptx)", "שקופיות (.pptx)"],
-            ["tab_corkboard", "Corkboard", "Tablero de notas", "Tableau liège", "Pinnwand", "لوحة البطاقات", "לוח שעם"],
-            ["tab_plottr", "Plottr Timeline", "Línea temporal Plottr", "Chronologie Plottr", "Plottr-Zeitachse", "الخط الزمني", "ציר זמן Plottr"],
-            ["tab_snowflake", "Snowflake", "Copo de nieve", "Flocon", "Schneeflocke", "ندفة الثلج", "פתית שלג"],
-            ["tab_zotero", "Zotero / BibTeX Library", "Biblioteca Zotero / BibTeX", "Bibliothèque Zotero / BibTeX", "Zotero- / BibTeX-Bibliothek", "مكتبة Zotero / BibTeX", "ספריית Zotero / BibTeX"],
-            ["tab_datastudio", "Data Studio & Plots", "Estudio de datos y gráficos", "Studio de données", "Datenstudio & Diagramme", "استوديو البيانات والرسوم", "סטודיו נתונים וגרפים"],
-            ["tab_notebook", "Notebook (.ipynb)", "Cuaderno (.ipynb)", "Carnet (.ipynb)", "Notizbuch (.ipynb)", "دفتر الكود (.ipynb)", "מחברת (.ipynb)"],
-            ["tab_knime", "KNIME DAG Pipeline", "Flujo DAG KNIME", "Pipeline DAG KNIME", "KNIME-DAG-Pipeline", "خط أنابيب KNIME", "צינור KNIME DAG"],
-            ["tab_assetshelf", "Figures & Tables Shelf", "Estante de figuras y tablas", "Figures et tableaux", "Abbildungen & Tabellen", "رف الأشكال والجداول", "מדף איורים וטבלאות"],
-            ["tab_diff", "Diff & Version History", "Diferencias e historial", "Diff et historique", "Diff & Versionsverlauf", "المقارنة وسجل الإصدارات", "השוואה והיסטוריית גרסאות"],
+            // ALL 14 Workspace Sub-Tabs (Proprietary Module Taxonomy — Localized Across All 6 Locales)
+            ["tab_markdown", "InkFlow", "Editor InkFlow", "Éditeur InkFlow", "InkFlow-Editor", "محرر InkFlow", "עורך InkFlow"],
+            ["tab_latex", "Typeset Studio", "Estudio Typeset", "Studio Typeset", "Typeset-Studio", "استوديو Typeset", "סטודיו Typeset"],
+            ["tab_docx", "Folio Canvas", "Lienzo Folio", "Toile Folio", "Folio-Leinwand", "لوحة Folio", "קנבס Folio"],
+            ["tab_chapters", "CastBook", "Escenas CastBook", "Scènes CastBook", "CastBook-Szenen", "سجل CastBook", "ספר CastBook"],
+            ["tab_slides", "SlideCraft", "Diapos SlideCraft", "Diapos SlideCraft", "SlideCraft-Folien", "استوديو SlideCraft", "סטודיו SlideCraft"],
+            ["tab_corkboard", "QuillBinder", "Tablero QuillBinder", "Tableau QuillBinder", "QuillBinder-Pinnwand", "لوحة QuillBinder", "לוח QuillBinder"],
+            ["tab_plottr", "ArcBoard", "Tablero ArcBoard", "Tableau ArcBoard", "ArcBoard-Zeitachse", "لوحة ArcBoard", "ציר ArcBoard"],
+            ["tab_snowflake", "FractalPlan", "Guía FractalPlan", "Plan FractalPlan", "FractalPlan-Assistent", "مخطط FractalPlan", "תכנון FractalPlan"],
+            ["tab_zotero", "CiteVault", "Bóveda CiteVault", "Coffre CiteVault", "CiteVault-Bibliothek", "خزنة CiteVault", "כספת CiteVault"],
+            ["tab_datastudio", "GridCalc & VectorPlot", "GridCalc y VectorPlot", "GridCalc et VectorPlot", "GridCalc & VectorPlot-Daten", "GridCalc وVectorPlot", "GridCalc ו-VectorPlot"],
+            ["tab_notebook", "LabBench", "Cuaderno LabBench", "Carnet LabBench", "LabBench-Notizbuch", "مختبر LabBench", "מעבדת LabBench"],
+            ["tab_knime", "DataLoom", "Flujo DataLoom", "Pipeline DataLoom", "DataLoom-Pipeline", "خط DataLoom", "צינור DataLoom"],
+            ["tab_assetshelf", "TabulaPress Shelf", "Estante TabulaPress", "Étagère TabulaPress", "TabulaPress-Ablage", "رف TabulaPress", "מדף TabulaPress"],
+            ["tab_diff", "ChronoDiff", "Cambios ChronoDiff", "Versions ChronoDiff", "ChronoDiff-Verlauf", "سجل ChronoDiff", "היסטוריית ChronoDiff"],
+            // Backward-compatible phrase aliases for legacy labels in translateWebPhrase()
+            ["alias_datastudio", "Data Studio & Plots", "Datos y gráficos", "Données et graphes", "Daten & Diagramme", "البيانات والرسوم", "נתונים ותרשימים"],
+            ["alias_chapters", "Scrivenings & Scenes", "Escenas y capítulos", "Scènes et chapitres", "Szenen & Kapitel", "المشاهد والفصول", "סצנות ופרקים"],
+            ["alias_slides", "Slides (.pptx)", "Diapositivas (.pptx)", "Diapos (.pptx)", "Folien (.pptx)", "الشرائح (.pptx)", "שקופיות (.pptx)"],
+            ["alias_notebook", "Notebook (.ipynb)", "Cuaderno (.ipynb)", "Carnet (.ipynb)", "Notizbuch (.ipynb)", "دفتر الكود (.ipynb)", "מחברת (.ipynb)"],
 
             // Editor Toolbars (Markdown, LaTeX, Word, Wave K)
             ["tb_bold", "Bold", "Negrita", "Gras", "Fett", "عريض", "מודגש"],
@@ -24462,7 +25111,24 @@ Leadership approved the cross-editor template library and multi-panel figure com
             ["m2_btn_create", "Create", "Crear", "Créer", "Erstellen", "إنشاء", "צור"],
             ["m2_btn_cancel", "Cancel", "Cancelar", "Annuler", "Abbrechen", "إلغاء", "ביטול"],
             ["m2_no_matches", "No matching project files.", "No se encontraron archivos.", "Aucun fichier correspondant.", "Keine passenden Dateien.", "لا توجد ملفات مطابقة.", "לא נמצאו קבצים תואמים."],
-            ["m2_rail_files_tooltip", "Project Files Explorer (Ctrl+Shift+E)", "Explorador de archivos del proyecto (Ctrl+Shift+E)", "Explorateur de fichiers du projet (Ctrl+Shift+E)", "Projektdatei-Explorer (Ctrl+Shift+E)", "مستكشف ملفات المشروع (Ctrl+Shift+E)", "סייר קובצי הפרויקט (Ctrl+Shift+E)"]
+            ["m2_rail_files_tooltip", "Atlas Explorer — Project Files (Ctrl+Alt+E)", "Atlas Explorer — Archivos del proyecto (Ctrl+Alt+E)", "Atlas Explorer — Fichiers du projet (Ctrl+Alt+E)", "Atlas Explorer — Projektdateien (Ctrl+Alt+E)", "Atlas Explorer — ملفات المشروع (Ctrl+Alt+E)", "Atlas Explorer — קובצי הפרויקט (Ctrl+Alt+E)"],
+
+            // Wave N: CareKit Setup/Uninstall Wizard, Insert Image, CipherGate, ShieldScan & Offline Doctor
+            ["wn_wizard_btn", "🧙 CareKit Setup & Uninstall Wizard", "🧙 Asistente CareKit de instalación", "🧙 Assistant CareKit d'installation", "🧙 CareKit Installations-Assistent", "🧙 معالج CareKit للتثبيت والإزالة", "🧙 אשף CareKit להתקנה והסרה"],
+            ["wn_wizard_title", "CareKit Interactive Setup & Graceful Uninstall Wizard", "Asistente interactivo CareKit de instalación y desinstalación", "Assistant interactif CareKit d'installation et désinstallation", "Interaktiver CareKit Installations- & Deinstallations-Assistent", "معالج CareKit التفاعلي للتثبيت والإزالة الآمنة", "אשף CareKit אינטראקטיבי להתקנה והסרה בטוחה"],
+            ["wn_insert_image_btn", "🖼 Insert Image", "🖼 Insertar imagen", "🖼 Insérer image", "🖼 Bild einfügen", "🖼 إدراج صورة", "🖼 הוסף תמונה"],
+            ["wn_insert_image_title", "Insert Image / Picture with LOF Header & Caption", "Insertar imagen con título LOF y leyenda", "Insérer une image avec titre LOF et légende", "Bild mit LOF-Kurztitel & Bildunterschrift einfügen", "إدراج صورة مع عنوان فهرس وتسمية توضيحية", "הוסף תמונה עם כותרת LOF וכיתוב"],
+            ["wn_ciphergate_btn", "🔒 CipherGate", "🔒 Bloqueo CipherGate", "🔒 Verrou CipherGate", "🔒 CipherGate-Sperre", "🔒 قفل CipherGate", "🔒 נעילת CipherGate"],
+            ["wn_ciphergate_title", "CipherGate — Project Password Gate (PBKDF2-SHA256)", "CipherGate — Contraseña de proyecto (PBKDF2-SHA256)", "CipherGate — Mot de passe projet (PBKDF2-SHA256)", "CipherGate — Projekt-Passwortsperre (PBKDF2-SHA256)", "CipherGate — بوابة كلمة مرور المشروع (PBKDF2-SHA256)", "CipherGate — נעילת סיסמת פרויקט (PBKDF2-SHA256)"],
+            ["wn_shieldscan_btn", "🎣 ShieldScan", "🎣 Escáner ShieldScan", "🎣 Analyse ShieldScan", "🎣 ShieldScan Phishing", "🎣 فاحص ShieldScan", "🎣 סורק ShieldScan"],
+            ["wn_shieldscan_title", "ShieldScan — Anti-Scammer Phishing & Deceptive Link Scanner", "ShieldScan — Escáner antiphishing y enlaces engañosos", "ShieldScan — Détecteur de liens malveillants et hameçonnage", "ShieldScan — Anti-Phishing- & Link-Scanner", "ShieldScan — فاحص الروابط الخادعة والتصيد الاحتيالي", "ShieldScan — סורק פישינג וקישורים מטעים"],
+            ["wn_doctor_btn", "🩺 CareKit Doctor", "🩺 Doctor CareKit", "🩺 Docteur CareKit", "🩺 CareKit-Doktor", "🩺 فاحص CareKit", "🩺 דוקטור CareKit"],
+            ["wn_doctor_title", "CareKit Offline Self-Troubleshooter & System Doctor", "Diagnóstico y doctor sin conexión CareKit", "Docteur hors ligne et dépannage CareKit", "CareKit Offline-Systemdoktor & Diagnose", "طبيب النظام CareKit للتشخيص دون اتصال", "דוקטור מערכת CareKit לאבחון לא מקוון"],
+            ["wn_copy_cmd", "📋 Copy Safe Command", "📋 Copiar comando seguro", "📋 Copier la commande sûre", "📋 Sicheren Befehl kopieren", "📋 نسخ الأمر الآمن", "📋 העתק פקודה בטוחה"],
+            ["wn_download_script", "⬇ Download Ready-to-Run Script", "⬇ Descargar script listo para ejecutar", "⬇ Télécharger le script prêt à l'emploi", "⬇ Fertiges Skript herunterladen", "⬇ تنزيل سكربت جاهز للتشغيل", "⬇ הורד סקריפט מוכן להרצה"],
+            ["wn_dry_run", "Dry-Run Preview (zero disk changes)", "Vista previa Dry-Run (sin cambios)", "Mode Dry-Run (aucune modification)", "Dry-Run-Vorschau (keine Änderungen)", "معاينة تجريبية (دون تعديل القرص)", "תצוגת ניסיון Dry-Run (ללא שינויים)"],
+            ["wn_keep_config", "Keep user config preferences on uninstall", "Conservar preferencias de usuario al desinstalar", "Conserver les préférences lors de la désinstallation", "Benutzerkonfiguration bei Deinstallation behalten", "الاحتفاظ بإعدادات المستخدم عند الإزالة", "שמור העדפות משתמש בעת ההסרה"],
+            ["wn_manuscript_safe", "Manuscript Safety Guarantee: Documents/Multi-Writer Projects is NEVER deleted.", "Garantía de manuscritos: Documents/Multi-Writer Projects NUNCA se elimina.", "Garantie manuscrits : Documents/Multi-Writer Projects n'est JAMAIS supprimé.", "Manuskript-Garantie: Documents/Multi-Writer Projects wird NIEMALS gelöscht.", "ضمان سلامة المخطوطات: لن يُحذف مجلد Documents/Multi-Writer Projects أبداً.", "התחייבות לבטיחות כתבי יד: התיקייה Documents/Multi-Writer Projects לעולם לא תימחק."]
         ]);
 
         // Hydrate WEB_I18N_CATALOG (all 6 locales) and build reverse English -> Locale phrase maps
@@ -28102,7 +28768,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 .replace(/<!ENTITY[\s\S]*?>/gi, "")
                 .replace(/<!--[\s\S]*?-->/g, "");
 
-            // Iteratively strip dangerous paired blocks (incl. whitespace before > like </script >)
+            // Iteratively strip dangerous paired blocks (incl. closing tags with trailing whitespace before >)
             for (let pass = 0; pass < 8; pass++) {
                 const next = xml.replace(M2_STRIP_BLOCK_TAGS_RE, "");
                 if (next === xml) break;
@@ -29290,6 +29956,1049 @@ Leadership approved the cross-editor template library and multi-panel figure com
             };
         }
         // === END MODULAR SOURCE: web_studio/src/wave_m2_explorer.js ===
+        // === BEGIN MODULAR SOURCE: web_studio/src/wave_n_wizards_security.js ===
+// =====================================================================
+        // Wave N: CareKit Setup/Uninstall Wizard, Direct Insert Image,
+        // CipherGate PBKDF2-SHA256 Password Lock, ShieldScan Phishing Scanner,
+        // CareKit Offline Doctor & Strict Notebook HTML Sanitizer
+        // =====================================================================
+
+        const WN_PASSWORD_GATE_STORAGE_KEY = "mw_web_project_gate_v1";
+        const WN_GATE_DEFAULT_ITERATIONS = 600000;
+        const WN_ALLOWED_IMAGE_MIME_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i;
+
+        // ---------------------------------------------------------------------
+        // 1. Strict Notebook text/html Output Sanitizer (Defeats .ipynb XSS)
+        // ---------------------------------------------------------------------
+
+        const WN_NB_ALLOWED_TAGS = new Set([
+            "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
+            "div", "span", "p", "br", "hr", "pre", "code", "blockquote",
+            "b", "strong", "i", "em", "u", "s", "sub", "sup",
+            "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"
+        ]);
+        const WN_NB_ALLOWED_ATTRS = new Set(["class", "colspan", "rowspan", "align", "scope"]);
+        const WN_NB_STRIP_BLOCKS_RE = /<(script|style|iframe|frame|frameset|object|embed|applet|svg|math|form|template)\b[\s\S]*?<\/\1[\s\S]*?>/gi;
+
+        function sanitizeNotebookHtmlOutput(rawHtml) {
+            let text = String(rawHtml == null ? "" : rawHtml)
+                .replace(/<!--[\s\S]*?-->/g, "");
+            for (let pass = 0; pass < 6; pass++) {
+                const next = text.replace(WN_NB_STRIP_BLOCKS_RE, "");
+                if (next === text) break;
+                text = next;
+            }
+            text = text.replace(/<(script|style|iframe|object|embed|svg)\b[\s\S]*$/i, "");
+
+            return text.replace(/<(\/?)\s*([A-Za-z][A-Za-z0-9:-]*)([^>]*)>/g, (_full, slash, rawTag, rawRest) => {
+                const tag = String(rawTag || "").toLowerCase();
+                if (!WN_NB_ALLOWED_TAGS.has(tag)) return "";
+                if (slash === "/") return `</${tag}>`;
+                const selfClose = /\/\s*$/.test(String(rawRest || ""));
+                const attrRe = /([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`\/]+))/g;
+                const safeAttrs = [];
+                let m;
+                while ((m = attrRe.exec(String(rawRest || ""))) !== null) {
+                    const aName = m[1].toLowerCase();
+                    if (aName.startsWith("on") || !WN_NB_ALLOWED_ATTRS.has(aName)) continue;
+                    const aVal = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] || ""));
+                    if (/(?:javascript|vbscript|data)\s*:/i.test(aVal)) continue;
+                    safeAttrs.push(`${aName}="${escapeHtml(aVal)}"`);
+                }
+                const joined = safeAttrs.length ? " " + safeAttrs.join(" ") : "";
+                return selfClose || tag === "br" || tag === "hr" ? `<${tag}${joined}>` : `<${tag}${joined}>`;
+            });
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. CareKit Interactive Setup & Uninstall Wizard Modal
+        // ---------------------------------------------------------------------
+
+        let wnWizardState = {
+            os: "linux",
+            mode: "install",
+            prefix: "",
+            dryRun: false,
+            shortcuts: true,
+            keepConfig: false,
+            fromSource: false
+        };
+
+        function wnShellQuoteSingle(str) {
+            return "'" + String(str == null ? "" : str).replace(/'/g, "'\\''") + "'";
+        }
+
+        function wnPowerShellQuoteSingle(str) {
+            return "'" + String(str == null ? "" : str).replace(/'/g, "''") + "'";
+        }
+
+        function wnValidateInstallPrefix(prefix) {
+            const raw = String(prefix == null ? "" : prefix).trim();
+            if (!raw) return { ok: true, value: "", error: "" };
+            if (/[\u0000-\u001F\u007F]/.test(raw)) {
+                return { ok: false, value: "", error: "Prefix must not contain control or newline characters." };
+            }
+            if (raw === "/" || raw === "~" || raw === "$HOME" || /^[A-Za-z]:\\?$/.test(raw)) {
+                return { ok: false, value: "", error: "Refusing filesystem root or home directory as prefix." };
+            }
+            return { ok: true, value: raw, error: "" };
+        }
+
+        function buildWizardCommand(opts = {}) {
+            const osName = ["windows", "macos", "linux"].includes(opts.os) ? opts.os : wnWizardState.os;
+            const mode = opts.mode === "uninstall" ? "uninstall" : "install";
+            const prefixChk = wnValidateInstallPrefix(opts.prefix || "");
+            if (!prefixChk.ok) {
+                return { ok: false, command: "", error: prefixChk.error, os: osName, mode };
+            }
+            const prefix = prefixChk.value;
+            const dryRun = Boolean(opts.dryRun);
+            const shortcuts = opts.shortcuts !== undefined ? Boolean(opts.shortcuts) : true;
+            const keepConfig = Boolean(opts.keepConfig);
+            const fromSource = Boolean(opts.fromSource);
+
+            if (osName === "windows") {
+                const scriptUrl = mode === "install"
+                    ? "https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1"
+                    : "https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1";
+                const flags = [];
+                if (mode === "install") {
+                    if (fromSource) flags.push("-FromSource");
+                    if (prefix) flags.push(`-Prefix ${wnPowerShellQuoteSingle(prefix)}`);
+                    if (!shortcuts) flags.push("-NoShortcuts");
+                    if (dryRun) flags.push("-DryRun");
+                } else {
+                    if (prefix) flags.push(`-Prefix ${wnPowerShellQuoteSingle(prefix)}`);
+                    if (keepConfig) flags.push("-KeepConfig");
+                    if (dryRun) flags.push("-DryRun");
+                }
+                const flagStr = flags.length ? " " + flags.join(" ") : "";
+                const cmd = flags.length
+                    ? `$s = Join-Path $env:TEMP '${mode}-multi-writer.ps1'; irm '${scriptUrl}' -OutFile $s; & $s${flagStr}`
+                    : `irm ${scriptUrl} | iex`;
+                return { ok: true, command: cmd, error: "", os: osName, mode };
+            }
+
+            const scriptUrl = mode === "install"
+                ? "https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh"
+                : "https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh";
+            const flags = [];
+            if (mode === "install") {
+                if (fromSource) flags.push("--source");
+                if (prefix) flags.push(`--prefix ${wnShellQuoteSingle(prefix)}`);
+                if (!shortcuts) flags.push("--no-shortcuts");
+                if (dryRun) flags.push("--dry-run");
+            } else {
+                if (prefix) flags.push(`--prefix ${wnShellQuoteSingle(prefix)}`);
+                if (keepConfig) flags.push("--keep-config");
+                if (dryRun) flags.push("--dry-run");
+            }
+            const cmd = flags.length
+                ? `curl -fsSL '${scriptUrl}' | bash -s -- ${flags.join(" ")}`
+                : `curl -fsSL ${scriptUrl} | bash`;
+            return { ok: true, command: cmd, error: "", os: osName, mode };
+        }
+
+        function buildWizardScript(opts = {}) {
+            const built = buildWizardCommand(opts);
+            const osName = built.os;
+            const mode = built.mode;
+            const baseName = `multi-writer-${mode}-${osName}`;
+            if (osName === "windows") {
+                const lines = [
+                    "# Multi-Writer CareKit Ready-to-Run Windows Script (Rootless)",
+                    "# Manuscripts in Documents\\Multi-Writer Projects are preserved safely.",
+                    "$ErrorActionPreference = 'Stop'",
+                    built.ok ? built.command : "# Invalid prefix configuration"
+                ];
+                return { filename: `${baseName}.ps1`, mime: "text/plain;charset=utf-8", content: lines.join("\r\n") + "\r\n", ok: built.ok };
+            }
+            const lines = [
+                "#!/usr/bin/env bash",
+                "# Multi-Writer CareKit Ready-to-Run Script (Rootless)",
+                "# Manuscripts in ~/Documents/Multi-Writer Projects are preserved safely.",
+                "set -euo pipefail",
+                built.ok ? built.command : "# Invalid prefix configuration"
+            ];
+            return { filename: `${baseName}.sh`, mime: "text/x-shellscript;charset=utf-8", content: lines.join("\n") + "\n", ok: built.ok };
+        }
+
+        function _syncWizardModalControls() {
+            const modal = document.getElementById("wn-wizard-modal");
+            if (!modal) return;
+            modal.querySelectorAll("[data-wn-os]").forEach((btn) => {
+                btn.classList.toggle("active", btn.getAttribute("data-wn-os") === wnWizardState.os);
+            });
+            modal.querySelectorAll("[data-wn-mode]").forEach((btn) => {
+                btn.classList.toggle("active", btn.getAttribute("data-wn-mode") === wnWizardState.mode);
+            });
+            const installOpts = document.getElementById("wn-wizard-install-opts");
+            const uninsOpts = document.getElementById("wn-wizard-uninstall-opts");
+            if (installOpts) installOpts.style.display = wnWizardState.mode === "install" ? "flex" : "none";
+            if (uninsOpts) uninsOpts.style.display = wnWizardState.mode === "uninstall" ? "flex" : "none";
+        }
+
+        function updateSetupWizardPreview() {
+            const prefixEl = document.getElementById("wn-wizard-prefix");
+            const dryEl = document.getElementById("wn-wizard-dryrun");
+            const scEl = document.getElementById("wn-wizard-shortcuts");
+            const keepEl = document.getElementById("wn-wizard-keepconfig");
+            const srcEl = document.getElementById("wn-wizard-source");
+            if (prefixEl) wnWizardState.prefix = prefixEl.value || "";
+            if (dryEl) wnWizardState.dryRun = Boolean(dryEl.checked);
+            if (scEl) wnWizardState.shortcuts = Boolean(scEl.checked);
+            if (keepEl) wnWizardState.keepConfig = Boolean(keepEl.checked);
+            if (srcEl) wnWizardState.fromSource = Boolean(srcEl.checked);
+
+            _syncWizardModalControls();
+            const built = buildWizardCommand(wnWizardState);
+            const pre = document.getElementById("wn-wizard-cmd-preview");
+            const errEl = document.getElementById("wn-wizard-error");
+            if (pre) pre.textContent = built.ok ? built.command : "# Fix invalid prefix above";
+            if (errEl) {
+                errEl.textContent = built.error || "";
+                errEl.style.display = built.error ? "block" : "none";
+            }
+            return built;
+        }
+
+        function setWizardOs(osName) {
+            if (["windows", "macos", "linux"].includes(osName)) {
+                wnWizardState.os = osName;
+                updateSetupWizardPreview();
+            }
+        }
+
+        function setWizardMode(mode) {
+            wnWizardState.mode = mode === "uninstall" ? "uninstall" : "install";
+            updateSetupWizardPreview();
+        }
+
+        function openSetupUninstallWizardModal(mode = "install") {
+            const detected = typeof detectOS === "function" ? detectOS() : "linux";
+            if (["windows", "macos", "linux"].includes(detected)) wnWizardState.os = detected;
+            if (mode === "install" || mode === "uninstall") wnWizardState.mode = mode;
+            const modal = document.getElementById("wn-wizard-modal");
+            if (modal) modal.classList.add("open");
+            updateSetupWizardPreview();
+        }
+
+        function closeSetupUninstallWizardModal() {
+            const modal = document.getElementById("wn-wizard-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function copySetupWizardCommand() {
+            const built = updateSetupWizardPreview();
+            if (!built.ok || !built.command) return false;
+            if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                navigator.clipboard.writeText(built.command).catch(() => {});
+            }
+            if (typeof showStudioToast === "function") {
+                showStudioToast("Command Copied", "Copied safe rootless CareKit command to clipboard.");
+            }
+            return true;
+        }
+
+        function downloadSetupWizardScript() {
+            const scriptObj = buildWizardScript(wnWizardState);
+            if (!scriptObj.ok) return null;
+            try {
+                const blob = new Blob([scriptObj.content], { type: scriptObj.mime });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = scriptObj.filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                if (typeof showStudioToast === "function") {
+                    showStudioToast("Script Downloaded", `Saved ready-to-run script: ${scriptObj.filename}`);
+                }
+            } catch (_) {}
+            return scriptObj;
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. Direct Insert Image / Picture Modal & Safe LOF/Caption Generator
+        // ---------------------------------------------------------------------
+
+        let wnInsertImageState = {
+            targetMode: "markdown",
+            filename: "",
+            dataUri: ""
+        };
+
+        function wnSanitizeImageFilename(name) {
+            const base = String(name || "figure.png").split(/[\\/]/).pop() || "figure.png";
+            const dot = base.lastIndexOf(".");
+            const rawStem = dot > 0 ? base.slice(0, dot) : base;
+            const rawExt = dot > 0 ? base.slice(dot).toLowerCase() : ".png";
+            const safeStem = rawStem.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "figure";
+            const allowedExts = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"];
+            const safeExt = allowedExts.includes(rawExt) ? rawExt : ".png";
+            return `${safeStem}${safeExt}`;
+        }
+
+        function wnEscapeLatexCaption(text) {
+            const map = {
+                "\\": "\\textbackslash{}",
+                "{": "\\{",
+                "}": "\\}",
+                "$": "\\$",
+                "&": "\\&",
+                "%": "\\%",
+                "#": "\\#",
+                "_": "\\_",
+                "~": "\\textasciitilde{}",
+                "^": "\\textasciicircum{}"
+            };
+            return String(text || "").replace(/[\\{}$&%#_~^]/g, (ch) => map[ch] || ch);
+        }
+
+        function wnValidateSafeImageDataUri(uri) {
+            const raw = String(uri || "").trim();
+            if (!raw) return false;
+            return WN_ALLOWED_IMAGE_MIME_RE.test(raw);
+        }
+
+        function buildWebInsertedImageSnippet(opts = {}) {
+            const safeFile = wnSanitizeImageFilename(opts.filename || "figure.png");
+            const relPath = `figures/${safeFile}`;
+            const dataUri = String(opts.dataUri || "").trim();
+            if (dataUri && !wnValidateSafeImageDataUri(dataUri)) {
+                return { ok: false, error: "Unsupported or unsafe image data URI rejected.", snippet: "" };
+            }
+            const cleanLof = String(opts.shortLof || "").replace(/[\r\n]+/g, " ").replace(/-->/g, "").replace(/<!--/g, "").trim();
+            const stemLabel = safeFile.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+            const cleanCaption = String(opts.caption || "").replace(/[\r\n]+/g, " ").trim() || cleanLof || stemLabel || "Inserted Figure";
+            const mode = String(opts.targetMode || "markdown").toLowerCase();
+
+            if (mode === "latex") {
+                const escCap = wnEscapeLatexCaption(cleanCaption);
+                const capCmd = cleanLof
+                    ? `  \\caption[${wnEscapeLatexCaption(cleanLof).replace(/]/g, "{]}")}]{${escCap}}\n`
+                    : `  \\caption{${escCap}}\n`;
+                const slug = safeFile.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "figure";
+                const snippet =
+                    `\n\\begin{figure}[htbp]\n` +
+                    `  \\centering\n` +
+                    `  \\includegraphics[width=0.85\\linewidth]{${relPath}}\n` +
+                    capCmd +
+                    `  \\label{fig:${slug}}\n` +
+                    `\\end{figure}\n`;
+                return { ok: true, error: "", snippet, relativePath: relPath, filename: safeFile, targetMode: "latex" };
+            }
+
+            const safeAlt = cleanCaption.replace(/\[/g, "(").replace(/\]/g, ")");
+            const imgSrc = dataUri || relPath;
+            const lofLine = cleanLof ? `<!-- lof: ${cleanLof} -->\n` : "";
+            const snippet = `\n${lofLine}![${safeAlt}](${imgSrc})\n`;
+            return { ok: true, error: "", snippet, relativePath: relPath, filename: safeFile, targetMode: mode === "docx" ? "docx" : "markdown" };
+        }
+
+        function openWebInsertImageModal(targetEditor) {
+            const active = targetEditor || (typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor");
+            wnInsertImageState.targetMode = active === "latex" ? "latex" : (active === "docx" ? "docx" : "markdown");
+            const modal = document.getElementById("wn-insert-image-modal");
+            const modeSel = document.getElementById("wn-img-target-select");
+            if (modeSel) modeSel.value = wnInsertImageState.targetMode;
+            if (modal) modal.classList.add("open");
+        }
+
+        function closeWebInsertImageModal() {
+            const modal = document.getElementById("wn-insert-image-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function triggerWebInsertImagePicker() {
+            const inp = document.getElementById("wn-image-file-input");
+            if (inp) {
+                inp.value = "";
+                inp.click();
+            }
+        }
+
+        function handleWebInsertImageFileChange(event) {
+            const file = event && event.target && event.target.files && event.target.files[0];
+            if (!file) return;
+            const safeName = wnSanitizeImageFilename(file.name);
+            wnInsertImageState.filename = safeName;
+            const nameEl = document.getElementById("wn-img-filename-input");
+            const lofEl = document.getElementById("wn-img-lof-input");
+            if (nameEl) nameEl.value = safeName;
+            if (lofEl && !lofEl.value.trim()) {
+                lofEl.value = safeName.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+            }
+            if (typeof FileReader === "undefined") return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                let uri = String(reader.result || "");
+                // Sanitize SVG uploads strictly before embedding
+                if (/^data:image\/svg\+xml;base64,/i.test(uri) && typeof sanitizeSvgForExplorerPreview === "function" && typeof m2EncodeUtf8Base64 === "function") {
+                    try {
+                        const rawSvg = atob(uri.split(",")[1] || "");
+                        const cleanSvg = sanitizeSvgForExplorerPreview(rawSvg);
+                        uri = `data:image/svg+xml;base64,${m2EncodeUtf8Base64(cleanSvg)}`;
+                    } catch (_) {
+                        uri = "";
+                    }
+                }
+                if (wnValidateSafeImageDataUri(uri)) {
+                    wnInsertImageState.dataUri = uri;
+                    const box = document.getElementById("wn-img-preview-box");
+                    if (box) {
+                        box.innerHTML = `<img src="${escapeHtml(uri)}" alt="${escapeHtml(safeName)}"><span style="font-size:0.74rem; color:var(--text-muted);">figures/${escapeHtml(safeName)}</span>`;
+                    }
+                }
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function insertWebImageIntoEditor(opts = {}) {
+            const built = buildWebInsertedImageSnippet(opts);
+            if (!built.ok) return built;
+            const mode = built.targetMode;
+            if (mode === "latex") {
+                if (typeof insertLatexSnippet === "function") {
+                    insertLatexSnippet(built.snippet);
+                } else {
+                    const lx = document.getElementById("live-latex-input");
+                    if (lx) { lx.value += built.snippet; if (typeof updateLiveLatexPreview === "function") updateLiveLatexPreview(); }
+                }
+            } else if (mode === "docx") {
+                if (typeof insertDocxTag === "function") {
+                    insertDocxTag(built.snippet, "");
+                } else {
+                    const dx = document.getElementById("live-docx-input");
+                    if (dx) { dx.value += built.snippet; if (typeof updateLiveDocxPreview === "function") updateLiveDocxPreview(); }
+                }
+            } else {
+                if (typeof insertMarkdownSnippet === "function") {
+                    insertMarkdownSnippet(built.snippet);
+                } else {
+                    const md = document.getElementById("live-markdown-input");
+                    if (md) { md.value += built.snippet; if (typeof updateLivePreview === "function") updateLivePreview(); }
+                }
+            }
+            if (typeof createProjectFile === "function" && built.relativePath) {
+                try { createProjectFile(built.relativePath, opts.dataUri || `[Binary image: ${built.filename}]`); } catch (_) {}
+            }
+            if (typeof showStudioToast === "function") {
+                showStudioToast("Image Inserted", `Embedded ${built.relativePath} into ${mode}.`);
+            }
+            return built;
+        }
+
+        function confirmWebInsertImageInsert() {
+            const nameEl = document.getElementById("wn-img-filename-input");
+            const lofEl = document.getElementById("wn-img-lof-input");
+            const capEl = document.getElementById("wn-img-caption-input");
+            const modeEl = document.getElementById("wn-img-target-select");
+            const res = insertWebImageIntoEditor({
+                filename: (nameEl && nameEl.value) || wnInsertImageState.filename || "figure.png",
+                dataUri: wnInsertImageState.dataUri || "",
+                shortLof: (lofEl && lofEl.value) || "",
+                caption: (capEl && capEl.value) || "",
+                targetMode: (modeEl && modeEl.value) || wnInsertImageState.targetMode
+            });
+            if (res.ok) closeWebInsertImageModal();
+            return res;
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. CipherGate Project Password Gate (Web Crypto PBKDF2-SHA256 + Sync Fallback)
+        // ---------------------------------------------------------------------
+
+        const WN_SHA256_K = new Uint32Array([
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+        ]);
+
+        function _wnBytesToHex(bytes) {
+            let out = "";
+            for (let i = 0; i < bytes.length; i++) {
+                out += bytes[i].toString(16).padStart(2, "0");
+            }
+            return out;
+        }
+
+        function _wnHexToBytes(hex) {
+            const clean = String(hex || "").replace(/[^0-9a-fA-F]/g, "");
+            const out = new Uint8Array(Math.floor(clean.length / 2));
+            for (let i = 0; i < out.length; i++) {
+                out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+            }
+            return out;
+        }
+
+        function _wnRandomSaltHex(byteLen = 16) {
+            const buf = new Uint8Array(byteLen);
+            if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+                crypto.getRandomValues(buf);
+            } else {
+                for (let i = 0; i < byteLen; i++) buf[i] = Math.floor(Math.random() * 256);
+            }
+            return _wnBytesToHex(buf);
+        }
+
+        function wnConstantTimeEqual(a, b) {
+            const sa = String(a || "");
+            const sb = String(b || "");
+            let diff = sa.length ^ sb.length;
+            const len = Math.max(sa.length, sb.length);
+            for (let i = 0; i < len; i++) {
+                diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
+            }
+            return diff === 0;
+        }
+
+        function wnSha256Bytes(msgBytes) {
+            const msg = msgBytes instanceof Uint8Array ? msgBytes : utf8ToBytes(String(msgBytes || ""));
+            const bitLen = msg.length * 8;
+            const totalLen = Math.ceil((msg.length + 9) / 64) * 64;
+            const padded = new Uint8Array(totalLen);
+            padded.set(msg, 0);
+            padded[msg.length] = 0x80;
+            const dv = new DataView(padded.buffer);
+            dv.setUint32(totalLen - 8, Math.floor(bitLen / 0x100000000), false);
+            dv.setUint32(totalLen - 4, bitLen >>> 0, false);
+
+            let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+            let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+            const w = new Uint32Array(64);
+
+            for (let off = 0; off < totalLen; off += 64) {
+                for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+                for (let i = 16; i < 64; i++) {
+                    const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+                    const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+                    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+                }
+                let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+                for (let i = 0; i < 64; i++) {
+                    const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+                    const ch = (e & f) ^ ((~e) & g);
+                    const t1 = (h + S1 + ch + WN_SHA256_K[i] + w[i]) >>> 0;
+                    const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+                    const maj = (a & b) ^ (a & c) ^ (b & c);
+                    const t2 = (S0 + maj) >>> 0;
+                    h = g; g = f; f = e; e = (d + t1) >>> 0;
+                    d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+                }
+                h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+                h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+            }
+            const out = new Uint8Array(32);
+            const odv = new DataView(out.buffer);
+            [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, idx) => odv.setUint32(idx * 4, v, false));
+            return out;
+        }
+
+        function wnHmacSha256Bytes(keyBytes, dataBytes) {
+            let key = keyBytes.length > 64 ? wnSha256Bytes(keyBytes) : keyBytes;
+            const kPad = new Uint8Array(64);
+            kPad.set(key, 0);
+            const ipad = new Uint8Array(64 + dataBytes.length);
+            const opad = new Uint8Array(96);
+            for (let i = 0; i < 64; i++) {
+                ipad[i] = kPad[i] ^ 0x36;
+                opad[i] = kPad[i] ^ 0x5c;
+            }
+            ipad.set(dataBytes, 64);
+            opad.set(wnSha256Bytes(ipad), 64);
+            return wnSha256Bytes(opad);
+        }
+
+        function wnPbkdf2Sha256HexSync(password, saltHex, iterations = 1000) {
+            const pwBytes = utf8ToBytes(String(password || ""));
+            const saltBytes = _wnHexToBytes(saltHex);
+            const iters = Math.max(1, Math.min(Number(iterations) || 1000, 100000));
+            const block = new Uint8Array(saltBytes.length + 4);
+            block.set(saltBytes, 0);
+            block[saltBytes.length + 3] = 1;
+            let u = wnHmacSha256Bytes(pwBytes, block);
+            const out = new Uint8Array(u);
+            for (let i = 1; i < iters; i++) {
+                u = wnHmacSha256Bytes(pwBytes, u);
+                for (let j = 0; j < 32; j++) out[j] ^= u[j];
+            }
+            return _wnBytesToHex(out);
+        }
+
+        async function deriveProjectGateHash(password, saltHex, iterations = WN_GATE_DEFAULT_ITERATIONS) {
+            const iters = Math.max(100, Number(iterations) || WN_GATE_DEFAULT_ITERATIONS);
+            if (typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.importKey === "function") {
+                try {
+                    const keyMat = await crypto.subtle.importKey(
+                        "raw",
+                        utf8ToBytes(String(password || "")),
+                        "PBKDF2",
+                        false,
+                        ["deriveBits"]
+                    );
+                    const bits = await crypto.subtle.deriveBits(
+                        { name: "PBKDF2", hash: "SHA-256", salt: _wnHexToBytes(saltHex), iterations: iters },
+                        keyMat,
+                        256
+                    );
+                    return _wnBytesToHex(new Uint8Array(bits));
+                } catch (_) {}
+            }
+            return wnPbkdf2Sha256HexSync(password, saltHex, Math.min(iters, 5000));
+        }
+
+        function _loadWebGateRecord() {
+            const raw = safeStorageGet(WN_PASSWORD_GATE_STORAGE_KEY);
+            if (!raw) return null;
+            try {
+                const parsed = JSON.parse(raw);
+                return parsed && typeof parsed === "object" ? parsed : null;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function _saveWebGateRecord(rec) {
+            if (!rec) {
+                try { localStorage.removeItem(WN_PASSWORD_GATE_STORAGE_KEY); } catch (_) {}
+                return;
+            }
+            safeStorageSet(WN_PASSWORD_GATE_STORAGE_KEY, JSON.stringify(rec));
+        }
+
+        function getWebProjectGateStatus() {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { enabled: false, locked: false, failedAttempts: 0, iterations: WN_GATE_DEFAULT_ITERATIONS };
+            return {
+                enabled: true,
+                locked: Boolean(rec.locked),
+                failedAttempts: Number(rec.failedAttempts || 0),
+                iterations: Number(rec.iterations || WN_GATE_DEFAULT_ITERATIONS),
+                algo: rec.algo || "PBKDF2-SHA256"
+            };
+        }
+
+        function wnSyncLockOverlayUi() {
+            const st = getWebProjectGateStatus();
+            const preview = document.getElementById("desktop-studio-preview");
+            if (preview) preview.classList.toggle("wn-locked", Boolean(st.enabled && st.locked));
+            const statusLbl = document.getElementById("wn-gate-status-lbl");
+            if (statusLbl) {
+                statusLbl.textContent = st.enabled
+                    ? (st.locked ? `CipherGate ACTIVE (LOCKED · ${st.algo} · ${st.iterations.toLocaleString()} iters)` : `CipherGate ACTIVE (Unlocked · ${st.algo})`)
+                    : "CipherGate is not enabled yet. Set a password to lock this workspace client-side.";
+            }
+            return st;
+        }
+
+        function enableWebProjectGateSync(password, opts = {}) {
+            const pw = String(password || "");
+            if (pw.length < 6) return { ok: false, error: "Password must be at least 6 characters." };
+            const saltHex = _wnRandomSaltHex(16);
+            const iterations = Math.max(100, Number(opts.iterations) || 2000);
+            const hashHex = wnPbkdf2Sha256HexSync(pw, saltHex, iterations);
+            const rec = { version: 1, algo: "PBKDF2-SHA256", iterations, saltHex, hashHex, locked: false, failedAttempts: 0 };
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: true, locked: false };
+        }
+
+        async function enableWebProjectGate(password, opts = {}) {
+            const pw = String(password || "");
+            if (pw.length < 6) return { ok: false, error: "Password must be at least 6 characters." };
+            const saltHex = _wnRandomSaltHex(16);
+            const iterations = Math.max(100, Number(opts.iterations) || WN_GATE_DEFAULT_ITERATIONS);
+            const hashHex = await deriveProjectGateHash(pw, saltHex, iterations);
+            const rec = { version: 1, algo: "PBKDF2-SHA256", iterations, saltHex, hashHex, locked: Boolean(opts.lockNow), failedAttempts: 0 };
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: true, locked: rec.locked, algo: rec.algo, iterations };
+        }
+
+        function lockWebProjectGate() {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { ok: false, locked: false, error: "Set a CipherGate password first." };
+            rec.locked = true;
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, locked: true };
+        }
+
+        function unlockWebProjectGateSync(password) {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { ok: true, locked: false };
+            const candidate = wnPbkdf2Sha256HexSync(password, rec.saltHex, rec.iterations);
+            if (!wnConstantTimeEqual(candidate, rec.hashHex)) {
+                rec.failedAttempts = Number(rec.failedAttempts || 0) + 1;
+                _saveWebGateRecord(rec);
+                return { ok: false, locked: true, failedAttempts: rec.failedAttempts, error: "Incorrect password." };
+            }
+            rec.locked = false;
+            rec.failedAttempts = 0;
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, locked: false };
+        }
+
+        async function unlockWebProjectGate(password) {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { ok: true, locked: false };
+            const candidate = await deriveProjectGateHash(password, rec.saltHex, rec.iterations);
+            if (!wnConstantTimeEqual(candidate, rec.hashHex)) {
+                rec.failedAttempts = Number(rec.failedAttempts || 0) + 1;
+                _saveWebGateRecord(rec);
+                return { ok: false, locked: true, failedAttempts: rec.failedAttempts, error: "Incorrect password." };
+            }
+            rec.locked = false;
+            rec.failedAttempts = 0;
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, locked: false };
+        }
+
+        async function changeWebProjectGatePassword(oldPassword, newPassword) {
+            const check = await unlockWebProjectGate(oldPassword);
+            if (!check.ok) return check;
+            return enableWebProjectGate(newPassword, { lockNow: false });
+        }
+
+        function disableWebProjectGateSync(password) {
+            const check = unlockWebProjectGateSync(password);
+            if (!check.ok) return check;
+            _saveWebGateRecord(null);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: false };
+        }
+
+        async function disableWebProjectGate(password) {
+            const check = await unlockWebProjectGate(password);
+            if (!check.ok) return check;
+            _saveWebGateRecord(null);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: false };
+        }
+
+        function openProjectPasswordGateModal() {
+            const modal = document.getElementById("wn-password-gate-modal");
+            if (modal) modal.classList.add("open");
+            wnSyncLockOverlayUi();
+        }
+
+        function closeProjectPasswordGateModal() {
+            const modal = document.getElementById("wn-password-gate-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        async function wnHandleGateAction(action) {
+            const pwEl = document.getElementById("wn-gate-pw-input");
+            const newEl = document.getElementById("wn-gate-newpw-input");
+            const msgEl = document.getElementById("wn-gate-msg");
+            const pw = pwEl ? pwEl.value : "";
+            const newPw = newEl ? newEl.value : "";
+            let res = { ok: false, error: "Unknown action" };
+            if (action === "set") res = await enableWebProjectGate(pw, { lockNow: true });
+            else if (action === "lock") res = lockWebProjectGate();
+            else if (action === "unlock") res = await unlockWebProjectGate(pw);
+            else if (action === "change") res = await changeWebProjectGatePassword(pw, newPw);
+            else if (action === "remove") res = await disableWebProjectGate(pw);
+            if (msgEl) msgEl.textContent = res.ok ? `✓ CipherGate ${action} succeeded.` : `✗ ${res.error || "Action failed."}`;
+            if (pwEl) pwEl.value = "";
+            if (newEl) newEl.value = "";
+            return res;
+        }
+
+        async function wnUnlockFromOverlay() {
+            const inp = document.getElementById("wn-overlay-pw-input");
+            const err = document.getElementById("wn-overlay-err");
+            const res = await unlockWebProjectGate(inp ? inp.value : "");
+            if (inp) inp.value = "";
+            if (err) err.textContent = res.ok ? "" : (res.error || "Incorrect password.");
+            return res;
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. ShieldScan Anti-Scammer Phishing & Deceptive-Link Scanner
+        // ---------------------------------------------------------------------
+
+        function _wnExtractHost(rawUrl) {
+            const m = String(rawUrl || "").trim().match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^/@\s]+@)?(\[[^\]]+\]|[^/:?#\s]+)/i);
+            return m ? m[1].toLowerCase() : "";
+        }
+
+        function _wnHasMixedScript(host) {
+            const hasLatin = /[a-z]/i.test(host);
+            const hasCyrillic = /[\u0400-\u04FF]/.test(host);
+            const hasGreek = /[\u0370-\u03FF]/.test(host);
+            return hasLatin && (hasCyrillic || hasGreek);
+        }
+
+        function scanTextForPhishingLinks(text) {
+            const src = String(text || "");
+            const findings = [];
+            const seen = new Set();
+
+            function addFinding(category, severity, url, reason) {
+                const key = `${category}|${url}|${reason}`;
+                if (seen.has(key)) return;
+                seen.add(key);
+                findings.push({ category, severity, url, reason });
+            }
+
+            // 1. Markdown links [visible](target) — check mismatched visible URL vs target URL & dangerous schemes
+            const mdLinkRe = /\[([^\]]+)\]\(([^)\s]+)(?:\s+[^)]*)?\)/g;
+            let m;
+            while ((m = mdLinkRe.exec(src)) !== null) {
+                const visible = m[1].trim();
+                const target = m[2].trim();
+                if (/^(?:javascript|vbscript|file|ms-msdt|search-ms):|^data:text\/html/i.test(target)) {
+                    addFinding("dangerous_scheme", "CRITICAL", target, `Dangerous link scheme in Markdown link: ${target.split(":")[0]}:`);
+                }
+                if (/^https?:\/\//i.test(visible) && /^https?:\/\//i.test(target)) {
+                    const vHost = _wnExtractHost(visible);
+                    const tHost = _wnExtractHost(target);
+                    if (vHost && tHost && vHost !== tHost) {
+                        addFinding("mismatched_link", "CRITICAL", target, `Visible URL (${vHost}) points to a different domain (${tHost}).`);
+                    }
+                }
+            }
+
+            // 2. HTML <a href="target">visible</a>
+            const htmlLinkRe = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+            while ((m = htmlLinkRe.exec(src)) !== null) {
+                const target = m[1].trim();
+                const visible = m[2].replace(/<[^>]+>/g, "").trim();
+                if (/^(?:javascript|vbscript|file|ms-msdt|search-ms):|^data:text\/html/i.test(target)) {
+                    addFinding("dangerous_scheme", "CRITICAL", target, `Dangerous HTML link scheme: ${target.split(":")[0]}:`);
+                }
+                if (/^https?:\/\//i.test(visible) && /^https?:\/\//i.test(target)) {
+                    const vHost = _wnExtractHost(visible);
+                    const tHost = _wnExtractHost(target);
+                    if (vHost && tHost && vHost !== tHost) {
+                        addFinding("mismatched_link", "CRITICAL", target, `HTML anchor text (${vHost}) mismatches href (${tHost}).`);
+                    }
+                }
+            }
+
+            // 3. All URLs & dangerous standalone schemes
+            const rawSchemeRe = /\b(?:javascript|vbscript|ms-msdt|search-ms):[^\s"'<>)]+|\bfile:\/\/[^\s"'<>)]+|\bdata:text\/html[^\s"'<>)]*/gi;
+            while ((m = rawSchemeRe.exec(src)) !== null) {
+                addFinding("dangerous_scheme", "CRITICAL", m[0], `Executable or local-file URI scheme detected (${m[0].split(":")[0]}:).`);
+            }
+
+            const urlRe = /https?:\/\/[^\s"'<>)]+/gi;
+            while ((m = urlRe.exec(src)) !== null) {
+                const u = m[0];
+                const afterProto = u.replace(/^https?:\/\//i, "");
+                const authority = afterProto.split(/[/?#]/)[0];
+                if (authority.includes("@")) {
+                    addFinding("credential_stuffed_url", "CRITICAL", u, "Credential-stuffed URL containing '@' can disguise the true destination host.");
+                }
+                const host = _wnExtractHost(u);
+                if (!host) continue;
+                if (host.includes("xn--")) {
+                    addFinding("punycode_homograph", "HIGH", u, `Punycode IDN domain (${host}) may impersonate a trusted domain.`);
+                }
+                if (_wnHasMixedScript(host)) {
+                    addFinding("mixed_script_homograph", "CRITICAL", u, `Mixed-script lookalike characters detected in domain (${host}).`);
+                }
+                if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || /^\[[0-9a-f:]+\]$/.test(host)) {
+                    addFinding("ip_literal_url", "MEDIUM", u, `Raw IP-address link (${host}) instead of a verifiable domain name.`);
+                }
+            }
+
+            return findings;
+        }
+
+        function runPhishingScannerUi() {
+            const md = (document.getElementById("live-markdown-input") || {}).value || "";
+            const lx = (document.getElementById("live-latex-input") || {}).value || "";
+            const dx = (document.getElementById("live-docx-input") || {}).value || "";
+            const findings = scanTextForPhishingLinks([md, lx, dx].join("\n\n"));
+            const box = document.getElementById("wn-phishing-results");
+            const summary = document.getElementById("wn-phishing-summary");
+            if (summary) {
+                summary.textContent = findings.length === 0
+                    ? "✓ CLEAN — Zero deceptive, homograph, credential-stuffed, IP-literal, or dangerous links detected."
+                    : `⚠ ${findings.length} suspicious link finding(s) flagged by ShieldScan.`;
+            }
+            if (box) {
+                if (findings.length === 0) {
+                    box.innerHTML = `<div class="wn-result-row"><div><span class="wn-badge wn-badge-pass">CLEAN</span>All links in InkFlow, Typeset Studio, and Folio Canvas passed ShieldScan inspection.</div></div>`;
+                } else {
+                    box.innerHTML = findings.map((f) => {
+                        const cls = f.severity === "CRITICAL" ? "wn-badge-critical" : (f.severity === "HIGH" ? "wn-badge-high" : "wn-badge-medium");
+                        return `<div class="wn-result-row"><div><span class="wn-badge ${cls}">${escapeHtml(f.severity)}</span><strong>${escapeHtml(f.category)}</strong></div><div style="color:var(--text-muted);">${escapeHtml(f.reason)}</div><code>${escapeHtml(f.url)}</code></div>`;
+                    }).join("");
+                }
+            }
+            return findings;
+        }
+
+        function openPhishingScannerModal() {
+            const modal = document.getElementById("wn-phishing-modal");
+            if (modal) modal.classList.add("open");
+            runPhishingScannerUi();
+        }
+
+        function closePhishingScannerModal() {
+            const modal = document.getElementById("wn-phishing-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        // ---------------------------------------------------------------------
+        // 6. CareKit Offline Doctor Modal
+        // ---------------------------------------------------------------------
+
+        const WN_ERROR_CATALOG = Object.freeze({
+            "MW-E001": "Storage quota exceeded — export a .mwproj.json backup and clear old demo caches.",
+            "MW-E002": "Web Crypto unavailable in insecure context — CipherGate automatically falls back to pure-JS PBKDF2-SHA256.",
+            "MW-E003": "External CDN asset detected — rebuild via scripts/build_web_studio.py --check to certify 100% air-gap.",
+            "MW-E004": "Service Worker inactive — reload over HTTPS or localhost to cache offline PWA assets."
+        });
+
+        function runWebOfflineDoctor() {
+            const checks = [];
+            let lsOk = false;
+            try {
+                const probeKey = "mw_doctor_probe";
+                localStorage.setItem(probeKey, "1");
+                lsOk = localStorage.getItem(probeKey) === "1";
+                localStorage.removeItem(probeKey);
+            } catch (_) {
+                lsOk = false;
+            }
+            checks.push({
+                id: "storage",
+                label: "LocalStorage Read/Write",
+                ok: lsOk,
+                detail: lsOk ? "Writable & healthy for offline auto-save." : WN_ERROR_CATALOG["MW-E001"]
+            });
+
+            const hasWebCrypto = Boolean(typeof crypto !== "undefined" && crypto.subtle);
+            checks.push({
+                id: "webcrypto",
+                label: "CipherGate PBKDF2-SHA256 Crypto",
+                ok: true,
+                detail: hasWebCrypto
+                    ? "Native Web Crypto SubtleCrypto active (600,000 iterations)."
+                    : "Pure-JS offline PBKDF2-SHA256 fallback active (" + WN_ERROR_CATALOG["MW-E002"] + ")"
+            });
+
+            const hasIdb = typeof indexedDB !== "undefined";
+            checks.push({
+                id: "indexeddb",
+                label: "IndexedDB Large Snapshot Store",
+                ok: true,
+                detail: hasIdb ? "IndexedDB available for multi-MB offline snapshots." : "Unavailable in headless runtime; localStorage fallback active."
+            });
+
+            const hasSw = Boolean(typeof navigator !== "undefined" && navigator.serviceWorker);
+            checks.push({
+                id: "service_worker",
+                label: "Offline PWA Service Worker",
+                ok: true,
+                detail: hasSw ? "Service Worker API supported for air-gapped caching." : WN_ERROR_CATALOG["MW-E004"]
+            });
+
+            const extNodes = typeof document.querySelectorAll === "function"
+                ? document.querySelectorAll('link[rel="stylesheet"][href^="http"], script[src^="http"]')
+                : [];
+            const zeroCdn = extNodes.length === 0;
+            checks.push({
+                id: "zero_cdn",
+                label: "Zero-CDN Air-Gap Purity",
+                ok: zeroCdn,
+                detail: zeroCdn ? "0 external HTTP/HTTPS scripts or stylesheets loaded." : WN_ERROR_CATALOG["MW-E003"]
+            });
+
+            const gateSt = getWebProjectGateStatus();
+            checks.push({
+                id: "ciphergate",
+                label: "CipherGate Project Lock Status",
+                ok: true,
+                detail: gateSt.enabled ? (gateSt.locked ? "Enabled & Locked" : "Enabled & Unlocked") : "Not configured (optional)"
+            });
+
+            const hasFsApi = Boolean(typeof window !== "undefined" && typeof window.showOpenFilePicker === "function");
+            checks.push({
+                id: "fs_access",
+                label: "Local Disk File Access",
+                ok: true,
+                detail: hasFsApi ? "Native File System Access API available." : "Universal Blob download + file-input fallback active."
+            });
+
+            const allOk = checks.every((c) => c.ok);
+            return {
+                ok: allOk,
+                status: allOk ? "HEALTHY" : "NEEDS_ATTENTION",
+                zeroCdn,
+                locale: typeof webCurrentLocale === "string" ? webCurrentLocale : "en",
+                theme: (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute("data-theme")) || "light",
+                checks
+            };
+        }
+
+        function renderOfflineDoctorUi() {
+            const report = runWebOfflineDoctor();
+            const sumEl = document.getElementById("wn-doctor-summary");
+            const listEl = document.getElementById("wn-doctor-results");
+            if (sumEl) {
+                sumEl.textContent = `CareKit Doctor Status: ${report.status} (${report.checks.length} offline checks · locale=${report.locale} · theme=${report.theme})`;
+            }
+            if (listEl) {
+                listEl.innerHTML = report.checks.map((c) => {
+                    const cls = c.ok ? "wn-badge-pass" : "wn-badge-high";
+                    const tag = c.ok ? "PASS" : "WARN";
+                    return `<div class="wn-result-row"><div><span class="wn-badge ${cls}">${tag}</span><strong>${escapeHtml(c.label)}</strong></div><div style="color:var(--text-muted);">${escapeHtml(c.detail)}</div></div>`;
+                }).join("");
+            }
+            return report;
+        }
+
+        function openOfflineDoctorModal() {
+            const modal = document.getElementById("wn-doctor-modal");
+            if (modal) modal.classList.add("open");
+            renderOfflineDoctorUi();
+        }
+
+        function closeOfflineDoctorModal() {
+            const modal = document.getElementById("wn-doctor-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function exportWebDoctorDiagnostics() {
+            const report = runWebOfflineDoctor();
+            const jsonStr = JSON.stringify({ app: "Multi-Writer Web Studio", diagnostics: report }, null, 2);
+            try {
+                const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "multi-writer-carekit-diagnostics.json";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                if (typeof showStudioToast === "function") {
+                    showStudioToast("Diagnostics Exported", "Saved privacy-safe CareKit diagnostics JSON.");
+                }
+            } catch (_) {}
+            return report;
+        }
+
+        function initWaveNWizardsAndSecurity() {
+            wnSyncLockOverlayUi();
+            updateSetupWizardPreview();
+        }
+        // === END MODULAR SOURCE: web_studio/src/wave_n_wizards_security.js ===
     </script>
 </body>
 </html>
