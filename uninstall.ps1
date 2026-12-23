@@ -1,12 +1,29 @@
 ﻿# ==============================================================================
-# Multi-Writer Clean Windows Uninstaller
-# Usage in PowerShell:
-#   irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex
-# Optional flags:
-#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -DryRun
-#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -KeepConfig
-#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Prefix "<custom-dir>"
-#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -PurgeUserData -Yes
+# Multi-Writer — CareKit: Rootless Graceful Windows Uninstaller
+# ==============================================================================
+# Script:       uninstall.ps1 (byte-identical mirror: docs/uninstall.ps1)
+# Layer / Role: Packaging & Setup — CareKit Clean Windows Uninstaller
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: Windows PowerShell 5.1+ / PowerShell 7+ built-in cmdlets
+#
+# Purpose:
+#   Gracefully removes Multi-Writer application binaries, shortcuts, per-user
+#   HKCU uninstall entries, offline AI caches, and TeX bundles on Windows while
+#   preserving user manuscripts by default:
+#     irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex
+#
+# Security & Rootless Invariants:
+#   - 100% rootless per-user cleanup under `%LOCALAPPDATA%` / `%APPDATA%` and
+#     `HKCU:\`; never requests administrator elevation.
+#   - `Test-ProtectedPath` refuses drive roots (`C:\`), `%USERPROFILE%`, empty,
+#     or control-character paths before any deletion runs.
+#   - User manuscripts in `Documents\Multi-Writer Projects` stay untouched
+#     unless `-PurgeUserData` is explicitly passed; `-DryRun` mutates nothing.
+#
+# Key Exports / Entrypoints:
+#   - Switches / Params: `-PurgeUserData`, `-DryRun`, `-KeepConfig`,
+#                        `-Prefix <dir>`, `-Yes`
+#   - Functions: `Test-ProtectedPath`, `Remove-PathSafely`
 # ==============================================================================
 param(
     [switch]$PurgeUserData = $false,

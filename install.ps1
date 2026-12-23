@@ -1,13 +1,30 @@
 ﻿# ==============================================================================
-# Multi-Writer Automated Windows Installer (Rootless, Fail-Closed SHA-256)
-# Usage in PowerShell:
-#   irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
-# Optional switches:
-#   .\install.ps1 -FromSource       Explicitly install from GitHub source into .venv
-#   .\install.ps1 -Prefix <dir>     Install into a custom rootless per-user directory
-#   .\install.ps1 -NoShortcuts      Skip Desktop and Start Menu shortcuts
-#   .\install.ps1 -DryRun           Preview exact actions without downloading or modifying disk
-#   .\install.ps1 -SkipChecksum     Bypass mandatory fail-closed SHA-256 verification (NOT recommended)
+# Multi-Writer — CareKit: Rootless Fail-Closed Windows Installer
+# ==============================================================================
+# Script:       install.ps1 (byte-identical mirror: docs/install.ps1)
+# Layer / Role: Packaging & Setup — CareKit Automated Windows Installer
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: Windows PowerShell 5.1+ / PowerShell 7+, Expand-Archive,
+#               Get-FileHash; optional Python >= 3.9 for `-FromSource`
+#
+# Purpose:
+#   Downloads, SHA-256 verifies, and installs Multi-Writer into per-user space
+#   on Windows 10/11 (`%LOCALAPPDATA%\Programs\Multi-Writer` or `-Prefix`),
+#   registering per-user HKCU uninstall metadata and optional shortcuts:
+#     irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
+#
+# Security & Rootless Invariants:
+#   - 100% rootless per-user installation under `%LOCALAPPDATA%` and `HKCU:\`;
+#     never requests UAC administrator elevation or machine-wide registry edits.
+#   - Fail-closed SHA-256 verification against `SHA256SUMS.txt` before extracting
+#     any binary archive (bypass requires explicit `-SkipChecksum`).
+#   - Rejects control characters in path arguments via `Assert-SafePathArg` and
+#     uses `return` (safe under `irm | iex`); `-DryRun` performs zero disk writes.
+#
+# Key Exports / Entrypoints:
+#   - Switches / Params: `-SkipChecksum`, `-FromSource`, `-DryRun`,
+#                        `-Prefix <dir>`, `-NoShortcuts`
+#   - Functions: `Assert-SafePathArg`, `Format-QuotedArg`, `Assert-NativeSuccess`
 # ==============================================================================
 param(
     [switch]$SkipChecksum,
@@ -19,6 +36,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Guard custom path parameters against CR/LF/NUL control-character injection.
 function Assert-SafePathArg {
     param([string]$Label, [string]$Value)
     if ($Value -match '[\r\n\x00]') {
@@ -87,6 +105,8 @@ if (-not $FromSource) {
         if ($SkipChecksum) {
             Write-Host "WARNING: -SkipChecksum specified; bypassing mandatory fail-closed SHA-256 verification!" -ForegroundColor Yellow
         } else {
+            # Fail-closed SHA-256 verification: abort unless SHA256SUMS.txt yields a
+            # valid 64-hex digest matching Get-FileHash -Algorithm SHA256 byte-for-byte.
             try {
                 Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsPath -UseBasicParsing -ErrorAction Stop
             } catch {
