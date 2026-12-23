@@ -99,8 +99,10 @@ Write-Host "Removing application files, offline AI models, and caches..." -Foreg
 if ($env:LOCALAPPDATA) {
     Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Multi-Writer\ollama_models")
     Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Multi-Writer\ollama_bundle")
+    Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Multi-Writer\tex_bundle")
     Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Programs\Multi-Writer\ollama_bundle")
     Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Programs\Multi-Writer\ollama_models")
+    Remove-PathSafely (Join-Path $env:LOCALAPPDATA "Programs\Multi-Writer\tex_bundle")
 
     $localAppDir = Join-Path $env:LOCALAPPDATA "Multi-Writer"
     $localProjectsDir = Join-Path $localAppDir "Projects"
