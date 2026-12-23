@@ -17,7 +17,7 @@
 ; ==============================================================================
 
 #define MyAppName "Multi-Writer"
-#define MyAppVersion "1.3.1"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "Yonatan Ariel Wolberg"
 #define MyAppURL "https://yonatan-ariel-wolberg.github.io/Multi-Writer/"
 #define MyAppExeName "Multi-Writer.exe"

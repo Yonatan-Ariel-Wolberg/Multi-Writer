@@ -2,7 +2,7 @@
 
 All notable changes to **Multi-Writer** are documented in this file.
 
-## [Unreleased] — Waves 1–4 Hardening & Studio Polish
+## [1.4.0] — 2026-12-23 (Waves 1–4 Hardening & Studio Polish)
 
 ### Added
 - **Multi-Turn Offline AI Copilot (`Wave 4`):** Bounded multi-turn conversation history (`conversation_history`) for Eco-Mode `2048`-ctx follow-up prompts, plus 1-click **Insert to Editor** (`insert_response_requested`) and **Clear History** controls in `AntigravityDock`.

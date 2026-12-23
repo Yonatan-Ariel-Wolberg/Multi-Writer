@@ -107,9 +107,9 @@ class TestWebDiskIO(unittest.TestCase):
         self.assertNotIn("v1.2.0", self.html, "Stale v1.2.0 version badge found in docs/index.html")
         self.assertNotIn("v1.3.0", self.html, "Stale v1.3.0 version badge found in docs/index.html")
         self.assertEqual(
-            self.html.count("v1.3.1"),
+            self.html.count("v1.4.0"),
             4,
-            "Expected all 4 version strings in docs/index.html to be updated to v1.3.1",
+            "Expected all 4 version strings in docs/index.html to be updated to v1.4.0",
         )
         for offline_asset in (
             "Multi-Writer-Windows-OfflineAI.zip",

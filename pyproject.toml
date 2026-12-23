@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multi-writer"
-version = "1.3.1"
+version = "1.4.0"
 description = "Offline Academic & Creative Writing Studio and Dual-Engine LaTeX PDF <-> Native Microsoft Word OpenXML (DOCX) Framework"
 readme = "README.md"
 requires-python = ">=3.9"

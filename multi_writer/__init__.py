@@ -17,4 +17,4 @@ Key Invariants & Design Notes:
     - Exposes `__version__` for runtime introspection without Qt dependencies.
 """
 
-__version__ = "1.3.1"
+__version__ = "1.4.0"
