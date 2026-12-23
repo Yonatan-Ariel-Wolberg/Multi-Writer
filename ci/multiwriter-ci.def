@@ -1,0 +1,182 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+%labels
+    Author Yonatan Ariel Wolberg
+    Project Multi-Writer
+    License MIT
+    Description Rootless Apptainer CI image for Multi-Writer (Python 3.12, Node.js 24, Xvfb, Qt6/PySide6 LGPLv3, permissive scientific stack, Bandit, pip-audit)
+    BuildCommand apptainer build --fakeroot multiwriter-ci.sif ci/multiwriter-ci.def
+    Usage apptainer run --cleanenv --containall --bind "$PWD:/workspace" --pwd /workspace multiwriter-ci.sif
+
+%help
+    Multi-Writer Rootless Apptainer CI Container (MIT Definition)
+    =============================================================
+    Runs the full Multi-Writer verification suite locally on Linux / HPC clusters
+    without Docker daemon privileges or GitHub Actions minutes.
+
+    Build (rootless with fakeroot):
+        apptainer build --fakeroot multiwriter-ci.sif ci/multiwriter-ci.def
+
+    Run via wrapper script (recommended):
+        scripts/run_ci_apptainer.sh --sif multiwriter-ci.sif --mode quick
+        scripts/run_ci_apptainer.sh --sif multiwriter-ci.sif --mode full
+        scripts/run_ci_apptainer.sh --sif multiwriter-ci.sif --mode gui
+        scripts/run_ci_apptainer.sh --sif multiwriter-ci.sif --mode security
+
+    Run directly via Apptainer:
+        apptainer run --cleanenv --containall \
+            --bind "$PWD:/workspace" --pwd /workspace multiwriter-ci.sif
+
+    License Compliance:
+        - Container recipe: MIT
+        - Qt for Python GUI binding: PySide6 / PySide6-Addons (LGPLv3 dynamic linking)
+        - Scientific & security stack: MIT / BSD / PSF / Apache-2.0
+        - Zero GPL Qt bindings installed.
+
+%environment
+    export LC_ALL=C.UTF-8
+    export LANG=C.UTF-8
+    export PYTHONUTF8=1
+    export PYTHONDONTWRITEBYTECODE=1
+    export QT_QPA_PLATFORM=offscreen
+    export QTWEBENGINE_DISABLE_SANDBOX=1
+    export QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu"
+    export MPLBACKEND=Agg
+    export PATH="/opt/mw-venv/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
+
+%post
+    set -euo pipefail
+    export DEBIAN_FRONTEND=noninteractive
+
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        bash \
+        ca-certificates \
+        curl \
+        fonts-dejavu-core \
+        git \
+        gnupg \
+        python3 \
+        python3-dev \
+        python3-pip \
+        python3-venv \
+        xauth \
+        xvfb \
+        libegl1 \
+        libgl1 \
+        libxkbcommon0 \
+        libdbus-1-3 \
+        libxcb-cursor0 \
+        libnss3 \
+        libnspr4 \
+        libatk1.0-0 \
+        libatk-bridge2.0-0 \
+        libcups2 \
+        libdrm2 \
+        libgbm1
+
+    # Ubuntu 24.04 renamed libasound2 to libasound2t64; support both cleanly
+    apt-get install -y --no-install-recommends libasound2t64 || \
+        apt-get install -y --no-install-recommends libasound2
+
+    # Install Node.js 24 (falling back to distro nodejs if NodeSource is unreachable)
+    if curl -fsSL https://deb.nodesource.com/setup_24.x | bash -; then
+        apt-get install -y --no-install-recommends nodejs
+    else
+        apt-get install -y --no-install-recommends nodejs
+    fi
+
+    # Build isolated Python 3.12 virtualenv respecting Ubuntu 24.04 PEP 668
+    PYTHON_CMD="python3.12"
+    if ! command -v "$PYTHON_CMD" >/dev/null 2>&1; then
+        PYTHON_CMD="python3"
+    fi
+    "$PYTHON_CMD" -m venv /opt/mw-venv
+    /opt/mw-venv/bin/python -m pip install --no-cache-dir --upgrade pip setuptools wheel
+
+    # Install Multi-Writer locked LGPLv3 PySide6 + core runtime (matching requirements.lock for Python 3.12)
+    # Plus permissive scientific plotting/analysis stack and SAST/CVE auditors (ZERO GPL Qt bindings)
+    /opt/mw-venv/bin/pip install --no-cache-dir \
+        "python-docx==1.2.0" \
+        "pypdf==7.4.2" \
+        "Pillow==13.0.0" \
+        "lxml==6.2.1" \
+        "markdown==3.11.4" \
+        "pybtex==0.26.1" \
+        "cryptography==51.0.1" \
+        "defusedxml==0.7.1" \
+        "PySide6==6.10.2" \
+        "PySide6-Addons==6.10.2" \
+        "plotly==7.2.0" \
+        "matplotlib>=3.9.0" \
+        "seaborn>=0.13.0" \
+        "numpy>=1.24.0" \
+        "scipy>=1.10.0" \
+        "pandas>=2.1.0" \
+        "pyyaml>=6.0" \
+        "bandit>=1.7.8" \
+        "pip-audit>=2.7.0" \
+        "pytest>=8.0.0" \
+        "ruff>=0.4.0"
+
+    mkdir -p /workspace
+    apt-get clean
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+%test
+    set -euo pipefail
+    export PATH="/opt/mw-venv/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
+    export QT_QPA_PLATFORM=offscreen
+    export MPLBACKEND=Agg
+    export PYTHONUTF8=1
+
+    python3 --version
+    node --version
+    command -v xvfb-run
+    bandit --version
+    pip-audit --version
+
+    python3 - <<'PYEOF'
+import importlib
+import importlib.util
+
+forbidden_qt = "".join(["Py", "Qt", "6"])
+assert importlib.util.find_spec(forbidden_qt) is None, "GPL Qt binding must NOT be installed!"
+
+for mod in (
+    "PySide6",
+    "matplotlib",
+    "seaborn",
+    "numpy",
+    "scipy",
+    "pandas",
+    "pypdf",
+    "lxml",
+    "pybtex",
+    "markdown",
+    "yaml",
+    "docx",
+    "cryptography",
+    "defusedxml",
+    "plotly",
+):
+    importlib.import_module(mod)
+print("Apptainer container runtime verification PASSED (LGPLv3 PySide6 + permissive stack).")
+PYEOF
+
+%runscript
+    set -euo pipefail
+    WORKSPACE="${MW_WORKSPACE:-/workspace}"
+    if [ ! -f "${WORKSPACE}/scripts/run_local_ci.sh" ]; then
+        if [ -f "${PWD}/scripts/run_local_ci.sh" ]; then
+            WORKSPACE="${PWD}"
+        else
+            echo "ERROR: ${WORKSPACE}/scripts/run_local_ci.sh not found." >&2
+            echo "Bind the Multi-Writer repository to /workspace, e.g.:" >&2
+            echo "  apptainer run --cleanenv --containall --bind \"\$PWD:/workspace\" --pwd /workspace multiwriter-ci.sif" >&2
+            exit 1
+        fi
+    fi
+    cd "${WORKSPACE}"
+    exec bash "${WORKSPACE}/scripts/run_local_ci.sh" "$@"

@@ -25,6 +25,7 @@ Key Invariants & Design Notes:
       eval()/exec() and zero direct PyQt6 imports.
 """
 
+import base64
 import math
 import html
 import io
@@ -42,6 +43,13 @@ from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write, atomic_write_bytes
 from ..core.security import PathSecurity
 from .dataset import TabularDataset
+from .publication_plotter import (
+    AnnotationSpec,
+    PanelSpec,
+    PublicationPlotConfig,
+    PublicationPlotterEngine,
+    ReferenceLineSpec,
+)
 from .table_exporter import TableExporter
 
 _logger = get_logger("data_studio.plotter")
@@ -205,6 +213,18 @@ class TableauPlotterEngine:
             "#E69F00", "#56B4E9", "#009E73", "#F0E442",
             "#0072B2", "#D55E00", "#CC79A7", "#000000"
         ],
+        "nature": [
+            "#E64B35", "#4DBBD5", "#00A087", "#3C5488",
+            "#F39B7F", "#8491B4", "#91D1C2", "#DC0000", "#7E6148", "#B09C85"
+        ],
+        "science": [
+            "#3B4992", "#EE0000", "#008B45", "#631879",
+            "#008280", "#BB0021", "#5F559B", "#A20056", "#808180", "#1B1919"
+        ],
+        "bioinformatics": [
+            "#0072B2", "#D55E00", "#009E73", "#CC79A7",
+            "#E69F00", "#56B4E9", "#3C5488", "#8491B4"
+        ],
         "tableau10": [
             "#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f",
             "#edc949", "#af7aa1", "#ff9da7", "#9c755f", "#bab0ab"
@@ -252,8 +272,19 @@ class TableauPlotterEngine:
         return int(config.width), int(config.height), None, None
 
     @classmethod
-    def render_svg(cls, dataset: TabularDataset, config: PlotConfig) -> str:
-        """Dispatches plot creation based on chart type."""
+    def render_svg(cls, dataset: TabularDataset, config: PlotConfig, backend: str = "auto") -> str:
+        """
+        Dispatches plot creation based on chart type.
+        Routes through ``PublicationPlotterEngine`` (Matplotlib / optional Seaborn)
+        whenever Matplotlib is installed unless ``backend="stdlib"`` is explicitly requested.
+        """
+        use_mpl = (str(backend or "auto").strip().lower() != "stdlib") and PublicationPlotterEngine.is_available()
+        if use_mpl:
+            try:
+                return PublicationPlotterEngine.render_svg(dataset, config)
+            except Exception as exc:
+                log_suppressed(_logger, "Matplotlib PublicationPlotterEngine failed; falling back to stdlib SVG", exc)
+
         c_type = (config.chart_type or "bar").strip().lower().replace(" ", "_")
         if c_type == "bar":
             return cls._render_bar_chart(dataset, config)
@@ -1930,18 +1961,55 @@ class TableauPlotterEngine:
         journal_size: Optional[str] = None,
         panel_labels: Optional[List[str]] = None,
         subtitle: Optional[str] = None,
+        backend: str = "auto",
     ) -> str:
         """
-        Composes multiple standalone SVGs into a publication-ready multi-panel figure
-        labeled A, B, C, D, ... (or custom badge labels) using nested ``<svg>`` viewports.
-        Supports layout presets (``auto``, ``1x2``, ``1x3``, ``2x1``, ``2x2``, ``2x3``, ``3x2``),
-        journal physical column presets (``JOURNAL_WIDTH_PRESETS_MM``), per-panel custom
-        badge labels, and an optional subtitle caption bar.
-        Each item in ``panels`` may be an SVG string, ``(label, svg_str)``,
-        ``(label, svg_str, panel_subtitle)``, or a composer dict ``{"label", "svg", ...}``.
+        Composes multiple panels into a publication-ready multi-panel figure
+        labeled A, B, C, D, ... (or custom badge labels).
+        When ``panels`` contains ``PanelSpec`` objects and Matplotlib is available,
+        delegates directly to ``PublicationPlotterEngine.render_multi_panel`` using
+        asymmetric ``GridSpec`` layout; for pre-rendered SVG strings/tuples/dicts,
+        composes them into cleanly namespaced nested ``<svg>`` viewports.
         """
         if not panels:
             return cls._empty_svg(760, 440, "No panels provided for Multi-Panel Figure")
+
+        use_mpl = (str(backend or "auto").strip().lower() != "stdlib") and PublicationPlotterEngine.is_available()
+        if use_mpl and all(isinstance(p, PanelSpec) for p in panels):
+            eff_w_mm = width_mm
+            eff_h_mm = height_mm
+            if eff_w_mm is None and eff_h_mm is None and journal_size:
+                dims = cls.JOURNAL_WIDTH_PRESETS_MM.get(str(journal_size).strip())
+                if dims is not None:
+                    eff_w_mm, eff_h_mm = dims
+            eff_w_mm = float(eff_w_mm) if eff_w_mm else 170.0
+            eff_h_mm = float(eff_h_mm) if eff_h_mm else 125.0
+            eff_layout = layout_preset or f"{int(math.ceil(len(panels) / float(max(1, int(cols)))))}x{max(1, int(cols))}"
+            specs = list(panels)
+            if panel_labels:
+                specs = [
+                    PanelSpec(
+                        dataset=p.dataset,
+                        config=p.config,
+                        label=panel_labels[i] if i < len(panel_labels) else p.label,
+                        row=p.row,
+                        col=p.col,
+                        rowspan=p.rowspan,
+                        colspan=p.colspan,
+                        post_plot_hook=p.post_plot_hook,
+                    )
+                    for i, p in enumerate(specs)
+                ]
+            return str(
+                PublicationPlotterEngine.render_multi_panel(
+                    specs,
+                    layout=eff_layout,
+                    width_mm=eff_w_mm,
+                    height_mm=eff_h_mm,
+                    suptitle=title or "",
+                    output_format="svg",
+                )
+            )
 
         if layout_preset:
             nrows, ncols = resolve_panel_grid(layout_preset, len(panels))
@@ -1992,6 +2060,7 @@ class TableauPlotterEngine:
             vb = m_vb.group(1) if m_vb else f"0 0 {panel_width} {panel_height}"
             inner = re.sub(r"^.*?<svg[^>]*>", "", panel_svg, count=1, flags=re.DOTALL)
             inner = re.sub(r"</svg>\s*$", "", inner, count=1)
+            inner = re.sub(r"<metadata\b[^>]*>.*?</metadata>", "", inner, flags=re.DOTALL | re.IGNORECASE)
             inner = cls._namespace_inner_svg_ids(inner, f"p{idx}_")
 
             panel_sub_h = 22 if panel_sub else 0
@@ -2179,7 +2248,8 @@ class TableauPlotterEngine:
             if title else ""
         )
         return (
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w_attr}" height="{h_attr}" '
+            f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+            f'viewBox="0 0 {w} {h}" width="{w_attr}" height="{h_attr}" '
             f'style="background: #ffffff; font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, Helvetica, Arial, sans-serif;">\n'
             f'{title_el}'
         )
@@ -2522,6 +2592,11 @@ class TableauPlotterEngine:
             return ImageFont.load_default()
 
     @classmethod
+    def export_pdf(cls, dataset: TabularDataset, config: PlotConfig, file_path: str) -> Dict[str, Any]:
+        """Exports a publication vector PDF with Type-42 TrueType fonts via ``PublicationPlotterEngine``."""
+        return PublicationPlotterEngine.export_pdf(dataset, config, file_path)
+
+    @classmethod
     def _rasterize_svg_pillow(
         cls,
         svg_content: str,
@@ -2532,18 +2607,34 @@ class TableauPlotterEngine:
         vb_w: float,
         vb_h: float,
     ):
-        """Pure-Python Pillow SVG rasterizer supporting text, paths (M/L/H/V/A/C/Q/Z), and nested <svg> viewports."""
+        """Pure-Python Pillow SVG rasterizer supporting CSS styles, <use>/<defs>, embedded PNG <image>, text, paths, and nested <svg>."""
         from PIL import Image, ImageDraw
 
         img = Image.new("RGBA", (render_w, render_h), (255, 255, 255, 255))
         draw = ImageDraw.Draw(img, "RGBA")
         font_cache: Dict[int, Any] = {}
+        defs_paths: Dict[str, str] = {}
+        defs_images: Dict[str, ET.Element] = {}
 
         def _get_font(size_px: int):
             sz = max(8, min(144, int(round(size_px))))
             if sz not in font_cache:
                 font_cache[sz] = cls._load_pillow_font(sz)
             return font_cache[sz]
+
+        def _parse_style(style_str: Optional[str]) -> Dict[str, str]:
+            parsed: Dict[str, str] = {}
+            if not style_str:
+                return parsed
+            for part in str(style_str).split(";"):
+                if ":" not in part:
+                    continue
+                k, v = part.split(":", 1)
+                k = k.strip().lower()
+                v = v.strip()
+                if k and v:
+                    parsed[k] = v
+            return parsed
 
         def _num_attr(attrib: Dict[str, str], key: str, default: float = 0.0) -> float:
             raw = attrib.get(key)
@@ -2559,6 +2650,42 @@ class TableauPlotterEngine:
                     return nums[0], nums[1], nums[2], nums[3]
             return 0.0, 0.0, max(1.0, default_w), max(1.0, default_h)
 
+        def _collect_defs(root_node: ET.Element) -> None:
+            for el in root_node.iter():
+                etag = el.tag.split("}")[-1]
+                eid = el.attrib.get("id")
+                if not eid:
+                    continue
+                if etag == "path" and "d" in el.attrib:
+                    defs_paths[eid] = el.attrib["d"]
+                elif etag == "image":
+                    defs_images[eid] = el
+
+        def _apply_transform(tf_str: str, tx: float, ty: float, sx: float, sy: float) -> Tuple[float, float, float, float]:
+            if not tf_str:
+                return tx, ty, sx, sy
+            cur_tx, cur_ty, cur_sx, cur_sy = tx, ty, sx, sy
+            for m in re.finditer(r"(translate|scale|matrix)\(([^)]+)\)", tf_str):
+                op = m.group(1)
+                nums = [float(v) for v in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", m.group(2))]
+                if op == "translate" and len(nums) >= 1:
+                    dx = nums[0]
+                    dy = nums[1] if len(nums) >= 2 else 0.0
+                    cur_tx += dx * cur_sx
+                    cur_ty += dy * cur_sy
+                elif op == "scale" and len(nums) >= 1:
+                    fx = nums[0]
+                    fy = nums[1] if len(nums) >= 2 else fx
+                    cur_sx *= fx
+                    cur_sy *= fy
+                elif op == "matrix" and len(nums) == 6:
+                    a, _b, _c, d, e, f = nums
+                    cur_tx += e * cur_sx
+                    cur_ty += f * cur_sy
+                    cur_sx *= a
+                    cur_sy *= d
+            return cur_tx, cur_ty, cur_sx, cur_sy
+
         def _render_text_node(
             el: ET.Element,
             tx: float,
@@ -2567,7 +2694,6 @@ class TableauPlotterEngine:
             sy: float,
             inherited: Dict[str, str],
         ) -> None:
-            # Extract text directly on <text> and <tspan>, skipping <title> tooltips
             parts: List[str] = []
             if el.text:
                 parts.append(el.text)
@@ -2582,31 +2708,38 @@ class TableauPlotterEngine:
             if not txt:
                 return
 
+            st = _parse_style(el.attrib.get("style"))
+            tf_str = el.attrib.get("transform", "")
+            tx_loc, ty_loc, sx_loc, sy_loc = _apply_transform(tf_str, tx, ty, sx, sy)
             local_x = _num_attr(el.attrib, "x", 0.0)
             local_y = _num_attr(el.attrib, "y", 0.0)
-            px = tx + local_x * sx
-            py = ty + local_y * sy
+            px = tx_loc + local_x * sx_loc
+            py = ty_loc + local_y * sy_loc
 
-            fsize = _num_attr(el.attrib, "font-size", _num_attr(inherited, "font-size", 11.0))
-            scale_avg = min(sx, sy)
+            fsize_raw = st.get("font-size") or el.attrib.get("font-size") or inherited.get("font-size")
+            if fsize_raw is None and "font" in st:
+                mf = re.search(r"(\d+(?:\.\d+)?)\s*(?:px|pt)", st["font"])
+                if mf:
+                    fsize_raw = mf.group(1)
+            fsize = _num_attr({"v": fsize_raw or "11"}, "v", 11.0)
+            scale_avg = min(abs(sx_loc), abs(sy_loc))
             font = _get_font(int(round(fsize * scale_avg)))
 
-            opacity = _num_attr(el.attrib, "opacity", _num_attr(inherited, "opacity", 1.0))
-            fill_op = _num_attr(el.attrib, "fill-opacity", _num_attr(inherited, "fill-opacity", 1.0))
-            fill_str = el.attrib.get("fill") or inherited.get("fill") or "#1e293b"
+            opacity = _num_attr(st if "opacity" in st else el.attrib, "opacity", _num_attr(inherited, "opacity", 1.0))
+            fill_op = _num_attr(st if "fill-opacity" in st else el.attrib, "fill-opacity", _num_attr(inherited, "fill-opacity", 1.0))
+            fill_str = st.get("fill") or el.attrib.get("fill") or inherited.get("fill") or "#1e293b"
             color = cls._parse_svg_color(fill_str, opacity=opacity * fill_op, fallback=(30, 41, 59, 255))
             if not color:
                 return
 
-            anchor = (el.attrib.get("text-anchor") or inherited.get("text-anchor") or "start").strip().lower()
+            anchor = (st.get("text-anchor") or el.attrib.get("text-anchor") or inherited.get("text-anchor") or "start").strip().lower()
             bbox = draw.textbbox((0, 0), txt, font=font)
             tw = max(1, bbox[2] - bbox[0])
             th = max(1, bbox[3] - bbox[1])
 
-            rot_str = el.attrib.get("transform", "")
             m_rot = re.search(
                 r"rotate\(\s*([-+]?[\d.]+)(?:\s*[,\s]\s*([-+]?[\d.]+)\s*[,\s]\s*([-+]?[\d.]+))?\s*\)",
-                rot_str,
+                tf_str,
             )
             if m_rot:
                 deg = float(m_rot.group(1))
@@ -2616,7 +2749,6 @@ class TableauPlotterEngine:
                 patch = Image.new("RGBA", (tw + pad_px * 2, th + pad_px * 2), (0, 0, 0, 0))
                 pdraw = ImageDraw.Draw(patch, "RGBA")
                 pdraw.text((pad_px - bbox[0], pad_px - bbox[1]), txt, font=font, fill=color)
-                # SVG rotate(deg) is clockwise; Pillow Image.rotate is counter-clockwise
                 rotated = patch.rotate(-deg, resample=Image.BICUBIC, expand=True)
                 paste_x = int(round(rcx - rotated.width / 2.0))
                 paste_y = int(round(rcy - rotated.height / 2.0))
@@ -2634,9 +2766,40 @@ class TableauPlotterEngine:
                 dx = px - tw - bbox[0]
             else:
                 dx = px - bbox[0]
-            # SVG text y is baseline; shift up ~80% of glyph height
             dy = py - th * 0.82 - bbox[1]
             draw.text((dx, dy), txt, font=font, fill=color)
+
+        def _render_embedded_image(el: ET.Element, tx: float, ty: float, sx: float, sy: float) -> None:
+            href = el.attrib.get("{http://www.w3.org/1999/xlink}href") or el.attrib.get("href") or ""
+            if not href.startswith("data:image/"):
+                return
+            comma = href.find(",")
+            if comma < 0:
+                return
+            try:
+                raw_b = base64.b64decode(href[comma + 1 :])
+                sub_im = Image.open(io.BytesIO(raw_b)).convert("RGBA")
+                iw = _num_attr(el.attrib, "width", float(sub_im.width))
+                ih = _num_attr(el.attrib, "height", float(sub_im.height))
+                ix = _num_attr(el.attrib, "x", 0.0)
+                iy = _num_attr(el.attrib, "y", 0.0)
+                p0x, p0y = tx + ix * sx, ty + iy * sy
+                p1x, p1y = tx + (ix + iw) * sx, ty + (iy + ih) * sy
+                x_lo, x_hi = int(round(min(p0x, p1x))), int(round(max(p0x, p1x)))
+                y_lo, y_hi = int(round(min(p0y, p1y))), int(round(max(p0y, p1y)))
+                tw = max(1, x_hi - x_lo)
+                th = max(1, y_hi - y_lo)
+                if sy < 0:
+                    sub_im = sub_im.transpose(Image.FLIP_TOP_BOTTOM)
+                resized = sub_im.resize((tw, th), Image.BILINEAR)
+                src_x = max(0, -x_lo)
+                src_y = max(0, -y_lo)
+                dst_x = max(0, x_lo)
+                dst_y = max(0, y_lo)
+                if dst_x < img.width and dst_y < img.height and src_x < resized.width and src_y < resized.height:
+                    img.alpha_composite(resized, dest=(dst_x, dst_y), source=(src_x, src_y))
+            except Exception as img_exc:
+                log_suppressed(_logger, "Embedded SVG <image> decode skipped", img_exc)
 
         def _walk(
             node: ET.Element,
@@ -2648,26 +2811,23 @@ class TableauPlotterEngine:
             is_root: bool = False,
         ) -> None:
             tag = node.tag.split("}")[-1]
-            if tag in ("defs", "title", "desc", "style", "linearGradient", "radialGradient"):
+            if tag in ("defs", "title", "desc", "style", "metadata", "clipPath", "linearGradient", "radialGradient"):
                 return
 
             cur_tx, cur_ty, cur_sx, cur_sy = tx, ty, sx, sy
             cur_inh = dict(inherited)
+            st = _parse_style(node.attrib.get("style"))
             for prop in ("fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "font-size", "text-anchor"):
                 if prop in node.attrib:
                     cur_inh[prop] = node.attrib[prop]
+                if prop in st:
+                    cur_inh[prop] = st[prop]
 
-            # Apply translate(dx, dy) transforms on container or shape elements
             tf_str = node.attrib.get("transform", "")
             if tf_str and tag != "text":
-                m_tr = re.search(r"translate\(\s*([-+]?[\d.]+)(?:\s*[,\s]\s*([-+]?[\d.]+))?\s*\)", tf_str)
-                if m_tr:
-                    cur_tx += float(m_tr.group(1)) * cur_sx
-                    if m_tr.group(2) is not None:
-                        cur_ty += float(m_tr.group(2)) * cur_sy
+                cur_tx, cur_ty, cur_sx, cur_sy = _apply_transform(tf_str, cur_tx, cur_ty, cur_sx, cur_sy)
 
             if tag == "svg" and not is_root:
-                # Nested <svg x=... y=... width=... height=... viewBox=...> (e.g. Multi-Panel A-D)
                 nx = _num_attr(node.attrib, "x", 0.0)
                 ny = _num_attr(node.attrib, "y", 0.0)
                 nw = _num_attr(node.attrib, "width", vb_w)
@@ -2686,34 +2846,59 @@ class TableauPlotterEngine:
                     _walk(child, cur_tx, cur_ty, cur_sx, cur_sy, cur_inh, is_root=False)
                 return
 
-            opacity = _num_attr(node.attrib, "opacity", _num_attr(inherited, "opacity", 1.0))
-            fill_op = _num_attr(node.attrib, "fill-opacity", _num_attr(inherited, "fill-opacity", 1.0))
-            stroke_op = _num_attr(node.attrib, "stroke-opacity", _num_attr(inherited, "stroke-opacity", 1.0))
-            fill_attr = node.attrib.get("fill") if "fill" in node.attrib else inherited.get("fill")
-            stroke_attr = node.attrib.get("stroke") if "stroke" in node.attrib else inherited.get("stroke")
+            if tag == "image":
+                _render_embedded_image(node, cur_tx, cur_ty, cur_sx, cur_sy)
+                return
+
+            opacity = _num_attr(cur_inh, "opacity", 1.0)
+            fill_op = _num_attr(cur_inh, "fill-opacity", 1.0)
+            stroke_op = _num_attr(cur_inh, "stroke-opacity", 1.0)
+            fill_attr = st.get("fill") if "fill" in st else (node.attrib.get("fill") if "fill" in node.attrib else inherited.get("fill"))
+            stroke_attr = st.get("stroke") if "stroke" in st else (node.attrib.get("stroke") if "stroke" in node.attrib else inherited.get("stroke"))
             fill = cls._parse_svg_color(fill_attr, opacity=opacity * fill_op, fallback=None)
             stroke = cls._parse_svg_color(stroke_attr, opacity=opacity * stroke_op, fallback=None)
-            sw_raw = _num_attr(node.attrib, "stroke-width", _num_attr(inherited, "stroke-width", 1.2))
-            sw = max(1, int(round(sw_raw * min(cur_sx, cur_sy))))
+            sw_raw = _num_attr(cur_inh, "stroke-width", 1.2)
+            sw = max(1, int(round(sw_raw * min(abs(cur_sx), abs(cur_sy)))))
+
+            if tag == "use":
+                ref_raw = node.attrib.get("{http://www.w3.org/1999/xlink}href") or node.attrib.get("href") or ""
+                ref_id = ref_raw.lstrip("#")
+                ux = _num_attr(node.attrib, "x", 0.0)
+                uy = _num_attr(node.attrib, "y", 0.0)
+                u_tx = cur_tx + ux * cur_sx
+                u_ty = cur_ty + uy * cur_sy
+                if ref_id in defs_paths:
+                    for raw_pts, closed in cls._parse_svg_path_subpaths(defs_paths[ref_id]):
+                        pts = [(u_tx + px * cur_sx, u_ty + py * cur_sy) for px, py in raw_pts]
+                        if fill and len(pts) >= 3:
+                            draw.polygon(pts, fill=fill)
+                        if stroke and len(pts) >= 2:
+                            line_pts = pts + [pts[0]] if closed else pts
+                            draw.line(line_pts, fill=stroke, width=sw)
+                elif ref_id in defs_images:
+                    _render_embedded_image(defs_images[ref_id], u_tx, u_ty, cur_sx, cur_sy)
+                return
 
             if tag == "rect":
                 x = cur_tx + _num_attr(node.attrib, "x", 0.0) * cur_sx
                 y = cur_ty + _num_attr(node.attrib, "y", 0.0) * cur_sy
                 rw = _num_attr(node.attrib, "width", 0.0) * cur_sx
                 rh = _num_attr(node.attrib, "height", 0.0) * cur_sy
-                if rw > 0 and rh > 0 and (fill or stroke):
-                    draw.rectangle([x, y, x + rw, y + rh], fill=fill, outline=stroke, width=sw if stroke else 0)
+                if abs(rw) > 0 and abs(rh) > 0 and (fill or stroke):
+                    x0, x1 = sorted([x, x + rw])
+                    y0, y1 = sorted([y, y + rh])
+                    draw.rectangle([x0, y0, x1, y1], fill=fill, outline=stroke, width=sw if stroke else 0)
             elif tag == "circle":
                 cx = cur_tx + _num_attr(node.attrib, "cx", 0.0) * cur_sx
                 cy = cur_ty + _num_attr(node.attrib, "cy", 0.0) * cur_sy
-                r = _num_attr(node.attrib, "r", 3.0) * min(cur_sx, cur_sy)
+                r = _num_attr(node.attrib, "r", 3.0) * min(abs(cur_sx), abs(cur_sy))
                 if r > 0 and (fill or stroke):
                     draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=stroke, width=sw if stroke else 0)
             elif tag == "ellipse":
                 cx = cur_tx + _num_attr(node.attrib, "cx", 0.0) * cur_sx
                 cy = cur_ty + _num_attr(node.attrib, "cy", 0.0) * cur_sy
-                rx = _num_attr(node.attrib, "rx", 3.0) * cur_sx
-                ry = _num_attr(node.attrib, "ry", 3.0) * cur_sy
+                rx = _num_attr(node.attrib, "rx", 3.0) * abs(cur_sx)
+                ry = _num_attr(node.attrib, "ry", 3.0) * abs(cur_sy)
                 if rx > 0 and ry > 0 and (fill or stroke):
                     draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=stroke, width=sw if stroke else 0)
             elif tag == "line":
@@ -2753,6 +2938,7 @@ class TableauPlotterEngine:
 
         try:
             root = ET.fromstring(svg_content)
+            _collect_defs(root)
             init_sx = render_w / max(1.0, vb_w)
             init_sy = render_h / max(1.0, vb_h)
             init_tx = -vb_x * init_sx
@@ -2773,13 +2959,22 @@ class TableauPlotterEngine:
         dpi: int = 600,
         width_mm: Optional[float] = None,
         height_mm: Optional[float] = None,
+        *,
+        dataset: Optional[TabularDataset] = None,
+        config: Optional[PlotConfig] = None,
     ) -> Dict[str, Any]:
         """
-        Exports a vector SVG figure as a 600-DPI lossless PNG file.
-        Tries cairosvg -> rsvg-convert -> inkscape -> Pillow pure-Python vector
-        rasterizer and guarantees an exact ``pHYs`` DPI chunk across EVERY backend
-        via ``_ensure_png_dpi_chunk()`` so it works reliably offline.
+        Exports a vector figure as a 600-DPI lossless PNG file with exact ``pHYs`` DPI metadata.
+        When ``dataset`` and ``config`` are supplied and Matplotlib is available, renders
+        natively at full DPI via ``PublicationPlotterEngine``; otherwise rasterizes ``svg_content``
+        via cairosvg -> rsvg-convert -> inkscape -> Pillow pure-Python fallback.
         """
+        if dataset is not None and config is not None and PublicationPlotterEngine.is_available():
+            cfg = PublicationPlotConfig.from_plot_config(config)
+            if width_mm and height_mm:
+                cfg.width_mm = float(width_mm)
+                cfg.height_mm = float(height_mm)
+            return PublicationPlotterEngine.export_png(dataset, cfg, file_path, dpi=dpi)
         m_vb = re.search(r'viewBox="([^"]+)"', svg_content or "")
         vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, 760.0, 440.0
         if m_vb:

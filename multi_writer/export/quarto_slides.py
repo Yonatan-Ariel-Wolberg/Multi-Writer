@@ -465,37 +465,148 @@ def _extract_presenter_notes(slide_body: str) -> Tuple[str, str]:
 
 class SlideDeckExporter:
     """
-    Splits a Markdown or LaTeX manuscript by ``##``, ``\\section``, or ``---`` into clean
-    slides and exports both LaTeX Beamer ``.tex`` and self-contained offline Reveal.js HTML5.
+    Splits a Markdown, Quarto, or LaTeX manuscript into clean slides using the
+    unified ``PptxExporter.markdown_to_slides()`` parser (with a safe pure-Python
+    fallback if ``pptx_export`` is unavailable) so Beamer ``.tex``, offline
+    Reveal.js HTML5, and PowerPoint ``.pptx`` share ONE consistent slide-break
+    and speaker-notes parser.
     """
 
+    @staticmethod
+    def _normalize_body_for_unified_parser(body: str) -> str:
+        """
+        Pre-normalizes Quarto ``::: {.notes} ... :::`` speaker-note divs and
+        LaTeX ``\\section{...}`` / ``\\subsection{...}`` headings outside fenced
+        code blocks so ``PptxExporter.markdown_to_slides()`` parses Markdown,
+        Quarto, and LaTeX slide decks identically.
+        """
+        lines = (body or "").splitlines()
+        has_rule = False
+        in_code = False
+        code_fence = ""
+
+        for line in lines:
+            stripped = line.strip()
+            m_fence = re.match(r"^(`{3,}|~{3,})", stripped)
+            if m_fence:
+                if not in_code:
+                    in_code = True
+                    code_fence = m_fence.group(1)
+                elif stripped.startswith(code_fence[0] * len(code_fence)):
+                    in_code = False
+                    code_fence = ""
+                continue
+            if not in_code and re.fullmatch(r"-{3,}", stripped):
+                has_rule = True
+                break
+
+        out: List[str] = []
+        in_code = False
+        code_fence = ""
+        in_quarto_notes = False
+        quarto_note_buf: List[str] = []
+        chunk_has_content = False
+
+        for line in lines:
+            stripped = line.strip()
+            m_fence = re.match(r"^(`{3,}|~{3,})", stripped)
+            if not in_quarto_notes and m_fence:
+                if not in_code:
+                    in_code = True
+                    code_fence = m_fence.group(1)
+                elif stripped.startswith(code_fence[0] * len(code_fence)):
+                    in_code = False
+                    code_fence = ""
+                out.append(line)
+                chunk_has_content = True
+                continue
+
+            if in_code:
+                out.append(line)
+                chunk_has_content = True
+                continue
+
+            if in_quarto_notes:
+                if stripped == ":::":
+                    note_txt = "\n".join(quarto_note_buf).strip()
+                    if note_txt:
+                        out.append(f"<!-- notes: {note_txt} -->")
+                    in_quarto_notes = False
+                    quarto_note_buf = []
+                else:
+                    quarto_note_buf.append(line)
+                continue
+
+            if re.fullmatch(r":::\s*\{\.notes\}", stripped):
+                in_quarto_notes = True
+                quarto_note_buf = []
+                continue
+
+            if re.fullmatch(r"-{3,}", stripped):
+                out.append("---")
+                chunk_has_content = False
+                continue
+
+            m_sec = re.match(r"^\\(?:sub)?section\*?\{([^}]+)\}", stripped)
+            if m_sec:
+                if has_rule and chunk_has_content:
+                    out.append("")
+                    out.append("---")
+                    out.append("")
+                out.append(f"## {m_sec.group(1).strip()}")
+                chunk_has_content = True
+                continue
+
+            m_h2 = re.match(r"^##\s+(.+)$", stripped)
+            if m_h2:
+                if has_rule and chunk_has_content:
+                    out.append("")
+                    out.append("---")
+                    out.append("")
+                out.append(line)
+                chunk_has_content = True
+                continue
+
+            if stripped:
+                chunk_has_content = True
+            out.append(line)
+
+        if in_quarto_notes and quarto_note_buf:
+            note_txt = "\n".join(quarto_note_buf).strip()
+            if note_txt:
+                out.append(f"<!-- notes: {note_txt} -->")
+
+        return "\n".join(out)
+
+    @staticmethod
+    def _table_data_to_markdown(table_data: Optional[List[List[str]]]) -> str:
+        """Re-serializes parsed ``SlideItem.table_data`` into a GFM pipe table."""
+        if not table_data:
+            return ""
+        ncols = max((len(r) for r in table_data), default=0)
+        if ncols <= 0:
+            return ""
+        norm_rows = [
+            [str(r[c] if c < len(r) else "").replace("|", r"\|") for c in range(ncols)]
+            for r in table_data
+        ]
+        lines = [
+            "| " + " | ".join(norm_rows[0]) + " |",
+            "| " + " | ".join(["---"] * ncols) + " |",
+        ]
+        for row in norm_rows[1:]:
+            lines.append("| " + " | ".join(row) + " |")
+        return "\n".join(lines)
+
     @classmethod
-    def parse_slides(
+    def _parse_slides_fallback(
         cls,
-        content: str,
-        title: str = "Presentation",
-        author: str = "",
+        body: str,
+        deck_meta: Dict[str, str],
+        meta: Dict[str, str],
+        title: str,
     ) -> Tuple[Dict[str, str], List[Slide]]:
-        meta, body = _strip_yaml_frontmatter(content)
-        deck_meta = {
-            "title": meta.get("title") or title,
-            "author": meta.get("author") or author,
-            "subtitle": meta.get("subtitle", ""),
-            "date": meta.get("date", ""),
-        }
-
-        # Extract LaTeX \title / \author / \begin{document}...\end{document} if present
-        m_doc = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", body, flags=re.DOTALL)
-        if m_doc:
-            m_t = re.search(r"\\title\{([^}]+)\}", body)
-            m_a = re.search(r"\\author\{([^}]+)\}", body)
-            if m_t and not meta.get("title"):
-                deck_meta["title"] = m_t.group(1).strip()
-            if m_a and not meta.get("author"):
-                deck_meta["author"] = m_a.group(1).strip()
-            body = re.sub(r"\\maketitle\s*", "", m_doc.group(1))
-
-        # Split line-by-line while tracking fenced code depth so '---' or '##' inside code never breaks slides
+        """Self-contained fallback parser used only if ``PptxExporter`` cannot be imported."""
         slides_raw: List[Tuple[str, List[str]]] = []
         current_title: Optional[str] = None
         current_lines: List[str] = []
@@ -524,23 +635,19 @@ class SlideDeckExporter:
                 continue
 
             if not in_code:
-                # Slide break: horizontal rule ---
                 if re.fullmatch(r"-{3,}", stripped):
                     _flush()
                     continue
-                # Slide break: Markdown ## Heading
                 m_h2 = re.match(r"^##\s+(.+)$", stripped)
                 if m_h2:
                     _flush()
                     current_title = m_h2.group(1).strip()
                     continue
-                # Slide break: LaTeX \section{...} or \subsection{...}
                 m_sec = re.match(r"^\\(?:sub)?section\*?\{([^}]+)\}", stripped)
                 if m_sec:
                     _flush()
                     current_title = m_sec.group(1).strip()
                     continue
-                # Top-level # Heading sets deck title if before any slides, else starts slide
                 m_h1 = re.match(r"^#\s+(.+)$", stripped)
                 if m_h1:
                     if not slides_raw and current_title is None and not "".join(current_lines).strip():
@@ -566,6 +673,85 @@ class SlideDeckExporter:
             slides.append(Slide(title=deck_meta["title"], body="", notes="", index=0))
 
         return deck_meta, slides
+
+    @classmethod
+    def parse_slides(
+        cls,
+        content: str,
+        title: str = "Presentation",
+        author: str = "",
+    ) -> Tuple[Dict[str, str], List[Slide]]:
+        meta, body = _strip_yaml_frontmatter(content)
+        deck_meta = {
+            "title": meta.get("title") or title,
+            "author": meta.get("author") or author,
+            "subtitle": meta.get("subtitle", ""),
+            "date": meta.get("date", ""),
+        }
+
+        # Extract LaTeX \title / \author / \begin{document}...\end{document} if present
+        m_doc = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", body, flags=re.DOTALL)
+        if m_doc:
+            m_t = re.search(r"\\title\{([^}]+)\}", body)
+            m_a = re.search(r"\\author\{([^}]+)\}", body)
+            if m_t and not meta.get("title"):
+                deck_meta["title"] = m_t.group(1).strip()
+            if m_a and not meta.get("author"):
+                deck_meta["author"] = m_a.group(1).strip()
+            body = re.sub(r"\\maketitle\s*", "", m_doc.group(1))
+
+        # Delegate cleanly to PptxExporter.markdown_to_slides() so Beamer, Reveal.js, and PPTX
+        # share one unified slide-break and speaker-notes parser (with safe fallback on ImportError).
+        try:
+            from .pptx_export import PptxExporter
+
+            normalized_body = cls._normalize_body_for_unified_parser(body)
+            slide_items = PptxExporter.markdown_to_slides(normalized_body)
+
+            # Absorb a bare title-only '# Deck Title' stub into deck_meta when Beamer/Reveal
+            # already emit their own title slide from deck_meta.
+            if (
+                len(slide_items) > 1
+                and slide_items[0].layout == "title"
+                and not slide_items[0].body_markdown.strip()
+                and not slide_items[0].speaker_notes.strip()
+                and not slide_items[0].image_path
+                and not slide_items[0].table_data
+                and not slide_items[0].subtitle.strip()
+                and title == "Presentation"
+                and not meta.get("title")
+            ):
+                deck_meta["title"] = slide_items[0].title or deck_meta["title"]
+                slide_items = slide_items[1:]
+
+            slides: List[Slide] = []
+            for idx, item in enumerate(slide_items):
+                body_parts: List[str] = []
+                if item.subtitle.strip():
+                    body_parts.append(f"### {item.subtitle.strip()}")
+                if item.body_markdown.strip():
+                    body_parts.append(item.body_markdown.strip())
+                if item.image_path and item.image_path not in item.body_markdown:
+                    body_parts.append(f"![]({item.image_path})")
+                if item.table_data:
+                    tbl_md = cls._table_data_to_markdown(item.table_data)
+                    if tbl_md:
+                        body_parts.append(tbl_md)
+                slides.append(
+                    Slide(
+                        title=item.title or f"Slide {idx + 1}",
+                        body="\n\n".join(body_parts),
+                        notes=item.speaker_notes.strip(),
+                        index=idx,
+                    )
+                )
+
+            if not slides:
+                slides.append(Slide(title=deck_meta["title"], body="", notes="", index=0))
+            return deck_meta, slides
+        except ImportError as exc:
+            log_suppressed(_logger, "PptxExporter unavailable; falling back to local slide parser", exc)
+            return cls._parse_slides_fallback(body, deck_meta, meta, title)
 
     @classmethod
     def _body_to_beamer(cls, body: str) -> Tuple[str, bool]:

@@ -63,6 +63,13 @@ from .plotter import (
     TableauPlotterEngine,
     resolve_panel_grid,
 )
+from .publication_plotter import (
+    AnnotationSpec,
+    PanelSpec,
+    PublicationPlotConfig,
+    PublicationPlotterEngine,
+    ReferenceLineSpec,
+)
 from .story_analytics import StoryAnalyticsExtractor
 from .stat_engine import (
     RLibrary,
@@ -72,7 +79,6 @@ from .stat_engine import (
     StatDistributions,
     BiostatsEngine,
 )
-from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
 from .calc_workbook import CalcWorkbook, CalcSheet
 from .dashboard_engine import ReactiveDashboard
 from .sql_studio import OfflineSqlEngine, SqlStudioPanel
@@ -965,9 +971,41 @@ class DataStudioWidget(QWidget):
     insert_docx_requested = pyqtSignal(str)
     insert_plot_requested = pyqtSignal(str, str)  # (md_snippet, latex_snippet)
     pin_to_shelf_requested = pyqtSignal(object)
+    open_code_requested = pyqtSignal(str)
     dataset_loaded = pyqtSignal(str)
     data_modified = pyqtSignal()
     script_finished = pyqtSignal(dict)
+
+    _CHART_TYPE_MAP = {
+        "Bar Chart": "bar",
+        "Horizontal Bar": "horizontal_bar",
+        "Line Chart": "line",
+        "Area Chart": "area",
+        "Scatter Plot": "scatter",
+        "Histogram": "histogram",
+        "Box Plot": "box",
+        "Pie Chart": "pie",
+        "Donut Chart": "donut",
+        "Heatmap": "heatmap",
+        "Violin Plot": "violin",
+        "Box + Jitter Plot": "box_jitter",
+        "Raincloud Plot": "raincloud",
+        "Lollipop Chart": "lollipop",
+        "Dumbbell Plot": "dumbbell",
+        "Forest Plot": "forest",
+        "Kaplan-Meier Survival": "kaplan_meier",
+        "Volcano Plot": "volcano",
+        "ROC / PR Curve": "roc_pr",
+        "Bland-Altman Plot": "bland_altman",
+        "Annotated Heatmap": "annotated_heatmap",
+        "Faceted Small Multiples": "faceted",
+        "Staggered Gantt": "gantt",
+        "UpSet Plot": "upset",
+        "Sankey Flow": "sankey",
+        "Manhattan Plot": "manhattan",
+        "Q-Q Plot": "qq",
+        "Multi-Panel Figure": "multi_panel",
+    }
 
     _COMPOSER_LAYOUT_PRESETS = [
         ("Auto", "auto"),
@@ -1005,6 +1043,7 @@ class DataStudioWidget(QWidget):
         # so edits/deletions while a search filter is active mutate the true backing row.
         self._filtered_row_indices: List[int] = []
         self._last_rendered_svg: str = ""
+        self._last_plot_config: Optional[PublicationPlotConfig] = None
         self._last_math_report: str = ""
         self._panel_tray: List[Dict[str, Any]] = []
         self._panel_tray_auto_labels: List[bool] = []
@@ -1204,31 +1243,25 @@ class DataStudioWidget(QWidget):
 
         self.tabs.addTab(self.tab_table, "📋 Spreadsheet Grid")
 
-        # Tab 2: Tableau Visual Studio
+        # Tab 2: Publication Plotter (Matplotlib / Seaborn)
         self.tab_plot = QWidget()
         plot_layout = QHBoxLayout(self.tab_plot)
         plot_layout.setContentsMargins(0, 4, 0, 0)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Left: Tableau Shelf Configuration Panel
+        # Left: Publication Plotter Configuration Panel
         shelf_widget = QWidget()
         shelf_layout = QVBoxLayout(shelf_widget)
         shelf_layout.setContentsMargins(4, 4, 4, 4)
 
-        form_box = QGroupBox("Tableau Visual Shelves")
-        form = QFormLayout(form_box)
+        self.plot_form_group = QGroupBox("Publication Plotter (Matplotlib / Seaborn)")
+        form = QFormLayout(self.plot_form_group)
 
         self.cb_chart_type = QComboBox()
-        self.cb_chart_type.addItems([
-            "Bar Chart", "Horizontal Bar", "Line Chart", "Area Chart",
-            "Scatter Plot", "Histogram", "Box Plot", "Pie Chart", "Donut Chart", "Heatmap",
-            "Violin Plot", "Box + Jitter Plot", "Forest Plot", "Kaplan-Meier Survival",
-            "Volcano Plot", "ROC / PR Curve", "Bland-Altman Plot", "Annotated Heatmap",
-            "Faceted Small Multiples", "Multi-Panel Figure"
-        ])
+        self.cb_chart_type.addItems(list(self._CHART_TYPE_MAP.keys()))
         self.cb_chart_type.currentTextChanged.connect(self._on_plot_config_changed)
-        form.addRow("📊 Chart Type:", self.cb_chart_type)
+        form.addRow("📊 Chart Family:", self.cb_chart_type)
 
         self.cb_x_col = QComboBox()
         self.cb_x_col.currentTextChanged.connect(self._on_plot_config_changed)
@@ -1257,13 +1290,33 @@ class DataStudioWidget(QWidget):
         form.addRow("Aggregation:", self.cb_agg)
 
         self.cb_palette = QComboBox()
-        self.cb_palette.addItems(["Tableau10", "Okabe-Ito", "Viridis", "Sunset", "Emerald", "Slate"])
+        self.cb_palette.addItems([
+            "Tableau10", "Okabe-Ito", "Nature", "Science", "Bioinformatics",
+            "Viridis", "Sunset", "Emerald", "Slate",
+        ])
         self.cb_palette.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Color Palette:", self.cb_palette)
 
         self.txt_title = QLineEdit("Dynamic Visual Analytics")
         self.txt_title.textChanged.connect(self._on_plot_config_changed)
         form.addRow("Chart Title:", self.txt_title)
+
+        self.txt_subtitle = QLineEdit()
+        self.txt_subtitle.setPlaceholderText("Optional subtitle (supports LaTeX $...$)")
+        self.txt_subtitle.textChanged.connect(self._on_plot_config_changed)
+        form.addRow("Subtitle:", self.txt_subtitle)
+
+        self.txt_ref_lines = QLineEdit()
+        self.txt_ref_lines.setPlaceholderText("y=0.05:Threshold; x=1.0:Null; y=0.2..0.8:Band")
+        self.txt_ref_lines.setToolTip("Reference lines or bands: axis=val[:Label] or axis=v1..v2[:Label] separated by ';'")
+        self.txt_ref_lines.textChanged.connect(self._on_plot_config_changed)
+        form.addRow("Ref Lines/Bands:", self.txt_ref_lines)
+
+        self.txt_annotations = QLineEdit()
+        self.txt_annotations.setPlaceholderText("x=2.0,y=5.0:Top Hit")
+        self.txt_annotations.setToolTip("Callout annotations: x=<val>,y=<val>:<text> separated by ';'")
+        self.txt_annotations.textChanged.connect(self._on_plot_config_changed)
+        form.addRow("Annotations:", self.txt_annotations)
 
         self.chk_grid = QCheckBox("Show Gridlines")
         self.chk_grid.setChecked(True)
@@ -1280,7 +1333,20 @@ class DataStudioWidget(QWidget):
         self.chk_error_bars.stateChanged.connect(self._on_plot_config_changed)
         form.addRow("", self.chk_error_bars)
 
-        shelf_layout.addWidget(form_box)
+        log_row = QHBoxLayout()
+        log_row.setSpacing(8)
+        self.chk_log_x = QCheckBox("Log X")
+        self.chk_log_x.setChecked(False)
+        self.chk_log_x.stateChanged.connect(self._on_plot_config_changed)
+        log_row.addWidget(self.chk_log_x)
+        self.chk_log_y = QCheckBox("Log Y")
+        self.chk_log_y.setChecked(False)
+        self.chk_log_y.stateChanged.connect(self._on_plot_config_changed)
+        log_row.addWidget(self.chk_log_y)
+        log_row.addStretch()
+        form.addRow("Log Axes:", log_row)
+
+        shelf_layout.addWidget(self.plot_form_group)
 
         # Tableau-Style Draggable Field Pills & Drop Shelves (plus click-to-assign for keyboard/headless users)
         self.pill_shelves_group = QGroupBox("Tableau Field Pills & Drop Shelves")
@@ -1369,6 +1435,16 @@ class DataStudioWidget(QWidget):
         self.btn_save_png600.clicked.connect(lambda _checked=False: self._on_save_png_600dpi_dialog())
         shelf_layout.addWidget(self.btn_save_png600)
 
+        self.btn_save_pdf = QPushButton("📑 Export Vector PDF (Type-42)...")
+        self.btn_save_pdf.setToolTip("Export publication vector PDF with Type-42 TrueType fonts")
+        self.btn_save_pdf.clicked.connect(lambda _checked=False: self._on_save_pdf_dialog())
+        shelf_layout.addWidget(self.btn_save_pdf)
+
+        self.btn_open_mpl_code = QPushButton("🐍 Open Editable Matplotlib Code")
+        self.btn_open_mpl_code.setToolTip("Generate runnable Matplotlib/Seaborn Python code and open for editing")
+        self.btn_open_mpl_code.clicked.connect(lambda _checked=False: self.open_editable_matplotlib_code())
+        shelf_layout.addWidget(self.btn_open_mpl_code)
+
         # Collapsible/Compact Interactive Multi-Panel Figure Composer Drawer
         self.composer_group = QGroupBox("Multi-Panel Figure Composer (Mix Any Plots into A/B/C/D)")
         composer_outer = QVBoxLayout(self.composer_group)
@@ -1435,6 +1511,20 @@ class DataStudioWidget(QWidget):
         self.cb_composer_size.addItems(list(self._COMPOSER_SIZE_OPTIONS))
         self.cb_composer_size.currentTextChanged.connect(self._on_composer_option_changed)
         composer_opts.addRow("Journal Size:", self.cb_composer_size)
+
+        span_row = QHBoxLayout()
+        span_row.setSpacing(4)
+        span_row.addWidget(QLabel("RowSpan:"))
+        self.cb_panel_rowspan = QComboBox()
+        self.cb_panel_rowspan.addItems(["1", "2", "3"])
+        self.cb_panel_rowspan.setToolTip("GridSpec row span for next added panel")
+        span_row.addWidget(self.cb_panel_rowspan)
+        span_row.addWidget(QLabel("ColSpan:"))
+        self.cb_panel_colspan = QComboBox()
+        self.cb_panel_colspan.addItems(["1", "2", "3"])
+        self.cb_panel_colspan.setToolTip("GridSpec column span for next added panel")
+        span_row.addWidget(self.cb_panel_colspan)
+        composer_opts.addRow("GridSpec Span:", span_row)
         composer_body_layout.addLayout(composer_opts)
 
         self.btn_composer_compose = QPushButton("🧩 Compose Multi-Panel")
@@ -1466,19 +1556,19 @@ class DataStudioWidget(QWidget):
 
         splitter.setSizes([300, 600])
         plot_layout.addWidget(splitter)
-        self.tabs.addTab(self.tab_plot, "🎨 Tableau Plot Studio")
+        self.tabs.addTab(self.tab_plot, "🎨 Publication Plotter (Matplotlib / Seaborn)")
 
-        # Tab 3: Advanced Mathematical Programming & Statistical Studio (R, Stata, Statistica, Excel, LP)
+        # Tab 3: Statistical Tests & Biostatistics Studio (R, Stata, Biostats, Statistica)
         self.tab_math = QWidget()
         math_layout = QVBoxLayout(self.tab_math)
         math_layout.setContentsMargins(4, 4, 4, 4)
         math_layout.setSpacing(6)
 
-        # Top Control Ribbon for Math & Stats Studio (compact two-row layout to avoid overflow)
+        # Top Control Ribbon for Statistical Tests Studio (compact two-row layout to avoid overflow)
         math_ribbon_row1 = QHBoxLayout()
         math_ribbon_row1.setSpacing(6)
 
-        lbl_mode = QLabel("<b>Analytics Engine:</b>")
+        lbl_mode = QLabel("<b>Statistical Engine:</b>")
         math_ribbon_row1.addWidget(lbl_mode)
 
         self.cb_math_preset = QComboBox()
@@ -1497,10 +1587,7 @@ class DataStudioWidget(QWidget):
             "Statistica Six Sigma Process Capability (Cp, Cpk)",
             "Statistica Shewhart X-bar & R Control Chart",
             "Statistica Principal Component Analysis (PCA)",
-            "Excel Financial Analysis (PMT & NPV)",
-            "Linear Programming Simplex (Min c^T x s.t. Ax <= b)",
-            "Matrix Equation Linear Solver (A x = b)",
-            "Custom Mathematical Script (Python REPL)"
+            "Safe Arithmetic Expression Calculator",
         ])
         self.cb_math_preset.currentTextChanged.connect(self._on_math_preset_changed)
         math_ribbon_row1.addWidget(self.cb_math_preset)
@@ -1567,7 +1654,7 @@ class DataStudioWidget(QWidget):
 
         math_splitter.setSizes([350, 650])
         math_layout.addWidget(math_splitter)
-        self.tabs.addTab(self.tab_math, "🧮 Math & Stats Studio")
+        self.tabs.addTab(self.tab_math, "📊 Statistical Tests Studio")
 
         # Tab 4: Multi-Sheet Workbook (calc_workbook.py)
         self.tab_workbook = QWidget()
@@ -1948,12 +2035,17 @@ class DataStudioWidget(QWidget):
         for attr in (
             "txt_search",
             "txt_title",
+            "txt_subtitle",
+            "txt_ref_lines",
+            "txt_annotations",
             "txt_wb_formula",
             "txt_knime_config",
             "txt_plot_filter",
             "txt_calc_field_name",
             "txt_calc_field_formula",
             "cb_size_col",
+            "cb_panel_rowspan",
+            "cb_panel_colspan",
             "cb_pivot_rows",
             "cb_pivot_cols",
             "cb_pivot_vals",
@@ -1997,6 +2089,8 @@ class DataStudioWidget(QWidget):
         for attr in (
             "btn_arc",
             "btn_pov",
+            "btn_save_pdf",
+            "btn_open_mpl_code",
             "btn_toggle_composer",
             "btn_composer_up",
             "btn_composer_down",
@@ -2034,7 +2128,7 @@ class DataStudioWidget(QWidget):
             f"border: 1px solid {t['border']}; border-radius: 6px; margin-top: 8px; padding-top: 10px; font-weight: 600; }}"
             f"QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 4px; color: {t['text']}; }}"
         )
-        for grp_attr in ("composer_group", "pill_shelves_group", "calc_field_group"):
+        for grp_attr in ("plot_form_group", "composer_group", "pill_shelves_group", "calc_field_group"):
             if hasattr(self, grp_attr):
                 getattr(self, grp_attr).setStyleSheet(group_css)
         list_css = (
@@ -2188,8 +2282,13 @@ class DataStudioWidget(QWidget):
             "agg_func": self._safe_combo_text("cb_agg", "Sum"),
             "palette": self._safe_combo_text("cb_palette", "Tableau10"),
             "title": self._safe_line_text("txt_title", "Dynamic Visual Analytics"),
+            "subtitle": self._safe_line_text("txt_subtitle", ""),
+            "ref_lines": self._safe_line_text("txt_ref_lines", ""),
+            "annotations": self._safe_line_text("txt_annotations", ""),
             "show_grid": self._safe_check_state("chk_grid", True),
             "show_labels": self._safe_check_state("chk_labels", False),
+            "log_x": self._safe_check_state("chk_log_x", False),
+            "log_y": self._safe_check_state("chk_log_y", False),
         }
         script_code = self.txt_script_editor.toPlainText() if hasattr(self, "txt_script_editor") else ""
         composer_panels = [
@@ -2199,6 +2298,8 @@ class DataStudioWidget(QWidget):
                 "chart_type": str(p.get("chart_type", "")),
                 "svg": str(p.get("svg", "")),
                 "dataset_name": str(p.get("dataset_name", "")),
+                "rowspan": int(p.get("rowspan", 1)),
+                "colspan": int(p.get("colspan", 1)),
             }
             for p in getattr(self, "_panel_tray", [])
             if isinstance(p, dict) and str(p.get("svg", "")).strip()
@@ -2239,23 +2340,31 @@ class DataStudioWidget(QWidget):
                 cb.setCurrentText(val)
                 cb.blockSignals(False)
 
-        title = plot_cfg.get("title")
-        if isinstance(title, str) and hasattr(self, "txt_title"):
-            self.txt_title.blockSignals(True)
-            self.txt_title.setText(title)
-            self.txt_title.blockSignals(False)
+        for key, attr in (
+            ("title", "txt_title"),
+            ("subtitle", "txt_subtitle"),
+            ("ref_lines", "txt_ref_lines"),
+            ("annotations", "txt_annotations"),
+        ):
+            val_s = plot_cfg.get(key)
+            w_line = getattr(self, attr, None)
+            if isinstance(val_s, str) and w_line is not None:
+                w_line.blockSignals(True)
+                w_line.setText(val_s)
+                w_line.blockSignals(False)
 
-        show_grid = plot_cfg.get("show_grid")
-        if isinstance(show_grid, bool) and hasattr(self, "chk_grid"):
-            self.chk_grid.blockSignals(True)
-            self.chk_grid.setChecked(show_grid)
-            self.chk_grid.blockSignals(False)
-
-        show_labels = plot_cfg.get("show_labels")
-        if isinstance(show_labels, bool) and hasattr(self, "chk_labels"):
-            self.chk_labels.blockSignals(True)
-            self.chk_labels.setChecked(show_labels)
-            self.chk_labels.blockSignals(False)
+        for key, attr in (
+            ("show_grid", "chk_grid"),
+            ("show_labels", "chk_labels"),
+            ("log_x", "chk_log_x"),
+            ("log_y", "chk_log_y"),
+        ):
+            val_b = plot_cfg.get(key)
+            w_chk = getattr(self, attr, None)
+            if isinstance(val_b, bool) and w_chk is not None:
+                w_chk.blockSignals(True)
+                w_chk.setChecked(val_b)
+                w_chk.blockSignals(False)
 
     def _reset_workspace_state(self) -> None:
         """Clears active dataset, grid, filter, plot preview, math output, and dirty state."""
@@ -2368,8 +2477,13 @@ class DataStudioWidget(QWidget):
                 "agg_func": "Sum",
                 "palette": "Tableau10",
                 "title": "Dynamic Visual Analytics",
+                "subtitle": "",
+                "ref_lines": "",
+                "annotations": "",
                 "show_grid": True,
                 "show_labels": False,
+                "log_x": False,
+                "log_y": False,
             })
 
             if hasattr(self, "plot_preview"):
@@ -2533,6 +2647,8 @@ class DataStudioWidget(QWidget):
                         "chart_type": str(entry.get("chart_type") or ""),
                         "svg": svg_val,
                         "dataset_name": str(entry.get("dataset_name") or ""),
+                        "rowspan": max(1, int(entry.get("rowspan", 1))),
+                        "colspan": max(1, int(entry.get("colspan", 1))),
                     })
                     restored_auto.append(lbl_val == expected_auto)
                 self._panel_tray = restored_tray
@@ -3046,33 +3162,72 @@ class DataStudioWidget(QWidget):
             if hasattr(self, "isVisible") and self.isVisible():
                 QMessageBox.warning(self, "Calculated Field Error", str(exc))
 
-    def _render_current_plot(self):
-        if not self.dataset:
-            return
+    @staticmethod
+    def _parse_reference_lines_spec(raw: str) -> List[ReferenceLineSpec]:
+        """Parse concise semicolon-separated specs like 'y=0.05:Threshold; x=1..2:Window'."""
+        specs: List[ReferenceLineSpec] = []
+        for token in str(raw or "").split(";"):
+            part = token.strip()
+            if not part or "=" not in part:
+                continue
+            axis_raw, rest = part.split("=", 1)
+            axis_name = axis_raw.strip().lower()
+            if axis_name not in ("x", "y"):
+                continue
+            label = ""
+            if ":" in rest:
+                val_part, label = rest.split(":", 1)
+                label = label.strip()
+            else:
+                val_part = rest
+            val_part = val_part.strip()
+            try:
+                if ".." in val_part:
+                    lo_s, hi_s = val_part.split("..", 1)
+                    specs.append(ReferenceLineSpec(axis=axis_name, value=float(lo_s.strip()), span_end=float(hi_s.strip()), label=label))
+                else:
+                    specs.append(ReferenceLineSpec(axis=axis_name, value=float(val_part), label=label))
+            except ValueError as exc:
+                log_suppressed(logger, f"Ignoring malformed reference line spec {part!r}", exc)
+        return specs
 
-        c_type_map = {
-            "Bar Chart": "bar",
-            "Horizontal Bar": "horizontal_bar",
-            "Line Chart": "line",
-            "Area Chart": "area",
-            "Scatter Plot": "scatter",
-            "Histogram": "histogram",
-            "Box Plot": "box",
-            "Pie Chart": "pie",
-            "Donut Chart": "donut",
-            "Heatmap": "heatmap",
-            "Violin Plot": "violin",
-            "Box + Jitter Plot": "box_jitter",
-            "Forest Plot": "forest",
-            "Kaplan-Meier Survival": "kaplan_meier",
-            "Volcano Plot": "volcano",
-            "ROC / PR Curve": "roc_pr",
-            "Bland-Altman Plot": "bland_altman",
-            "Annotated Heatmap": "annotated_heatmap",
-            "Faceted Small Multiples": "faceted",
-            "Multi-Panel Figure": "multi_panel",
-        }
-        chart_key = c_type_map.get(self.cb_chart_type.currentText(), "bar")
+    @staticmethod
+    def _parse_annotations_spec(raw: str) -> List[AnnotationSpec]:
+        """Parse concise semicolon-separated specs like 'x=2.0,y=5.0:Top Hit'."""
+        annots: List[AnnotationSpec] = []
+        for token in str(raw or "").split(";"):
+            part = token.strip()
+            if not part or ":" not in part:
+                continue
+            coords_part, text = part.split(":", 1)
+            text = text.strip()
+            if not text:
+                continue
+            x_val: Any = None
+            y_val: Optional[float] = None
+            for kv in coords_part.split(","):
+                if "=" not in kv:
+                    continue
+                k, v = kv.split("=", 1)
+                k = k.strip().lower()
+                v = v.strip()
+                if k == "x":
+                    try:
+                        x_val = float(v)
+                    except ValueError:
+                        x_val = v
+                elif k == "y":
+                    try:
+                        y_val = float(v)
+                    except ValueError as exc:
+                        log_suppressed(logger, f"Invalid annotation y value {v!r}", exc)
+            if x_val is not None and y_val is not None:
+                annots.append(AnnotationSpec(x=x_val, y=y_val, text=text))
+        return annots
+
+    def _build_active_plot_config(self) -> PublicationPlotConfig:
+        """Build a PublicationPlotConfig reflecting all active Visualization tab controls."""
+        chart_key = self._CHART_TYPE_MAP.get(self.cb_chart_type.currentText(), "bar")
         x_c = self.cb_x_col.currentText()
         y_c = self.cb_y_col.currentText()
         color_c = self.cb_color_col.currentText()
@@ -3084,23 +3239,35 @@ class DataStudioWidget(QWidget):
         if filter_expr:
             extra_opts["filter_expr"] = filter_expr
 
-        plot_ds = self._filter_dataset_for_plot(self.dataset)
-
-        config = PlotConfig(
+        return PublicationPlotConfig(
             chart_type=chart_key,
             x_col=x_c,
             y_col=None if y_c in ("(None)", "") else y_c,
             color_col=None if color_c in ("(None)", "") else color_c,
             agg_func=self.cb_agg.currentText().lower(),
             title=self.txt_title.text().strip() or "Visual Analytics",
+            subtitle=self._safe_line_text("txt_subtitle", "").strip(),
             palette=self.cb_palette.currentText().lower().replace("-", "_"),
             show_grid=self.chk_grid.isChecked(),
             show_labels=self.chk_labels.isChecked(),
             show_error_bars=self._safe_check_state("chk_error_bars", False),
+            annotations=self._parse_annotations_spec(self._safe_line_text("txt_annotations", "")),
+            reference_lines=self._parse_reference_lines_spec(self._safe_line_text("txt_ref_lines", "")),
+            log_x=self._safe_check_state("chk_log_x", False),
+            log_y=self._safe_check_state("chk_log_y", False),
+            theme="light",
             width=680,
             height=400,
             extra_options=extra_opts,
         )
+
+    def _render_current_plot(self):
+        if not self.dataset:
+            return
+
+        plot_ds = self._filter_dataset_for_plot(self.dataset)
+        config = self._build_active_plot_config()
+        self._last_plot_config = config
 
         self._sync_shelf_badges()
         svg = TableauPlotterEngine.render_svg(plot_ds, config)
@@ -3227,13 +3394,73 @@ class DataStudioWidget(QWidget):
         file_path, _ = QFileDialog.getSaveFileName(self, "Export 600-DPI PNG", "plot_600dpi.png", "PNG Files (*.png)")
         if file_path:
             try:
-                info = TableauPlotterEngine.export_png_600dpi(self._last_rendered_svg, file_path, dpi=600)
+                info = TableauPlotterEngine.export_png_600dpi(
+                    self._last_rendered_svg,
+                    file_path,
+                    dpi=600,
+                    dataset=self._filter_dataset_for_plot(self.dataset) if self.dataset is not None else None,
+                    config=self._last_plot_config,
+                )
                 QMessageBox.information(
                     self, "Exported 600-DPI PNG",
                     f"Saved 600-DPI PNG ({info['width_px']}x{info['height_px']} px, {info['backend']}):\n{file_path}"
                 )
             except Exception as exc:
                 QMessageBox.critical(self, "PNG Export Error", f"Failed to export 600-DPI PNG:\n{exc}")
+
+    def export_current_plot_pdf(self, file_path: str) -> Optional[Dict[str, Any]]:
+        """Export the active publication plot as a Type-42 TrueType vector PDF."""
+        if self.dataset is None or not PublicationPlotterEngine.is_available():
+            return None
+        cfg = self._last_plot_config or self._build_active_plot_config()
+        plot_ds = self._filter_dataset_for_plot(self.dataset)
+        return PublicationPlotterEngine.export_pdf(plot_ds, cfg, file_path)
+
+    def _on_save_pdf_dialog(self) -> None:
+        if self.dataset is None:
+            return
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export Vector PDF (Type-42)", "publication_plot.pdf", "PDF Files (*.pdf)")
+        if file_path:
+            try:
+                self.export_current_plot_pdf(file_path)
+                QMessageBox.information(self, "Exported Vector PDF", f"Saved Type-42 vector PDF:\n{file_path}")
+            except Exception as exc:
+                log_suppressed(logger, f"Failed exporting vector PDF to {file_path}", exc)
+                QMessageBox.critical(self, "PDF Export Error", f"Failed to export vector PDF:\n{exc}")
+
+    def open_editable_matplotlib_code(self, multi_panel: bool = False) -> str:
+        """
+        Generate self-contained runnable Matplotlib/Seaborn Python code for the active
+        figure (or multi-panel GridSpec tray), emit ``open_code_requested``, and load it
+        into the local Python script editor for immediate customization.
+        """
+        code = ""
+        if multi_panel and self._panel_tray:
+            specs = self._build_tray_panel_specs()
+            if specs:
+                layout_key = self._composer_layout_key()
+                size_text = self._safe_combo_text("cb_composer_size", "Default (Auto px)")
+                w_mm, h_mm = JOURNAL_WIDTH_PRESETS_MM.get(size_text, (170.0, 125.0))
+                code = PublicationPlotterEngine.generate_multi_panel_python_code(
+                    specs,
+                    layout=layout_key,
+                    width_mm=w_mm,
+                    height_mm=h_mm,
+                    suptitle=self._safe_line_text("txt_title", "").strip(),
+                )
+        if not code:
+            if self.dataset is None:
+                return ""
+            cfg = self._last_plot_config or self._build_active_plot_config()
+            plot_ds = self._filter_dataset_for_plot(self.dataset)
+            code = PublicationPlotterEngine.generate_python_code(plot_ds, cfg)
+
+        if hasattr(self, "txt_script_editor"):
+            self.txt_script_editor.setPlainText(code)
+        if hasattr(self, "cb_script_lang"):
+            self.cb_script_lang.setCurrentText("Python")
+        self.open_code_requested.emit(code)
+        return code
 
     # ==========================================================================
     # Interactive Custom Multi-Panel Figure Composer (Tab 2 Drawer)
@@ -3299,10 +3526,13 @@ class DataStudioWidget(QWidget):
             ctype = entry.get("chart_type", "")
             title = entry.get("title", "Untitled Plot")
             ds_name = entry.get("dataset_name", "")
+            rs = int(entry.get("rowspan", 1))
+            cs = int(entry.get("colspan", 1))
+            span_tag = f" ({rs}x{cs})" if (rs > 1 or cs > 1) else ""
             meta = f"{ctype} — {title}" if ctype else title
             if ds_name:
                 meta = f"{meta} [{ds_name}]"
-            lst.addItem(f"[{lbl}] {meta}")
+            lst.addItem(f"[{lbl}]{span_tag} {meta}")
         lst.blockSignals(False)
 
         target_row = prev_row if select_row is None else select_row
@@ -3313,8 +3543,13 @@ class DataStudioWidget(QWidget):
         else:
             lst.setCurrentRow(count - 1)
 
-    def add_current_plot_to_composer(self, label: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """Captures the active rendered plot (``self.last_svg``) into ``self._panel_tray``."""
+    def add_current_plot_to_composer(
+        self,
+        label: Optional[str] = None,
+        rowspan: Optional[int] = None,
+        colspan: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Captures the active rendered plot (``self.last_svg`` + PanelSpec metadata) into ``self._panel_tray``."""
         if not self.last_svg and self.dataset is not None:
             self._render_current_plot()
         if not self.last_svg:
@@ -3325,6 +3560,17 @@ class DataStudioWidget(QWidget):
         custom_label = str(label).strip() if (label is not None and str(label).strip()) else ""
         is_auto = not bool(custom_label)
         panel_label = custom_label or chr(ord("A") + (len(self._panel_tray) % 26))
+        try:
+            rs = max(1, int(rowspan if rowspan is not None else (self._safe_combo_text("cb_panel_rowspan", "1") or "1")))
+        except ValueError:
+            rs = 1
+        try:
+            cs = max(1, int(colspan if colspan is not None else (self._safe_combo_text("cb_panel_colspan", "1") or "1")))
+        except ValueError:
+            cs = 1
+
+        cfg_snapshot = self._last_plot_config or (self._build_active_plot_config() if self.dataset is not None else None)
+        ds_snapshot = self._filter_dataset_for_plot(self.dataset) if self.dataset is not None else None
 
         entry: Dict[str, Any] = {
             "label": panel_label,
@@ -3332,6 +3578,10 @@ class DataStudioWidget(QWidget):
             "chart_type": self._safe_combo_text("cb_chart_type", "Bar Chart"),
             "svg": self.last_svg,
             "dataset_name": getattr(self.dataset, "name", "") if self.dataset is not None else "",
+            "rowspan": rs,
+            "colspan": cs,
+            "dataset": ds_snapshot,
+            "config": cfg_snapshot,
         }
         self._panel_tray.append(entry)
         self._panel_tray_auto_labels.append(is_auto)
@@ -3341,10 +3591,28 @@ class DataStudioWidget(QWidget):
         self._refresh_composer_list(select_row=len(self._panel_tray) - 1)
         if hasattr(self, "lbl_composer_status"):
             self.lbl_composer_status.setText(
-                f"Added Panel {entry['label']}: {entry['title']} ({entry['chart_type']})."
+                f"Added Panel {entry['label']}: {entry['title']} ({entry['chart_type']}, span {rs}x{cs})."
             )
         self._mark_dirty()
         return entry
+
+    def _build_tray_panel_specs(self) -> List[PanelSpec]:
+        """Build PanelSpec list from tray entries that carry live dataset + config snapshots."""
+        specs: List[PanelSpec] = []
+        for entry in self._panel_tray:
+            ds_obj = entry.get("dataset")
+            cfg_obj = entry.get("config")
+            if isinstance(ds_obj, TabularDataset) and cfg_obj is not None:
+                specs.append(
+                    PanelSpec(
+                        dataset=ds_obj,
+                        config=cfg_obj,
+                        label=str(entry.get("label", "")),
+                        rowspan=max(1, int(entry.get("rowspan", 1))),
+                        colspan=max(1, int(entry.get("colspan", 1))),
+                    )
+                )
+        return specs
 
     def move_composer_panel(self, delta: int, index: Optional[int] = None) -> bool:
         """Moves the selected (or indexed) panel up (``-1``) or down (``+1``) in the tray."""
@@ -3427,16 +3695,30 @@ class DataStudioWidget(QWidget):
             else (self._safe_line_text("txt_title", "").strip() or "Multi-Panel Composite Figure")
         )
 
-        composite_svg = TableauPlotterEngine.render_multi_panel_svg(
-            self._panel_tray,
-            cols=ncols,
-            title=composite_title,
-            width_mm=width_mm,
-            height_mm=height_mm,
-            layout_preset=layout_key,
-            journal_size=size_text if size_text in JOURNAL_WIDTH_PRESETS_MM else None,
-            subtitle=subtitle,
-        )
+        has_custom_spans = any(int(p.get("rowspan", 1)) > 1 or int(p.get("colspan", 1)) > 1 for p in self._panel_tray)
+        specs = self._build_tray_panel_specs()
+        if has_custom_spans and len(specs) == len(self._panel_tray) and PublicationPlotterEngine.is_available():
+            composite_svg = str(
+                PublicationPlotterEngine.render_multi_panel(
+                    specs,
+                    layout=layout_key,
+                    width_mm=float(width_mm) if width_mm else 170.0,
+                    height_mm=float(height_mm) if height_mm else 125.0,
+                    suptitle=composite_title,
+                    output_format="svg",
+                )
+            )
+        else:
+            composite_svg = TableauPlotterEngine.render_multi_panel_svg(
+                self._panel_tray,
+                cols=ncols,
+                title=composite_title,
+                width_mm=width_mm,
+                height_mm=height_mm,
+                layout_preset=layout_key,
+                journal_size=size_text if size_text in JOURNAL_WIDTH_PRESETS_MM else None,
+                subtitle=subtitle,
+            )
         self.last_svg = composite_svg
         if hasattr(self, "plot_preview"):
             self.plot_preview.set_svg(composite_svg, html_wrapper=self._wrap_plot_html(composite_svg))
@@ -3636,26 +3918,11 @@ class DataStudioWidget(QWidget):
             self.txt_math_input.setPlainText(f"variable = {y_col}\nsubgroup_size = 5")
         elif "Statistica Principal Component Analysis" in preset:
             self.txt_math_input.setPlainText(f"variables = {', '.join(num_cols[:5])}")
-        elif "Excel Financial Analysis" in preset:
-            self.txt_math_input.setPlainText("rate = 0.05 / 12\nnper = 360\npv = 250000\ncash_flows = [-250000, 15000, 20000, 30000, 45000, 60000]")
-        elif "Linear Programming Simplex" in preset:
-            self.txt_math_input.setPlainText(
-                "# Minimize: c^T x  subject to: A_ub x <= b_ub, x >= 0\n"
-                "c = [-3.0, -2.0]\n"
-                "A_ub = [[1.0, 1.0], [2.0, 1.0]]\n"
-                "b_ub = [4.0, 5.0]"
-            )
-        elif "Matrix Equation Linear Solver" in preset:
-            self.txt_math_input.setPlainText(
-                "# Solve A x = b\n"
-                "A = [[4.0, 7.0], [2.0, 6.0]]\n"
-                "b = [19.0, 14.0]"
-            )
-        elif "Custom Mathematical Script" in preset:
+        elif "Safe Arithmetic" in preset:
             self.txt_math_input.setPlainText(
                 "# Safe Literal / Arithmetic Calculator (arbitrary code execution disabled)\n"
-                "# Enter either a numeric arithmetic expression (e.g., (12.5 + 7.5) / 4)\n"
-                "# or JSON / key = literal parameters, or select a structured preset above.\n"
+                "# Enter a numeric arithmetic expression (e.g., (12.5 + 7.5) / 4)\n"
+                "# or JSON / key = literal parameters, or select a statistical test above.\n"
                 "(12.5 + 7.5) / 4"
             )
 
@@ -3965,74 +4232,6 @@ class DataStudioWidget(QWidget):
                     report_lines.append(f"{v_name:<16} {loads}")
                 report_lines.append("================================================================================")
                 report = "\n".join(report_lines)
-
-            elif "Excel Financial Analysis" in preset:
-                params = self._parse_safe_params(raw_input)
-                rate = float(params.get("rate", 0.05 / 12))
-                discount_rate = float(params.get("discount_rate", rate))
-                nper = int(params.get("nper", 360))
-                pv = float(params.get("pv", 250000))
-                cfs = params.get("cash_flows", [-250000, 15000, 20000, 30000, 45000, 60000])
-                if not isinstance(cfs, (list, tuple)) or not cfs:
-                    raise ValueError("cash_flows must be a non-empty list of numbers.")
-                cfs_num = [float(x) for x in cfs]
-                pmt = ExcelEngine.PMT(rate, nper, pv)
-                npv = cfs_num[0] + sum(val / ((1.0 + discount_rate) ** t) for t, val in enumerate(cfs_num[1:], 1))
-                irr = ExcelEngine.IRR(cfs_num)
-                report = (
-                    f"================================================================================\n"
-                    f"Excel Financial Modeling & Valuation Analysis\n"
-                    f"================================================================================\n"
-                    f"Loan Payment (PMT):        ${abs(pmt):,.2f} per period (Rate={rate*100:.2f}%, nper={nper})\n"
-                    f"Total Loan Cost:           ${abs(pmt)*nper:,.2f} (Total Interest = ${abs(pmt)*nper - pv:,.2f})\n"
-                    f"--------------------------------------------------------------------------------\n"
-                    f"Cash Flows:                {cfs_num}\n"
-                    f"Net Present Value (NPV):   ${npv:,.2f} (Discount Rate = {discount_rate*100:.2f}%)\n"
-                    f"Internal Rate of Return:   {irr*100:.2f}%\n"
-                    f"Decision Rule:             {'Accept Project (NPV > 0 and IRR > Discount Rate)' if npv > 0 else 'Reject Project (NPV <= 0)'}\n"
-                    f"================================================================================"
-                )
-
-            elif "Linear Programming Simplex" in preset:
-                params = self._parse_safe_params(raw_input)
-                c = params.get("c", [-3.0, -2.0])
-                a_ub = params.get("A_ub", params.get("a_ub", [[1.0, 1.0], [2.0, 1.0]]))
-                b_ub = params.get("b_ub", [4.0, 5.0])
-                a_eq = params.get("A_eq", params.get("a_eq"))
-                b_eq = params.get("b_eq")
-                maximize = bool(params.get("maximize", False))
-                sol = SimplexLPSolver.solve(
-                    c=c, a_ub=a_ub, b_ub=b_ub, a_eq=a_eq, b_eq=b_eq, maximize=maximize
-                )
-                report = (
-                    f"================================================================================\n"
-                    f"Linear Programming Solution (Primal Two-Phase Simplex)\n"
-                    f"================================================================================\n"
-                    f"Optimization Status:  {sol.status}\n"
-                    f"Iterations:           {sol.iterations}\n"
-                    f"Optimal Objective:    {sol.fun:.6f}\n"
-                    f"Optimal Variables:    {', '.join(f'x_{i+1} = {val:.6f}' for i, val in enumerate(sol.x))}\n"
-                    f"Slack Variables:      {', '.join(f's_{i+1} = {val:.6f}' for i, val in enumerate(sol.slack))}\n"
-                    f"Shadow Prices (Dual): {', '.join(f'y_{i+1} = {val:.6f}' for i, val in enumerate(sol.shadow_prices))}\n"
-                    f"================================================================================"
-                )
-
-            elif "Matrix Equation Linear Solver" in preset:
-                params = self._parse_safe_params(raw_input)
-                A = params.get("A", [[4.0, 7.0], [2.0, 6.0]])
-                b = params.get("b", [19.0, 14.0])
-                x = MatrixEngine.solve_linear_system(A, b)
-                det = MatrixEngine.determinant(A)
-                inv = MatrixEngine.inverse(A)
-                report = (
-                    f"================================================================================\n"
-                    f"Linear System Solution (A x = b)\n"
-                    f"================================================================================\n"
-                    f"Solution Vector x:   {', '.join(f'x_{i+1} = {val:.6f}' for i, val in enumerate(x))}\n"
-                    f"Determinant det(A):  {det:.6f}\n"
-                    f"Matrix Inverse A^-1: {inv}\n"
-                    f"================================================================================"
-                )
 
             else:
                 # Safe mode: NEVER execute arbitrary Python code. Support literal arithmetic or JSON/key-value inspection.

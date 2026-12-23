@@ -68,8 +68,11 @@ The following core application modules, bundled runtimes, and Python dependencie
 - **pypdf** (PDF inspection, page verification & annotation extraction) — **BSD-3-Clause**
 - **lxml** (fast XML/OOXML processing) — **BSD-3-Clause**
 - **Python-Markdown (`markdown`)** (Markdown-to-HTML rendering) — **BSD-3-Clause**
-- **NumPy (`numpy`)** (optional numerical computing) — **BSD-3-Clause**
-- **SciPy (`scipy`)** (optional statistical computing) — **BSD-3-Clause**
+- **NumPy (`numpy`)** (optional scientific array & numerical computing) — **BSD-3-Clause** (<https://numpy.org/doc/stable/license.html>)
+- **SciPy (`scipy`)** (optional statistical & scientific computing) — **BSD-3-Clause** (<https://scipy.org/>)
+- **Pandas (`pandas`)** (optional tabular data analysis & manipulation) — **BSD-3-Clause** (<https://pandas.pydata.org/>)
+- **Matplotlib (`matplotlib`)** (optional publication vector plotting engine) — **PSF-based / BSD-compatible** (<https://matplotlib.org/stable/users/project/license.html>)
+- **Seaborn (`seaborn`)** (optional statistical visualization built on Matplotlib) — **BSD-3-Clause** (<https://github.com/mwaskom/seaborn/blob/master/LICENSE.md>)
 - **Inno Setup** (Windows per-user setup wizard compiler, `installer/setup.iss`) — **Inno Setup License (Modified BSD-style permissive)**
 - **defusedxml** (XXE-hardened XML parser) — **PSF-2.0**
 - **Pillow** (image processing & icon generation) — **MIT-CMU (HPND)**

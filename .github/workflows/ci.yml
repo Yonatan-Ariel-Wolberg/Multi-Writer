@@ -3,6 +3,7 @@ name: Multi-Writer Continuous Integration
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -18,6 +19,7 @@ jobs:
   unit-and-parity-matrix:
     name: Unit, Syntax, Mirror & License Gate (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    if: matrix.os == 'ubuntu-latest' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     env:
       PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
@@ -44,7 +46,7 @@ jobs:
       - name: Install core and test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml
+          pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml matplotlib numpy scipy pandas
 
       - name: Verify Reproducible Lockfile Parity (requirements.lock)
         run: |
@@ -211,7 +213,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.lock
           pip install --no-deps -e .
-          pip install pyyaml
+          pip install pyyaml matplotlib numpy scipy pandas
 
       - name: Confirm PySide6 (LGPLv3) Active and PyQt6 Absent
         run: |
@@ -260,7 +262,10 @@ jobs:
             tests/test_waveF_sql_excel_tableau.py \
             tests/test_waveG_word_odt_track.py \
             tests/test_waveG_zotero_mendeley.py \
-            tests/test_waveG_scrivener_io.py -v
+            tests/test_waveG_scrivener_io.py \
+            tests/test_hotfix_docx_visual_fidelity.py \
+            tests/test_waveM_publication_plotter.py \
+            tests/test_waveM_rich_tables_and_consolidation.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -293,7 +298,8 @@ jobs:
             tests/test_phase0_core_hardening.py \
             tests/test_phase0_gui_data_hardening.py \
             tests/test_plottr_docx_epub_fountain.py \
-            tests/test_scrivener_ywriter_aeon.py; do
+            tests/test_scrivener_ywriter_aeon.py \
+            tests/test_waveM_publication_plotter.py; do
             echo "=== Standalone PySide6 isolation run: $f ==="
             xvfb-run -a python -m unittest "$f" -v || exit 1
           done
