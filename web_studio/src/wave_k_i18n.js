@@ -71,21 +71,26 @@
             ["insp_ai", "Offline AI", "IA sin conexión", "IA hors ligne", "Offline-KI", "الذكاء المحلي", "בינה מקומית"],
             ["insp_assets", "Assets", "Recursos", "Ressources", "Dateien", "الأصول", "נכסים"],
 
-            // ALL 14 Workspace Sub-Tabs
-            ["tab_markdown", "Markdown", "Markdown", "Markdown", "Markdown", "ماركداون", "Markdown"],
-            ["tab_latex", "LaTeX / Overleaf", "LaTeX / Overleaf", "LaTeX / Overleaf", "LaTeX / Overleaf", "لاتك / أوفرليف", "LaTeX / Overleaf"],
-            ["tab_docx", "Word (.docx)", "Word (.docx)", "Word (.docx)", "Word (.docx)", "وورد (.docx)", "Word (.docx)"],
-            ["tab_chapters", "Scrivenings & Scenes", "Escenas y capítulos", "Scènes et chapitres", "Szenen & Kapitel", "الفصول والمشاهد", "סצנות ופרקים"],
-            ["tab_slides", "Slides (.pptx)", "Diapositivas (.pptx)", "Diapositives (.pptx)", "Folien (.pptx)", "الشرائح (.pptx)", "שקופיות (.pptx)"],
-            ["tab_corkboard", "Corkboard", "Tablero de notas", "Tableau liège", "Pinnwand", "لوحة البطاقات", "לוח שעם"],
-            ["tab_plottr", "Plottr Timeline", "Línea temporal Plottr", "Chronologie Plottr", "Plottr-Zeitachse", "الخط الزمني", "ציר זמן Plottr"],
-            ["tab_snowflake", "Snowflake", "Copo de nieve", "Flocon", "Schneeflocke", "ندفة الثلج", "פתית שלג"],
-            ["tab_zotero", "Zotero / BibTeX Library", "Biblioteca Zotero / BibTeX", "Bibliothèque Zotero / BibTeX", "Zotero- / BibTeX-Bibliothek", "مكتبة Zotero / BibTeX", "ספריית Zotero / BibTeX"],
-            ["tab_datastudio", "Data Studio & Plots", "Estudio de datos y gráficos", "Studio de données", "Datenstudio & Diagramme", "استوديو البيانات والرسوم", "סטודיו נתונים וגרפים"],
-            ["tab_notebook", "Notebook (.ipynb)", "Cuaderno (.ipynb)", "Carnet (.ipynb)", "Notizbuch (.ipynb)", "دفتر الكود (.ipynb)", "מחברת (.ipynb)"],
-            ["tab_knime", "KNIME DAG Pipeline", "Flujo DAG KNIME", "Pipeline DAG KNIME", "KNIME-DAG-Pipeline", "خط أنابيب KNIME", "צינור KNIME DAG"],
-            ["tab_assetshelf", "Figures & Tables Shelf", "Estante de figuras y tablas", "Figures et tableaux", "Abbildungen & Tabellen", "رف الأشكال والجداول", "מדף איורים וטבלאות"],
-            ["tab_diff", "Diff & Version History", "Diferencias e historial", "Diff et historique", "Diff & Versionsverlauf", "المقارنة وسجل الإصدارات", "השוואה והיסטוריית גרסאות"],
+            // ALL 14 Workspace Sub-Tabs (Proprietary Module Taxonomy — Localized Across All 6 Locales)
+            ["tab_markdown", "InkFlow", "Editor InkFlow", "Éditeur InkFlow", "InkFlow-Editor", "محرر InkFlow", "עורך InkFlow"],
+            ["tab_latex", "Typeset Studio", "Estudio Typeset", "Studio Typeset", "Typeset-Studio", "استوديو Typeset", "סטודיו Typeset"],
+            ["tab_docx", "Folio Canvas", "Lienzo Folio", "Toile Folio", "Folio-Leinwand", "لوحة Folio", "קנבס Folio"],
+            ["tab_chapters", "CastBook", "Escenas CastBook", "Scènes CastBook", "CastBook-Szenen", "سجل CastBook", "ספר CastBook"],
+            ["tab_slides", "SlideCraft", "Diapos SlideCraft", "Diapos SlideCraft", "SlideCraft-Folien", "استوديو SlideCraft", "סטודיו SlideCraft"],
+            ["tab_corkboard", "QuillBinder", "Tablero QuillBinder", "Tableau QuillBinder", "QuillBinder-Pinnwand", "لوحة QuillBinder", "לוח QuillBinder"],
+            ["tab_plottr", "ArcBoard", "Tablero ArcBoard", "Tableau ArcBoard", "ArcBoard-Zeitachse", "لوحة ArcBoard", "ציר ArcBoard"],
+            ["tab_snowflake", "FractalPlan", "Guía FractalPlan", "Plan FractalPlan", "FractalPlan-Assistent", "مخطط FractalPlan", "תכנון FractalPlan"],
+            ["tab_zotero", "CiteVault", "Bóveda CiteVault", "Coffre CiteVault", "CiteVault-Bibliothek", "خزنة CiteVault", "כספת CiteVault"],
+            ["tab_datastudio", "GridCalc & VectorPlot", "GridCalc y VectorPlot", "GridCalc et VectorPlot", "GridCalc & VectorPlot-Daten", "GridCalc وVectorPlot", "GridCalc ו-VectorPlot"],
+            ["tab_notebook", "LabBench", "Cuaderno LabBench", "Carnet LabBench", "LabBench-Notizbuch", "مختبر LabBench", "מעבדת LabBench"],
+            ["tab_knime", "DataLoom", "Flujo DataLoom", "Pipeline DataLoom", "DataLoom-Pipeline", "خط DataLoom", "צינור DataLoom"],
+            ["tab_assetshelf", "TabulaPress Shelf", "Estante TabulaPress", "Étagère TabulaPress", "TabulaPress-Ablage", "رف TabulaPress", "מדף TabulaPress"],
+            ["tab_diff", "ChronoDiff", "Cambios ChronoDiff", "Versions ChronoDiff", "ChronoDiff-Verlauf", "سجل ChronoDiff", "היסטוריית ChronoDiff"],
+            // Backward-compatible phrase aliases for legacy labels in translateWebPhrase()
+            ["alias_datastudio", "Data Studio & Plots", "Datos y gráficos", "Données et graphes", "Daten & Diagramme", "البيانات والرسوم", "נתונים ותרשימים"],
+            ["alias_chapters", "Scrivenings & Scenes", "Escenas y capítulos", "Scènes et chapitres", "Szenen & Kapitel", "المشاهد والفصول", "סצנות ופרקים"],
+            ["alias_slides", "Slides (.pptx)", "Diapositivas (.pptx)", "Diapos (.pptx)", "Folien (.pptx)", "الشرائح (.pptx)", "שקופיות (.pptx)"],
+            ["alias_notebook", "Notebook (.ipynb)", "Cuaderno (.ipynb)", "Carnet (.ipynb)", "Notizbuch (.ipynb)", "دفتر الكود (.ipynb)", "מחברת (.ipynb)"],
 
             // Editor Toolbars (Markdown, LaTeX, Word, Wave K)
             ["tb_bold", "Bold", "Negrita", "Gras", "Fett", "عريض", "מודגש"],
@@ -254,7 +259,24 @@
             ["m2_btn_create", "Create", "Crear", "Créer", "Erstellen", "إنشاء", "צור"],
             ["m2_btn_cancel", "Cancel", "Cancelar", "Annuler", "Abbrechen", "إلغاء", "ביטול"],
             ["m2_no_matches", "No matching project files.", "No se encontraron archivos.", "Aucun fichier correspondant.", "Keine passenden Dateien.", "لا توجد ملفات مطابقة.", "לא נמצאו קבצים תואמים."],
-            ["m2_rail_files_tooltip", "Project Files Explorer (Ctrl+Shift+E)", "Explorador de archivos del proyecto (Ctrl+Shift+E)", "Explorateur de fichiers du projet (Ctrl+Shift+E)", "Projektdatei-Explorer (Ctrl+Shift+E)", "مستكشف ملفات المشروع (Ctrl+Shift+E)", "סייר קובצי הפרויקט (Ctrl+Shift+E)"]
+            ["m2_rail_files_tooltip", "Atlas Explorer — Project Files (Ctrl+Alt+E)", "Atlas Explorer — Archivos del proyecto (Ctrl+Alt+E)", "Atlas Explorer — Fichiers du projet (Ctrl+Alt+E)", "Atlas Explorer — Projektdateien (Ctrl+Alt+E)", "Atlas Explorer — ملفات المشروع (Ctrl+Alt+E)", "Atlas Explorer — קובצי הפרויקט (Ctrl+Alt+E)"],
+
+            // Wave N: CareKit Setup/Uninstall Wizard, Insert Image, CipherGate, ShieldScan & Offline Doctor
+            ["wn_wizard_btn", "🧙 CareKit Setup & Uninstall Wizard", "🧙 Asistente CareKit de instalación", "🧙 Assistant CareKit d'installation", "🧙 CareKit Installations-Assistent", "🧙 معالج CareKit للتثبيت والإزالة", "🧙 אשף CareKit להתקנה והסרה"],
+            ["wn_wizard_title", "CareKit Interactive Setup & Graceful Uninstall Wizard", "Asistente interactivo CareKit de instalación y desinstalación", "Assistant interactif CareKit d'installation et désinstallation", "Interaktiver CareKit Installations- & Deinstallations-Assistent", "معالج CareKit التفاعلي للتثبيت والإزالة الآمنة", "אשף CareKit אינטראקטיבי להתקנה והסרה בטוחה"],
+            ["wn_insert_image_btn", "🖼 Insert Image", "🖼 Insertar imagen", "🖼 Insérer image", "🖼 Bild einfügen", "🖼 إدراج صورة", "🖼 הוסף תמונה"],
+            ["wn_insert_image_title", "Insert Image / Picture with LOF Header & Caption", "Insertar imagen con título LOF y leyenda", "Insérer une image avec titre LOF et légende", "Bild mit LOF-Kurztitel & Bildunterschrift einfügen", "إدراج صورة مع عنوان فهرس وتسمية توضيحية", "הוסף תמונה עם כותרת LOF וכיתוב"],
+            ["wn_ciphergate_btn", "🔒 CipherGate", "🔒 Bloqueo CipherGate", "🔒 Verrou CipherGate", "🔒 CipherGate-Sperre", "🔒 قفل CipherGate", "🔒 נעילת CipherGate"],
+            ["wn_ciphergate_title", "CipherGate — Project Password Gate (PBKDF2-SHA256)", "CipherGate — Contraseña de proyecto (PBKDF2-SHA256)", "CipherGate — Mot de passe projet (PBKDF2-SHA256)", "CipherGate — Projekt-Passwortsperre (PBKDF2-SHA256)", "CipherGate — بوابة كلمة مرور المشروع (PBKDF2-SHA256)", "CipherGate — נעילת סיסמת פרויקט (PBKDF2-SHA256)"],
+            ["wn_shieldscan_btn", "🎣 ShieldScan", "🎣 Escáner ShieldScan", "🎣 Analyse ShieldScan", "🎣 ShieldScan Phishing", "🎣 فاحص ShieldScan", "🎣 סורק ShieldScan"],
+            ["wn_shieldscan_title", "ShieldScan — Anti-Scammer Phishing & Deceptive Link Scanner", "ShieldScan — Escáner antiphishing y enlaces engañosos", "ShieldScan — Détecteur de liens malveillants et hameçonnage", "ShieldScan — Anti-Phishing- & Link-Scanner", "ShieldScan — فاحص الروابط الخادعة والتصيد الاحتيالي", "ShieldScan — סורק פישינג וקישורים מטעים"],
+            ["wn_doctor_btn", "🩺 CareKit Doctor", "🩺 Doctor CareKit", "🩺 Docteur CareKit", "🩺 CareKit-Doktor", "🩺 فاحص CareKit", "🩺 דוקטור CareKit"],
+            ["wn_doctor_title", "CareKit Offline Self-Troubleshooter & System Doctor", "Diagnóstico y doctor sin conexión CareKit", "Docteur hors ligne et dépannage CareKit", "CareKit Offline-Systemdoktor & Diagnose", "طبيب النظام CareKit للتشخيص دون اتصال", "דוקטור מערכת CareKit לאבחון לא מקוון"],
+            ["wn_copy_cmd", "📋 Copy Safe Command", "📋 Copiar comando seguro", "📋 Copier la commande sûre", "📋 Sicheren Befehl kopieren", "📋 نسخ الأمر الآمن", "📋 העתק פקודה בטוחה"],
+            ["wn_download_script", "⬇ Download Ready-to-Run Script", "⬇ Descargar script listo para ejecutar", "⬇ Télécharger le script prêt à l'emploi", "⬇ Fertiges Skript herunterladen", "⬇ تنزيل سكربت جاهز للتشغيل", "⬇ הורד סקריפט מוכן להרצה"],
+            ["wn_dry_run", "Dry-Run Preview (zero disk changes)", "Vista previa Dry-Run (sin cambios)", "Mode Dry-Run (aucune modification)", "Dry-Run-Vorschau (keine Änderungen)", "معاينة تجريبية (دون تعديل القرص)", "תצוגת ניסיון Dry-Run (ללא שינויים)"],
+            ["wn_keep_config", "Keep user config preferences on uninstall", "Conservar preferencias de usuario al desinstalar", "Conserver les préférences lors de la désinstallation", "Benutzerkonfiguration bei Deinstallation behalten", "الاحتفاظ بإعدادات المستخدم عند الإزالة", "שמור העדפות משתמש בעת ההסרה"],
+            ["wn_manuscript_safe", "Manuscript Safety Guarantee: Documents/Multi-Writer Projects is NEVER deleted.", "Garantía de manuscritos: Documents/Multi-Writer Projects NUNCA se elimina.", "Garantie manuscrits : Documents/Multi-Writer Projects n'est JAMAIS supprimé.", "Manuskript-Garantie: Documents/Multi-Writer Projects wird NIEMALS gelöscht.", "ضمان سلامة المخطوطات: لن يُحذف مجلد Documents/Multi-Writer Projects أبداً.", "התחייבות לבטיחות כתבי יד: התיקייה Documents/Multi-Writer Projects לעולם לא תימחק."]
         ]);
 
         // Hydrate WEB_I18N_CATALOG (all 6 locales) and build reverse English -> Locale phrase maps

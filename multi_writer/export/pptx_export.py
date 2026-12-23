@@ -48,6 +48,7 @@ import datetime
 import html as html_mod
 import io
 import os
+import posixpath
 import re
 import struct
 import tempfile
@@ -124,9 +125,14 @@ VALID_TRANSITIONS: Tuple[str, ...] = (
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _JPEG_MAGIC = b"\xff\xd8\xff"
+_MAX_PPTX_IMAGE_BYTES = 50 * 1024 * 1024
 _SUPPORTED_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".svg"})
 _REMOTE_URI_PREFIXES = ("http://", "https://", "data:", "file://", "ftp://")
-_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_XML_ILLEGAL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
+_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
 
 _FENCE_OPEN_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^\s`~]*)[ \t]*$")
 _SLIDE_RULE_RE = re.compile(r"^[ \t]*---+[ \t]*$")
@@ -148,7 +154,8 @@ _BULLET_LINE_RE = re.compile(r"^([ \t]*)[-*+][ \t]+(.*)$")
 _ORDERED_LINE_RE = re.compile(r"^([ \t]*)\d+[.)][ \t]+(.*)$")
 _COL_SPLIT_RE = re.compile(r"(?m)^[ \t]*(?:<!--\s*col(?:umn)?\s*-->|:::[ \t]*col(?:umn)?[ \t]*|\|\|\|)[ \t]*$", re.IGNORECASE)
 _INLINE_TOKEN_RE = re.compile(
-    r"(`[^`\n]+`|\*\*\*[^*\n]+?\*\*\*|\*\*[^*\n]+?\*\*|__[^_\n]+?__|\*[^*\n]+?\*|_[^_\n]+?_|\[[^\]]+\]\([^)]+\))"
+    r"(`[^`\n]+`|\*\*\*[^*\n]+?\*\*\*|\*\*[^*\n]+?\*\*|(?<![A-Za-z0-9_])__[^_\n]+?__(?![A-Za-z0-9_])|"
+    r"\*[^*\n]+?\*|(?<![A-Za-z0-9_])_[^_\n]+?_(?![A-Za-z0-9_])|\[[^\]]+\]\([^)]+\))"
 )
 
 
@@ -336,15 +343,55 @@ def _fit_box_emu(
 
 
 def _read_valid_svg_bytes(svg_path: str) -> Optional[bytes]:
-    """Read and validate an `.svg` file from disk, returning bytes or `None`."""
+    """Read, validate, and sanitize an `.svg` file (strips DTD/script/foreignObject/on*/external href)."""
     try:
-        if not svg_path or not os.path.isfile(svg_path) or os.path.getsize(svg_path) <= 0:
+        if not svg_path or not os.path.isfile(svg_path):
+            return None
+        fsize = os.path.getsize(svg_path)
+        if fsize <= 0 or fsize > _MAX_PPTX_IMAGE_BYTES:
             return None
         with open(svg_path, "rb") as fh:
-            raw = fh.read()
-        root = ET.fromstring(raw)
+            raw = fh.read(_MAX_PPTX_IMAGE_BYTES + 1)
+        if len(raw) > _MAX_PPTX_IMAGE_BYTES:
+            return None
+        text = _XML_ILLEGAL_RE.sub("", raw.decode("utf-8", errors="replace"))
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+            text = _SVG_DOCTYPE_RE.sub("", text)
+        root = ET.fromstring(text.encode("utf-8"))
         local = root.tag.split("}", 1)[-1].lower() if "}" in root.tag else root.tag.lower()
-        return raw if local == "svg" else None
+        if local != "svg":
+            return None
+        blocked = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+
+        def _clean(el: ET.Element) -> None:
+            for ch in list(el):
+                cl = ch.tag.split("}", 1)[-1].lower() if "}" in ch.tag else ch.tag.lower()
+                if cl in blocked:
+                    el.remove(ch)
+                else:
+                    _clean(ch)
+            for ak in list(el.attrib):
+                lk = ak.split("}", 1)[-1].lower() if "}" in ak else ak.lower()
+                val = _XML_ILLEGAL_RE.sub("", el.attrib[ak])
+                if lk.startswith("on"):
+                    del el.attrib[ak]
+                    continue
+                if lk in ("href", "src"):
+                    compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
+                    if compact.startswith("#") or re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
+                        el.attrib[ak] = val
+                    else:
+                        del el.attrib[ak]
+                    continue
+                if lk == "style" and _SVG_STYLE_EXT_URL_RE.search(val):
+                    el.attrib[ak] = _SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
+                    continue
+                el.attrib[ak] = val
+
+        _clean(root)
+        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+        return ET.tostring(root, encoding="utf-8", xml_declaration=False)
     except Exception as exc:
         log_suppressed(_logger, f"Invalid SVG file {svg_path!r}", exc)
         return None
@@ -423,28 +470,16 @@ def _resolve_image_asset(
 
     is_abs = os.path.isabs(cleaned) or bool(re.match(r"^[A-Za-z]:", cleaned))
 
-    if base_dir is not None:
-        real_root = os.path.realpath(os.path.abspath(base_dir))
-        cand = cleaned if is_abs else os.path.join(real_root, norm_slashes)
-        if not _is_within_root(cand, real_root):
-            _logger.warning("Blocked out-of-root slide image path (LFI protection): %r", raw_target)
-            return None, None
-        if not os.path.isfile(cand):
-            return None, None
-        _, ext = os.path.splitext(cand)
-        ext_low = ext.lower()
-        if ext_low not in _SUPPORTED_IMAGE_EXTS:
-            return None, None
-        real_primary = os.path.realpath(cand)
-        if ext_low == ".svg":
-            return real_primary, real_primary
-        sib_svg = os.path.splitext(cand)[0] + ".svg"
-        if _is_within_root(sib_svg, real_root) and os.path.isfile(sib_svg):
-            return real_primary, os.path.realpath(sib_svg)
-        return real_primary, None
+    # Fail closed on local filesystem reads whenever base_dir is None (blocks LFI in export & preview)
+    if base_dir is None:
+        _logger.warning("Blocked local slide image read with base_dir=None (LFI protection): %r", raw_target)
+        return None, None
 
-    # No base_dir constraint: resolve existing local file safely (still blocking `..` and escaping sibling symlinks)
-    cand = cleaned if is_abs else os.path.abspath(norm_slashes)
+    real_root = os.path.realpath(os.path.abspath(base_dir))
+    cand = cleaned if is_abs else os.path.join(real_root, norm_slashes)
+    if not _is_within_root(cand, real_root):
+        _logger.warning("Blocked out-of-root slide image path (LFI protection): %r", raw_target)
+        return None, None
     if not os.path.isfile(cand):
         return None, None
     _, ext = os.path.splitext(cand)
@@ -454,9 +489,8 @@ def _resolve_image_asset(
     real_primary = os.path.realpath(cand)
     if ext_low == ".svg":
         return real_primary, real_primary
-    primary_dir = os.path.dirname(real_primary)
     sib_svg = os.path.splitext(cand)[0] + ".svg"
-    if os.path.isfile(sib_svg) and _is_within_root(sib_svg, primary_dir):
+    if _is_within_root(sib_svg, real_root) and os.path.isfile(sib_svg):
         return real_primary, os.path.realpath(sib_svg)
     return real_primary, None
 
@@ -1006,16 +1040,20 @@ def _build_table_frame_xml(
         for r in clean_rows
     ]
 
-    # Compute proportional column widths based on max text lengths
+    # Compute proportional column widths that ALWAYS sum strictly to cx (even on many-column tables)
     col_weights: List[float] = []
     for c in range(num_cols):
         max_len = max(len(row[c]) for row in norm_rows)
         col_weights.append(float(max(6, min(42, max_len))))
     total_w = sum(col_weights) or float(num_cols)
-    col_emus = [max(457200, int(round(cx * (w / total_w)))) for w in col_weights]
-    # Reconcile rounding remainder on last column
+    min_col_w = min(457200, max(91440, cx // max(1, num_cols)))
+    col_emus = [max(min_col_w, int(round(cx * (w / total_w)))) for w in col_weights]
+    cur_sum = sum(col_emus)
+    if cur_sum > cx and cur_sum > 0:
+        scale_c = cx / float(cur_sum)
+        col_emus = [max(1, int(round(w * scale_c))) for w in col_emus]
     diff = cx - sum(col_emus)
-    col_emus[-1] = max(457200, col_emus[-1] + diff)
+    col_emus[-1] = max(1, col_emus[-1] + diff)
 
     num_rows = len(norm_rows)
     row_h = max(320000, min(640000, cy // max(1, num_rows)))
@@ -1560,6 +1598,87 @@ def _split_two_columns(text: str) -> Tuple[str, str]:
 class PptxExporter:
     """Pure-Python MIT OOXML `.pptx` exporter, importer, Markdown bridge, and previewer."""
 
+    MAX_PPTX_FILES = 2_000
+    MAX_PPTX_MEMBER_BYTES = 50 * 1024 * 1024     # 50 MB per single XML/media member
+    MAX_PPTX_TOTAL_BYTES = 100 * 1024 * 1024     # 100 MB cumulative archive ceiling
+    MAX_PPTX_COMPRESSION_RATIO = 100.0
+
+    @classmethod
+    def _validate_pptx_archive(cls, zf: zipfile.ZipFile) -> None:
+        """Enforce Zip-Slip, symlink, and Zip-Bomb limits on an incoming `.pptx` archive."""
+        infos = zf.infolist()
+        if len(infos) > cls.MAX_PPTX_FILES:
+            raise ValueError(
+                f"PPTX archive contains too many entries ({len(infos)} > {cls.MAX_PPTX_FILES})."
+            )
+        total_claimed = 0
+        for info in infos:
+            raw_name = info.filename
+            if "\x00" in raw_name:
+                raise ValueError(f"Unsafe NUL byte in PPTX archive member: {raw_name!r}")
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                raise ValueError(f"Unsafe symlink entry in PPTX archive: {raw_name!r}")
+            norm_slashes = raw_name.replace("\\", "/")
+            if norm_slashes.startswith("/") or re.match(r"^[A-Za-z]:", norm_slashes):
+                raise ValueError(f"Zip-Slip blocked (absolute archive path): {raw_name!r}")
+            segments = [seg for seg in norm_slashes.split("/") if seg]
+            if ".." in segments or (segments and posixpath.normpath("/".join(segments)).startswith("..")):
+                raise ValueError(f"Zip-Slip blocked (parent traversal path): {raw_name!r}")
+            if info.file_size > cls.MAX_PPTX_MEMBER_BYTES:
+                raise ValueError(
+                    f"PPTX member {raw_name!r} exceeds safe member limit ({info.file_size} bytes)."
+                )
+            total_claimed += max(0, info.file_size)
+            if total_claimed > cls.MAX_PPTX_TOTAL_BYTES:
+                raise ValueError(
+                    f"PPTX archive uncompressed size exceeds safe total limit ({cls.MAX_PPTX_TOTAL_BYTES} bytes)."
+                )
+            if info.file_size > 256 * 1024 and info.compress_size > 0:
+                ratio = info.file_size / float(info.compress_size)
+                if ratio > cls.MAX_PPTX_COMPRESSION_RATIO:
+                    raise ValueError(
+                        f"Zip-Bomb suspected in PPTX member {raw_name!r} (compression ratio {ratio:.1f}x)."
+                    )
+
+    @classmethod
+    def _read_zip_member_bounded(
+        cls,
+        zf: zipfile.ZipFile,
+        member: str,
+        max_bytes: Optional[int] = None,
+        total_budget: Optional[List[int]] = None,
+    ) -> bytes:
+        """Stream-read a PPTX archive member enforcing per-member, cumulative, and ratio caps."""
+        cap = cls.MAX_PPTX_MEMBER_BYTES if max_bytes is None else int(max_bytes)
+        info = zf.getinfo(member)
+        if info.file_size > cap:
+            raise ValueError(f"PPTX member {member!r} exceeds safe byte limit ({cap} bytes).")
+        chunks: List[bytes] = []
+        total = 0
+        with zf.open(info, "r") as stream:
+            while True:
+                buf = stream.read(65536)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > cap:
+                    raise ValueError(
+                        f"PPTX member {member!r} exceeded streaming decompression limit ({cap} bytes)."
+                    )
+                if total_budget is not None:
+                    total_budget[0] += len(buf)
+                    if total_budget[0] > cls.MAX_PPTX_TOTAL_BYTES:
+                        raise ValueError(
+                            f"PPTX archive exceeded cumulative decompression limit ({cls.MAX_PPTX_TOTAL_BYTES} bytes)."
+                        )
+                if total > 256 * 1024 and info.compress_size > 0:
+                    if (total / float(info.compress_size)) > cls.MAX_PPTX_COMPRESSION_RATIO:
+                        raise ValueError(
+                            f"Zip-Bomb suspected during streaming read of PPTX member {member!r}."
+                        )
+                chunks.append(buf)
+        return b"".join(chunks)
+
     THEMES: Dict[str, Dict[str, str]] = {
         "academic_light": {
             "label": "Academic Light",
@@ -2064,6 +2183,10 @@ class PptxExporter:
         base_dir: Optional[str] = None,
     ) -> str:
         """Compile a sequence of `SlideItem` objects into a standards-compliant OOXML `.pptx` file."""
+        if not output_path or not str(output_path).strip():
+            raise ValueError("Output path must not be empty.")
+        if os.path.isdir(output_path):
+            raise ValueError(f"Output path is a directory: {output_path!r}")
         slide_list = list(slides) if slides else [
             SlideItem(title=title or "Presentation", subtitle=author, layout="title")
         ]
@@ -2192,7 +2315,17 @@ class PptxExporter:
             for media_path, media_bytes in media_parts.items():
                 zf.writestr(media_path, media_bytes)
 
-        atomic_write_bytes(output_path, zip_buf.getvalue())
+        # Verify-before-overwrite: check ZIP CRC integrity and parse every XML/rels part before replacing disk file
+        pptx_payload = zip_buf.getvalue()
+        with zipfile.ZipFile(io.BytesIO(pptx_payload), "r") as check_zf:
+            bad_member = check_zf.testzip()
+            if bad_member is not None:
+                raise ValueError(f"Generated PPTX failed ZIP integrity check on member: {bad_member}")
+            for member_name in check_zf.namelist():
+                if member_name.lower().endswith((".xml", ".rels")):
+                    ET.fromstring(check_zf.read(member_name))
+
+        atomic_write_bytes(output_path, pptx_payload)
         return output_path
 
     @classmethod
@@ -2230,8 +2363,17 @@ class PptxExporter:
                         return rid_png, rid_svg, w, h, descr
                 else:
                     try:
+                        if os.path.getsize(primary_path) > _MAX_PPTX_IMAGE_BYTES:
+                            return None
                         with open(primary_path, "rb") as fh:
-                            raw_img = fh.read()
+                            raw_img = fh.read(_MAX_PPTX_IMAGE_BYTES + 1)
+                        if not raw_img or len(raw_img) > _MAX_PPTX_IMAGE_BYTES:
+                            return None
+                        # Enforce magic-byte validation so non-images renamed .png/.jpg are rejected
+                        if ext_low == "png" and not raw_img.startswith(_PNG_MAGIC):
+                            return None
+                        if ext_low in ("jpg", "jpeg") and not raw_img.startswith(_JPEG_MAGIC):
+                            return None
                         if raw_img:
                             w, h = _probe_image_dimensions(raw_img, ext_low)
                             raster_target = register_media(raw_img, ext_low, prefix="image")
@@ -2587,8 +2729,9 @@ class PptxExporter:
         transition_xml = _build_transition_xml(slide.transition, slide.transition_ms)
         timing_xml = ""
         if slide.bullet_reveal:
-            eff_targets = body_anim_targets or ([(fallback_text_sid, 1)] if fallback_text_sid else [(2, 1)])
-            timing_xml = _build_bullet_reveal_timing_xml(eff_targets)
+            eff_targets = body_anim_targets or ([(fallback_text_sid, 1)] if fallback_text_sid else [])
+            if eff_targets:
+                timing_xml = _build_bullet_reveal_timing_xml(eff_targets)
 
         slide_xml = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -2627,19 +2770,23 @@ class PptxExporter:
 
         slides: List[SlideItem] = []
         with zipfile.ZipFile(pptx_path, "r") as zf:
+            cls._validate_pptx_archive(zf)
             names = set(zf.namelist())
-            ordered_slide_paths = cls._resolve_ordered_slide_paths(zf, names)
+            total_budget = [0]
+            ordered_slide_paths = cls._resolve_ordered_slide_paths(zf, names, total_budget=total_budget)
 
             for idx, slide_member in enumerate(ordered_slide_paths, start=1):
                 if slide_member not in names:
                     continue
                 try:
-                    slide_root = ET.fromstring(zf.read(slide_member))
+                    slide_root = ET.fromstring(
+                        cls._read_zip_member_bounded(zf, slide_member, total_budget=total_budget)
+                    )
                 except ET.ParseError as exc:
                     log_suppressed(_logger, f"Failed parsing slide XML {slide_member!r}", exc)
                     continue
 
-                notes_text = cls._extract_notes_for_slide(zf, names, slide_member)
+                notes_text = cls._extract_notes_for_slide(zf, names, slide_member, total_budget=total_budget)
                 item = cls._parse_imported_slide_xml(slide_root, notes_text=notes_text, slide_idx=idx)
                 slides.append(item)
 
@@ -2656,7 +2803,12 @@ class PptxExporter:
         return combined.lstrip("/")
 
     @classmethod
-    def _resolve_ordered_slide_paths(cls, zf: zipfile.ZipFile, names: set) -> List[str]:
+    def _resolve_ordered_slide_paths(
+        cls,
+        zf: zipfile.ZipFile,
+        names: set,
+        total_budget: Optional[List[int]] = None,
+    ) -> List[str]:
         """Determine exact slide ZIP paths ordered by `ppt/presentation.xml` `<p:sldIdLst>`."""
         pres_path = "ppt/presentation.xml"
         pres_rels_path = "ppt/_rels/presentation.xml.rels"
@@ -2664,16 +2816,22 @@ class PptxExporter:
 
         if pres_path in names and pres_rels_path in names:
             try:
-                rels_root = ET.fromstring(zf.read(pres_rels_path))
+                rels_root = ET.fromstring(
+                    cls._read_zip_member_bounded(zf, pres_rels_path, total_budget=total_budget)
+                )
                 rid_to_target: Dict[str, str] = {}
                 for rel in rels_root:
                     if rel.tag.endswith("Relationship"):
+                        if (rel.attrib.get("TargetMode") or "").strip().lower() == "external":
+                            continue
                         rid = rel.attrib.get("Id", "")
                         tgt = rel.attrib.get("Target", "")
                         if rid and tgt:
                             rid_to_target[rid] = cls._normalize_zip_rel_target(pres_path, tgt)
 
-                pres_root = ET.fromstring(zf.read(pres_path))
+                pres_root = ET.fromstring(
+                    cls._read_zip_member_bounded(zf, pres_path, total_budget=total_budget)
+                )
                 sld_id_lst = pres_root.find(f"{{{P_NS}}}sldIdLst")
                 if sld_id_lst is not None:
                     for sld_id in sld_id_lst.findall(f"{{{P_NS}}}sldId"):
@@ -2698,7 +2856,13 @@ class PptxExporter:
         )
 
     @classmethod
-    def _extract_notes_for_slide(cls, zf: zipfile.ZipFile, names: set, slide_member: str) -> str:
+    def _extract_notes_for_slide(
+        cls,
+        zf: zipfile.ZipFile,
+        names: set,
+        slide_member: str,
+        total_budget: Optional[List[int]] = None,
+    ) -> str:
         """Locate and parse the matching `notesSlide*.xml` speaker notes for `slide_member`."""
         slide_dir = os.path.dirname(slide_member)
         slide_base = os.path.basename(slide_member)
@@ -2706,7 +2870,9 @@ class PptxExporter:
         if rels_member not in names:
             return ""
         try:
-            rels_root = ET.fromstring(zf.read(rels_member))
+            rels_root = ET.fromstring(
+                cls._read_zip_member_bounded(zf, rels_member, total_budget=total_budget)
+            )
         except ET.ParseError as exc:
             log_suppressed(_logger, f"Failed parsing slide rels {rels_member!r}", exc)
             return ""
@@ -2714,6 +2880,8 @@ class PptxExporter:
         notes_target: Optional[str] = None
         for rel in rels_root:
             if not rel.tag.endswith("Relationship"):
+                continue
+            if (rel.attrib.get("TargetMode") or "").strip().lower() == "external":
                 continue
             rtype = rel.attrib.get("Type", "")
             if rtype.endswith("/notesSlide") or rtype == REL_NOTES_SLIDE:
@@ -2726,7 +2894,9 @@ class PptxExporter:
             return ""
 
         try:
-            notes_root = ET.fromstring(zf.read(notes_target))
+            notes_root = ET.fromstring(
+                cls._read_zip_member_bounded(zf, notes_target, total_budget=total_budget)
+            )
         except ET.ParseError as exc:
             log_suppressed(_logger, f"Failed parsing notes XML {notes_target!r}", exc)
             return ""
@@ -2795,7 +2965,19 @@ class PptxExporter:
                 bullet_reveal=parsed_bullet_reveal,
             )
 
-        for child in list(sp_tree):
+        def _flatten_sp_tree(container: ET.Element, depth: int = 0) -> List[ET.Element]:
+            if depth > 12:
+                return []
+            flat: List[ET.Element] = []
+            for ch in list(container):
+                loc = ch.tag.split("}", 1)[-1]
+                if loc == "grpSp":
+                    flat.extend(_flatten_sp_tree(ch, depth + 1))
+                else:
+                    flat.append(ch)
+            return flat
+
+        for child in _flatten_sp_tree(sp_tree):
             local = child.tag.split("}", 1)[-1]
 
             if local == "pic":
@@ -2937,7 +3119,13 @@ class PptxExporter:
                         is_bullet = True
 
             run_chunks: List[str] = []
-            for r_el in p_el.findall(f"{{{A_NS}}}r"):
+            for r_el in list(p_el):
+                rloc = r_el.tag.split("}", 1)[-1]
+                if rloc == "br":
+                    run_chunks.append("\n")
+                    continue
+                if rloc != "r":
+                    continue
                 t_el = r_el.find(f"{{{A_NS}}}t")
                 txt = t_el.text if (t_el is not None and t_el.text is not None) else ""
                 if not txt:

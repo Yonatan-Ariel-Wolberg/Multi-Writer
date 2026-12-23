@@ -29,12 +29,15 @@ Key Invariants & Design Notes:
 import datetime
 import html
 import io
+import math
 import os
 import re
+import secrets
 import struct
 import textwrap
 import unicodedata
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from dataclasses import dataclass, field
@@ -46,6 +49,85 @@ from ..utils.syntax_highlighter import format_inline_code_html, highlight_to_htm
 from .mermaid_renderer import MermaidRenderer
 
 _logger = get_logger("export.epub_fountain")
+
+_MAX_EPUB_IMAGE_BYTES = 50 * 1024 * 1024
+_XML_ILLEGAL_CHARS_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
+_INLINE_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
+_INLINE_CITE_RE = re.compile(r"\[([^\[\]\n]*(?<![A-Za-z0-9_.])@[A-Za-z0-9_][^\[\]\n]*)\]")
+_INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+_CITE_KEYS_RE = re.compile(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)")
+_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
+
+
+def _strip_xml_illegal(text: Any) -> str:
+    """Strip XML 1.0 illegal control chars, C1 controls, noncharacters, and lone surrogates."""
+    if text is None:
+        return ""
+    return _XML_ILLEGAL_CHARS_RE.sub("", str(text))
+
+
+def _xml_escape(text: Any, *, quote: bool = True) -> str:
+    """Strip XML 1.0 illegal code points and escape XML/HTML metacharacters."""
+    return html.escape(_strip_xml_illegal(text), quote=quote)
+
+
+def _sanitize_svg_bytes(raw_bytes: bytes) -> bytes:
+    """Strip DTD/XXE, <script>, <foreignObject>, on* handlers, and external href/src/url() from SVG."""
+    try:
+        text = raw_bytes.decode("utf-8", errors="replace")
+    except Exception as exc:
+        log_suppressed(_logger, "Failed decoding SVG bytes for EPUB sanitization", exc)
+        return b""
+    text = _strip_xml_illegal(text)
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+        text = _SVG_DOCTYPE_RE.sub("", text)
+    try:
+        root = ET.fromstring(text.encode("utf-8"))
+    except ET.ParseError as exc:
+        log_suppressed(_logger, "Rejected malformed SVG during EPUB sanitization", exc)
+        return b""
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+    if _local(root.tag) != "svg":
+        return b""
+
+    dangerous_tags = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+
+    def _clean(elem: ET.Element) -> None:
+        for child in list(elem):
+            if _local(child.tag) in dangerous_tags:
+                elem.remove(child)
+            else:
+                _clean(child)
+        for attr in list(elem.attrib):
+            lname = _local(attr)
+            val = _strip_xml_illegal(elem.attrib[attr])
+            if lname.startswith("on"):
+                del elem.attrib[attr]
+                continue
+            if lname in ("href", "src"):
+                compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
+                if compact.startswith("#"):
+                    elem.attrib[attr] = val
+                elif re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
+                    elem.attrib[attr] = val
+                else:
+                    del elem.attrib[attr]
+                continue
+            if lname == "style" and _SVG_STYLE_EXT_URL_RE.search(val):
+                elem.attrib[attr] = _SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
+                continue
+            elem.attrib[attr] = val
+
+    _clean(root)
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=False)
 
 
 # =============================================================================
@@ -163,15 +245,22 @@ BOOK_DEVICE_PROFILES: Dict[str, Dict[str, Any]] = {
 
 def _generate_minimal_cover_png(width: int = 320, height: int = 480, rgb: Tuple[int, int, int] = (30, 58, 138)) -> bytes:
     """Generates a valid pure-Python RGB PNG cover image with zero external dependencies."""
+    try:
+        wf = float(width)
+        hf = float(height)
+        w = max(16, min(2048, int(round(wf)))) if math.isfinite(wf) else 320
+        h = max(16, min(2048, int(round(hf)))) if math.isfinite(hf) else 480
+    except (TypeError, ValueError):
+        w, h = 320, 480
     r, g, b = [max(0, min(255, int(c))) for c in rgb]
     border_rgb = (min(255, r + 40), min(255, g + 45), min(255, b + 55))
     # Build uncompressed RGB scanlines (leading 0x00 filter byte per row) for zlib IDAT framing
     raw_rows = bytearray()
-    for y in range(height):
+    for y in range(h):
         raw_rows.append(0)  # filter type 0 (None)
-        is_border_y = (y < 18 or y >= height - 18 or 24 <= y <= 27 or height - 28 <= y <= height - 25)
-        for x in range(width):
-            is_border_x = (x < 18 or x >= width - 18 or 24 <= x <= 27 or width - 28 <= x <= width - 25)
+        is_border_y = (y < 18 or y >= h - 18 or 24 <= y <= 27 or h - 28 <= y <= h - 25)
+        for x in range(w):
+            is_border_x = (x < 18 or x >= w - 18 or 24 <= x <= 27 or w - 28 <= x <= w - 25)
             if is_border_y or is_border_x:
                 raw_rows.extend(border_rgb)
             else:
@@ -182,7 +271,7 @@ def _generate_minimal_cover_png(width: int = 320, height: int = 480, rgb: Tuple[
         crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
 
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
     idat = zlib.compress(bytes(raw_rows), level=6)
     return (
         b"\x89PNG\r\n\x1a\n"
@@ -195,20 +284,48 @@ def _generate_minimal_cover_png(width: int = 320, height: int = 480, rgb: Tuple[
 def _normalize_chapters(
     chapters: Union[str, Sequence[Union[Dict[str, Any], Tuple[str, str]]]]
 ) -> List[Dict[str, Any]]:
-    """Normalizes string, (title, body) tuples, or dicts into structured chapter dicts."""
+    """Normalizes string, (title, body) tuples, or dicts into structured chapter dicts (fence-aware)."""
     if isinstance(chapters, str):
-        # Split on top-level Markdown `# ` headings
-        parts = re.split(r"(?m)^#\s+", chapters.strip())
+        raw_text = chapters.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not raw_text:
+            return [{"title": "Chapter 1", "content": ""}]
         normalized: List[Dict[str, Any]] = []
-        for idx, chunk in enumerate(parts):
-            chunk = chunk.strip()
-            if not chunk:
+        cur_title: Optional[str] = None
+        cur_lines: List[str] = []
+        in_fence = False
+        fence_char = ""
+        fence_len = 0
+
+        for line in raw_text.split("\n"):
+            stripped = line.strip()
+            m_f = re.match(r"^(`{3,}|~{3,})", stripped)
+            if m_f:
+                tok = m_f.group(1)
+                if not in_fence:
+                    in_fence = True
+                    fence_char = tok[0]
+                    fence_len = len(tok)
+                elif tok[0] == fence_char and len(tok) >= fence_len and stripped == fence_char * len(tok):
+                    in_fence = False
+                cur_lines.append(line)
                 continue
-            lines = chunk.split("\n", 1)
-            ch_title = lines[0].strip() if idx > 0 or chapters.lstrip().startswith("# ") else f"Chapter {len(normalized) + 1}"
-            ch_body = lines[1].strip() if len(lines) > 1 else ("" if idx > 0 or chapters.lstrip().startswith("# ") else chunk)
-            normalized.append({"title": ch_title, "content": ch_body})
-        return normalized or [{"title": "Chapter 1", "content": chapters.strip()}]
+            if not in_fence and re.match(r"^#\s+\S", line):
+                if cur_title is not None or "\n".join(cur_lines).strip():
+                    normalized.append({
+                        "title": cur_title or f"Chapter {len(normalized) + 1}",
+                        "content": "\n".join(cur_lines).strip(),
+                    })
+                cur_title = line[1:].strip()
+                cur_lines = []
+                continue
+            cur_lines.append(line)
+
+        if cur_title is not None or "\n".join(cur_lines).strip():
+            normalized.append({
+                "title": cur_title or f"Chapter {len(normalized) + 1}",
+                "content": "\n".join(cur_lines).strip(),
+            })
+        return normalized or [{"title": "Chapter 1", "content": raw_text}]
 
     out: List[Dict[str, Any]] = []
     for idx, ch in enumerate(chapters or [], 1):
@@ -231,8 +348,10 @@ def _normalize_chapters(
     return out
 
 
-def _detect_image_mime_and_ext(data: bytes, hint_path: str = "") -> Tuple[str, str]:
-    """Detects image MIME type and canonical file extension from magic bytes (with extension fallback)."""
+def _detect_strict_image_mime_and_ext(data: bytes) -> Optional[Tuple[str, str]]:
+    """Strictly validates image magic bytes (PNG/JPEG/GIF/WebP/SVG) without trusting filename extensions."""
+    if not data:
+        return None
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png", ".png"
     if data.startswith(b"\xff\xd8\xff"):
@@ -241,9 +360,17 @@ def _detect_image_mime_and_ext(data: bytes, hint_path: str = "") -> Tuple[str, s
         return "image/gif", ".gif"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp", ".webp"
-    head_txt = data[:512].lstrip()
-    if head_txt.startswith(b"<svg") or (head_txt.startswith(b"<?xml") and b"<svg" in data[:1024]):
+    head_txt = data[:1024].lstrip()
+    if head_txt.startswith(b"<svg") or (head_txt.startswith(b"<?xml") and b"<svg" in data[:2048]):
         return "image/svg+xml", ".svg"
+    return None
+
+
+def _detect_image_mime_and_ext(data: bytes, hint_path: str = "") -> Tuple[str, str]:
+    """Detects image MIME type and canonical file extension from magic bytes (with extension fallback)."""
+    detected = _detect_strict_image_mime_and_ext(data)
+    if detected is not None:
+        return detected
     ext = os.path.splitext(hint_path or "")[1].lower()
     ext_map = {
         ".jpg": ("image/jpeg", ".jpg"),
@@ -258,7 +385,8 @@ def _detect_image_mime_and_ext(data: bytes, hint_path: str = "") -> Tuple[str, s
 
 def _is_safe_epub_url(raw_url: str) -> bool:
     """Blocks executable URI schemes (`javascript:`, `vbscript:`, unsafe `data:`) in EPUB XHTML."""
-    compact = re.sub(r"[\x00-\x20]+", "", html.unescape(raw_url or "")).lower()
+    cleaned = _strip_xml_illegal(raw_url)
+    compact = re.sub(r"[\x00-\x20\x7f]+", "", html.unescape(cleaned)).lower()
     if not compact:
         return False
     if compact.startswith(("javascript:", "vbscript:", "data:")):
@@ -267,6 +395,40 @@ def _is_safe_epub_url(raw_url: str) -> bool:
     if m_scheme and m_scheme.group(1) not in ("http", "https", "mailto"):
         return False
     return True
+
+
+def _split_md_table_row(line: str) -> List[str]:
+    """Split a Markdown pipe-table row respecting inline backtick spans and escaped `\\|` pipes."""
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith(r"\|"):
+        s = s[:-1]
+    cells: List[str] = []
+    cur: List[str] = []
+    in_code = False
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and not in_code and i + 1 < n and s[i + 1] == "|":
+            cur.append("|")
+            i += 2
+            continue
+        if ch == "`":
+            in_code = not in_code
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "|" and not in_code:
+            cells.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    cells.append("".join(cur).strip())
+    return cells
 
 
 def _inline_md_to_xhtml(
@@ -288,7 +450,7 @@ def _inline_md_to_xhtml(
     - Links `[label](url)` -> `<a href="...">...</a>` (with recursive label formatting)
     - Pandoc citations `[@key1; @key2]` -> `<span class="citation">[key1; key2]</span>`
     """
-    src = str(text or "")
+    src = _strip_xml_illegal(text)
     n = len(src)
 
     # Stack frames: (delim, open_tags_html, close_tags_html, parts_list)
@@ -317,7 +479,7 @@ def _inline_md_to_xhtml(
         if ch == "`":
             end_bt = src.find("`", i + 1)
             if end_bt > i + 1:
-                _append(format_inline_code_html(src[i + 1:end_bt], dark=False))
+                _append(_strip_xml_illegal(format_inline_code_html(src[i + 1:end_bt], dark=False)))
                 i = end_bt + 1
                 continue
             _append("`")
@@ -326,44 +488,48 @@ def _inline_md_to_xhtml(
 
         # 3. Inline image ![alt](src)
         if ch == "!" and i + 1 < n and src[i + 1] == "[":
-            m_img = re.match(r"!\[([^\]]*)\]\(([^)\s]+)\)", src[i:])
+            m_img = _INLINE_IMG_RE.match(src, i)
             if m_img:
                 raw_alt = m_img.group(1).strip()
                 raw_src = m_img.group(2).strip()
                 resolved_src = image_resolver(raw_src) if image_resolver else raw_src
                 if resolved_src and _is_safe_epub_url(resolved_src):
                     _append(
-                        f'<img src="{html.escape(resolved_src, quote=True)}" '
-                        f'alt="{html.escape(raw_alt, quote=True)}" class="inline-image"/>'
+                        f'<img src="{_xml_escape(resolved_src)}" '
+                        f'alt="{_xml_escape(raw_alt)}" class="inline-image"/>'
                     )
                 else:
-                    _append(html.escape(raw_alt or raw_src, quote=True))
-                i += m_img.end()
+                    _append(_xml_escape(raw_alt or raw_src))
+                i = m_img.end()
                 continue
 
-        # 4. Pandoc citations [@key1; @key2]
+        # 4. Pandoc citations [@key1; @key2] (linear-time guard via close-bracket check)
         if ch == "[":
-            m_cite = re.match(r"\[([^\[\]\n]*(?<![A-Za-z0-9_.])@[A-Za-z0-9_][^\[\]\n]*)\]", src[i:])
-            if m_cite:
-                keys = re.findall(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)", m_cite.group(1))
-                if keys:
-                    joined = "; ".join(keys)
-                    _append(f'<span class="citation">[{html.escape(joined, quote=True)}]</span>')
-                    i += m_cite.end()
-                    continue
+            close_br = src.find("]", i + 1)
+            if close_br > i + 1 and "\n" not in src[i + 1:close_br]:
+                if "@" in src[i + 1:close_br]:
+                    m_cite = _INLINE_CITE_RE.match(src, i)
+                    if m_cite:
+                        keys = _CITE_KEYS_RE.findall(m_cite.group(1))
+                        if keys:
+                            joined = "; ".join(keys)
+                            _append(f'<span class="citation">[{_xml_escape(joined)}]</span>')
+                            i = m_cite.end()
+                            continue
 
-            # 5. Inline link [label](url)
-            m_link = re.match(r"\[([^\]]+)\]\(([^)\s]+)\)", src[i:])
-            if m_link:
-                raw_label = m_link.group(1)
-                raw_url = m_link.group(2).strip()
-                inner_xhtml = _inline_md_to_xhtml(raw_label, image_resolver=image_resolver)
-                if _is_safe_epub_url(raw_url):
-                    _append(f'<a href="{html.escape(raw_url, quote=True)}">{inner_xhtml}</a>')
-                else:
-                    _append(inner_xhtml)
-                i += m_link.end()
-                continue
+                # 5. Inline link [label](url)
+                if close_br + 1 < n and src[close_br + 1] == "(":
+                    m_link = _INLINE_LINK_RE.match(src, i)
+                    if m_link:
+                        raw_label = m_link.group(1)
+                        raw_url = m_link.group(2).strip()
+                        inner_xhtml = _inline_md_to_xhtml(raw_label, image_resolver=image_resolver)
+                        if _is_safe_epub_url(raw_url):
+                            _append(f'<a href="{_xml_escape(raw_url)}">{inner_xhtml}</a>')
+                        else:
+                            _append(inner_xhtml)
+                        i = m_link.end()
+                        continue
 
         # 6. Emphasis delimiters: ***, ___, **, __, *, _
         if ch in ("*", "_"):
@@ -468,7 +634,8 @@ def _markdown_chapter_to_xhtml(
     mermaid_resolver: Optional[Callable[[str], Optional[Tuple[str, str]]]] = None,
 ) -> str:
     """Converts chapter Markdown prose into strictly valid XHTML5 paragraphs, tables, figures, Mermaid diagrams, headings, lists, quotes, code blocks, and scene breaks."""
-    lines = (markdown_text or "").replace("\r\n", "\n").split("\n")
+    lines = _strip_xml_illegal(markdown_text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    safe_scene_break = _strip_xml_illegal(scene_break)
     blocks: List[str] = []
     para_buf: List[str] = []
     in_ul = False
@@ -479,26 +646,30 @@ def _markdown_chapter_to_xhtml(
     first_para_emitted = False
 
     def _emit_code_or_mermaid(raw_body: str, lang: str) -> None:
-        if lang.strip().lower() == "mermaid" and mermaid_resolver is not None:
-            resolved = mermaid_resolver(raw_body)
+        clean_body = _strip_xml_illegal(raw_body)
+        clean_lang = _strip_xml_illegal(lang)
+        if clean_lang.strip().lower() == "mermaid" and mermaid_resolver is not None:
+            resolved = mermaid_resolver(clean_body)
             if resolved is not None:
                 href_or_svg, alt_text = resolved
                 if href_or_svg.lstrip().startswith("<svg"):
-                    blocks.append(f'<figure class="epub-figure epub-mermaid">{href_or_svg}</figure>')
+                    blocks.append(f'<figure class="epub-figure epub-mermaid">{_strip_xml_illegal(href_or_svg)}</figure>')
                 else:
                     blocks.append(
                         '<figure class="epub-figure epub-mermaid">'
-                        f'<img src="{html.escape(href_or_svg, quote=True)}" '
-                        f'alt="{html.escape(alt_text or "Mermaid diagram", quote=True)}"/>'
+                        f'<img src="{_xml_escape(href_or_svg)}" '
+                        f'alt="{_xml_escape(alt_text or "Mermaid diagram")}"/>'
                         '</figure>'
                     )
                 return
         blocks.append(
-            highlight_to_html(
-                raw_body,
-                lang,
-                dark=False,
-                include_language_badge=bool(lang),
+            _strip_xml_illegal(
+                highlight_to_html(
+                    clean_body,
+                    clean_lang,
+                    dark=False,
+                    include_language_badge=bool(clean_lang),
+                )
             )
         )
 
@@ -570,11 +741,11 @@ def _markdown_chapter_to_xhtml(
         ):
             _flush_para()
             _close_lists()
-            headers = [c.strip() for c in s.strip("|").split("|")]
+            headers = _split_md_table_row(s)
             i += 2
             rows: List[List[str]] = []
             while i < n_lines and lines[i].strip().startswith("|") and lines[i].strip().endswith("|"):
-                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                rows.append(_split_md_table_row(lines[i]))
                 i += 1
             ncols = max(1, len(headers))
             th_html = "".join(
@@ -611,11 +782,11 @@ def _markdown_chapter_to_xhtml(
                 figcap = f"<figcaption>{cap_xhtml}</figcaption>" if cap_xhtml else ""
                 blocks.append(
                     '<figure class="epub-figure">'
-                    f'<img src="{html.escape(resolved_src, quote=True)}" alt="{html.escape(cap_raw, quote=True)}"/>'
+                    f'<img src="{_xml_escape(resolved_src)}" alt="{_xml_escape(cap_raw)}"/>'
                     f"{figcap}</figure>"
                 )
             else:
-                blocks.append(f"<p>{html.escape(cap_raw or raw_src, quote=True)}</p>")
+                blocks.append(f"<p>{_xml_escape(cap_raw or raw_src)}</p>")
             i += 1
             continue
 
@@ -623,7 +794,7 @@ def _markdown_chapter_to_xhtml(
         if s in ("***", "---", "* * *", "###", "❦", "— ◆ —") or re.fullmatch(r"(\*\s*){3,}|(-\s*){3,}", s):
             _flush_para()
             _close_lists()
-            blocks.append(f'<div class="scene-break" aria-hidden="true">{html.escape(scene_break)}</div>')
+            blocks.append(f'<div class="scene-break" aria-hidden="true">{_xml_escape(safe_scene_break)}</div>')
             i += 1
             continue
 
@@ -809,20 +980,21 @@ class Epub3Exporter:
 
     @classmethod
     def _wrap_xhtml5(cls, doc_title: str, body_html: str, language: str = "en", epub_type: str = "") -> str:
-        et_attr = f' epub:type="{html.escape(epub_type)}"' if epub_type else ""
+        et_attr = f' epub:type="{_xml_escape(epub_type)}"' if epub_type else ""
+        lang_esc = _xml_escape(language or "en")
         return (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             "<!DOCTYPE html>\n"
             '<html xmlns="http://www.w3.org/1999/xhtml" '
             'xmlns:epub="http://www.idpf.org/2007/ops" '
-            f'xml:lang="{html.escape(language)}" lang="{html.escape(language)}">\n'
+            f'xml:lang="{lang_esc}" lang="{lang_esc}">\n'
             "<head>\n"
             '  <meta charset="UTF-8"/>\n'
-            f"  <title>{html.escape(doc_title)}</title>\n"
+            f"  <title>{_xml_escape(doc_title)}</title>\n"
             '  <link rel="stylesheet" type="text/css" href="styles.css"/>\n'
             "</head>\n"
             f"<body{et_attr}>\n"
-            f"{body_html}\n"
+            f"{_strip_xml_illegal(body_html)}\n"
             "</body>\n"
             "</html>\n"
         )
@@ -862,7 +1034,16 @@ class Epub3Exporter:
             raise ValueError(f"Unsupported EPUB style {style!r}; expected one of {sorted(cls.STYLES)}")
         style_spec = cls.STYLES[st_key]
 
-        book_uid = identifier or f"urn:uuid:{uuid.uuid4()}"
+        title = _strip_xml_illegal(title) or "Untitled Book"
+        subtitle = _strip_xml_illegal(subtitle)
+        author = _strip_xml_illegal(author) or "Author"
+        language = _strip_xml_illegal(language) or "en"
+        publisher = _strip_xml_illegal(publisher) or "Multi-Writer Press"
+        description = _strip_xml_illegal(description)
+        scene_break = _strip_xml_illegal(scene_break)
+        book_uid = _strip_xml_illegal(identifier) if identifier else f"urn:uuid:{uuid.uuid4()}"
+        if not book_uid:
+            book_uid = f"urn:uuid:{uuid.uuid4()}"
         modified_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         year_now = datetime.date.today().year
 
@@ -874,75 +1055,101 @@ class Epub3Exporter:
         cover_bytes: Optional[bytes] = None
         cover_hint = ""
         if isinstance(cover_png, (bytes, bytearray)):
-            cover_bytes = bytes(cover_png)
+            if len(cover_png) <= _MAX_EPUB_IMAGE_BYTES:
+                cover_bytes = bytes(cover_png)
         elif isinstance(cover_png, str) and cover_png.strip():
             if cover_png.strip().lower() == "auto":
                 cover_bytes = _generate_minimal_cover_png()
                 cover_hint = "cover.png"
             elif os.path.isfile(cover_png):
-                cover_hint = cover_png
-                with open(cover_png, "rb") as fh:
-                    cover_bytes = fh.read()
+                try:
+                    if os.path.getsize(cover_png) <= _MAX_EPUB_IMAGE_BYTES:
+                        cover_hint = cover_png
+                        with open(cover_png, "rb") as fh:
+                            cover_bytes = fh.read(_MAX_EPUB_IMAGE_BYTES + 1)
+                        if len(cover_bytes) > _MAX_EPUB_IMAGE_BYTES:
+                            cover_bytes = None
+                except OSError as exc:
+                    log_suppressed(_logger, f"Could not read EPUB cover {cover_png}", exc)
 
         cover_mime = "image/png"
         cover_href = "images/cover.png"
         if cover_bytes is not None:
             cover_mime, cover_ext = _detect_image_mime_and_ext(cover_bytes, hint_path=cover_hint)
-            cover_href = f"images/cover{cover_ext}"
+            if cover_mime == "image/svg+xml":
+                sanitized_cov = _sanitize_svg_bytes(cover_bytes)
+                if sanitized_cov:
+                    cover_bytes = sanitized_cov
+                else:
+                    cover_bytes = None
+            if cover_bytes is not None:
+                cover_href = f"images/cover{cover_ext}"
 
         # Track packaged local images referenced by chapter Markdown: key -> (item_id, href, mime, data)
         packaged_images: Dict[str, Tuple[str, str, str, bytes]] = {}
         mermaid_counter = [0]
-        base_search_dir = os.path.abspath(asset_base_dir) if asset_base_dir else None
+        base_search_dir = os.path.realpath(os.path.abspath(asset_base_dir)) if asset_base_dir else None
 
         def _render_and_package_mermaid(mermaid_code: str) -> Optional[Tuple[str, str]]:
             try:
                 svg_str = MermaidRenderer.render_svg(mermaid_code, theme="light")
+                svg_bytes = _sanitize_svg_bytes(svg_str.encode("utf-8"))
+                if not svg_bytes:
+                    return None
                 mermaid_counter[0] += 1
                 idx_m = mermaid_counter[0]
                 item_id = f"mermaid_{idx_m:03d}"
                 href = f"images/{item_id}.svg"
                 key = f"__mermaid__:{item_id}"
-                packaged_images[key] = (item_id, href, "image/svg+xml", svg_str.encode("utf-8"))
+                packaged_images[key] = (item_id, href, "image/svg+xml", svg_bytes)
                 return (href, "Mermaid diagram")
             except Exception as exc:
                 log_suppressed(_logger, "Failed rendering Mermaid diagram for EPUB chapter", exc)
                 return None
 
         def _resolve_and_package_image(raw_src: str) -> str:
-            cleaned = (raw_src or "").strip()
+            cleaned = _strip_xml_illegal(raw_src).strip()
             if not cleaned or not _is_safe_epub_url(cleaned):
                 return ""
             if cleaned.lower().startswith(("http://", "https://")):
                 return cleaned
-            candidates: List[str] = []
-            if os.path.isabs(cleaned):
-                candidates.append(cleaned)
-            else:
-                if base_search_dir:
-                    candidates.append(os.path.join(base_search_dir, cleaned))
-                candidates.append(os.path.abspath(cleaned))
-            for cand in candidates:
+            # Fail closed on local filesystem image reads unless asset_base_dir was explicitly provided
+            if not base_search_dir:
+                return ""
+            cand = cleaned if os.path.isabs(cleaned) else os.path.join(base_search_dir, cleaned)
+            try:
                 real_cand = os.path.realpath(cand)
-                if base_search_dir and not os.path.isabs(cleaned):
-                    real_base = os.path.realpath(base_search_dir)
-                    if real_cand != real_base and not real_cand.startswith(real_base + os.sep):
-                        continue
-                if os.path.isfile(real_cand):
-                    if real_cand in packaged_images:
-                        return packaged_images[real_cand][1]
-                    try:
-                        with open(real_cand, "rb") as fh:
-                            img_bytes = fh.read()
-                        mime, ext = _detect_image_mime_and_ext(img_bytes, hint_path=real_cand)
-                        idx_num = len(packaged_images) + 1
-                        item_id = f"img_{idx_num:03d}"
-                        href = f"images/{item_id}{ext}"
-                        packaged_images[real_cand] = (item_id, href, mime, img_bytes)
-                        return href
-                    except OSError as exc:
-                        log_suppressed(_logger, f"Could not package EPUB image {real_cand}", exc)
-            return cleaned
+                if os.path.commonpath([base_search_dir, real_cand]) != base_search_dir:
+                    return ""
+            except ValueError:
+                return ""
+            if not os.path.isfile(real_cand):
+                return ""
+            if real_cand in packaged_images:
+                return packaged_images[real_cand][1]
+            try:
+                if os.path.getsize(real_cand) > _MAX_EPUB_IMAGE_BYTES:
+                    return ""
+                with open(real_cand, "rb") as fh:
+                    img_bytes = fh.read(_MAX_EPUB_IMAGE_BYTES + 1)
+                if len(img_bytes) > _MAX_EPUB_IMAGE_BYTES:
+                    return ""
+                detected = _detect_strict_image_mime_and_ext(img_bytes)
+                if detected is None:
+                    return ""
+                mime, ext = detected
+                if mime == "image/svg+xml":
+                    img_bytes = _sanitize_svg_bytes(img_bytes)
+                    if not img_bytes:
+                        return ""
+                idx_num = len(packaged_images) + 1
+                item_id = f"img_{idx_num:03d}"
+                href = f"images/{item_id}{ext}"
+                packaged_images[real_cand] = (item_id, href, mime, img_bytes)
+                return href
+            except OSError as exc:
+                log_suppressed(_logger, f"Could not package EPUB image {real_cand}", exc)
+                return ""
 
         # Collect ordered spine items: (id, href, nav_label, xhtml_content, epub_type)
         spine_docs: List[Tuple[str, str, str, str, str]] = []
@@ -961,14 +1168,14 @@ class Epub3Exporter:
 
         # Automated Frontmatter
         if fm.get("title_page", True):
-            sub_html = f'<p class="book-subtitle">{html.escape(subtitle)}</p>' if subtitle else ""
+            sub_html = f'<p class="book-subtitle">{_xml_escape(subtitle)}</p>' if subtitle else ""
             tp_body = (
                 '<section class="frontmatter-page title-page">'
-                f"<h1>{html.escape(title)}</h1>"
+                f"<h1>{_xml_escape(title)}</h1>"
                 f"{sub_html}"
-                f'<div class="chapter-ornament">{html.escape(style_spec["ornament"])}</div>'
-                f'<p class="book-author">{html.escape(author)}</p>'
-                f'<p class="book-publisher">{html.escape(publisher)}</p>'
+                f'<div class="chapter-ornament">{_xml_escape(style_spec["ornament"])}</div>'
+                f'<p class="book-author">{_xml_escape(author)}</p>'
+                f'<p class="book-publisher">{_xml_escape(publisher)}</p>'
                 "</section>"
             )
             spine_docs.append((
@@ -980,15 +1187,15 @@ class Epub3Exporter:
         cp_val = fm.get("copyright", True)
         if cp_val:
             cp_text = (
-                str(cp_val)
+                _strip_xml_illegal(cp_val)
                 if isinstance(cp_val, str) and cp_val.strip()
                 else f"Copyright © {year_now} {author}. All rights reserved. Published by {publisher}."
             )
             cp_body = (
                 '<section class="frontmatter-page copyright-page">'
                 "<h2>Copyright</h2>"
-                f"<p>{html.escape(cp_text)}</p>"
-                f"<p>Identifier: {html.escape(book_uid)}</p>"
+                f"<p>{_xml_escape(cp_text)}</p>"
+                f"<p>Identifier: {_xml_escape(book_uid)}</p>"
                 "</section>"
             )
             spine_docs.append((
@@ -1001,7 +1208,7 @@ class Epub3Exporter:
         if ded_val and str(ded_val).strip():
             ded_body = (
                 '<section class="frontmatter-page dedication-page">'
-                f"<p>{html.escape(str(ded_val).strip())}</p>"
+                f"<p>{_xml_escape(str(ded_val).strip())}</p>"
                 "</section>"
             )
             spine_docs.append((
@@ -1014,21 +1221,21 @@ class Epub3Exporter:
         for idx, ch in enumerate(norm_chapters, 1):
             ch_id = f"chapter_{idx:03d}"
             ch_href = f"{ch_id}.xhtml"
-            ch_title = ch["title"]
-            ch_sub = ch.get("subtitle", "")
-            ch_epi = ch.get("epigraph", "")
+            ch_title = _strip_xml_illegal(ch["title"]) or f"Chapter {idx}"
+            ch_sub = _strip_xml_illegal(ch.get("subtitle", ""))
+            ch_epi = _strip_xml_illegal(ch.get("epigraph", ""))
 
             header_parts = [
                 '<header class="chapter-header">',
                 f'  <div class="chapter-number">Chapter {idx}</div>',
-                f'  <div class="chapter-ornament" aria-hidden="true">{html.escape(style_spec["ornament"])}</div>',
-                f"  <h1>{html.escape(ch_title)}</h1>",
+                f'  <div class="chapter-ornament" aria-hidden="true">{_xml_escape(style_spec["ornament"])}</div>',
+                f"  <h1>{_xml_escape(ch_title)}</h1>",
             ]
             if ch_sub:
-                header_parts.append(f'  <div class="chapter-subtitle">{html.escape(ch_sub)}</div>')
+                header_parts.append(f'  <div class="chapter-subtitle">{_xml_escape(ch_sub)}</div>')
             header_parts.append("</header>")
             if ch_epi:
-                header_parts.append(f'<blockquote class="epigraph"><p>{html.escape(ch_epi)}</p></blockquote>')
+                header_parts.append(f'<blockquote class="epigraph"><p>{_xml_escape(ch_epi)}</p></blockquote>')
 
             prose_xhtml = _markdown_chapter_to_xhtml(
                 ch["content"],
@@ -1087,7 +1294,7 @@ class Epub3Exporter:
 
         # EPUB 3.2 mandates a non-empty spine: synthesize a minimal content document if chapters=[] and frontmatter off
         if not spine_docs:
-            empty_body = f'<section class="chapter" id="content_001"><h1>{html.escape(title)}</h1></section>'
+            empty_body = f'<section class="chapter" id="content_001"><h1>{_xml_escape(title)}</h1></section>'
             spine_docs.append((
                 "content_001", "content_001.xhtml", title,
                 cls._wrap_xhtml5(title, empty_body, language=language, epub_type="bodymatter"),
@@ -1106,7 +1313,7 @@ class Epub3Exporter:
 
         # EPUB 3 nav.xhtml
         nav_items = "\n".join(
-            f'      <li><a href="{href}">{html.escape(label)}</a></li>'
+            f'      <li><a href="{_xml_escape(href)}">{_xml_escape(label)}</a></li>'
             for _id, href, label, _xhtml, _et in spine_docs
         )
         first_chapter_href = next((href for _id, href, _lbl, _x, et in spine_docs if et == "chapter"), spine_docs[0][1])
@@ -1115,7 +1322,7 @@ class Epub3Exporter:
             "<!DOCTYPE html>\n"
             '<html xmlns="http://www.w3.org/1999/xhtml" '
             'xmlns:epub="http://www.idpf.org/2007/ops" '
-            f'xml:lang="{html.escape(language)}" lang="{html.escape(language)}">\n'
+            f'xml:lang="{_xml_escape(language)}" lang="{_xml_escape(language)}">\n'
             "<head>\n"
             '  <meta charset="UTF-8"/>\n'
             "  <title>Table of Contents</title>\n"
@@ -1130,7 +1337,7 @@ class Epub3Exporter:
             "  </nav>\n"
             '  <nav epub:type="landmarks" hidden="hidden">\n'
             "    <ol>\n"
-            f'      <li><a epub:type="bodymatter" href="{first_chapter_href}">Start of Content</a></li>\n'
+            f'      <li><a epub:type="bodymatter" href="{_xml_escape(first_chapter_href)}">Start of Content</a></li>\n'
             "    </ol>\n"
             "  </nav>\n"
             "</body>\n"
@@ -1140,8 +1347,8 @@ class Epub3Exporter:
         # Legacy EPUB 2 / Kindle toc.ncx retained alongside EPUB 3 nav.xhtml for older e-readers
         ncx_points = "\n".join(
             f'    <navPoint id="navPoint-{order}" playOrder="{order}">\n'
-            f"      <navLabel><text>{html.escape(label)}</text></navLabel>\n"
-            f'      <content src="{href}"/>\n'
+            f"      <navLabel><text>{_xml_escape(label)}</text></navLabel>\n"
+            f'      <content src="{_xml_escape(href)}"/>\n'
             "    </navPoint>"
             for order, (_id, href, label, _x, _et) in enumerate(spine_docs, 1)
         )
@@ -1149,12 +1356,12 @@ class Epub3Exporter:
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
             "  <head>\n"
-            f'    <meta name="dtb:uid" content="{html.escape(book_uid)}"/>\n'
+            f'    <meta name="dtb:uid" content="{_xml_escape(book_uid)}"/>\n'
             '    <meta name="dtb:depth" content="1"/>\n'
             '    <meta name="dtb:totalPageCount" content="0"/>\n'
             '    <meta name="dtb:maxPageNumber" content="0"/>\n'
             "  </head>\n"
-            f"  <docTitle><text>{html.escape(title)}</text></docTitle>\n"
+            f"  <docTitle><text>{_xml_escape(title)}</text></docTitle>\n"
             "  <navMap>\n"
             f"{ncx_points}\n"
             "  </navMap>\n"
@@ -1169,33 +1376,33 @@ class Epub3Exporter:
         ]
         if cover_bytes is not None:
             manifest_items.append(
-                f'    <item id="cover-image" href="{html.escape(cover_href, quote=True)}" '
-                f'media-type="{cover_mime}" properties="cover-image"/>'
+                f'    <item id="cover-image" href="{_xml_escape(cover_href)}" '
+                f'media-type="{_xml_escape(cover_mime)}" properties="cover-image"/>'
             )
         for img_id, img_href, img_mime, _img_bytes in packaged_images.values():
             manifest_items.append(
-                f'    <item id="{img_id}" href="{html.escape(img_href, quote=True)}" media-type="{img_mime}"/>'
+                f'    <item id="{_xml_escape(img_id)}" href="{_xml_escape(img_href)}" media-type="{_xml_escape(img_mime)}"/>'
             )
         for doc_id, href, _lbl, _x, _et in spine_docs:
             manifest_items.append(
-                f'    <item id="{doc_id}" href="{href}" media-type="application/xhtml+xml"/>'
+                f'    <item id="{_xml_escape(doc_id)}" href="{_xml_escape(href)}" media-type="application/xhtml+xml"/>'
             )
 
         spine_items = "\n".join(
-            f'    <itemref idref="{doc_id}"/>' for doc_id, _href, _lbl, _x, _et in spine_docs
+            f'    <itemref idref="{_xml_escape(doc_id)}"/>' for doc_id, _href, _lbl, _x, _et in spine_docs
         )
 
-        desc_meta = f"    <dc:description>{html.escape(description)}</dc:description>\n" if description else ""
+        desc_meta = f"    <dc:description>{_xml_escape(description)}</dc:description>\n" if description else ""
         cover_meta = '    <meta name="cover" content="cover-image"/>\n' if cover_bytes is not None else ""
         content_opf = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">\n'
             '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
-            f'    <dc:identifier id="pub-id">{html.escape(book_uid)}</dc:identifier>\n'
-            f"    <dc:title>{html.escape(title)}</dc:title>\n"
-            f"    <dc:creator>{html.escape(author)}</dc:creator>\n"
-            f"    <dc:language>{html.escape(language)}</dc:language>\n"
-            f"    <dc:publisher>{html.escape(publisher)}</dc:publisher>\n"
+            f'    <dc:identifier id="pub-id">{_xml_escape(book_uid)}</dc:identifier>\n'
+            f"    <dc:title>{_xml_escape(title)}</dc:title>\n"
+            f"    <dc:creator>{_xml_escape(author)}</dc:creator>\n"
+            f"    <dc:language>{_xml_escape(language)}</dc:language>\n"
+            f"    <dc:publisher>{_xml_escape(publisher)}</dc:publisher>\n"
             f"{desc_meta}"
             f'    <meta property="dcterms:modified">{modified_iso}</meta>\n'
             f"{cover_meta}"
@@ -1235,7 +1442,17 @@ class Epub3Exporter:
             for _doc_id, href, _lbl, xhtml_str, _et in spine_docs:
                 zf.writestr(f"OEBPS/{href}", xhtml_str.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
 
-        atomic_write_bytes(output_path, buf.getvalue())
+        # Verify-before-overwrite: confirm ZIP integrity and strict XML well-formedness on every XML/XHTML part
+        epub_payload = buf.getvalue()
+        with zipfile.ZipFile(io.BytesIO(epub_payload), "r") as check_zf:
+            bad = check_zf.testzip()
+            if bad is not None:
+                raise ValueError(f"Generated EPUB failed ZIP integrity check on member: {bad}")
+            for member_name in check_zf.namelist():
+                if member_name.lower().endswith((".xml", ".opf", ".ncx", ".xhtml", ".svg")):
+                    ET.fromstring(check_zf.read(member_name))
+
+        atomic_write_bytes(output_path, epub_payload)
         return output_path
 
     @classmethod
@@ -1481,12 +1698,13 @@ class FountainParser:
         # Strip boneyard /* ... */
         body_str = re.sub(r"/\*.*?\*/", "", body_str, flags=re.DOTALL)
 
-        # Replace standalone note lines with sentinel tokens so notes appear in elements too
+        # Replace standalone note lines with per-call nonced sentinel tokens so user text cannot collide
+        note_prefix = f"%%FOUNTAIN_NOTE_{secrets.token_hex(6)}_"
         note_tokens: Dict[str, str] = {}
         def _capture_note(match):
             note_txt = match.group(1).strip()
             doc.notes.append(note_txt)
-            tok = f"%%FOUNTAIN_NOTE_{len(note_tokens)}%%"
+            tok = f"{note_prefix}{len(note_tokens)}%%"
             note_tokens[tok] = note_txt
             return tok
 
@@ -1515,7 +1733,7 @@ class FountainParser:
                 continue
 
             # Inline note stripping (notes already captured in doc.notes)
-            if "%%FOUNTAIN_NOTE_" in s:
+            if note_prefix in s:
                 for tok, ntxt in note_tokens.items():
                     if tok in s:
                         s = s.replace(tok, "").strip()
@@ -1620,7 +1838,7 @@ class FountainParser:
                             continue
                         break
                     # Strip any inline notes captured
-                    if "%%FOUNTAIN_NOTE_" in d_s:
+                    if note_prefix in d_s:
                         for tok, ntxt in note_tokens.items():
                             if tok in d_s:
                                 d_s = d_s.replace(tok, "").strip()
@@ -1638,13 +1856,17 @@ class FountainParser:
 
                 if is_dual:
                     # Dual dialogue ('^') retroactively pairs this speaker block side-by-side with the
-                    # immediately preceding character/parenthetical/dialogue block on the element stack.
+                    # immediately preceding character/parenthetical/dialogue block (skipping intervening notes).
+                    intervening_notes: List[FountainElement] = []
+                    while elements and elements[-1].type == "note":
+                        intervening_notes.insert(0, elements.pop())
                     left_block: List[FountainElement] = []
                     while elements and elements[-1].type in ("dialogue", "parenthetical", "character"):
                         popped = elements.pop()
                         left_block.insert(0, popped)
                         if popped.type == "character":
                             break
+                    elements.extend(intervening_notes)
                     if left_block:
                         elements.append(FountainElement(
                             type="dual_dialogue",
@@ -1666,7 +1888,7 @@ class FountainParser:
                 nxt = cleaned_lines[i].strip()
                 if nxt in note_tokens or nxt.startswith(("#", "=", ">", ".")):
                     break
-                if "%%FOUNTAIN_NOTE_" in nxt:
+                if note_prefix in nxt:
                     for tok in note_tokens:
                         nxt = nxt.replace(tok, "").strip()
                 if nxt:
@@ -1687,7 +1909,7 @@ def _strip_fountain_emphasis(text: str) -> str:
 
 
 def _fountain_inline_html(text: str) -> str:
-    s = html.escape(text, quote=True)
+    s = _xml_escape(text)
     s = re.sub(r"\*\*\*([^*]+?)\*\*\*", r"<strong><em>\1</em></strong>", s)
     s = re.sub(r"\*\*([^*]+?)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"\*([^*]+?)\*", r"<em>\1</em>", s)
@@ -1697,9 +1919,11 @@ def _fountain_inline_html(text: str) -> str:
 
 def _pdf_safe_text(text: str) -> bytes:
     """Encodes text safely into WinAnsi/cp1252 PDF string literal bytes with escaped parens/backslashes."""
+    # Strip C0/C1/DEL control chars so raw newlines/NULs never break PDF content streams
+    cleaned = re.sub(r"[\t\r\n]+", " ", _strip_xml_illegal(text))
     # Transliterate Unicode smart punctuation and common non-WinAnsi symbols before cp1252 encoding
     repl = (
-        text.replace("\u2014", "--")
+        cleaned.replace("\u2014", "--")
         .replace("\u2013", "-")
         .replace("\u2018", "'")
         .replace("\u2019", "'")

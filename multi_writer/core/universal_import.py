@@ -1,0 +1,1611 @@
+"""
+Multi-Writer — Universal 15-Format Input Auto-Detection & Ingestion Router
+======================================================================
+Module:       multi_writer.core.universal_import
+Layer:        Core
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib (csv, dataclasses, html, html.parser, io, json, os,
+              pathlib, re, xml.etree.ElementTree, zipfile);
+              multi_writer.core.{logging_utils,scrivener_io,security}
+
+Purpose:
+    Provides `import_any_input(path: str | Path) -> ImportedDocument` that cleanly
+    auto-detects and ingests ALL 15+ writing, academic, presentation, spreadsheet,
+    publishing, notebook, and reference formats completely offline:
+      1.  `.md` / `.markdown` / `.txt` (BOM & UTF-16 safe)
+      2.  `.tex` / `.ltx` (single-file OR multi-file `\\input`/`\\include`/`\\subfile` Overleaf tree)
+      3.  `.zip` (hardened Overleaf ZIP auto-detecting `main.tex` or root `.tex`/`.md`,
+          strictly blocking Zip-Slip, symlinks, Zip-Bombs, and XXE)
+      4.  `.docx` / `.dotx` (OOXML Word documents & templates, Zip-Bomb/XXE hardened)
+      5.  `.dot` / `.doc` (legacy binary OLE2 Word templates/documents via graceful
+          UTF-16LE/ASCII text extraction + EncryptedPackage detection)
+      6.  `.odt` / `.ott` (OASIS OpenDocument Text & Templates)
+      7.  `.scriv` (Scrivener 2/3 `.scriv` bundles, directory or zipped)
+      8.  `.pptx` / `.potx` (PowerPoint slides + speaker notes)
+      9.  `.xlsx` / `.csv` / `.tsv` (Excel workbooks + delimited tables -> Markdown tables)
+      10. `.epub` (EPUB 2/3 OPF spine order + XHTML chapters)
+      11. `.html` / `.htm` (strictly sanitized via `HTMLSanitizer` before conversion)
+      12. `.rtf` (binary-safe RTF 1.x -> Markdown with lone-surrogate sanitization)
+      13. `.ipynb` (Jupyter Notebook markdown/code/raw cells + outputs)
+      14. `.bib` (BibTeX, UTF-8 BOM safe)
+      15. `.ris` (RIS reference records, UTF-8 BOM safe)
+
+Key Invariants & Design Notes:
+    - 100% offline, pure-stdlib resilient (never requires optional `python-pptx`
+      or `openpyxl` to parse `.pptx`/`.potx`/`.xlsx`).
+    - Pre-flight archive guard blocks Zip-Slip, symlinks, Zip-Bombs (streamed byte
+      budgets), and XML `<!DOCTYPE`/`<!ENTITY` Billion-Laughs attacks on every
+      ZIP/OOXML/ODF/EPUB input BEFORE XML parsing.
+    - Zero silent `except ...: pass` handlers anywhere in this module.
+"""
+
+from __future__ import annotations
+
+import csv
+import html
+import io
+import json
+import os
+import pathlib
+import posixpath
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
+
+from .logging_utils import get_logger, log_suppressed
+from .security import HTMLSanitizer, PathSecurity, SecurityError
+
+_logger = get_logger("core.universal_import")
+
+_OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+_CTRL_KEEP_WS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+MAX_ARCHIVE_FILES: int = 4_000
+MAX_MEMBER_BYTES: int = 50 * 1024 * 1024     # 50 MiB per member
+MAX_TOTAL_BYTES: int = 150 * 1024 * 1024     # 150 MiB total uncompressed
+MAX_COMPRESSION_RATIO: float = 200.0         # guard on >1 MiB untrusted ZIP entries
+MAX_LATEX_INCLUDE_NODES: int = 256
+MAX_LATEX_INCLUDE_DEPTH: int = 16
+
+SUPPORTED_INPUT_EXTENSIONS: Tuple[str, ...] = (
+    ".md", ".markdown", ".txt",
+    ".tex", ".ltx",
+    ".zip",
+    ".docx", ".dotx", ".dot", ".doc",
+    ".odt", ".ott",
+    ".scriv",
+    ".pptx", ".potx",
+    ".xlsx", ".csv", ".tsv",
+    ".epub",
+    ".html", ".htm",
+    ".rtf",
+    ".ipynb",
+    ".bib", ".ris",
+)
+
+
+class UniversalImportError(ValueError):
+    """Fail-closed exception raised when an input cannot be safely imported."""
+
+    def __init__(self, message: str, *, error_code: str = "MW-E009") -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
+@dataclass
+class ImportedDocument:
+    """Normalized output of `import_any_input()` ready for any Multi-Writer editor or Binder."""
+
+    source_path: str
+    detected_format: str
+    title: str
+    markdown: str
+    plain_text: str
+    sections: List[Dict[str, Any]] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    warnings: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "source_path": self.source_path,
+            "detected_format": self.detected_format,
+            "title": self.title,
+            "markdown": self.markdown,
+            "plain_text": self.plain_text,
+            "sections": list(self.sections),
+            "metadata": dict(self.metadata),
+            "warnings": list(self.warnings),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Shared Defensive Helpers (Text Decoding, Markdown/Plain Cleanup, Safe ZIP/XML)
+# ---------------------------------------------------------------------------
+
+
+def _clean_text(text: str) -> str:
+    s = str(text or "")
+    s = _SURROGATE_RE.sub("\ufffd", s)
+    s = _CTRL_KEEP_WS_RE.sub("", s)
+    return s.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _decode_text_bytes(raw: bytes) -> str:
+    if not raw:
+        return ""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return _clean_text(raw.decode("utf-32", errors="replace"))
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return _clean_text(raw.decode("utf-16", errors="replace"))
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return _clean_text(raw.decode("utf-8-sig", errors="replace"))
+    try:
+        return _clean_text(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return _clean_text(raw.decode("cp1252", errors="replace"))
+
+
+def _markdown_to_plain(md: str) -> str:
+    txt = re.sub(r"```[^\n]*\n([\s\S]*?)```", r"\1", md or "")
+    txt = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", txt)
+    txt = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", txt)
+    txt = re.sub(r"(?m)^#{1,6}\s+", "", txt)
+    txt = re.sub(r"[*_`~]+", "", txt)
+    return txt.strip()
+
+
+def _parse_xml_bytes_safe(xml_bytes: bytes, label: str = "xml") -> ET.Element:
+    """Reject DOCTYPE/ENTITY declarations fail-closed before parsing XML via ElementTree."""
+    if _XML_XXE_RE.search(xml_bytes):
+        raise UniversalImportError(
+            f"Blocked unsafe XML DOCTYPE/ENTITY declaration inside {label!r} (XXE/Billion-Laughs guard).",
+            error_code="MW-E008",
+        )
+    try:
+        return ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        raise UniversalImportError(f"Malformed XML inside {label!r}: {exc}", error_code="MW-E009") from exc
+
+
+def _read_hardened_zip(
+    zip_path: str,
+    *,
+    max_files: int = MAX_ARCHIVE_FILES,
+    max_member_bytes: int = MAX_MEMBER_BYTES,
+    max_total_bytes: int = MAX_TOTAL_BYTES,
+    max_ratio: float = MAX_COMPRESSION_RATIO,
+) -> Dict[str, bytes]:
+    """
+    Validate and read a ZIP archive strictly in-memory enforcing Zip-Slip, symlink,
+    duplicate-member, and streamed Zip-Bomb caps before touching any payload.
+    """
+    if not zipfile.is_zipfile(zip_path):
+        raise UniversalImportError(f"Not a valid ZIP archive: {os.path.basename(zip_path)!r}", error_code="MW-E009")
+
+    members: Dict[str, bytes] = {}
+    total_streamed = 0
+    seen_lower: Set[str] = set()
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > max_files:
+            raise UniversalImportError(
+                f"Zip-Bomb protection: archive has {len(infos)} entries (limit: {max_files}).",
+                error_code="MW-E008",
+            )
+
+        for info in infos:
+            raw_name = info.filename
+            unix_mode = (info.external_attr >> 16) & 0o170000
+            if unix_mode == 0o120000:
+                raise UniversalImportError(
+                    f"Zip-Slip protection: symlink entry {raw_name!r} rejected.",
+                    error_code="MW-E008",
+                )
+            norm = raw_name.replace("\\", "/")
+            if (
+                "\x00" in norm
+                or norm.startswith("/")
+                or (len(norm) >= 2 and norm[1] == ":")
+                or any(p == ".." for p in norm.split("/"))
+            ):
+                raise UniversalImportError(
+                    f"Zip-Slip protection: unsafe member path {raw_name!r} rejected.",
+                    error_code="MW-E008",
+                )
+            if info.is_dir():
+                continue
+
+            low = norm.lower()
+            if low in seen_lower:
+                raise UniversalImportError(
+                    f"Archive contains duplicate/colliding member {raw_name!r}.",
+                    error_code="MW-E008",
+                )
+            seen_lower.add(low)
+
+            if info.file_size > max_member_bytes:
+                raise UniversalImportError(
+                    f"Zip-Bomb protection: member {raw_name!r} exceeds {max_member_bytes} bytes.",
+                    error_code="MW-E008",
+                )
+            if (
+                max_ratio > 0
+                and info.file_size > 1024 * 1024
+                and info.compress_size > 0
+                and (info.file_size / info.compress_size) > max_ratio
+            ):
+                raise UniversalImportError(
+                    f"Zip-Bomb protection: suspicious compression ratio on {raw_name!r}.",
+                    error_code="MW-E008",
+                )
+
+            chunks: List[bytes] = []
+            member_read = 0
+            with zf.open(info, "r") as src:
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    member_read += len(chunk)
+                    total_streamed += len(chunk)
+                    if member_read > max_member_bytes:
+                        raise UniversalImportError(
+                            f"Zip-Bomb protection: streamed member {raw_name!r} exceeded {max_member_bytes} bytes.",
+                            error_code="MW-E008",
+                        )
+                    if total_streamed > max_total_bytes:
+                        raise UniversalImportError(
+                            f"Zip-Bomb protection: total uncompressed size exceeded {max_total_bytes} bytes.",
+                            error_code="MW-E008",
+                        )
+                    chunks.append(chunk)
+            members[norm] = b"".join(chunks)
+
+    return members
+
+
+def _local_tag(tag: str) -> str:
+    if "}" in tag:
+        return tag.rsplit("}", 1)[1]
+    return tag
+
+
+def _format_markdown_table(rows: List[List[str]]) -> str:
+    if not rows:
+        return ""
+    col_count = max(len(r) for r in rows)
+    if col_count == 0:
+        return ""
+
+    def _cell(val: str) -> str:
+        return _clean_text(val).replace("\n", " ").replace("|", "\\|").strip()
+
+    norm_rows = [
+        [_cell(r[c]) if c < len(r) else "" for c in range(col_count)]
+        for r in rows
+    ]
+    header = norm_rows[0]
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join("---" for _ in range(col_count)) + " |",
+    ]
+    for row in norm_rows[1:]:
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# HTML -> Markdown Converter (Always Called After HTMLSanitizer)
+# ---------------------------------------------------------------------------
+
+
+class _SimpleHtmlToMarkdown(HTMLParser):
+    """Lightweight HTMLParser converting sanitized HTML/XHTML into clean Markdown."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._blocks: List[str] = []
+        self._buf: List[str] = []
+        self._heading_level: int = 0
+        self._in_pre: bool = False
+        self._list_stack: List[Tuple[str, int]] = []
+        self._href_stack: List[str] = []
+        self._title_parts: List[str] = []
+        self._in_title: bool = False
+        self._in_table: bool = False
+        self._table_rows: List[List[str]] = []
+        self._cur_row: List[str] = []
+        self._cur_cell: List[str] = []
+        self._in_cell: bool = False
+
+    def _emit(self, txt: str) -> None:
+        if self._in_title:
+            self._title_parts.append(txt)
+            return
+        if self._in_cell:
+            self._cur_cell.append(txt)
+        else:
+            self._buf.append(txt)
+
+    def _flush(self) -> None:
+        if not self._buf:
+            return
+        raw = "".join(self._buf)
+        self._buf = []
+        if self._in_pre:
+            self._blocks.append(f"```\n{raw.rstrip()}\n```")
+            return
+        text = re.sub(r"[ \t]+", " ", raw).strip()
+        if not text:
+            return
+        if self._heading_level > 0:
+            self._blocks.append(f"{'#' * self._heading_level} {text}")
+            self._heading_level = 0
+        else:
+            self._blocks.append(text)
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+        if t == "title":
+            self._in_title = True
+            return
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self._flush()
+            self._heading_level = int(t[1])
+        elif t in ("p", "div", "section", "article"):
+            self._flush()
+        elif t == "br":
+            self._emit("\n")
+        elif t == "hr":
+            self._flush()
+            self._blocks.append("---")
+        elif t == "pre":
+            self._flush()
+            self._in_pre = True
+        elif t == "code" and not self._in_pre:
+            self._emit("`")
+        elif t in ("strong", "b"):
+            self._emit("**")
+        elif t in ("em", "i"):
+            self._emit("*")
+        elif t == "blockquote":
+            self._flush()
+            self._emit("> ")
+        elif t == "ul":
+            self._flush()
+            self._list_stack.append(("ul", 0))
+        elif t == "ol":
+            self._flush()
+            self._list_stack.append(("ol", 0))
+        elif t == "li":
+            self._flush()
+            indent = "  " * max(0, len(self._list_stack) - 1)
+            if self._list_stack and self._list_stack[-1][0] == "ol":
+                kind, num = self._list_stack[-1]
+                num += 1
+                self._list_stack[-1] = (kind, num)
+                self._emit(f"{indent}{num}. ")
+            else:
+                self._emit(f"{indent}- ")
+        elif t == "a":
+            self._href_stack.append(attr_map.get("href", ""))
+            self._emit("[")
+        elif t == "img":
+            alt = attr_map.get("alt", "")
+            src = attr_map.get("src", "")
+            if src:
+                self._emit(f"![{alt}]({src})")
+        elif t == "table":
+            self._flush()
+            self._in_table = True
+            self._table_rows = []
+        elif t == "tr" and self._in_table:
+            self._cur_row = []
+        elif t in ("th", "td") and self._in_table:
+            self._in_cell = True
+            self._cur_cell = []
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "title":
+            self._in_title = False
+            return
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "section", "article", "li", "blockquote"):
+            self._flush()
+        elif t == "pre":
+            self._flush()
+            self._in_pre = False
+        elif t == "code" and not self._in_pre:
+            self._emit("`")
+        elif t in ("strong", "b"):
+            self._emit("**")
+        elif t in ("em", "i"):
+            self._emit("*")
+        elif t in ("ul", "ol"):
+            self._flush()
+            if self._list_stack:
+                self._list_stack.pop()
+        elif t == "a":
+            href = self._href_stack.pop() if self._href_stack else ""
+            self._emit(f"]({href})" if href else "]")
+        elif t in ("th", "td") and self._in_cell:
+            self._cur_row.append("".join(self._cur_cell).strip())
+            self._cur_cell = []
+            self._in_cell = False
+        elif t == "tr" and self._in_table:
+            if self._cur_row:
+                self._table_rows.append(self._cur_row)
+            self._cur_row = []
+        elif t == "table" and self._in_table:
+            self._in_table = False
+            if self._table_rows:
+                self._blocks.append(_format_markdown_table(self._table_rows))
+            self._table_rows = []
+
+    def handle_data(self, data: str) -> None:
+        self._emit(data)
+
+    def get_result(self) -> Tuple[str, str]:
+        self._flush()
+        title = "".join(self._title_parts).strip()
+        return title, "\n\n".join(b for b in self._blocks if b.strip())
+
+
+def _html_to_markdown_safe(raw_html: str) -> Tuple[str, str]:
+    """Extract `<title>` safely, run `HTMLSanitizer.sanitize()`, then convert to Markdown."""
+    m_title = re.search(r"<title\b[^>]*>(.*?)</title>", raw_html or "", re.IGNORECASE | re.DOTALL)
+    extracted_title = html.unescape(re.sub(r"<[^>]+>", "", m_title.group(1))).strip() if m_title else ""
+    sanitized = HTMLSanitizer.sanitize(raw_html or "")
+    parser = _SimpleHtmlToMarkdown()
+    parser.feed(sanitized)
+    parser.close()
+    parsed_title, md = parser.get_result()
+    return (extracted_title or parsed_title), _clean_text(md)
+
+
+# ---------------------------------------------------------------------------
+# Format-Specific Importers
+# ---------------------------------------------------------------------------
+
+
+_LATEX_INPUT_RE = re.compile(r"(?<!\\)\\(?:input|include|subfile)\s*\{([^{}\n]+)\}")
+_LATEX_TITLE_RE = re.compile(r"\\title(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
+_LATEX_AUTHOR_RE = re.compile(r"\\author(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
+
+
+def _strip_tex_comments(tex: str) -> str:
+    out_lines: List[str] = []
+    for line in tex.splitlines():
+        res: List[str] = []
+        i = 0
+        n = len(line)
+        while i < n:
+            if line[i] == "\\":
+                if i + 1 < n:
+                    res.append(line[i : i + 2])
+                    i += 2
+                    continue
+                res.append(line[i])
+                i += 1
+            elif line[i] == "%":
+                break
+            else:
+                res.append(line[i])
+                i += 1
+        out_lines.append("".join(res))
+    return "\n".join(out_lines)
+
+
+def _tex_to_markdown(tex: str) -> Tuple[str, str, str]:
+    """Convert LaTeX source to readable Markdown and extract `(title, author, markdown)`."""
+    cleaned = _strip_tex_comments(_clean_text(tex))
+    m_title = _LATEX_TITLE_RE.search(cleaned)
+    title = m_title.group(1).strip() if m_title else ""
+    m_author = _LATEX_AUTHOR_RE.search(cleaned)
+    author = m_author.group(1).strip() if m_author else ""
+
+    body = cleaned
+    m_body = re.search(r"\\begin\{document\}([\s\S]*?)\\end\{document\}", cleaned)
+    if m_body:
+        body = m_body.group(1)
+
+    body = re.sub(r"\\chapter\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n# \1\n", body)
+    body = re.sub(r"\\section\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n## \1\n", body)
+    body = re.sub(r"\\subsection\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n### \1\n", body)
+    body = re.sub(r"\\subsubsection\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n#### \1\n", body)
+    body = re.sub(r"\\textbf\{([^{}]*)\}", r"**\1**", body)
+    body = re.sub(r"\\(?:textit|emph)\{([^{}]*)\}", r"*\1*", body)
+    body = re.sub(r"\\texttt\{([^{}]*)\}", r"`\1`", body)
+    body = re.sub(r"\\item\b\s*", "- ", body)
+    body = re.sub(r"\\(?:maketitle|tableofcontents|newpage|clearpage)\b", "", body)
+    body = re.sub(r"\\(?:begin|end)\{(?:itemize|enumerate|abstract|center|quote)\}", "", body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    return title, author, body
+
+
+def _expand_latex_filesystem(
+    entry_file: str,
+    root_dir: str,
+    *,
+    visited_stack: Set[str],
+    included_files: List[str],
+    depth: int = 0,
+) -> str:
+    if depth > MAX_LATEX_INCLUDE_DEPTH or len(included_files) >= MAX_LATEX_INCLUDE_NODES:
+        return ""
+    real_entry = os.path.realpath(entry_file)
+    if real_entry in visited_stack:
+        return ""
+    visited_stack.add(real_entry)
+    try:
+        with open(real_entry, "rb") as fh:
+            raw = _decode_text_bytes(fh.read())
+        rel = os.path.relpath(real_entry, os.path.realpath(root_dir)).replace("\\", "/")
+        included_files.append(rel)
+
+        def _resolve_include(m: re.Match) -> str:
+            target = m.group(1).strip()
+            if not target:
+                return ""
+            candidates = [target] if target.lower().endswith((".tex", ".ltx")) else [target + ".tex", target + ".ltx", target]
+            for cand in candidates:
+                for base in (os.path.dirname(real_entry), root_dir):
+                    try:
+                        joined = PathSecurity.safe_join(root_dir, os.path.relpath(os.path.join(base, cand), root_dir))
+                    except (SecurityError, ValueError):
+                        continue
+                    if os.path.isfile(joined):
+                        return _expand_latex_filesystem(
+                            joined,
+                            root_dir,
+                            visited_stack=visited_stack,
+                            included_files=included_files,
+                            depth=depth + 1,
+                        )
+            return m.group(0)
+
+        return _LATEX_INPUT_RE.sub(_resolve_include, _strip_tex_comments(raw))
+    finally:
+        visited_stack.discard(real_entry)
+
+
+def _import_latex_file(abs_path: str) -> ImportedDocument:
+    root_dir = os.path.dirname(abs_path)
+    included: List[str] = []
+    expanded = _expand_latex_filesystem(abs_path, root_dir, visited_stack=set(), included_files=included)
+    title, author, md = _tex_to_markdown(expanded)
+    title = title or os.path.splitext(os.path.basename(abs_path))[0]
+    sections = [{"title": f, "kind": "latex_file", "content": ""} for f in included]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="latex",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=sections,
+        metadata={"author": author, "files_included": included, "multi_file": len(included) > 1},
+    )
+
+
+def _expand_latex_zip_member(
+    entry_member: str,
+    members: Dict[str, bytes],
+    *,
+    visited_stack: Set[str],
+    included_files: List[str],
+    depth: int = 0,
+) -> str:
+    if depth > MAX_LATEX_INCLUDE_DEPTH or len(included_files) >= MAX_LATEX_INCLUDE_NODES:
+        return ""
+    if entry_member in visited_stack or entry_member not in members:
+        return ""
+    visited_stack.add(entry_member)
+    try:
+        raw = _decode_text_bytes(members[entry_member])
+        included_files.append(entry_member)
+        entry_dir = posixpath.dirname(entry_member)
+
+        def _resolve_zip_inc(m: re.Match) -> str:
+            target = m.group(1).strip().replace("\\", "/")
+            if not target or ".." in target.split("/") or target.startswith("/"):
+                return ""
+            cands = [target] if target.lower().endswith((".tex", ".ltx")) else [target + ".tex", target + ".ltx", target]
+            for cand in cands:
+                for base in (entry_dir, ""):
+                    rel_key = posixpath.normpath(posixpath.join(base, cand)) if base else posixpath.normpath(cand)
+                    if rel_key in members:
+                        return _expand_latex_zip_member(
+                            rel_key,
+                            members,
+                            visited_stack=visited_stack,
+                            included_files=included_files,
+                            depth=depth + 1,
+                        )
+            return m.group(0)
+
+        return _LATEX_INPUT_RE.sub(_resolve_zip_inc, _strip_tex_comments(raw))
+    finally:
+        visited_stack.discard(entry_member)
+
+
+def _import_overleaf_zip(abs_path: str) -> ImportedDocument:
+    members = _read_hardened_zip(abs_path)
+    tex_keys = sorted(k for k in members if k.lower().endswith((".tex", ".ltx")))
+    md_keys = sorted(k for k in members if k.lower().endswith((".md", ".markdown")))
+
+    # Prefer main.tex (top-level or shallowest), then any .tex with \documentclass, then shallowest .tex
+    if tex_keys:
+        main_cand = next((k for k in tex_keys if posixpath.basename(k).lower() == "main.tex"), None)
+        if main_cand is None:
+            for k in sorted(tex_keys, key=lambda x: (x.count("/"), x)):
+                txt = _decode_text_bytes(members[k])
+                if "\\documentclass" in txt or "\\begin{document}" in txt:
+                    main_cand = k
+                    break
+        if main_cand is None:
+            main_cand = sorted(tex_keys, key=lambda x: (x.count("/"), x))[0]
+
+        included: List[str] = []
+        expanded = _expand_latex_zip_member(
+            main_cand, members, visited_stack=set(), included_files=included
+        )
+        title, author, md = _tex_to_markdown(expanded)
+        title = title or os.path.splitext(os.path.basename(abs_path))[0]
+        return ImportedDocument(
+            source_path=abs_path,
+            detected_format="overleaf_zip",
+            title=title,
+            markdown=md,
+            plain_text=_markdown_to_plain(md),
+            sections=[{"title": f, "kind": "latex_member", "content": ""} for f in included],
+            metadata={
+                "entry_file": main_cand,
+                "author": author,
+                "files_included": included,
+                "member_count": len(members),
+            },
+        )
+
+    if md_keys:
+        sections: List[Dict[str, Any]] = []
+        md_chunks: List[str] = []
+        for k in sorted(md_keys, key=lambda x: (x.count("/"), x)):
+            body = _decode_text_bytes(members[k]).strip()
+            sections.append({"title": k, "kind": "markdown_member", "content": body})
+            md_chunks.append(body)
+        md = "\n\n".join(c for c in md_chunks if c)
+        title = os.path.splitext(os.path.basename(abs_path))[0]
+        return ImportedDocument(
+            source_path=abs_path,
+            detected_format="overleaf_zip",
+            title=title,
+            markdown=md,
+            plain_text=_markdown_to_plain(md),
+            sections=sections,
+            metadata={"entry_file": md_keys[0], "files_included": md_keys, "member_count": len(members)},
+        )
+
+    raise UniversalImportError(
+        f"ZIP archive {os.path.basename(abs_path)!r} contains no recognized `.tex` or `.md` manuscript files.",
+        error_code="MW-E009",
+    )
+
+
+def _import_ooxml_word(abs_path: str, fmt_name: str) -> ImportedDocument:
+    """Pure-stdlib hardened `.docx` / `.dotx` importer (Zip-Bomb + XXE protected)."""
+    members = _read_hardened_zip(abs_path)
+    if "word/document.xml" not in members:
+        raise UniversalImportError(
+            f"Malformed {fmt_name.upper()} archive: missing `word/document.xml`.",
+            error_code="MW-E009",
+        )
+    # Validate all XML members against XXE / Billion-Laughs before parsing document.xml
+    for mname, mbytes in members.items():
+        if mname.lower().endswith((".xml", ".rels")) and _XML_XXE_RE.search(mbytes):
+            raise UniversalImportError(
+                f"Blocked unsafe XML DOCTYPE/ENTITY declaration in {mname!r}.",
+                error_code="MW-E008",
+            )
+
+    root = _parse_xml_bytes_safe(members["word/document.xml"], "word/document.xml")
+    blocks: List[str] = []
+    title = ""
+
+    body = next((el for el in root if _local_tag(el.tag) == "body"), root)
+    for child in body:
+        tag = _local_tag(child.tag)
+        if tag == "p":
+            style_val = ""
+            for sub in child:
+                if _local_tag(sub.tag) == "pPr":
+                    for pprop in sub:
+                        if _local_tag(pprop.tag) == "pStyle":
+                            for ak, av in pprop.attrib.items():
+                                if _local_tag(ak) == "val":
+                                    style_val = av
+            run_texts: List[str] = []
+            for elem in child.iter():
+                ltag = _local_tag(elem.tag)
+                if ltag == "t" and elem.text:
+                    run_texts.append(elem.text)
+                elif ltag == "tab":
+                    run_texts.append("\t")
+                elif ltag == "br":
+                    run_texts.append("\n")
+            para = _clean_text("".join(run_texts)).strip()
+            if not para:
+                continue
+            m_head = re.match(r"Heading(\d)", style_val, re.IGNORECASE)
+            if m_head:
+                lvl = max(1, min(6, int(m_head.group(1))))
+                if not title and lvl == 1:
+                    title = para
+                blocks.append(f"{'#' * lvl} {para}")
+            elif style_val.lower() == "title":
+                if not title:
+                    title = para
+                blocks.append(f"# {para}")
+            else:
+                blocks.append(para)
+        elif tag == "tbl":
+            rows: List[List[str]] = []
+            for tr in child:
+                if _local_tag(tr.tag) != "tr":
+                    continue
+                row_vals: List[str] = []
+                for tc in tr:
+                    if _local_tag(tc.tag) != "tc":
+                        continue
+                    cell_txt = "".join(
+                        el.text for el in tc.iter() if _local_tag(el.tag) == "t" and el.text
+                    )
+                    row_vals.append(_clean_text(cell_txt).strip())
+                if row_vals:
+                    rows.append(row_vals)
+            if rows:
+                blocks.append(_format_markdown_table(rows))
+
+    md = "\n\n".join(blocks)
+    title = title or os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format=fmt_name,
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": title, "kind": fmt_name, "content": md}],
+        metadata={"member_count": len(members)},
+    )
+
+
+_OLE2_BOILERPLATE_RE = re.compile(
+    r"^(?:Root Entry|WordDocument|1Table|0Table|Data|CompObj|SummaryInformation|"
+    r"DocumentSummaryInformation|ObjectPool|MsoDataStore|Microsoft (?:Office )?Word|"
+    r"Normal\.dotm?|Times New Roman|Calibri|Cambria|Arial|Heading \d|Default Paragraph Font)$",
+    re.IGNORECASE,
+)
+
+
+def _import_legacy_ole2_dot(abs_path: str, ext: str) -> ImportedDocument:
+    """
+    Graceful legacy binary `.dot` / `.doc` OLE2 importer:
+      - Verifies OLE2 Compound Binary magic (`D0 CF 11 E0 A1 B1 1A E1`).
+      - Detects password-encrypted `EncryptedPackage` fail-closed.
+      - Extracts readable UTF-16LE and ASCII/CP1252 text runs cleanly while filtering
+        OLE2 directory entry boilerplate and binary FIB noise.
+    """
+    with open(abs_path, "rb") as fh:
+        raw = fh.read(MAX_MEMBER_BYTES + 1)
+    if len(raw) > MAX_MEMBER_BYTES:
+        raise UniversalImportError(
+            f"Legacy binary {ext} file exceeds maximum import size ({MAX_MEMBER_BYTES} bytes).",
+            error_code="MW-E008",
+        )
+    if b"E\x00n\x00c\x00r\x00y\x00p\x00t\x00e\x00d\x00P\x00a\x00c\x00k\x00a\x00g\x00e" in raw or b"EncryptedPackage" in raw:
+        raise UniversalImportError(
+            f"Password-protected legacy {ext} document cannot be decrypted offline without its key.",
+            error_code="MW-E009",
+        )
+
+    extracted_runs: List[str] = []
+    seen_norm: Set[str] = set()
+
+    # 1. Extract UTF-16LE printable prose runs (standard Word 97-2003 Unicode piece table runs)
+    u16_pat = re.compile(rb"(?:[\x20-\x7e\t\r\n]\x00){4,}")
+    for m in u16_pat.finditer(raw):
+        text = _clean_text(m.group(0).decode("utf-16-le", errors="ignore")).strip()
+        for line in text.splitlines():
+            clean_ln = re.sub(r"\s+", " ", line).strip()
+            if len(clean_ln) < 3 or _OLE2_BOILERPLATE_RE.match(clean_ln):
+                continue
+            if not any(ch.isalpha() for ch in clean_ln):
+                continue
+            key = clean_ln.lower()
+            if key not in seen_norm:
+                seen_norm.add(key)
+                extracted_runs.append(clean_ln)
+
+    # 2. Extract ASCII / CP1252 printable runs (fallback for 8-bit Word 97-2003 compressed streams)
+    ascii_pat = re.compile(rb"[\x20-\x7e\t\r\n]{6,}")
+    for m in ascii_pat.finditer(raw):
+        text = _clean_text(m.group(0).decode("cp1252", errors="ignore")).strip()
+        for line in text.splitlines():
+            clean_ln = re.sub(r"\s+", " ", line).strip()
+            if len(clean_ln) < 4 or _OLE2_BOILERPLATE_RE.match(clean_ln):
+                continue
+            alpha_count = sum(1 for ch in clean_ln if ch.isalpha())
+            if alpha_count < 3 or (alpha_count / max(1, len(clean_ln))) < 0.45:
+                continue
+            key = clean_ln.lower()
+            if key not in seen_norm:
+                seen_norm.add(key)
+                extracted_runs.append(clean_ln)
+
+    md = "\n\n".join(extracted_runs)
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    warnings = [
+        f"Legacy binary OLE2 `{ext}` format extracted via graceful UTF-16LE/ASCII text recovery; "
+        "complex legacy layout formatting is not preserved."
+    ]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="dot_legacy" if ext == ".dot" else "doc_legacy",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": title, "kind": "ole2_legacy", "content": md}],
+        metadata={"ole2_magic": raw.startswith(_OLE2_MAGIC), "extracted_segments": len(extracted_runs)},
+        warnings=warnings,
+    )
+
+
+def _import_odf_text(abs_path: str, fmt_name: str) -> ImportedDocument:
+    """Hardened pure-stdlib OASIS ODF 1.2 `.odt` / `.ott` importer."""
+    members = _read_hardened_zip(abs_path)
+    if "content.xml" not in members:
+        raise UniversalImportError(
+            f"Malformed {fmt_name.upper()} archive: missing `content.xml`.",
+            error_code="MW-E009",
+        )
+    root = _parse_xml_bytes_safe(members["content.xml"], "content.xml")
+    blocks: List[str] = []
+    title = ""
+
+    text_body = next((el for el in root.iter() if _local_tag(el.tag) == "text"), root)
+    for child in text_body:
+        tag = _local_tag(child.tag)
+        if tag == "h":
+            lvl_raw = next((av for ak, av in child.attrib.items() if _local_tag(ak) == "outline-level"), "1")
+            lvl = max(1, min(6, int(lvl_raw) if str(lvl_raw).isdigit() else 1))
+            txt = _clean_text("".join(child.itertext())).strip()
+            if txt:
+                if not title and lvl == 1:
+                    title = txt
+                blocks.append(f"{'#' * lvl} {txt}")
+        elif tag == "p":
+            txt = _clean_text("".join(child.itertext())).strip()
+            if txt:
+                blocks.append(txt)
+        elif tag == "list":
+            items: List[str] = []
+            for li in child:
+                if _local_tag(li.tag) == "list-item":
+                    txt = _clean_text("".join(li.itertext())).strip()
+                    if txt:
+                        items.append(f"- {txt}")
+            if items:
+                blocks.append("\n".join(items))
+        elif tag == "table":
+            rows: List[List[str]] = []
+            for tr in child:
+                if _local_tag(tr.tag) != "table-row":
+                    continue
+                row = [
+                    _clean_text("".join(tc.itertext())).strip()
+                    for tc in tr
+                    if _local_tag(tc.tag) == "table-cell"
+                ]
+                if row:
+                    rows.append(row)
+            if rows:
+                blocks.append(_format_markdown_table(rows))
+
+    md = "\n\n".join(blocks)
+    title = title or os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format=fmt_name,
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": title, "kind": fmt_name, "content": md}],
+        metadata={"member_count": len(members)},
+    )
+
+
+def _import_scrivener(abs_path: str) -> ImportedDocument:
+    """Import a Scrivener 2/3 `.scriv` bundle directory (or zipped `.scriv`) cleanly."""
+    from .scrivener_io import rtf_to_markdown
+
+    sections: List[Dict[str, Any]] = []
+    md_parts: List[str] = []
+    title = os.path.splitext(os.path.basename(abs_path.rstrip("/\\")))[0]
+
+    if os.path.isdir(abs_path):
+        scrivx_files = sorted(
+            fn for fn in os.listdir(abs_path) if fn.lower().endswith(".scrivx")
+        )
+        binder_order: List[Tuple[str, str]] = []
+        if scrivx_files:
+            sx_path = PathSecurity.safe_join(abs_path, scrivx_files[0])
+            with open(sx_path, "rb") as fh:
+                sx_root = _parse_xml_bytes_safe(fh.read(), scrivx_files[0])
+            for bi in sx_root.iter("BinderItem"):
+                b_uuid = str(bi.attrib.get("UUID") or bi.attrib.get("ID") or "").strip()
+                t_el = bi.find("Title")
+                b_title = _clean_text(t_el.text if t_el is not None and t_el.text else b_uuid).strip()
+                if b_uuid:
+                    binder_order.append((b_uuid, b_title))
+
+        files_data = os.path.join(abs_path, "Files", "Data")
+        files_docs = os.path.join(abs_path, "Files", "Docs")
+        if binder_order:
+            for b_uuid, b_title in binder_order:
+                content_md = ""
+                for cand_rel in (
+                    os.path.join("Files", "Data", b_uuid, "content.rtf"),
+                    os.path.join("Files", "Docs", f"{b_uuid}.rtf"),
+                ):
+                    try:
+                        cand_abs = PathSecurity.safe_join(abs_path, cand_rel)
+                    except SecurityError:
+                        continue
+                    if os.path.isfile(cand_abs):
+                        with open(cand_abs, "rb") as rfh:
+                            content_md = _clean_text(rtf_to_markdown(rfh.read())).strip()
+                        break
+                if content_md:
+                    sections.append({"title": b_title, "kind": "scrivener_doc", "content": content_md})
+                    md_parts.append(f"## {b_title}\n\n{content_md}")
+        else:
+            for search_dir in (files_data, files_docs):
+                if not os.path.isdir(search_dir):
+                    continue
+                for root, _dirs, files in os.walk(search_dir, followlinks=False):
+                    for fn in sorted(files):
+                        if fn.lower().endswith(".rtf"):
+                            fp = os.path.join(root, fn)
+                            if os.path.islink(fp):
+                                continue
+                            with open(fp, "rb") as rfh:
+                                content_md = _clean_text(rtf_to_markdown(rfh.read())).strip()
+                            if content_md:
+                                sec_title = os.path.splitext(fn)[0]
+                                sections.append({"title": sec_title, "kind": "scrivener_doc", "content": content_md})
+                                md_parts.append(f"## {sec_title}\n\n{content_md}")
+    else:
+        members = _read_hardened_zip(abs_path)
+        for mname in sorted(members):
+            if mname.lower().endswith(".rtf"):
+                content_md = _clean_text(rtf_to_markdown(members[mname])).strip()
+                if content_md:
+                    sec_title = os.path.splitext(os.path.basename(mname))[0]
+                    sections.append({"title": sec_title, "kind": "scrivener_doc", "content": content_md})
+                    md_parts.append(f"## {sec_title}\n\n{content_md}")
+
+    md = "\n\n".join(md_parts)
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="scrivener",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=sections,
+        metadata={"document_count": len(sections)},
+    )
+
+
+def _natural_num_key(name: str) -> Tuple[int, str]:
+    m = re.search(r"(\d+)(?!.*\d)", name)
+    return (int(m.group(1)) if m else 0, name)
+
+
+def _import_pptx(abs_path: str, fmt_name: str) -> ImportedDocument:
+    """Pure-stdlib hardened `.pptx` / `.potx` importer extracting slides AND speaker notes."""
+    members = _read_hardened_zip(abs_path)
+    slide_keys = sorted(
+        (k for k in members if re.fullmatch(r"ppt/slides/slide\d+\.xml", k, re.IGNORECASE)),
+        key=_natural_num_key,
+    )
+    if not slide_keys:
+        raise UniversalImportError(
+            f"Malformed {fmt_name.upper()} presentation: no `ppt/slides/slideN.xml` slides found.",
+            error_code="MW-E009",
+        )
+
+    sections: List[Dict[str, Any]] = []
+    speaker_notes: Dict[int, str] = {}
+    md_blocks: List[str] = []
+    pres_title = ""
+
+    for idx, skey in enumerate(slide_keys, start=1):
+        slide_root = _parse_xml_bytes_safe(members[skey], skey)
+        slide_lines: List[str] = []
+        for p_el in slide_root.iter():
+            if _local_tag(p_el.tag) == "p":
+                txt = _clean_text("".join(el.text for el in p_el.iter() if _local_tag(el.tag) == "t" and el.text)).strip()
+                if txt:
+                    slide_lines.append(txt)
+
+        slide_heading = slide_lines[0] if slide_lines else f"Slide {idx}"
+        if idx == 1 and slide_lines:
+            pres_title = slide_heading
+        body_bullets = slide_lines[1:] if len(slide_lines) > 1 else []
+
+        # Resolve speaker notes via slide .rels first, falling back to notesSlide{idx}.xml
+        notes_text = ""
+        rels_key = f"ppt/slides/_rels/{posixpath.basename(skey)}.rels"
+        notes_member: Optional[str] = None
+        if rels_key in members:
+            rels_root = _parse_xml_bytes_safe(members[rels_key], rels_key)
+            for rel_el in rels_root:
+                if _local_tag(rel_el.tag) == "Relationship":
+                    rtype = str(rel_el.attrib.get("Type") or "")
+                    target = str(rel_el.attrib.get("Target") or "")
+                    if "notesSlide" in rtype and target:
+                        cand = posixpath.normpath(posixpath.join("ppt/slides", target))
+                        if cand in members:
+                            notes_member = cand
+                            break
+        if notes_member is None:
+            fallback_note = f"ppt/notesSlides/notesSlide{idx}.xml"
+            if fallback_note in members:
+                notes_member = fallback_note
+
+        if notes_member and notes_member in members:
+            nroot = _parse_xml_bytes_safe(members[notes_member], notes_member)
+            nlines = []
+            for p_el in nroot.iter():
+                if _local_tag(p_el.tag) == "p":
+                    ntxt = _clean_text(
+                        "".join(el.text for el in p_el.iter() if _local_tag(el.tag) == "t" and el.text)
+                    ).strip()
+                    if ntxt and not ntxt.isdigit():
+                        nlines.append(ntxt)
+            notes_text = "\n".join(nlines).strip()
+            if notes_text:
+                speaker_notes[idx] = notes_text
+
+        slide_md_lines = [f"## Slide {idx}: {slide_heading}"]
+        for b in body_bullets:
+            slide_md_lines.append(f"- {b}")
+        if notes_text:
+            slide_md_lines.append(f"\n> **Speaker Notes:** {notes_text}")
+        sec_md = "\n".join(slide_md_lines)
+        sections.append({
+            "title": slide_heading,
+            "kind": "slide",
+            "slide_number": idx,
+            "content": sec_md,
+            "speaker_notes": notes_text,
+        })
+        md_blocks.append(sec_md)
+
+    md = "\n\n".join(md_blocks)
+    title = pres_title or os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format=fmt_name,
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=sections,
+        metadata={"slide_count": len(sections), "speaker_notes": speaker_notes},
+    )
+
+
+def _col_ref_to_index(cell_ref: str) -> int:
+    m = re.match(r"([A-Za-z]+)", cell_ref or "")
+    if not m:
+        return 0
+    idx = 0
+    for ch in m.group(1).upper():
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return max(0, idx - 1)
+
+
+def _import_xlsx(abs_path: str) -> ImportedDocument:
+    """Pure-stdlib hardened `.xlsx` workbook importer (renders every sheet as a Markdown table)."""
+    members = _read_hardened_zip(abs_path)
+    shared_strings: List[str] = []
+    if "xl/sharedStrings.xml" in members:
+        ss_root = _parse_xml_bytes_safe(members["xl/sharedStrings.xml"], "xl/sharedStrings.xml")
+        for si in ss_root:
+            if _local_tag(si.tag) == "si":
+                shared_strings.append(_clean_text("".join(el.text for el in si.iter() if _local_tag(el.tag) == "t" and el.text)))
+
+    sheet_names: List[str] = []
+    if "xl/workbook.xml" in members:
+        wb_root = _parse_xml_bytes_safe(members["xl/workbook.xml"], "xl/workbook.xml")
+        for sh in wb_root.iter():
+            if _local_tag(sh.tag) == "sheet":
+                nm = sh.attrib.get("name")
+                if nm:
+                    sheet_names.append(_clean_text(nm))
+
+    sheet_keys = sorted(
+        (k for k in members if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", k, re.IGNORECASE)),
+        key=_natural_num_key,
+    )
+    if not sheet_keys:
+        raise UniversalImportError("Malformed XLSX workbook: no worksheet XML parts found.", error_code="MW-E009")
+
+    sections: List[Dict[str, Any]] = []
+    md_blocks: List[str] = []
+    for idx, skey in enumerate(sheet_keys):
+        sname = sheet_names[idx] if idx < len(sheet_names) else f"Sheet{idx + 1}"
+        sroot = _parse_xml_bytes_safe(members[skey], skey)
+        rows: List[List[str]] = []
+        for row_el in sroot.iter():
+            if _local_tag(row_el.tag) != "row":
+                continue
+            row_map: Dict[int, str] = {}
+            max_col = -1
+            for c_el in row_el:
+                if _local_tag(c_el.tag) != "c":
+                    continue
+                cref = c_el.attrib.get("r", "")
+                ctype = c_el.attrib.get("t", "")
+                cidx = _col_ref_to_index(cref) if cref else (max_col + 1)
+                if cidx > 200:
+                    continue
+                val = ""
+                if ctype == "inlineStr":
+                    val = _clean_text("".join(el.text for el in c_el.iter() if _local_tag(el.tag) == "t" and el.text))
+                else:
+                    v_el = next((ch for ch in c_el if _local_tag(ch.tag) == "v"), None)
+                    raw_v = v_el.text if (v_el is not None and v_el.text is not None) else ""
+                    if ctype == "s" and raw_v.isdigit():
+                        s_i = int(raw_v)
+                        val = shared_strings[s_i] if 0 <= s_i < len(shared_strings) else raw_v
+                    elif ctype == "b":
+                        val = "TRUE" if raw_v == "1" else "FALSE"
+                    else:
+                        val = _clean_text(raw_v)
+                row_map[cidx] = val
+                if cidx > max_col:
+                    max_col = cidx
+            if max_col >= 0:
+                rows.append([row_map.get(i, "") for i in range(max_col + 1)])
+
+        tbl_md = _format_markdown_table(rows)
+        sec_md = f"## {sname}\n\n{tbl_md}" if tbl_md else f"## {sname}"
+        sections.append({"title": sname, "kind": "sheet", "row_count": len(rows), "content": sec_md})
+        md_blocks.append(sec_md)
+
+    md = "\n\n".join(md_blocks)
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="xlsx",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=sections,
+        metadata={"sheet_names": [s["title"] for s in sections], "sheet_count": len(sections)},
+    )
+
+
+def _import_delimited(abs_path: str, fmt_name: str) -> ImportedDocument:
+    with open(abs_path, "rb") as fh:
+        text = _decode_text_bytes(fh.read())
+    delimiter = "\t" if fmt_name == "tsv" else ","
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    rows = [row for row in reader if any(cell.strip() for cell in row)]
+    md = _format_markdown_table(rows)
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format=fmt_name,
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": title, "kind": fmt_name, "row_count": len(rows), "content": md}],
+        metadata={"row_count": len(rows), "column_count": max((len(r) for r in rows), default=0)},
+    )
+
+
+def _import_epub(abs_path: str) -> ImportedDocument:
+    """Hardened EPUB 2/3 importer following `META-INF/container.xml` -> OPF spine -> XHTML."""
+    members = _read_hardened_zip(abs_path)
+    if "META-INF/container.xml" not in members:
+        raise UniversalImportError("Malformed EPUB: missing `META-INF/container.xml`.", error_code="MW-E009")
+
+    cont_root = _parse_xml_bytes_safe(members["META-INF/container.xml"], "META-INF/container.xml")
+    opf_path = ""
+    for rf in cont_root.iter():
+        if _local_tag(rf.tag) == "rootfile":
+            opf_path = str(rf.attrib.get("full-path") or "").replace("\\", "/")
+            if opf_path:
+                break
+    if not opf_path or opf_path not in members:
+        raise UniversalImportError(f"Malformed EPUB: OPF manifest {opf_path!r} not found.", error_code="MW-E009")
+
+    opf_root = _parse_xml_bytes_safe(members[opf_path], opf_path)
+    opf_dir = posixpath.dirname(opf_path)
+
+    book_title = ""
+    creator = ""
+    manifest_map: Dict[str, str] = {}
+    spine_ids: List[str] = []
+
+    for el in opf_root.iter():
+        ltag = _local_tag(el.tag)
+        if ltag == "title" and not book_title and el.text:
+            book_title = _clean_text(el.text).strip()
+        elif ltag == "creator" and not creator and el.text:
+            creator = _clean_text(el.text).strip()
+        elif ltag == "item":
+            item_id = str(el.attrib.get("id") or "")
+            href = str(el.attrib.get("href") or "")
+            if item_id and href:
+                full_href = posixpath.normpath(posixpath.join(opf_dir, href)) if opf_dir else posixpath.normpath(href)
+                manifest_map[item_id] = full_href
+        elif ltag == "itemref":
+            idref = str(el.attrib.get("idref") or "")
+            if idref:
+                spine_ids.append(idref)
+
+    sections: List[Dict[str, Any]] = []
+    md_parts: List[str] = []
+    for idref in spine_ids:
+        target_member = manifest_map.get(idref)
+        if not target_member or target_member not in members:
+            continue
+        raw_xhtml = _decode_text_bytes(members[target_member])
+        ch_title, ch_md = _html_to_markdown_safe(raw_xhtml)
+        if ch_md:
+            sections.append({"title": ch_title or idref, "kind": "epub_chapter", "content": ch_md})
+            md_parts.append(ch_md)
+
+    md = "\n\n".join(md_parts)
+    title = book_title or os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="epub",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=sections,
+        metadata={"author": creator, "opf_path": opf_path, "chapter_count": len(sections)},
+    )
+
+
+def _import_html(abs_path: str) -> ImportedDocument:
+    with open(abs_path, "rb") as fh:
+        raw_html = _decode_text_bytes(fh.read())
+    title, md = _html_to_markdown_safe(raw_html)
+    title = title or os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="html",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": title, "kind": "html", "content": md}],
+        metadata={"sanitized": True},
+    )
+
+
+def _import_rtf(abs_path: str) -> ImportedDocument:
+    from .scrivener_io import rtf_to_markdown
+
+    with open(abs_path, "rb") as fh:
+        raw_bytes = fh.read()
+    md = _clean_text(rtf_to_markdown(raw_bytes)).strip()
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="rtf",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": title, "kind": "rtf", "content": md}],
+        metadata={},
+    )
+
+
+def _import_ipynb(abs_path: str) -> ImportedDocument:
+    with open(abs_path, "rb") as fh:
+        raw_text = _decode_text_bytes(fh.read())
+    try:
+        nb = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise UniversalImportError(f"Invalid Jupyter notebook JSON: {exc}", error_code="MW-E009") from exc
+    if not isinstance(nb, dict) or not isinstance(nb.get("cells"), list):
+        raise UniversalImportError("Invalid Jupyter notebook schema: missing 'cells' list.", error_code="MW-E009")
+
+    meta = nb.get("metadata") if isinstance(nb.get("metadata"), dict) else {}
+    lang_info = meta.get("language_info") if isinstance(meta.get("language_info"), dict) else {}
+    lang = re.sub(r"[^a-zA-Z0-9_+-]", "", str(lang_info.get("name") or "python")) or "python"
+
+    sections: List[Dict[str, Any]] = []
+    md_parts: List[str] = []
+    for idx, cell in enumerate(nb["cells"], start=1):
+        if not isinstance(cell, dict):
+            continue
+        ctype = str(cell.get("cell_type") or "markdown")
+        src_val = cell.get("source", "")
+        src_text = "".join(str(x) for x in src_val) if isinstance(src_val, list) else str(src_val or "")
+        src_text = _clean_text(src_text).rstrip()
+        if ctype == "code":
+            block = f"```{lang}\n{src_text}\n```"
+            outputs = cell.get("outputs") if isinstance(cell.get("outputs"), list) else []
+            out_lines: List[str] = []
+            for out in outputs:
+                if not isinstance(out, dict):
+                    continue
+                if "text" in out:
+                    tval = out["text"]
+                    out_lines.append("".join(str(x) for x in tval) if isinstance(tval, list) else str(tval))
+                elif isinstance(out.get("data"), dict) and "text/plain" in out["data"]:
+                    pval = out["data"]["text/plain"]
+                    out_lines.append("".join(str(x) for x in pval) if isinstance(pval, list) else str(pval))
+            if out_lines:
+                out_str = _clean_text("".join(out_lines)).strip()
+                if out_str:
+                    block += f"\n\n```text\n{out_str}\n```"
+            md_parts.append(block)
+            sections.append({"title": f"Cell {idx} ({lang})", "kind": "code_cell", "content": block})
+        else:
+            if src_text:
+                md_parts.append(src_text)
+                sections.append({"title": f"Cell {idx} ({ctype})", "kind": f"{ctype}_cell", "content": src_text})
+
+    md = "\n\n".join(md_parts)
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="ipynb",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=sections,
+        metadata={"cell_count": len(sections), "language": lang},
+    )
+
+
+def _import_bibtex(abs_path: str) -> ImportedDocument:
+    with open(abs_path, "rb") as fh:
+        raw_text = _decode_text_bytes(fh.read()).lstrip("\ufeff")
+
+    entries: List[Dict[str, str]] = []
+    entry_starts = list(re.finditer(r"@([A-Za-z]+)\s*\{\s*([^,\s]+)\s*,", raw_text))
+    for i, m in enumerate(entry_starts):
+        etype = m.group(1).lower()
+        citekey = m.group(2).strip()
+        body_start = m.end()
+        body_end = entry_starts[i + 1].start() if (i + 1 < len(entry_starts)) else len(raw_text)
+        chunk = raw_text[body_start:body_end]
+        rec: Dict[str, str] = {"type": etype, "citekey": citekey}
+        for fm in re.finditer(r"([A-Za-z0-9_-]+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|\"([^\"]*)\"|(\d+))", chunk):
+            fkey = fm.group(1).lower()
+            fval = fm.group(2) if fm.group(2) is not None else (fm.group(3) if fm.group(3) is not None else (fm.group(4) or ""))
+            rec[fkey] = re.sub(r"\s+", " ", fval).strip()
+        entries.append(rec)
+
+    md_lines = ["# References (BibTeX)"]
+    for rec in entries:
+        author = rec.get("author", "Unknown")
+        year = rec.get("year", "n.d.")
+        rtitle = rec.get("title", rec["citekey"]).strip("{}")
+        md_lines.append(f"- **[@{rec['citekey']}]** {author} ({year}). *{rtitle}*.")
+    md = "\n".join(md_lines)
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="bibtex",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": e["citekey"], "kind": "bib_entry", "content": e.get("title", "")} for e in entries],
+        metadata={"entry_count": len(entries), "entries": entries},
+    )
+
+
+def _import_ris(abs_path: str) -> ImportedDocument:
+    with open(abs_path, "rb") as fh:
+        raw_text = _decode_text_bytes(fh.read()).lstrip("\ufeff")
+
+    entries: List[Dict[str, Any]] = []
+    cur: Optional[Dict[str, Any]] = None
+    for raw_line in raw_text.splitlines():
+        line = raw_line.lstrip("\ufeff")
+        m = re.match(r"^([A-Z0-9]{2})\s{1,2}-\s?(.*)$", line)
+        if not m:
+            continue
+        tag, val = m.group(1), m.group(2).strip()
+        if tag == "TY":
+            cur = {"type": val, "authors": [], "title": "", "year": "", "journal": "", "doi": ""}
+        elif tag == "ER":
+            if cur is not None:
+                entries.append(cur)
+                cur = None
+        elif cur is not None:
+            if tag in ("AU", "A1"):
+                cur["authors"].append(val)
+            elif tag in ("TI", "T1") and not cur["title"]:
+                cur["title"] = val
+            elif tag in ("PY", "Y1") and not cur["year"]:
+                cur["year"] = val[:4]
+            elif tag in ("JO", "JF", "T2") and not cur["journal"]:
+                cur["journal"] = val
+            elif tag == "DO" and not cur["doi"]:
+                cur["doi"] = val
+    if cur is not None:
+        entries.append(cur)
+
+    md_lines = ["# References (RIS)"]
+    for idx, rec in enumerate(entries, start=1):
+        authors = "; ".join(rec["authors"]) if rec["authors"] else "Unknown"
+        year = rec["year"] or "n.d."
+        rtitle = rec["title"] or f"Reference {idx}"
+        md_lines.append(f"- **{idx}.** {authors} ({year}). *{rtitle}*.")
+    md = "\n".join(md_lines)
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="ris",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": e.get("title") or f"RIS-{i}", "kind": "ris_entry", "content": e.get("title", "")} for i, e in enumerate(entries, 1)],
+        metadata={"entry_count": len(entries), "entries": entries},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public Format Auto-Detection & Universal Router
+# ---------------------------------------------------------------------------
+
+
+def detect_input_format(path: Union[str, os.PathLike]) -> str:
+    """Auto-detect canonical format key from path structure, extension, and magic bytes."""
+    abs_path = os.path.abspath(os.fspath(path))
+    if not os.path.exists(abs_path):
+        raise FileNotFoundError(f"Input path does not exist: {path}")
+
+    low_name = abs_path.lower().rstrip("/\\")
+    if os.path.isdir(abs_path):
+        if low_name.endswith(".scriv") or any(fn.lower().endswith(".scrivx") for fn in os.listdir(abs_path)):
+            return "scrivener"
+        for cand in ("main.tex", "manuscript.tex"):
+            if os.path.isfile(os.path.join(abs_path, cand)):
+                return "latex"
+        raise UniversalImportError(
+            f"Unsupported directory input (expected `.scriv` bundle or LaTeX folder): {os.path.basename(abs_path)!r}",
+            error_code="MW-E009",
+        )
+
+    ext = os.path.splitext(low_name)[1]
+    ext_map = {
+        ".md": "markdown",
+        ".markdown": "markdown",
+        ".txt": "text",
+        ".tex": "latex",
+        ".ltx": "latex",
+        ".zip": "overleaf_zip",
+        ".docx": "docx",
+        ".dotx": "dotx",
+        ".dot": "dot_legacy",
+        ".doc": "doc_legacy",
+        ".odt": "odt",
+        ".ott": "ott",
+        ".scriv": "scrivener",
+        ".pptx": "pptx",
+        ".potx": "potx",
+        ".xlsx": "xlsx",
+        ".csv": "csv",
+        ".tsv": "tsv",
+        ".epub": "epub",
+        ".html": "html",
+        ".htm": "html",
+        ".rtf": "rtf",
+        ".ipynb": "ipynb",
+        ".bib": "bibtex",
+        ".ris": "ris",
+    }
+    if ext in ext_map:
+        # Handle mislabeled OLE2 .docx/.dotx vs ZIP .dot gracefully via magic bytes
+        if ext in (".docx", ".dotx", ".dot", ".doc"):
+            with open(abs_path, "rb") as fh:
+                head = fh.read(8)
+            if head.startswith(_OLE2_MAGIC):
+                return "dot_legacy" if ext in (".dot", ".dotx") else "doc_legacy"
+            if ext in (".dot", ".doc") and head.startswith(b"PK\x03\x04"):
+                return "dotx" if ext == ".dot" else "docx"
+        return ext_map[ext]
+
+    raise UniversalImportError(
+        f"Unsupported input file extension {ext!r}. Supported: {', '.join(SUPPORTED_INPUT_EXTENSIONS)}",
+        error_code="MW-E009",
+    )
+
+
+def import_any_input(path: Union[str, os.PathLike]) -> ImportedDocument:
+    """
+    Universal 15-format input router: auto-detects and ingests any supported writing,
+    publishing, Office, Overleaf, Scrivener, notebook, spreadsheet, or reference file
+    into a normalized `ImportedDocument`.
+    """
+    abs_path = os.path.abspath(os.fspath(path))
+    fmt = detect_input_format(abs_path)
+
+    if fmt in ("markdown", "text"):
+        with open(abs_path, "rb") as fh:
+            text = _decode_text_bytes(fh.read())
+        title = os.path.splitext(os.path.basename(abs_path))[0]
+        m_h1 = re.search(r"(?m)^#\s+(.+)$", text)
+        if m_h1:
+            title = m_h1.group(1).strip()
+        return ImportedDocument(
+            source_path=abs_path,
+            detected_format=fmt,
+            title=title,
+            markdown=text,
+            plain_text=_markdown_to_plain(text) if fmt == "markdown" else text,
+            sections=[{"title": title, "kind": fmt, "content": text}],
+            metadata={"char_count": len(text)},
+        )
+
+    if fmt == "latex":
+        entry = abs_path
+        if os.path.isdir(abs_path):
+            entry = os.path.join(abs_path, "main.tex") if os.path.isfile(os.path.join(abs_path, "main.tex")) else os.path.join(abs_path, "manuscript.tex")
+        return _import_latex_file(entry)
+    if fmt == "overleaf_zip":
+        return _import_overleaf_zip(abs_path)
+    if fmt in ("docx", "dotx"):
+        return _import_ooxml_word(abs_path, fmt)
+    if fmt in ("dot_legacy", "doc_legacy"):
+        return _import_legacy_ole2_dot(abs_path, os.path.splitext(abs_path.lower())[1] or ".dot")
+    if fmt in ("odt", "ott"):
+        return _import_odf_text(abs_path, fmt)
+    if fmt == "scrivener":
+        return _import_scrivener(abs_path)
+    if fmt in ("pptx", "potx"):
+        return _import_pptx(abs_path, fmt)
+    if fmt == "xlsx":
+        return _import_xlsx(abs_path)
+    if fmt in ("csv", "tsv"):
+        return _import_delimited(abs_path, fmt)
+    if fmt == "epub":
+        return _import_epub(abs_path)
+    if fmt == "html":
+        return _import_html(abs_path)
+    if fmt == "rtf":
+        return _import_rtf(abs_path)
+    if fmt == "ipynb":
+        return _import_ipynb(abs_path)
+    if fmt == "bibtex":
+        return _import_bibtex(abs_path)
+    if fmt == "ris":
+        return _import_ris(abs_path)
+
+    raise UniversalImportError(f"Unsupported detected format: {fmt!r}", error_code="MW-E009")
+
+
+__all__ = [
+    "SUPPORTED_INPUT_EXTENSIONS",
+    "UniversalImportError",
+    "ImportedDocument",
+    "detect_input_format",
+    "import_any_input",
+]

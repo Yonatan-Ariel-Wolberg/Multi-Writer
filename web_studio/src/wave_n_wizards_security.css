@@ -1,0 +1,245 @@
+        /* =====================================================================
+           Wave N: CareKit Setup/Uninstall Wizard, Insert Image, CipherGate
+           Password Lock, ShieldScan Phishing Guard & Offline Doctor Styles
+           ===================================================================== */
+
+        .wn-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.58);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 10060;
+            padding: 18px;
+        }
+        .wn-modal-backdrop.open {
+            display: flex;
+        }
+        .wn-modal {
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            width: min(740px, 96vw);
+            max-height: 90vh;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+            overflow: hidden;
+        }
+        .wn-modal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 18px;
+            background: var(--bg-surface-alt);
+            border-bottom: 1px solid var(--border);
+        }
+        .wn-modal-title {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-strong);
+            margin: 0;
+        }
+        .wn-modal-subtitle {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+        .wn-modal-body {
+            padding: 16px 18px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .wn-modal-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 12px 18px;
+            background: var(--bg-surface-alt);
+            border-top: 1px solid var(--border);
+        }
+        .wn-seg-group {
+            display: inline-flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .wn-seg-btn {
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .wn-seg-btn:hover {
+            border-color: var(--primary);
+        }
+        .wn-seg-btn.active {
+            background: var(--primary-soft);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+        .wn-form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 10px;
+        }
+        .wn-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .wn-field label {
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+        .wn-input {
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            padding: 7px 10px;
+            font-size: 0.82rem;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .wn-input:focus {
+            outline: 2px solid var(--primary);
+            outline-offset: 1px;
+        }
+        .wn-checkbox-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            align-items: center;
+            font-size: 0.8rem;
+            color: var(--text-main);
+        }
+        .wn-checkbox-row label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+        }
+        .wn-cmd-preview {
+            background: var(--bg-canvas);
+            color: var(--code-accent);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.76rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+            margin: 0;
+        }
+        .wn-safety-banner {
+            background: var(--emerald-soft);
+            color: var(--emerald-text);
+            border: 1px solid rgba(31, 132, 90, 0.35);
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+        .wn-img-preview-box {
+            border: 1px dashed var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            background: var(--bg-canvas);
+            text-align: center;
+            min-height: 70px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .wn-img-preview-box img {
+            max-width: 100%;
+            max-height: 160px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+        }
+        .wn-list-box {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 290px;
+            overflow-y: auto;
+        }
+        .wn-result-row {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 12px;
+            font-size: 0.8rem;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .wn-badge {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            margin-right: 6px;
+        }
+        .wn-badge-pass { background: var(--emerald-soft); color: var(--emerald-text); }
+        .wn-badge-critical { background: rgba(244, 63, 94, 0.16); color: #e11d48; }
+        .wn-badge-high { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+        .wn-badge-medium { background: var(--primary-soft); color: var(--primary); }
+
+        .studio-preview {
+            position: relative;
+        }
+        .wn-studio-lock-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 950;
+            background: rgba(15, 23, 42, 0.78);
+            backdrop-filter: blur(8px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .studio-preview.wn-locked .wn-studio-lock-overlay {
+            display: flex;
+        }
+        .wn-lock-card {
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 22px;
+            width: min(400px, 92vw);
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+        }
+        html[dir="rtl"] .wn-modal-header,
+        html[dir="rtl"] .wn-modal-footer,
+        html[dir="rtl"] .wn-checkbox-row {
+            direction: rtl;
+        }
+        html[dir="rtl"] .wn-badge {
+            margin-right: 0;
+            margin-left: 6px;
+        }

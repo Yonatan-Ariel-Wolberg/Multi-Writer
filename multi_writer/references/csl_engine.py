@@ -536,7 +536,7 @@ def _parse_xml_safe(xml_text: str) -> Any:
 
 
 def _parse_person_name(raw_name: Any) -> Dict[str, str]:
-    """Converts a string ('Wolberg, Yonatan' or 'Yonatan Wolberg') or CSL dict into {family, given, literal}."""
+    """Converts a string ('Wolberg, Yonatan', '{World Health Organization}', or CSL dict) into {family, given, literal}."""
     if isinstance(raw_name, dict):
         if raw_name.get("literal"):
             return {"literal": str(raw_name["literal"]).strip(), "family": "", "given": ""}
@@ -548,6 +548,9 @@ def _parse_person_name(raw_name: Any) -> Dict[str, str]:
     s = str(raw_name or "").strip()
     if not s:
         return {"family": "", "given": "", "literal": ""}
+    # Respect BibTeX brace-protected institutional/corporate authors like "{World Health Organization}"
+    if len(s) >= 2 and s[0] == "{" and s[-1] == "}":
+        return {"literal": s[1:-1].strip(), "family": "", "given": ""}
     if "," in s:
         fam, giv = s.split(",", 1)
         return {"family": fam.strip(), "given": giv.strip(), "literal": ""}
@@ -590,30 +593,34 @@ def _normalize_csl_item(item: Any, citation_number: int = 1) -> Dict[str, Any]:
     if isinstance(raw_authors, str):
         raw_authors = [a.strip() for a in re.split(r"\s+and\s+|;", raw_authors) if a.strip()]
     authors = [_parse_person_name(a) for a in (raw_authors or [])]
-    authors = [a for a in authors if a["family"] or a["literal"]]
+    authors = [a for a in authors if a["family"] or a["given"] or a["literal"]]
 
     raw_editors = d.get("editor") if d.get("editor") is not None else d.get("editors", [])
     if isinstance(raw_editors, str):
         raw_editors = [e.strip() for e in re.split(r"\s+and\s+|;", raw_editors) if e.strip()]
     editors = [_parse_person_name(e) for e in (raw_editors or [])]
-    editors = [e for e in editors if e["family"] or e["literal"]]
+    editors = [e for e in editors if e["family"] or e["given"] or e["literal"]]
 
-    # Issued date parts
+    # Issued date parts (guard bool and non-ASCII unicode digits like '²')
     date_parts: List[int] = []
     issued = d.get("issued")
     if isinstance(issued, dict) and isinstance(issued.get("date-parts"), list) and issued["date-parts"]:
         first_dp = issued["date-parts"][0]
         if isinstance(first_dp, list):
             for part in first_dp:
-                if isinstance(part, int):
+                if isinstance(part, int) and not isinstance(part, bool):
                     date_parts.append(part)
-                elif str(part).isdigit():
-                    date_parts.append(int(str(part)))
+                else:
+                    ps = str(part or "").strip()
+                    if ps.isascii() and ps.isdigit():
+                        date_parts.append(int(ps))
     if not date_parts:
-        raw_year = str(d.get("year") or "").strip()
-        m_y = _YEAR_RE.search(raw_year)
-        if m_y:
-            date_parts = [int(m_y.group(1))]
+        raw_year_v = d.get("year")
+        if not isinstance(raw_year_v, bool):
+            raw_year = str(raw_year_v or "").strip()
+            m_y = re.search(r"\b([12]\d{3})\b", raw_year)
+            if m_y:
+                date_parts = [int(m_y.group(1))]
 
     # DOI normalization (strip redundant URL prefix so CSL prefix="https://doi.org/" never doubles)
     raw_doi = str(d.get("DOI") or d.get("doi") or "").strip()
@@ -692,6 +699,8 @@ class OfflineCslEngine:
         """Loads and parses a standard `.csl` 1.0.2 XML file strictly offline."""
         if not csl_path or not os.path.isfile(csl_path):
             raise FileNotFoundError(f"CSL style file not found: {csl_path!r}")
+        if os.path.getsize(csl_path) > 5 * 1024 * 1024:
+            raise ValueError(f"CSL style file exceeds 5 MiB size limit: {csl_path!r}")
         with open(csl_path, "r", encoding="utf-8") as fh:
             xml_text = fh.read()
         stem = os.path.splitext(os.path.basename(csl_path))[0]
@@ -743,32 +752,60 @@ class OfflineCslEngine:
         """Returns parsed `<info>` metadata for the currently loaded CSL 1.0.2 style."""
         return dict(self.info)
 
+    _MAX_CSL_DEPTH = 64
+
+    @staticmethod
+    def _escape_latex_leaf(text: str) -> str:
+        lmap = {
+            "\\": r"\textbackslash{}",
+            "&": r"\&",
+            "%": r"\%",
+            "$": r"\$",
+            "#": r"\#",
+            "_": r"\_",
+            "{": r"\{",
+            "}": r"\}",
+            "~": r"\textasciitilde{}",
+            "^": r"\textasciicircum{}",
+        }
+        return re.sub(r"[\\&%$#_{}~^]", lambda m: lmap[m.group(0)], text)
+
     @staticmethod
     def _apply_formatting(
         text: str,
         attrib: Dict[str, str],
         output_format: str = "plain",
+        *,
+        already_escaped: bool = False,
     ) -> str:
-        """Applies CSL formatting attributes (quotes, text-case, font-style, font-weight, vertical-align, prefix/suffix)."""
+        """
+        Applies CSL formatting attributes (quotes, text-case, font-style, font-weight,
+        vertical-align, prefix/suffix). Escapes HTML/LaTeX strictly once on raw leaf
+        text (never double/triple-escaping rendered child markup).
+        """
         if not text:
             return ""
         out = text
         tcase = attrib.get("text-case", "").strip().lower()
-        if tcase == "uppercase":
-            out = out.upper()
-        elif tcase == "lowercase":
-            out = out.lower()
-        elif tcase == "title":
-            out = out.title()
-        elif tcase == "capitalize-first" and out:
-            out = out[0].upper() + out[1:]
+        if not already_escaped:
+            if tcase == "uppercase":
+                out = out.upper()
+            elif tcase == "lowercase":
+                out = out.lower()
+            elif tcase == "title":
+                out = out.title()
+            elif tcase == "capitalize-first" and out:
+                out = out[0].upper() + out[1:]
 
         if attrib.get("quotes", "").lower() == "true":
             out = f'"{out}"'
 
         fmt = (output_format or "plain").strip().lower()
-        if fmt == "html":
-            out = html.escape(out)
+        if not already_escaped:
+            if fmt == "html":
+                out = html.escape(out)
+            elif fmt == "latex":
+                out = OfflineCslEngine._escape_latex_leaf(out)
 
         font_style = attrib.get("font-style", "").strip().lower()
         font_weight = attrib.get("font-weight", "").strip().lower()
@@ -779,22 +816,31 @@ class OfflineCslEngine:
                 out = f"<em>{out}</em>"
             elif fmt == "markdown":
                 out = f"*{out}*"
+            elif fmt == "latex":
+                out = f"\\textit{{{out}}}"
         if font_weight == "bold":
             if fmt == "html":
                 out = f"<strong>{out}</strong>"
             elif fmt == "markdown":
                 out = f"**{out}**"
+            elif fmt == "latex":
+                out = f"\\textbf{{{out}}}"
         if vert_align == "sup":
             if fmt == "html":
                 out = f"<sup>{out}</sup>"
             elif fmt == "markdown":
                 out = f"^{out}^"
+            elif fmt == "latex":
+                out = f"\\textsuperscript{{{out}}}"
 
         prefix = attrib.get("prefix", "")
         suffix = attrib.get("suffix", "")
         if fmt == "html":
             prefix = html.escape(prefix)
             suffix = html.escape(suffix)
+        elif fmt == "latex":
+            prefix = OfflineCslEngine._escape_latex_leaf(prefix)
+            suffix = OfflineCslEngine._escape_latex_leaf(suffix)
         # Avoid doubling identical trailing punctuation (e.g. "Title.." when title already ends with ".")
         if suffix and out.endswith(suffix) and suffix in (".", ",", ";", ":"):
             suffix = ""
@@ -837,7 +883,9 @@ class OfflineCslEngine:
                 for sub_ch in list(sub_elem):
                     sub_txt, sub_has_var = self._render_node(sub_ch, item, ctx)
                     if sub_txt:
-                        return self._apply_formatting(sub_txt, elem.attrib, ctx["output_format"]), sub_has_var
+                        return self._apply_formatting(
+                            sub_txt, elem.attrib, ctx["output_format"], already_escaped=True
+                        ), sub_has_var
             return "", False
 
         n_attr = name_elem.attrib if name_elem is not None else {}
@@ -852,57 +900,79 @@ class OfflineCslEngine:
         # Inherit et-al-min / et-al-use-first from <name> or enclosing <citation>/<bibliography>
         et_al_min_raw = n_attr.get("et-al-min") or ctx.get("et_al_min")
         et_al_use_raw = n_attr.get("et-al-use-first") or ctx.get("et_al_use_first")
-        et_al_min = int(et_al_min_raw) if (et_al_min_raw and str(et_al_min_raw).isdigit()) else 0
-        et_al_use_first = int(et_al_use_raw) if (et_al_use_raw and str(et_al_use_raw).isdigit()) else 1
+        et_al_min = (
+            int(str(et_al_min_raw))
+            if (et_al_min_raw and str(et_al_min_raw).isascii() and str(et_al_min_raw).isdigit())
+            else 0
+        )
+        et_al_use_first = (
+            int(str(et_al_use_raw))
+            if (et_al_use_raw and str(et_al_use_raw).isascii() and str(et_al_use_raw).isdigit())
+            else 1
+        )
 
         use_et_al = bool(et_al_min > 0 and len(people) >= et_al_min)
         selected = people[: max(1, et_al_use_first)] if use_et_al else people
 
+        out_fmt = (ctx["output_format"] or "plain").strip().lower()
+        def _esc_piece(s: str) -> str:
+            if out_fmt == "html":
+                return html.escape(s)
+            if out_fmt == "latex":
+                return self._escape_latex_leaf(s)
+            return s
+
         formatted_people: List[str] = []
         for idx, person in enumerate(selected):
             if person.get("literal"):
-                formatted_people.append(person["literal"])
+                formatted_people.append(_esc_piece(person["literal"]))
                 continue
             fam = person.get("family", "")
             giv = person.get("given", "")
+            if not fam and giv:
+                formatted_people.append(_esc_piece(giv))
+                continue
             if form == "short" or not giv:
-                formatted_people.append(fam)
+                formatted_people.append(_esc_piece(fam))
                 continue
             giv_disp = _initialize_given(giv, init_with) if init_with is not None else giv
             if sort_order == "all" or (sort_order == "first" and idx == 0):
-                formatted_people.append(f"{fam}{sort_sep}{giv_disp}".strip())
+                formatted_people.append(_esc_piece(f"{fam}{sort_sep}{giv_disp}".strip()))
             else:
-                formatted_people.append(f"{giv_disp} {fam}".strip())
+                formatted_people.append(_esc_piece(f"{giv_disp} {fam}".strip()))
 
+        delim_esc = _esc_piece(delim)
         if use_et_al:
             et_al_str = _CSL_TERMS["et-al"]["long"]
             if et_al_elem is not None:
-                et_al_str = self._apply_formatting(et_al_str, et_al_elem.attrib, ctx["output_format"])
+                et_al_str = self._apply_formatting(et_al_str, et_al_elem.attrib, out_fmt)
+            else:
+                et_al_str = _esc_piece(et_al_str)
             if len(formatted_people) == 1:
                 joined = f"{formatted_people[0]} {et_al_str}"
             else:
-                joined = f"{delim.join(formatted_people)}{delim}{et_al_str}"
+                joined = f"{delim_esc.join(formatted_people)}{delim_esc}{et_al_str}"
         elif len(formatted_people) == 1:
             joined = formatted_people[0]
         elif and_mode in ("text", "symbol"):
-            conj = "&" if and_mode == "symbol" else "and"
+            conj = _esc_piece("&" if and_mode == "symbol" else "and")
             if len(formatted_people) == 2:
-                sep = f"{delim}{conj} " if delim_pre_last == "always" else f" {conj} "
+                sep = f"{delim_esc}{conj} " if delim_pre_last == "always" else f" {conj} "
                 joined = f"{formatted_people[0]}{sep}{formatted_people[1]}"
             else:
-                head = delim.join(formatted_people[:-1])
-                sep = f" {conj} " if delim_pre_last == "never" else f"{delim}{conj} "
+                head = delim_esc.join(formatted_people[:-1])
+                sep = f" {conj} " if delim_pre_last == "never" else f"{delim_esc}{conj} "
                 joined = f"{head}{sep}{formatted_people[-1]}"
         else:
-            joined = delim.join(formatted_people)
+            joined = delim_esc.join(formatted_people)
 
         if label_elem is not None and used_var == "editor":
             lbl_form = label_elem.attrib.get("form", "short").strip().lower()
             term_key = "editors" if len(people) > 1 else "editor"
             lbl_txt = _CSL_TERMS.get(term_key, {}).get(lbl_form, "ed.")
-            joined += self._apply_formatting(lbl_txt, label_elem.attrib, ctx["output_format"])
+            joined += self._apply_formatting(lbl_txt, label_elem.attrib, out_fmt)
 
-        return self._apply_formatting(joined, elem.attrib, ctx["output_format"]), True
+        return self._apply_formatting(joined, elem.attrib, out_fmt, already_escaped=True), True
 
     def _format_date_node(self, elem: Any, item: Dict[str, Any], ctx: Dict[str, Any]) -> Tuple[str, bool]:
         var_name = str(elem.attrib.get("variable", "issued")).strip()
@@ -911,27 +981,32 @@ class OfflineCslEngine:
             return "", False
 
         year = str(parts[0]) if len(parts) >= 1 else ""
+        year_suffix = str(item.get("year-suffix", "") or "") if var_name == "issued" else ""
+        if year and year_suffix:
+            year = f"{year}{year_suffix}"
         month = str(parts[1]) if len(parts) >= 2 else ""
         day = str(parts[2]) if len(parts) >= 3 else ""
         part_map = {"year": year, "month": month, "day": day}
 
+        out_fmt = (ctx["output_format"] or "plain").strip().lower()
         delim = elem.attrib.get("delimiter", "-")
+        delim_esc = html.escape(delim) if out_fmt == "html" else delim
         rendered_parts: List[str] = []
         date_part_elems = [c for c in list(elem) if _local_tag(c) == "date-part"]
         if not date_part_elems:
             if year:
-                rendered_parts.append(year)
+                rendered_parts.append(self._apply_formatting(year, {}, out_fmt))
         else:
             for dp in date_part_elems:
                 pname = dp.attrib.get("name", "year").strip().lower()
                 val = part_map.get(pname, "")
                 if val:
-                    rendered_parts.append(self._apply_formatting(val, dp.attrib, ctx["output_format"]))
+                    rendered_parts.append(self._apply_formatting(val, dp.attrib, out_fmt))
 
         if not rendered_parts:
             return "", False
-        joined = delim.join(rendered_parts)
-        return self._apply_formatting(joined, elem.attrib, ctx["output_format"]), True
+        joined = delim_esc.join(rendered_parts)
+        return self._apply_formatting(joined, elem.attrib, out_fmt, already_escaped=True), True
 
     def _eval_condition(self, cond_elem: Any, item: Dict[str, Any]) -> bool:
         """Evaluates CSL `<if>` / `<else-if>` attributes (`type`, `variable`, `is-numeric`, `match`)."""
@@ -957,7 +1032,8 @@ class OfflineCslEngine:
                 checks.append(bool(re.search(r"\d", val)))
 
         if not checks:
-            return True
+            # Never evaluate unsupported/unimplemented CSL condition attributes (e.g. position="ibid") as True!
+            return False
         if match_mode == "any":
             return any(checks)
         if match_mode == "none":
@@ -972,6 +1048,9 @@ class OfflineCslEngine:
         delimiter: str = "",
     ) -> Tuple[str, bool, bool]:
         """Renders child nodes, returning (joined_text, saw_variable_call, had_nonempty_variable)."""
+        depth = int(ctx.get("depth", 0))
+        if depth >= self._MAX_CSL_DEPTH:
+            return "", False, False
         pieces: List[str] = []
         saw_var_call = False
         had_nonempty_var = False
@@ -988,7 +1067,13 @@ class OfflineCslEngine:
                 had_nonempty_var = True
             if txt:
                 pieces.append(txt)
-        return delimiter.join(pieces), saw_var_call, had_nonempty_var
+        out_fmt = (ctx["output_format"] or "plain").strip().lower()
+        delim_esc = (
+            html.escape(delimiter)
+            if out_fmt == "html"
+            else (self._escape_latex_leaf(delimiter) if out_fmt == "latex" else delimiter)
+        )
+        return delim_esc.join(pieces), saw_var_call, had_nonempty_var
 
     def _render_node(
         self,
@@ -997,77 +1082,143 @@ class OfflineCslEngine:
         ctx: Dict[str, Any],
     ) -> Tuple[str, bool]:
         """Renders any CSL 1.0.2 rendering node, returning (rendered_text, produced_from_variable)."""
-        tag = _local_tag(elem)
-
-        if tag == "text":
-            if "macro" in elem.attrib:
-                m_name = elem.attrib["macro"].strip()
-                macro_elem = self.macros.get(m_name)
-                if macro_elem is None or m_name in ctx["macro_stack"]:
-                    return "", False
-                ctx["macro_stack"].add(m_name)
-                try:
-                    inner, _saw, var_ok = self._render_children(macro_elem, item, ctx, delimiter="")
-                finally:
-                    ctx["macro_stack"].discard(m_name)
-                if not inner:
-                    return "", False
-                return self._apply_formatting(inner, elem.attrib, ctx["output_format"]), var_ok
-
-            if "variable" in elem.attrib:
-                v_name = elem.attrib["variable"].strip()
-                raw_val = item.get(v_name)
-                if raw_val is None or raw_val == "" or raw_val == []:
-                    return "", False
-                return self._apply_formatting(str(raw_val), elem.attrib, ctx["output_format"]), True
-
-            if "term" in elem.attrib:
-                term_key = elem.attrib["term"].strip().lower()
-                form = elem.attrib.get("form", "long").strip().lower()
-                term_val = _CSL_TERMS.get(term_key, {}).get(form, term_key)
-                return self._apply_formatting(term_val, elem.attrib, ctx["output_format"]), False
-
-            if "value" in elem.attrib:
-                val = str(elem.attrib["value"])
-                return self._apply_formatting(val, elem.attrib, ctx["output_format"]), False
+        depth = int(ctx.get("depth", 0)) + 1
+        if depth > self._MAX_CSL_DEPTH:
             return "", False
+        ctx["depth"] = depth
+        try:
+            tag = _local_tag(elem)
 
-        if tag == "number":
-            v_name = elem.attrib.get("variable", "").strip()
-            raw_val = str(item.get(v_name, "") or "").strip()
-            if not raw_val:
+            if tag == "text":
+                if "macro" in elem.attrib:
+                    m_name = elem.attrib["macro"].strip()
+                    macro_elem = self.macros.get(m_name)
+                    if macro_elem is None or m_name in ctx["macro_stack"]:
+                        return "", False
+                    ctx["macro_stack"].add(m_name)
+                    try:
+                        inner, _saw, var_ok = self._render_children(macro_elem, item, ctx, delimiter="")
+                    finally:
+                        ctx["macro_stack"].discard(m_name)
+                    if not inner:
+                        return "", False
+                    return self._apply_formatting(
+                        inner, elem.attrib, ctx["output_format"], already_escaped=True
+                    ), var_ok
+
+                if "variable" in elem.attrib:
+                    v_name = elem.attrib["variable"].strip()
+                    raw_val = item.get(v_name)
+                    if raw_val is None or raw_val == "" or raw_val == []:
+                        return "", False
+                    return self._apply_formatting(str(raw_val), elem.attrib, ctx["output_format"]), True
+
+                if "term" in elem.attrib:
+                    term_key = elem.attrib["term"].strip().lower()
+                    form = elem.attrib.get("form", "long").strip().lower()
+                    term_val = _CSL_TERMS.get(term_key, {}).get(form, term_key)
+                    return self._apply_formatting(term_val, elem.attrib, ctx["output_format"]), False
+
+                if "value" in elem.attrib:
+                    val = str(elem.attrib["value"])
+                    return self._apply_formatting(val, elem.attrib, ctx["output_format"]), False
                 return "", False
-            return self._apply_formatting(raw_val, elem.attrib, ctx["output_format"]), True
 
-        if tag == "names":
-            return self._format_names_node(elem, item, ctx)
+            if tag == "number":
+                v_name = elem.attrib.get("variable", "").strip()
+                raw_val = str(item.get(v_name, "") or "").strip()
+                if not raw_val:
+                    return "", False
+                return self._apply_formatting(raw_val, elem.attrib, ctx["output_format"]), True
 
-        if tag == "date":
-            return self._format_date_node(elem, item, ctx)
+            if tag == "names":
+                return self._format_names_node(elem, item, ctx)
 
-        if tag == "group":
-            delim = elem.attrib.get("delimiter", "")
-            joined, saw_var, had_var = self._render_children(elem, item, ctx, delimiter=delim)
-            # Authentic CSL 1.0.2 group suppression: drop static text if every variable/macro child was empty
-            if saw_var and not had_var:
-                return "", False
-            if not joined:
-                return "", False
-            return self._apply_formatting(joined, elem.attrib, ctx["output_format"]), had_var
+            if tag == "date":
+                return self._format_date_node(elem, item, ctx)
 
-        if tag == "choose":
-            for branch in list(elem):
-                btag = _local_tag(branch)
-                if btag in ("if", "else-if"):
-                    if self._eval_condition(branch, item):
+            if tag == "group":
+                delim = elem.attrib.get("delimiter", "")
+                joined, saw_var, had_var = self._render_children(elem, item, ctx, delimiter=delim)
+                # Authentic CSL 1.0.2 group suppression: drop static text if every variable/macro child was empty
+                if saw_var and not had_var:
+                    return "", False
+                if not joined:
+                    return "", False
+                return self._apply_formatting(
+                    joined, elem.attrib, ctx["output_format"], already_escaped=True
+                ), had_var
+
+            if tag == "choose":
+                for branch in list(elem):
+                    btag = _local_tag(branch)
+                    if btag in ("if", "else-if"):
+                        if self._eval_condition(branch, item):
+                            joined, _saw, had_var = self._render_children(branch, item, ctx, delimiter="")
+                            return joined, had_var
+                    elif btag == "else":
                         joined, _saw, had_var = self._render_children(branch, item, ctx, delimiter="")
                         return joined, had_var
-                elif btag == "else":
-                    joined, _saw, had_var = self._render_children(branch, item, ctx, delimiter="")
-                    return joined, had_var
-            return "", False
+                return "", False
 
-        return "", False
+            return "", False
+        finally:
+            ctx["depth"] = max(0, int(ctx.get("depth", 1)) - 1)
+
+    @staticmethod
+    def _year_suffix_letters(index_zero: int) -> str:
+        """Converts 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa'."""
+        chars: List[str] = []
+        n = index_zero + 1
+        while n > 0:
+            n, rem = divmod(n - 1, 26)
+            chars.append(chr(ord("a") + rem))
+        return "".join(reversed(chars))
+
+    def _assign_year_suffixes(self, norm_items: List[Dict[str, Any]]) -> None:
+        """
+        Implements CSL 1.0.2 ``disambiguate-add-year-suffix="true"``: assigns
+        deterministic ``a``, ``b``, ``c`` year suffixes when distinct items share
+        the same primary author(s) and publication year.
+        """
+        if self.citation_elem is None:
+            return
+        if str(self.citation_elem.attrib.get("disambiguate-add-year-suffix", "")).strip().lower() != "true":
+            return
+
+        groups: Dict[Tuple[Tuple[str, ...], str], List[Dict[str, Any]]] = {}
+        for item in norm_items:
+            issued = item.get("issued")
+            year_s = str(issued[0]) if isinstance(issued, list) and issued else ""
+            if not year_s:
+                continue
+            people = item.get("author") or item.get("editor") or []
+            if not people:
+                continue
+            names_key = tuple(
+                (p.get("literal") or p.get("family") or p.get("given") or "").strip().lower()
+                for p in people
+            )
+            if not any(names_key):
+                continue
+            groups.setdefault((names_key, year_s), []).append(item)
+
+        for bucket in groups.values():
+            # Assign suffixes per distinct work (distinguished by id/title)
+            seen_work_ids: Dict[str, str] = {}
+            distinct_works: List[str] = []
+            for it in bucket:
+                wid = str(it.get("id") or it.get("title") or id(it))
+                if wid not in seen_work_ids:
+                    seen_work_ids[wid] = ""
+                    distinct_works.append(wid)
+            if len(distinct_works) < 2:
+                continue
+            for idx, wid in enumerate(distinct_works):
+                seen_work_ids[wid] = self._year_suffix_letters(idx)
+            for it in bucket:
+                wid = str(it.get("id") or it.get("title") or id(it))
+                it["year-suffix"] = seen_work_ids[wid]
 
     @staticmethod
     def _clean_spacing(text: str) -> str:
@@ -1102,33 +1253,78 @@ class OfflineCslEngine:
                     break
 
         if cit_elem is None or layout is None:
-            # Minimal fallback if a custom CSL omits <citation>
             norm = _normalize_csl_item(item_list[0], 1)
             return f"({norm['id']})"
 
         et_al_min = cit_elem.attrib.get("et-al-min")
         et_al_use_first = cit_elem.attrib.get("et-al-use-first")
         item_delim = layout.attrib.get("delimiter", "; ")
+        out_fmt = (output_format or "plain").strip().lower()
+        item_delim_esc = html.escape(item_delim) if out_fmt == "html" else item_delim
+
+        norm_items = [
+            _normalize_csl_item(
+                raw_item,
+                citation_number=(
+                    int(citation_numbers[idx])
+                    if (citation_numbers and idx < len(citation_numbers))
+                    else (idx + 1)
+                ),
+            )
+            for idx, raw_item in enumerate(item_list)
+        ]
+        self._assign_year_suffixes(norm_items)
 
         rendered_items: List[str] = []
-        for idx, raw_item in enumerate(item_list):
-            cnum = int(citation_numbers[idx]) if (citation_numbers and idx < len(citation_numbers)) else (idx + 1)
-            norm_item = _normalize_csl_item(raw_item, citation_number=cnum)
+        for idx, norm_item in enumerate(norm_items):
             ctx = {
                 "et_al_min": et_al_min,
                 "et_al_use_first": et_al_use_first,
                 "output_format": output_format,
                 "macro_stack": set(),
+                "depth": 0,
             }
             part, _saw, _had = self._render_children(layout, norm_item, ctx, delimiter="")
             part = self._clean_spacing(part)
-            if locator and idx == len(item_list) - 1:
-                part = f"{part}, {locator.strip()}" if part else locator.strip()
+            if locator and idx == len(norm_items) - 1:
+                loc_s = html.escape(locator.strip()) if out_fmt == "html" else locator.strip()
+                part = f"{part}, {loc_s}" if part else loc_s
             if part:
                 rendered_items.append(part)
 
-        joined = item_delim.join(rendered_items)
-        return self._apply_formatting(joined, layout.attrib, output_format)
+        joined = item_delim_esc.join(rendered_items)
+        return self._apply_formatting(joined, layout.attrib, output_format, already_escaped=True)
+
+    def _format_normalized_bibliography_entry(
+        self,
+        norm_item: Dict[str, Any],
+        *,
+        output_format: str = "plain",
+    ) -> str:
+        bib_elem = self.bibliography_elem
+        layout = None
+        if bib_elem is not None:
+            for ch in list(bib_elem):
+                if _local_tag(ch) == "layout":
+                    layout = ch
+                    break
+
+        if bib_elem is None or layout is None:
+            title = norm_item["title"]
+            return f"{html.escape(title)}." if (output_format or "").lower() == "html" else f"{title}."
+
+        ctx = {
+            "et_al_min": bib_elem.attrib.get("et-al-min"),
+            "et_al_use_first": bib_elem.attrib.get("et-al-use-first"),
+            "output_format": output_format,
+            "macro_stack": set(),
+            "depth": 0,
+        }
+        body, _saw, _had = self._render_children(layout, norm_item, ctx, delimiter="")
+        formatted = self._apply_formatting(
+            self._clean_spacing(body), layout.attrib, output_format, already_escaped=True
+        )
+        return self._clean_spacing(formatted)
 
     def format_bibliography_entry(
         self,
@@ -1138,27 +1334,8 @@ class OfflineCslEngine:
         output_format: str = "plain",
     ) -> str:
         """Formats a single bibliography entry using the loaded CSL `<bibliography>` layout."""
-        bib_elem = self.bibliography_elem
-        layout = None
-        if bib_elem is not None:
-            for ch in list(bib_elem):
-                if _local_tag(ch) == "layout":
-                    layout = ch
-                    break
-
         norm_item = _normalize_csl_item(item, citation_number=index)
-        if bib_elem is None or layout is None:
-            return f"{norm_item['title']}."
-
-        ctx = {
-            "et_al_min": bib_elem.attrib.get("et-al-min"),
-            "et_al_use_first": bib_elem.attrib.get("et-al-use-first"),
-            "output_format": output_format,
-            "macro_stack": set(),
-        }
-        body, _saw, _had = self._render_children(layout, norm_item, ctx, delimiter="")
-        formatted = self._apply_formatting(self._clean_spacing(body), layout.attrib, output_format)
-        return self._clean_spacing(formatted)
+        return self._format_normalized_bibliography_entry(norm_item, output_format=output_format)
 
     def format_bibliography(
         self,
@@ -1167,9 +1344,14 @@ class OfflineCslEngine:
         output_format: str = "plain",
     ) -> List[str]:
         """Formats a list of references into bibliography strings using the loaded CSL 1.0.2 style."""
-        return [
-            self.format_bibliography_entry(it, index=idx, output_format=output_format)
+        norm_items = [
+            _normalize_csl_item(it, citation_number=idx)
             for idx, it in enumerate(items or [], start=1)
+        ]
+        self._assign_year_suffixes(norm_items)
+        return [
+            self._format_normalized_bibliography_entry(nit, output_format=output_format)
+            for nit in norm_items
         ]
 
     def render_bibliography_text(

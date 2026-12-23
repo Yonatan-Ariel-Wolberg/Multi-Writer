@@ -22,6 +22,7 @@ Key Invariants & Design Notes:
 import os
 import re
 import html
+import secrets
 from typing import Optional, Dict, List, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
@@ -59,12 +60,19 @@ def _classify_preview_url(raw_url: str) -> Tuple[str, str]:
     if not raw or re.search(r"[\x00-\x1f\x7f]", raw):
         return ("unsafe", "")
 
+    # Block backslashes everywhere (Windows UNC \\evil\share and mixed-slash \/evil or /\evil)
+    if "\\" in raw:
+        return ("unsafe", "")
+
     decoded = raw
     for _ in range(5):
         unesc = html.unescape(decoded)
         if unesc == decoded:
             break
         decoded = unesc
+
+    if "\\" in decoded:
+        return ("unsafe", "")
 
     compact = _PREVIEW_URL_CTRL_WS_RE.sub("", decoded).strip()
     if not compact or compact.startswith("//"):
@@ -89,6 +97,21 @@ def _classify_preview_url(raw_url: str) -> Tuple[str, str]:
     raw_prefix = re.split(r"[/?#]", raw, maxsplit=1)[0]
     if ":" in raw_prefix:
         return ("unsafe", "")
+
+    # Block local absolute filesystem paths (/etc/passwd) and parent directory traversal (../)
+    path_only = re.split(r"[?#]", raw, maxsplit=1)[0]
+    decoded_path = re.split(r"[?#]", decoded, maxsplit=1)[0]
+    if path_only.startswith("/") or decoded_path.startswith("/"):
+        return ("unsafe", "")
+    path_parts = [p for p in path_only.split("/") if p]
+    decoded_parts = [p for p in decoded_path.split("/") if p]
+    if any(p == ".." for p in path_parts) or any(p == ".." for p in decoded_parts):
+        return ("unsafe", "")
+    # Also reject URL-encoded traversal (%2e%2e)
+    low_path = path_only.lower()
+    if "%2e%2e" in low_path or "%2f" in low_path or "%5c" in low_path:
+        return ("unsafe", "")
+
     return ("relative", raw)
 
 
@@ -167,6 +190,40 @@ def _extract_preview_heading_and_id(raw_heading: str, seen_ids: set) -> Tuple[st
         idx += 1
 
 
+def _restore_placeholders_in_text_nodes_only(
+    html_text: str,
+    replacements: Dict[str, str],
+    block_tokens: Optional[set] = None,
+) -> str:
+    """
+    Restore per-render random placeholder tokens ONLY inside HTML text nodes in a
+    single pass (NEVER inside tag attribute values like href/alt/title, and NEVER
+    re-scanning already-restored fragments).
+    """
+    if not html_text or not replacements:
+        return html_text
+
+    tok_pat = re.compile("|".join(re.escape(k) for k in replacements.keys()))
+    blk_set = set(block_tokens or ())
+
+    # Unwrap standalone <p>BLOCK_TOKEN</p> ONLY when exact token occupies a <p> text node
+    if blk_set:
+        blk_pat = re.compile(
+            r"<p>\s*(" + "|".join(re.escape(k) for k in blk_set) + r")\s*</p>"
+        )
+        # Split on tags vs text? Actually <p>TOKEN</p> has zero attributes and exact token body,
+        # which cannot occur inside an attribute because HTMLSanitizer escapes < and > in attributes!
+        html_text = blk_pat.sub(lambda m: m.group(1), html_text)
+
+    # Split HTML into tags (<...>) vs text chunks so attribute values are NEVER touched!
+    segments = re.split(r"(<[^>]+>)", html_text)
+    for idx in range(0, len(segments), 2):
+        seg = segments[idx]
+        if seg:
+            segments[idx] = tok_pat.sub(lambda m: replacements[m.group(0)], seg)
+    return "".join(segments)
+
+
 class PreviewRenderer:
     """Renders Markdown + LaTeX Math + Citations + Mermaid into self-contained HTML."""
 
@@ -175,7 +232,10 @@ class PreviewRenderer:
                references: Optional[Dict[str, str]] = None,
                dark_mode: Optional[bool] = None,
                theme_mode: Optional[str] = None) -> str:
-        md = (markdown_text or "").replace("\r\n", "\n")
+        md = (markdown_text or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+
+        # Per-render cryptographic nonce eliminates predictable placeholder injection & attribute breakout
+        nonce = secrets.token_hex(12).upper()
 
         # Determine active palette for server-side offline Mermaid SVG rendering
         if str(theme_mode or "").strip().lower() == "sepia":
@@ -190,7 +250,7 @@ class PreviewRenderer:
         def save_mermaid(match):
             idx = len(mermaid_blocks)
             mermaid_blocks.append(match.group(1).strip())
-            return f"\n\nMWPLACEHOLDERMERMAID{idx}TOKEN\n\n"
+            return f"\n\nMWPH{nonce}MERMAID{idx}TOKEN\n\n"
         md = re.sub(r'```mermaid[ \t]*\n(.*?)\n[ \t]*```', save_mermaid, md, flags=re.DOTALL)
 
         # 2. Protect non-mermaid fenced code blocks before math & section-break extraction
@@ -200,7 +260,7 @@ class PreviewRenderer:
             lang = match.group(1).strip()
             code_body = match.group(2)
             code_blocks.append((lang, code_body))
-            return f"\n\nMWPLACEHOLDERCODE{idx}TOKEN\n\n"
+            return f"\n\nMWPH{nonce}CODE{idx}TOKEN\n\n"
         md = re.sub(r'```([^\n]*)\n(.*?)\n```', save_code_block, md, flags=re.DOTALL)
 
         # 2b. Protect mid-document Portrait <-> Landscape section break markers before HTMLSanitizer
@@ -208,7 +268,7 @@ class PreviewRenderer:
         def save_section_break(match):
             idx = len(section_breaks)
             section_breaks.append(match.group(1).strip().lower())
-            return f"\n\nMWPLACEHOLDERSECBREAK{idx}TOKEN\n\n"
+            return f"\n\nMWPH{nonce}SECBREAK{idx}TOKEN\n\n"
         md = re.sub(
             r'<!--\s*section\s*:\s*(landscape|portrait)\s*-->',
             save_section_break,
@@ -220,31 +280,35 @@ class PreviewRenderer:
         from .latex_math import LaTeXMathRenderer
         md, math_entries = LaTeXMathRenderer.extract_math_blocks(md)
 
-        # Replace HTML comment markers with plain alphanumeric tokens so strict HTMLSanitizer never strips them
+        # Replace HTML comment markers with per-render random alphanumeric tokens
         for i, entry in enumerate(math_entries):
             if entry["is_display"]:
-                md = md.replace(f"<!--MW_MATH_BLOCK_{i}-->", f"MWPLACEHOLDERMATHBLOCK{i}TOKEN")
+                md = md.replace(f"<!--MW_MATH_BLOCK_{i}-->", f"MWPH{nonce}MATHBLOCK{i}TOKEN")
             else:
-                md = md.replace(f"<!--MW_MATH_INLINE_{i}-->", f"MWPLACEHOLDERMATHINLINE{i}TOKEN")
+                md = md.replace(f"<!--MW_MATH_INLINE_{i}-->", f"MWPH{nonce}MATHINLINE{i}TOKEN")
 
         # 4. Convert Markdown to HTML and sanitize (preserving validated ftp:// links cleanly)
         ftp_links_store: List[str] = []
-        html_body = cls._markdown_to_html(md, ftp_links_store=ftp_links_store)
+        ftp_prefix = f"MWPH{nonce}FTPLINK"
+        html_body = cls._markdown_to_html(md, ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)
         from ..core.security import HTMLSanitizer
         html_body = HTMLSanitizer.sanitize(html_body)
-        html_body = cls._postprocess_links_and_headings(html_body, ftp_links_store=ftp_links_store)
+        html_body = cls._postprocess_links_and_headings(
+            html_body, ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix
+        )
 
-        # 5. Restore fenced code blocks (strictly HTML-escaped)
+        # 5-7. Build unified single-pass replacement table so restored HTML is never re-scanned
+        #      and tag attributes (href, alt, title) can NEVER be broken out of!
+        replacements: Dict[str, str] = {}
+        block_tokens: set = set()
+
         for i, (lang, code_body) in enumerate(code_blocks):
             clean_lang = re.sub(r'[^a-zA-Z0-9_\-+]', '', lang)
             cls_attr = f' class="language-{clean_lang}"' if clean_lang else ''
-            tag = f'<pre><code{cls_attr}>{html.escape(code_body)}</code></pre>'
-            tok = f"MWPLACEHOLDERCODE{i}TOKEN"
-            html_body = html_body.replace(f"<p>{tok}</p>", tag)
-            html_body = html_body.replace(tok, tag)
+            tok = f"MWPH{nonce}CODE{i}TOKEN"
+            replacements[tok] = f'<pre><code{cls_attr}>{html.escape(code_body)}</code></pre>'
+            block_tokens.add(tok)
 
-        # 6. Restore Mermaid pre-rendered server-side into true inline vector <svg>
-        #    (inert <template> preserves escaped source compatibility with mermaid.min.js)
         for i, code in enumerate(mermaid_blocks):
             clean_code = html.escape(code)
             try:
@@ -258,11 +322,10 @@ class PreviewRenderer:
             except Exception as exc:
                 log_suppressed(_logger, "Server-side Mermaid SVG rendering failed; falling back to JS stub", exc)
                 tag = f'<div class="mermaid-container"><pre class="mermaid">{clean_code}</pre></div>'
-            tok = f"MWPLACEHOLDERMERMAID{i}TOKEN"
-            html_body = html_body.replace(f"<p>{tok}</p>", tag)
-            html_body = html_body.replace(tok, tag)
+            tok = f"MWPH{nonce}MERMAID{i}TOKEN"
+            replacements[tok] = tag
+            block_tokens.add(tok)
 
-        # 6b. Restore Portrait <-> Landscape section break visual divider badges
         for i, orientation in enumerate(section_breaks):
             if orientation == "landscape":
                 label = "── Section Break: Landscape Page ──"
@@ -270,33 +333,34 @@ class PreviewRenderer:
             else:
                 label = "── Section Break: Portrait Page ──"
                 cls_mod = "section-break-portrait"
-            tag = (
+            tok = f"MWPH{nonce}SECBREAK{i}TOKEN"
+            replacements[tok] = (
                 f'<div class="section-break-badge {cls_mod}" '
                 f'data-section-orientation="{html.escape(orientation, quote=True)}">'
                 f'{html.escape(label)}</div>'
             )
-            tok = f"MWPLACEHOLDERSECBREAK{i}TOKEN"
-            html_body = html_body.replace(f"<p>{tok}</p>", tag)
-            html_body = html_body.replace(tok, tag)
+            block_tokens.add(tok)
 
-        # 7. Restore LaTeX Math (LaTeXMathRenderer HTML-escapes all untrusted TeX text before emitting HTML)
         for i, entry in enumerate(math_entries):
             rendered_tag = LaTeXMathRenderer.render_to_html(entry)
-            tok = f"MWPLACEHOLDERMATHBLOCK{i}TOKEN" if entry["is_display"] else f"MWPLACEHOLDERMATHINLINE{i}TOKEN"
+            tok = f"MWPH{nonce}MATHBLOCK{i}TOKEN" if entry["is_display"] else f"MWPH{nonce}MATHINLINE{i}TOKEN"
+            replacements[tok] = rendered_tag
             if entry["is_display"]:
-                html_body = html_body.replace(f"<p>{tok}</p>", rendered_tag)
-            html_body = html_body.replace(tok, rendered_tag)
+                block_tokens.add(tok)
 
-        # 8. Render citations: [@citekey] outside <svg>/<template>/<pre>/<code> blocks
+        html_body = _restore_placeholders_in_text_nodes_only(
+            html_body, replacements, block_tokens=block_tokens
+        )
+
+        # 8. Render citations: [@citekey] strictly in plain text nodes (never inside tags/attributes/code/svg)
         def cite_replace(match):
             key = match.group(1)
             ref_info = references.get(key, "") if references else ""
             title_attr = f' title="{html.escape(ref_info, quote=True)}"' if ref_info else ""
             return f'<span class="citation-badge"{title_attr}>[@{html.escape(key)}]</span>'
 
-        # Split on <svg>/<template>/<pre>/<code> spans so diagram text and code snippets are never altered
         segments = re.split(
-            r'(<svg\b[^>]*>.*?</svg>|<template\b[^>]*>.*?</template>|<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>)',
+            r'(<svg\b[^>]*>.*?</svg>|<template\b[^>]*>.*?</template>|<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>|<[^>]+>)',
             html_body,
             flags=re.DOTALL | re.IGNORECASE,
         )
@@ -326,6 +390,7 @@ class PreviewRenderer:
         cls,
         html_body: str,
         ftp_links_store: Optional[List[str]] = None,
+        ftp_prefix: str = "MWPLACEHOLDERFTPLINK",
     ) -> str:
         """Harden links, ensure heading `id` anchors, autolink bare URLs safely, and restore validated `ftp://` anchors."""
         if not html_body:
@@ -358,6 +423,26 @@ class PreviewRenderer:
         out = re.sub(
             r"<a\b([^>]*)>(.*?)</a>",
             _harden_anchor_elem,
+            out,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+
+        # 2b. Enforce _classify_preview_url on EVERY <img src="..."> (blocks ../traversal, /etc/passwd, UNC, bad schemes)
+        def _harden_img_elem(match: re.Match) -> str:
+            attrs = match.group(1) or ""
+            m_src = re.search(r'\bsrc\s*=\s*"([^"]*)"', attrs, re.IGNORECASE)
+            if not m_src:
+                return ""
+            raw_src = html.unescape(m_src.group(1))
+            kind, _ = _classify_preview_url(raw_src)
+            if kind in ("external", "relative"):
+                return match.group(0)
+            m_alt = re.search(r'\balt\s*=\s*"([^"]*)"', attrs, re.IGNORECASE)
+            return m_alt.group(1) if m_alt else ""
+
+        out = re.sub(
+            r"<img\b([^>]*)/?>",
+            _harden_img_elem,
             out,
             flags=re.DOTALL | re.IGNORECASE,
         )
@@ -427,15 +512,20 @@ class PreviewRenderer:
                 segments[idx] = _autolink_text_chunk(segments[idx])
         out = "".join(segments)
 
-        # 5. Restore pre-validated safe ftp:// anchors
+        # 5. Restore pre-validated safe ftp:// anchors strictly inside text nodes (never tag attributes!)
         if ftp_links_store:
-            for i, anchor_html in enumerate(ftp_links_store):
-                out = out.replace(f"MWPLACEHOLDERFTPLINK{i}TOKEN", anchor_html)
+            ftp_map = {f"{ftp_prefix}{i}TOKEN": anchor_html for i, anchor_html in enumerate(ftp_links_store)}
+            out = _restore_placeholders_in_text_nodes_only(out, ftp_map)
 
         return out
 
     @classmethod
-    def _markdown_to_html(cls, text: str, ftp_links_store: Optional[List[str]] = None) -> str:
+    def _markdown_to_html(
+        cls,
+        text: str,
+        ftp_links_store: Optional[List[str]] = None,
+        ftp_prefix: str = "MWPLACEHOLDERFTPLINK",
+    ) -> str:
         # Check if markdown package is available
         try:
             import markdown
@@ -456,7 +546,7 @@ class PreviewRenderer:
                                 ftp_links_store.append(
                                     f'<a href="{html.escape(norm_u, quote=True)}" target="_blank" rel="noopener noreferrer">{lbl_html}</a>'
                                 )
-                                return f"MWPLACEHOLDERFTPLINK{idx_f}TOKEN"
+                                return f"{ftp_prefix}{idx_f}TOKEN"
                     elif tok.startswith("<") and tok.endswith(">"):
                         kind, norm_u = _classify_preview_url(tok[1:-1].strip())
                         if kind == "ftp":
@@ -465,7 +555,7 @@ class PreviewRenderer:
                             ftp_links_store.append(
                                 f'<a href="{esc_u}" target="_blank" rel="noopener noreferrer">{html.escape(norm_u, quote=False)}</a>'
                             )
-                            return f"MWPLACEHOLDERFTPLINK{idx_f}TOKEN"
+                            return f"{ftp_prefix}{idx_f}TOKEN"
                     return tok
 
                 md_in = re.sub(
@@ -474,7 +564,7 @@ class PreviewRenderer:
                     md_in,
                     flags=re.IGNORECASE,
                 )
-            return markdown.markdown(md_in, extensions=['tables', 'fenced_code', 'toc'])
+            return markdown.markdown(md_in, extensions=['tables', 'fenced_code'])
         except Exception as exc:
             log_suppressed(_logger, "Optional python-markdown unavailable; using pure-Python fallback", exc)
 
@@ -529,10 +619,16 @@ class PreviewRenderer:
                 if not in_table:
                     in_table = True
                     table_has_header = True
-                    row_html = "".join(f"<th>{cls._format_inline(c, ftp_links_store=ftp_links_store)}</th>" for c in cells)
+                    row_html = "".join(
+                        f"<th>{cls._format_inline(c, ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)}</th>"
+                        for c in cells
+                    )
                     out.append(f"<table><thead><tr>{row_html}</tr></thead><tbody>")
                 else:
-                    row_html = "".join(f"<td>{cls._format_inline(c, ftp_links_store=ftp_links_store)}</td>" for c in cells)
+                    row_html = "".join(
+                        f"<td>{cls._format_inline(c, ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)}</td>"
+                        for c in cells
+                    )
                     out.append(f"<tr>{row_html}</tr>")
                 continue
             else:
@@ -542,7 +638,7 @@ class PreviewRenderer:
                 if not in_list:
                     out.append("<ul>")
                     in_list = True
-                item = cls._format_inline(stripped[2:], ftp_links_store=ftp_links_store)
+                item = cls._format_inline(stripped[2:], ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)
                 out.append(f"<li>{item}</li>")
                 continue
             elif in_list:
@@ -555,12 +651,14 @@ class PreviewRenderer:
                 vis_h, hid = _extract_preview_heading_and_id(h_match.group(2), seen_heading_ids)
                 out.append(
                     f'<h{h_lvl} id="{html.escape(hid, quote=True)}">'
-                    f'{cls._format_inline(vis_h, ftp_links_store=ftp_links_store)}</h{h_lvl}>'
+                    f'{cls._format_inline(vis_h, ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)}</h{h_lvl}>'
                 )
             elif stripped.startswith("> "):
-                out.append(f"<blockquote>{cls._format_inline(stripped[2:], ftp_links_store=ftp_links_store)}</blockquote>")
+                out.append(
+                    f"<blockquote>{cls._format_inline(stripped[2:], ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)}</blockquote>"
+                )
             else:
-                out.append(f"<p>{cls._format_inline(stripped, ftp_links_store=ftp_links_store)}</p>")
+                out.append(f"<p>{cls._format_inline(stripped, ftp_links_store=ftp_links_store, ftp_prefix=ftp_prefix)}</p>")
 
         close_table()
         if in_list:
@@ -590,14 +688,20 @@ class PreviewRenderer:
         return t
 
     @classmethod
-    def _format_inline(cls, text: str, ftp_links_store: Optional[List[str]] = None) -> str:
+    def _format_inline(
+        cls,
+        text: str,
+        ftp_links_store: Optional[List[str]] = None,
+        ftp_prefix: str = "MWPLACEHOLDERFTPLINK",
+    ) -> str:
         """Format inline Markdown with strict XSS-safe URL validation, autolinks, and code protection."""
         protected: List[str] = []
+        inline_nonce = secrets.token_hex(8).upper()
 
         def _stash(html_fragment: str) -> str:
             idx = len(protected)
             protected.append(html_fragment)
-            return f"MWINLINETOK{idx}END"
+            return f"MWINL{inline_nonce}{idx}END"
 
         def _make_anchor(label_html: str, raw_url: str) -> str:
             kind, norm_u = _classify_preview_url(raw_url)
@@ -610,7 +714,7 @@ class PreviewRenderer:
                 if ftp_links_store is not None:
                     idx_f = len(ftp_links_store)
                     ftp_links_store.append(tag)
-                    return f"MWPLACEHOLDERFTPLINK{idx_f}TOKEN"
+                    return f"{ftp_prefix}{idx_f}TOKEN"
                 return tag
             if kind in ("internal", "relative"):
                 esc_href = html.escape(norm_u, quote=True)
@@ -662,7 +766,7 @@ class PreviewRenderer:
         t = re.sub(r'~~(.+?)~~', r'<del>\1</del>', t)
         # Restore protected inline code, images, links, and autolinks
         for idx, frag in enumerate(protected):
-            t = t.replace(f"MWINLINETOK{idx}END", frag)
+            t = t.replace(f"MWINL{inline_nonce}{idx}END", frag)
         return t
 
     @classmethod

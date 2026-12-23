@@ -315,7 +315,7 @@ class TestWave1StrictAirGapPolicy(unittest.TestCase):
         fake_resp = mock.MagicMock()
         fake_resp.read.return_value = b'{"ok": true}'
         fake_resp.__enter__.return_value = fake_resp
-        with mock.patch("urllib.request.urlopen", return_value=fake_resp) as m_open:
+        with mock.patch("urllib.request.OpenerDirector.open", return_value=fake_resp) as m_open:
             body = _http_get_text("https://api.crossref.org/works/10.1038/test")
             self.assertEqual(body, '{"ok": true}')
             m_open.assert_called_once()

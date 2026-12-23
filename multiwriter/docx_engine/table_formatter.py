@@ -31,7 +31,55 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 from multiwriter.docx_engine.styles import add_bookmarks_to_paragraph, append_styled_run_or_hyperlink
-from multiwriter.parser.latex_ast import parse_latex_to_runs, clean_plain_text
+from multiwriter.parser.latex_ast import _strip_xml_illegal_chars, parse_latex_to_runs, clean_plain_text
+
+_CT_TBLPR_ORDER = [
+    qn("w:tblStyle"),
+    qn("w:tblpPr"),
+    qn("w:tblOverlap"),
+    qn("w:bidiVisual"),
+    qn("w:tblStyleRowBandSize"),
+    qn("w:tblStyleColBandSize"),
+    qn("w:tblW"),
+    qn("w:jc"),
+    qn("w:tblCellSpacing"),
+    qn("w:tblInd"),
+    qn("w:tblBorders"),
+    qn("w:shd"),
+    qn("w:tblLayout"),
+    qn("w:tblCellMar"),
+    qn("w:tblLook"),
+    qn("w:tblCaption"),
+    qn("w:tblDescription"),
+]
+_CT_TBLPR_RANK = {tag: idx for idx, tag in enumerate(_CT_TBLPR_ORDER)}
+
+
+def _insert_tblpr_child(tblPr, el) -> None:
+    """Insert/replace a child element inside `<w:tblPr>` in canonical ISO/IEC 29500 CT_TblPr order."""
+    existing = tblPr.find(el.tag)
+    if existing is not None:
+        tblPr.remove(existing)
+    target_rank = _CT_TBLPR_RANK.get(el.tag, len(_CT_TBLPR_ORDER))
+    for idx, child in enumerate(tblPr):
+        if _CT_TBLPR_RANK.get(child.tag, len(_CT_TBLPR_ORDER)) > target_rank:
+            tblPr.insert(idx, el)
+            return
+    tblPr.append(el)
+
+
+def _safe_pos_int(val: Any, default: int = 1) -> int:
+    try:
+        return max(1, int(val))
+    except (TypeError, ValueError):
+        return default
+
+
+def _add_para_with_style(doc: Document, style_name: str):
+    try:
+        return doc.add_paragraph(style=style_name)
+    except KeyError:
+        return doc.add_paragraph()
 
 try:
     from multi_writer.core.logging_utils import get_logger, log_suppressed
@@ -59,17 +107,18 @@ def append_seq_caption_prefix(
     value) + `: ` so Microsoft Word's auto-updating `TOC \\h \\z \\c "Figure"` and
     `TOC \\h \\z \\c "Table"` fields populate LOF/LOT cleanly on open instead of wiping them.
     """
-    seq_clean = (seq_name or "Figure").strip()
-    num_clean = (num_str or "").strip()
+    seq_clean = _strip_xml_illegal_chars(seq_name or "Figure").strip() or "Figure"
+    num_clean = _strip_xml_illegal_chars(num_str or "").strip()
 
     def _add_styled_caption_run(text: str) -> None:
-        r = paragraph.add_run(text)
+        safe_txt = _strip_xml_illegal_chars(text)
+        r = paragraph.add_run(safe_txt)
         r.bold = True
         r.font.name = font_name
         r.font.size = Pt(font_size_pt)
         r.font.color.rgb = RGBColor(*color_rgb)
         for t_el in r._r.findall(qn("w:t")):
-            if text and (text[0].isspace() or text[-1].isspace()):
+            if safe_txt and (safe_txt[0].isspace() or safe_txt[-1].isspace()):
                 t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
 
     def _append_fld_char(fld_type: str) -> None:
@@ -83,7 +132,7 @@ def append_seq_caption_prefix(
         r_el = OxmlElement("w:r")
         it = OxmlElement("w:instrText")
         it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-        it.text = f" {instr} "
+        it.text = f" {_strip_xml_illegal_chars(instr)} "
         r_el.append(it)
         paragraph._p.append(r_el)
 
@@ -94,8 +143,9 @@ def append_seq_caption_prefix(
     else:
         seq_val = num_clean or "1"
 
+    seq_tok = f'"{seq_clean.replace(chr(34), "")}"' if any(ch.isspace() for ch in seq_clean) else seq_clean
     _append_fld_char("begin")
-    _append_instr(f"SEQ {seq_clean} \\* ARABIC")
+    _append_instr(f"SEQ {seq_tok} \\* ARABIC")
     _append_fld_char("separate")
     _add_styled_caption_run(seq_val)
     _append_fld_char("end")
@@ -104,29 +154,31 @@ def append_seq_caption_prefix(
         _add_styled_caption_run(suffix)
 
 
+def _normalize_cell_tuple(c: Any) -> Tuple[str, int, int]:
+    if isinstance(c, tuple):
+        if len(c) >= 3:
+            return (_strip_xml_illegal_chars(c[0]), _safe_pos_int(c[1], 1), _safe_pos_int(c[2], 1))
+        if len(c) == 2:
+            return (_strip_xml_illegal_chars(c[0]), _safe_pos_int(c[1], 1), 1)
+        if len(c) == 1:
+            return (_strip_xml_illegal_chars(c[0]), 1, 1)
+        return ("", 1, 1)
+    return (_strip_xml_illegal_chars(c), 1, 1)
+
+
 def _normalize_row_entry(row: Any) -> Tuple[str, List[Tuple[str, int, int]]]:
     """Normalize a simple or rich row into `(kind, [(text, colspan, rowspan), ...])`."""
     if isinstance(row, dict):
         if row.get("is_panel"):
-            return "panel", [(str(row.get("text", "")), int(row.get("span", 1)), 1)]
+            return "panel", [(_strip_xml_illegal_chars(row.get("text", "")), _safe_pos_int(row.get("span", 1), 1), 1)]
         if row.get("is_highlighted"):
             cells = row.get("cells", [])
-            norm = [
-                (str(c[0]), max(1, int(c[1])), max(1, int(c[2])))
-                if isinstance(c, tuple)
-                else (str(c), 1, 1)
-                for c in cells
-            ]
+            norm = [_normalize_cell_tuple(c) for c in cells]
             return "highlighted", norm
     if isinstance(row, list):
-        norm = [
-            (str(c[0]), max(1, int(c[1])), max(1, int(c[2])))
-            if isinstance(c, tuple)
-            else (str(c), 1, 1)
-            for c in row
-        ]
+        norm = [_normalize_cell_tuple(c) for c in row]
         return "normal", norm
-    return "normal", [(str(row), 1, 1)]
+    return "normal", [(_strip_xml_illegal_chars(row), 1, 1)]
 
 
 def _compute_row_width(kind: str, cells: List[Tuple[str, int, int]]) -> int:
@@ -156,7 +208,11 @@ def format_docx_table(
         return
 
     norm_rows = [_normalize_row_entry(r) for r in rows]
-    target_cols = max((_compute_row_width(k, c) for k, c in norm_rows), default=1)
+    non_panel_widths = [_compute_row_width(k, c) for k, c in norm_rows if k != "panel"]
+    if non_panel_widths:
+        target_cols = max(non_panel_widths)
+    else:
+        target_cols = max((_compute_row_width(k, c) for k, c in norm_rows), default=1)
     target_cols = max(1, target_cols)
 
     bookmarks_placed = False
@@ -164,13 +220,13 @@ def format_docx_table(
     # Caption paragraph (with keep_with_next so table never detaches from caption)
     cap_source = raw_caption if raw_caption is not None else caption
     if cap_source:
-        p_cap = doc.add_paragraph(style="Caption")
+        cap_source = _strip_xml_illegal_chars(cap_source)
+        p_cap = _add_para_with_style(doc, "Caption")
         p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p_cap.paragraph_format.space_before = Pt(8)
         p_cap.paragraph_format.space_after = Pt(4)
         p_cap.paragraph_format.keep_with_next = True
-        pPr = p_cap._p.get_or_add_pPr()
-        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+        p_cap.paragraph_format.widow_control = True
 
         if tab_num:
             append_seq_caption_prefix(
@@ -204,12 +260,31 @@ def format_docx_table(
             bookmarks_placed = True
 
     # Build expanded logical grid resolving horizontal (\multicolumn) and vertical (\multirow)
-    # spans ahead of python-docx cell creation so merged follower slots are marked `skip=True`
+    # spans ahead of python-docx cell creation while preventing overlapping span collisions
     num_rows = len(norm_rows)
     grid: List[List[Optional[Dict[str, Any]]]] = [[None] * target_cols for _ in range(num_rows)]
 
+    def _truncate_vertical_spans_before(cut_row: int) -> None:
+        """Terminate any active vertical rowspan extending into `cut_row` cleanly before a panel banner."""
+        for rr in range(cut_row):
+            for cc in range(target_cols):
+                slot = grid[rr][cc]
+                if not slot or slot.get("skip"):
+                    continue
+                old_rspan = int(slot.get("rowspan", 1))
+                if rr + old_rspan > cut_row:
+                    new_rspan = max(1, cut_row - rr)
+                    slot["rowspan"] = new_rspan
+                    cspan_s = int(slot.get("colspan", 1))
+                    for dr in range(new_rspan, old_rspan):
+                        for dc in range(cspan_s):
+                            if rr + dr < num_rows and cc + dc < target_cols:
+                                if grid[rr + dr][cc + dc] and grid[rr + dr][cc + dc].get("skip"):
+                                    grid[rr + dr][cc + dc] = None
+
     for r_idx, (kind, cells) in enumerate(norm_rows):
         if kind == "panel":
+            _truncate_vertical_spans_before(r_idx)
             txt = cells[0][0] if cells else ""
             grid[r_idx][0] = {"text": txt, "colspan": target_cols, "rowspan": 1, "kind": "panel"}
             for c_skip in range(1, target_cols):
@@ -243,8 +318,28 @@ def format_docx_table(
                 c_cursor += 1
             if c_cursor >= target_cols:
                 break
-            eff_cspan = min(cspan, target_cols - c_cursor)
-            eff_rspan = min(rspan, num_rows - r_idx)
+
+            # Clip horizontal colspan at the first occupied slot in `r_idx` (e.g., active \multirow)
+            max_free_cspan = 0
+            while (
+                c_cursor + max_free_cspan < target_cols
+                and max_free_cspan < cspan
+                and grid[r_idx][c_cursor + max_free_cspan] is None
+            ):
+                max_free_cspan += 1
+            eff_cspan = max(1, max_free_cspan)
+
+            # Clip vertical rowspan at the first occupied slot in subsequent rows
+            max_free_rspan = 1
+            while r_idx + max_free_rspan < num_rows and max_free_rspan < rspan:
+                if any(
+                    grid[r_idx + max_free_rspan][c_cursor + dc] is not None
+                    for dc in range(eff_cspan)
+                ):
+                    break
+                max_free_rspan += 1
+            eff_rspan = max(1, max_free_rspan)
+
             grid[r_idx][c_cursor] = {
                 "text": txt,
                 "colspan": eff_cspan,
@@ -256,8 +351,7 @@ def format_docx_table(
                     if dr == 0 and dc == 0:
                         continue
                     if r_idx + dr < num_rows and c_cursor + dc < target_cols:
-                        if grid[r_idx + dr][c_cursor + dc] is None:
-                            grid[r_idx + dr][c_cursor + dc] = {"skip": True}
+                        grid[r_idx + dr][c_cursor + dc] = {"skip": True, "origin": (r_idx, c_cursor)}
             c_cursor += eff_cspan
 
         for c_fill in range(target_cols):
@@ -265,42 +359,50 @@ def format_docx_table(
                 grid[r_idx][c_fill] = {"text": "", "colspan": 1, "rowspan": 1, "kind": kind}
 
     # Detect multi-row grouped headers (\multirow rowspan > 1, booktabs \multicolumn + \cmidrule,
-    # or explicit header_row_count passed from parse_latex_table_block_rich)
-    eff_header_rows = 1
-    if header_row_count is not None and 1 <= int(header_row_count) < num_rows:
-        eff_header_rows = int(header_row_count)
-    if num_rows > 1:
-        row0_max_rspan = max(
-            (
-                int(cell.get("rowspan", 1))
-                for cell in grid[0]
-                if cell and not cell.get("skip")
-            ),
-            default=1,
-        )
-        if 1 < row0_max_rspan < num_rows and row0_max_rspan <= 3:
-            eff_header_rows = max(eff_header_rows, row0_max_rspan)
-        # Also detect 2-row grouped booktabs headers (\multicolumn in row 0 + non-numeric subheaders in row 1)
-        if eff_header_rows == 1 and num_rows >= 3 and norm_rows[1][0] == "normal":
-            row0_has_mcol = any(
-                cell and not cell.get("skip") and int(cell.get("colspan", 1)) > 1
-                for cell in grid[0]
-            )
-            if row0_has_mcol:
-                row1_vals = [
-                    clean_plain_text(cell.get("text", ""), bib_db, None, label_map, nameref_map).strip()
-                    for cell in grid[1]
+    # or explicit header_row_count passed from parse_latex_table_block_rich; supports explicit 0)
+    explicit_hdr: Optional[int] = None
+    if header_row_count is not None:
+        try:
+            explicit_hdr = max(0, min(num_rows, int(header_row_count)))
+        except (TypeError, ValueError):
+            explicit_hdr = None
+
+    if explicit_hdr == 0:
+        eff_header_rows = 0
+    else:
+        eff_header_rows = explicit_hdr if explicit_hdr is not None else 1
+        if num_rows > 1 and explicit_hdr is None:
+            row0_max_rspan = max(
+                (
+                    int(cell.get("rowspan", 1))
+                    for cell in grid[0]
                     if cell and not cell.get("skip")
-                ]
-                non_empty_r1 = [v for v in row1_vals if v]
-                if non_empty_r1 and not any(re.match(r"^[-+−±]?\d+(?:[.,]\d+)?%?$", v) for v in non_empty_r1):
-                    eff_header_rows = 2
+                ),
+                default=1,
+            )
+            if 1 < row0_max_rspan < num_rows and row0_max_rspan <= 3:
+                eff_header_rows = max(eff_header_rows, row0_max_rspan)
+            # Also detect 2-row grouped booktabs headers (\multicolumn in row 0 + non-numeric subheaders in row 1)
+            if eff_header_rows == 1 and num_rows >= 3 and norm_rows[1][0] == "normal":
+                row0_has_mcol = any(
+                    cell and not cell.get("skip") and int(cell.get("colspan", 1)) > 1
+                    for cell in grid[0]
+                )
+                if row0_has_mcol:
+                    row1_vals = [
+                        clean_plain_text(cell.get("text", ""), bib_db, None, label_map, nameref_map).strip()
+                        for cell in grid[1]
+                        if cell and not cell.get("skip")
+                    ]
+                    non_empty_r1 = [v for v in row1_vals if v]
+                    if non_empty_r1 and not any(re.match(r"^[-+−±]?\d+(?:[.,]\d+)?%?$", v) for v in non_empty_r1):
+                        eff_header_rows = 2
     header_row_count = eff_header_rows
 
     tbl = doc.add_table(rows=num_rows, cols=target_cols)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
 
-    # Booktabs executive border schema (zero vertical borders)
+    # Booktabs executive border schema (zero vertical borders) in canonical CT_TblPr order
     borders = parse_xml(
         r"""
         <w:tblBorders %s>
@@ -314,9 +416,9 @@ def format_docx_table(
     """
         % nsdecls("w")
     )
-    tbl._tbl.tblPr.append(borders)
+    _insert_tblpr_child(tbl._tbl.tblPr, borders)
 
-    # Cell padding
+    # Cell padding in canonical CT_TblPr order (before tblLook)
     pad_lr = "90" if target_cols >= 8 else "130"
     tbl_mar = parse_xml(
         r"""
@@ -329,10 +431,19 @@ def format_docx_table(
     """
         % (nsdecls("w"), pad_lr, pad_lr)
     )
-    tbl._tbl.tblPr.append(tbl_mar)
+    _insert_tblpr_child(tbl._tbl.tblPr, tbl_mar)
 
-    # Proportional column widths
+    # Proportional column widths honoring active section geometry when available
     avail_width_in = 9.4 if is_landscape else 6.4
+    try:
+        if doc.sections:
+            sec_cur = doc.sections[-1]
+            if sec_cur.page_width and sec_cur.left_margin is not None and sec_cur.right_margin is not None:
+                sec_avail = (sec_cur.page_width - sec_cur.left_margin - sec_cur.right_margin) / 914400.0
+                if sec_avail >= 1.5:
+                    avail_width_in = sec_avail
+    except Exception as exc:
+        log_suppressed(_logger, "Failed reading section geometry width for table; using fallback", exc)
     col_max_lens = []
     for c_idx in range(target_cols):
         max_l = 4
@@ -429,7 +540,7 @@ def format_docx_table(
 
             tcPr = cell._tc.get_or_add_tcPr()
             if shd_col != "FFFFFF":
-                tcPr.append(parse_xml(r'<w:shd %s w:fill="%s"/>' % (nsdecls("w"), shd_col)))
+                tcPr.append(parse_xml(r'<w:shd %s w:val="clear" w:fill="%s"/>' % (nsdecls("w"), shd_col)))
             tcPr.append(parse_xml(r'<w:vAlign %s w:val="center"/>' % nsdecls("w")))
 
             cell_p = cell.paragraphs[0]
@@ -484,14 +595,13 @@ def format_docx_table(
     # Render post-tabular footnotes using dedicated TableNote style (zero #38 body font drift!)
     if footnotes:
         for fn in footnotes:
-            fn_s = (fn or "").strip()
+            fn_s = _strip_xml_illegal_chars(fn or "").strip()
             if not fn_s:
                 continue
-            p_fn = doc.add_paragraph(style="TableNote")
+            p_fn = _add_para_with_style(doc, "TableNote")
             p_fn.paragraph_format.space_before = Pt(2)
             p_fn.paragraph_format.space_after = Pt(3)
-            pPr = p_fn._p.get_or_add_pPr()
-            pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+            p_fn.paragraph_format.widow_control = True
             for cr in parse_latex_to_runs(
                 fn_s,
                 bib_db=bib_db,
@@ -508,6 +618,6 @@ def format_docx_table(
                     color_rgb=(71, 85, 105),
                 )
     else:
-        p_after = doc.add_paragraph(style="TableNote")
+        p_after = _add_para_with_style(doc, "TableNote")
         p_after.paragraph_format.space_before = Pt(0)
         p_after.paragraph_format.space_after = Pt(4)

@@ -38,7 +38,7 @@ import html
 import datetime
 import xml.etree.ElementTree as ET
 from collections import deque
-from decimal import Decimal, ROUND_UP, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_UP, ROUND_DOWN
 from typing import List, Dict, Any, Optional, Tuple, Union, Callable, Set
 
 from ..core.logging_utils import get_logger, log_suppressed
@@ -47,10 +47,21 @@ from .dataset import TabularDataset, safe_eval_arithmetic
 _logger = get_logger("data_studio.calc_workbook")
 _EXCEL_ERROR_CODES = frozenset({
     "#CYCLE!", "#ERROR!", "#DIV/0!", "#NUM!", "#VALUE!", "#REF!", "#NAME?", "#N/A",
-    "#SPILL!", "#CALC!",
+    "#SPILL!", "#CALC!", "#RANGE!",
 })
 _MAX_POWER_EXPONENT = 1000.0
 _MAX_POWER_LOG10 = 308.0
+MAX_RANGE_CELLS = 50_000
+MAX_FORMULA_DEPTH = 64
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+class _RangeLimitError(Exception):
+    """Raised when a dense range operation exceeds MAX_RANGE_CELLS."""
+
+
+class _SheetRefError(Exception):
+    """Raised when a formula explicitly references a non-existent sheet."""
 
 
 class SpillArray(list):
@@ -120,8 +131,15 @@ class CalcSheet:
         self._cond_formatted_cells: Set[Tuple[int, int]] = set()
         self._spilled_cells: Set[Tuple[int, int]] = set()
 
+    @property
+    def cells(self) -> Dict[Tuple[int, int], CalcCell]:
+        """Public alias for the sparse cell coordinate mapping."""
+        return self._grid
+
     def set_cell(self, row: int, col: int, value: Any, formula: Optional[str] = None) -> CalcCell:
         """Sets cell value or formula at (row, col) (0-indexed)."""
+        if row < 0 or col < 0:
+            raise ValueError(f"Cell coordinates must be non-negative: ({row}, {col})")
         cell = self._grid.get((row, col))
         if cell is None:
             cell = CalcCell(value, formula)
@@ -156,8 +174,11 @@ class CalcSheet:
         m = re.match(r'^\$?([A-Za-z]+)\$?(\d+)$', ref.strip())
         if not m:
             raise ValueError(f"Invalid cell reference: {ref}")
+        row_num = int(m.group(2))
+        if row_num < 1:
+            raise ValueError(f"Invalid 1-based row in cell reference: {ref}")
         col = col_to_index(m.group(1))
-        row = int(m.group(2)) - 1
+        row = row_num - 1
         return self.set_cell(row, col, value, formula)
 
     def to_matrix(self) -> List[List[Any]]:
@@ -184,31 +205,44 @@ class CalcSheet:
         return TabularDataset(name=self.name, columns=cols, rows=rows)
 
     def sort_rows(self, col_idx: int, ascending: bool = True, has_header: bool = True):
-        """Sorts sheet rows by column index."""
-        matrix = self.to_matrix()
-        if not matrix:
+        """Sorts sheet rows by column index, preserving CalcCell formulas/styles and handling mixed types."""
+        if self.max_row == 0 or self.max_col == 0:
             return
-        header = matrix[0] if has_header else None
-        data = matrix[1:] if has_header else matrix
+        start_row = 1 if has_header else 0
+        if start_row >= self.max_row:
+            return
 
-        def sort_key(row):
-            val = row[col_idx] if col_idx < len(row) else None
-            if val is None:
-                return (1, "")
-            try:
-                return (0, float(val))
-            except (ValueError, TypeError):
-                return (0, str(val).lower())
+        header_cells: Dict[int, CalcCell] = {}
+        if has_header:
+            for c in range(self.max_col):
+                cell = self._grid.get((0, c))
+                if cell is not None:
+                    header_cells[c] = cell
 
-        data.sort(key=sort_key, reverse=not ascending)
-        sorted_matrix = ([header] if header else []) + data
+        row_entries: List[Tuple[Any, Dict[int, CalcCell]]] = []
+        for r in range(start_row, self.max_row):
+            row_map: Dict[int, CalcCell] = {}
+            for c in range(self.max_col):
+                cell = self._grid.get((r, c))
+                if cell is not None:
+                    row_map[c] = cell
+            key_cell = row_map.get(col_idx)
+            key_val = key_cell.value if key_cell is not None else None
+            row_entries.append((key_val, row_map))
 
-        # Repopulate
+        def sort_key(entry: Tuple[Any, Dict[int, CalcCell]]) -> Tuple[int, Any]:
+            return CalcWorkbook._excel_sort_key(entry[0])
+
+        row_entries.sort(key=sort_key, reverse=not ascending)
+
         self._grid.clear()
-        for r_idx, row in enumerate(sorted_matrix):
-            for c_idx, val in enumerate(row):
-                if val is not None:
-                    self.set_cell(r_idx, c_idx, val)
+        if has_header:
+            for c, cell in header_cells.items():
+                self._grid[(0, c)] = cell
+        for offset, (_, row_map) in enumerate(row_entries):
+            new_r = start_row + offset
+            for c, cell in row_map.items():
+                self._grid[(new_r, c)] = cell
 
     def add_conditional_rule(self, rule_type: str, threshold: Any, color: str):
         """Adds conditional formatting rule, e.g., rule_type='gt', threshold=100, color='#dcfce7'."""
@@ -263,6 +297,7 @@ class CalcWorkbook:
         self.name: str = name
         self.sheets: Dict[str, CalcSheet] = {}
         self.active_sheet_name: str = "Sheet1"
+        self._eval_depth: int = 0
         self.add_sheet("Sheet1")
 
     def add_sheet(self, sheet_name: str) -> CalcSheet:
@@ -547,6 +582,26 @@ class CalcWorkbook:
             i += 1
         return None
 
+    def _resolve_target_sheet(self, sheet_name: Optional[str], current_sheet: CalcSheet) -> CalcSheet:
+        """Resolves an optional explicit sheet reference, raising _SheetRefError if missing."""
+        if not sheet_name:
+            return current_sheet
+        if sheet_name not in self.sheets:
+            raise _SheetRefError(f"Unknown sheet: {sheet_name}")
+        return self.sheets[sheet_name]
+
+    @staticmethod
+    def _to_finite_int(val: Any) -> int:
+        """Converts a numeric spreadsheet argument to int, rejecting booleans and non-finite floats."""
+        if isinstance(val, bool) or val is None:
+            raise ValueError("Expected finite numeric integer")
+        if isinstance(val, int):
+            return val
+        fv = float(val)
+        if not math.isfinite(fv):
+            raise OverflowError("Non-finite float cannot be converted to int")
+        return int(fv)
+
     def _replace_cell_refs_in_expr(self, expr: str, current_sheet: CalcSheet) -> Tuple[str, Optional[str]]:
         """Replaces cell references outside quotes with numeric parenthesized values."""
         out: List[str] = []
@@ -568,7 +623,10 @@ class CalcWorkbook:
                 continue
             m = self._CELL_IN_EXPR_RE.match(expr, i)
             if m and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] == "_")):
-                tgt_sheet = self.sheets.get(m.group(1), current_sheet) if m.group(1) else current_sheet
+                try:
+                    tgt_sheet = self._resolve_target_sheet(m.group(1), current_sheet)
+                except _SheetRefError:
+                    return "", "#REF!"
                 c_i = col_to_index(m.group(2))
                 r_i = int(m.group(3)) - 1
                 v = tgt_sheet.get_value(r_i, c_i)
@@ -581,7 +639,10 @@ class CalcWorkbook:
                     out.append("(0.0)")
                 else:
                     try:
-                        out.append(f"({float(v)})")
+                        fv = float(v)
+                        if not math.isfinite(fv):
+                            return "", "#NUM!"
+                        out.append(f"({fv})")
                     except (ValueError, TypeError):
                         out.append("(0.0)")
                 i = m.end()
@@ -592,6 +653,23 @@ class CalcWorkbook:
 
     def evaluate_formula(self, formula_str: str, current_sheet: Optional[CalcSheet] = None) -> Any:
         """Parses and computes formula expressions safely via a bounded AST evaluator."""
+        depth = getattr(self, "_eval_depth", 0) + 1
+        if depth > MAX_FORMULA_DEPTH:
+            return "#ERROR!"
+        self._eval_depth = depth
+        try:
+            return self._evaluate_formula_inner(formula_str, current_sheet)
+        except _RangeLimitError:
+            return "#RANGE!"
+        except _SheetRefError:
+            return "#REF!"
+        except RecursionError:
+            return "#ERROR!"
+        finally:
+            self._eval_depth = max(0, getattr(self, "_eval_depth", 1) - 1)
+
+    def _evaluate_formula_inner(self, formula_str: str, current_sheet: Optional[CalcSheet] = None) -> Any:
+        """Inner formula evaluator invoked under bounded recursion depth tracking."""
         current_sheet = current_sheet or self.get_sheet()
         s = formula_str.strip()
         if s.startswith("="):
@@ -618,7 +696,7 @@ class CalcWorkbook:
         # 3. Single cell reference (supports $A$1, $A1, A$1, Sheet2!A1)
         cell_match = self._CELL_REF_FULL_RE.match(s)
         if cell_match:
-            tgt_sheet = self.sheets.get(cell_match.group(1), current_sheet) if cell_match.group(1) else current_sheet
+            tgt_sheet = self._resolve_target_sheet(cell_match.group(1), current_sheet)
             c_idx = col_to_index(cell_match.group(2))
             r_idx = int(cell_match.group(3)) - 1
             return tgt_sheet.get_value(r_idx, c_idx)
@@ -647,7 +725,10 @@ class CalcWorkbook:
                     num_str = "(0.0)"
                 else:
                     try:
-                        num_str = f"({float(val)})"
+                        fv = float(val)
+                        if not math.isfinite(fv):
+                            return "#NUM!"
+                        num_str = f"({fv})"
                     except (ValueError, TypeError):
                         return "#ERROR!"
                 expr = expr[:start_i] + num_str + expr[end_i:]
@@ -714,7 +795,7 @@ class CalcWorkbook:
                 return [val]
             return [val] if val is not None else []
 
-        target_sheet = self.sheets.get(m.group(1), sheet) if m.group(1) else sheet
+        target_sheet = self._resolve_target_sheet(m.group(1), sheet)
         start_col = col_to_index(m.group(2))
         start_row = int(m.group(3)) - 1
         end_col = col_to_index(m.group(4))
@@ -722,15 +803,43 @@ class CalcWorkbook:
 
         r1, r2 = min(start_row, end_row), max(start_row, end_row)
         c1, c2 = min(start_col, end_col), max(start_col, end_col)
+        area = (r2 - r1 + 1) * (c2 - c1 + 1)
 
+        if not preserve_none:
+            # Sparse intersection against populated cell coordinates prevents O(rows * cols)
+            # hangs on huge ranges like =SUM(A1:ZZ99999).
+            if area <= len(target_sheet._grid) and area <= MAX_RANGE_CELLS:
+                vals = []
+                for r in range(r1, r2 + 1):
+                    for c in range(c1, c2 + 1):
+                        cell_val = target_sheet.get_value(r, c)
+                        if cell_val is not None:
+                            vals.append(cell_val)
+                return vals
+            matched = sorted(
+                (r, c) for (r, c) in target_sheet._grid.keys()
+                if r1 <= r <= r2 and c1 <= c <= c2
+            )
+            if len(matched) > MAX_RANGE_CELLS:
+                raise _RangeLimitError(
+                    f"Range {range_str!r} contains {len(matched)} populated cells (limit {MAX_RANGE_CELLS})"
+                )
+            vals = []
+            for (r, c) in matched:
+                cell_val = target_sheet.get_value(r, c)
+                if cell_val is not None:
+                    vals.append(cell_val)
+            return vals
+
+        # preserve_none=True requires dense positional alignment; cap area strictly.
+        if area > MAX_RANGE_CELLS:
+            raise _RangeLimitError(
+                f"Dense range {range_str!r} requires {area} cells (limit {MAX_RANGE_CELLS})"
+            )
         vals = []
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
-                cell_val = target_sheet.get_value(r, c)
-                # Keep None slots when requested so parallel-range functions
-                # (SUMIF, XLOOKUP, MATCH, SUMPRODUCT, CORREL) stay index-aligned.
-                if preserve_none or cell_val is not None:
-                    vals.append(cell_val)
+                vals.append(target_sheet.get_value(r, c))
         return vals
 
     def _resolve_range_2d(self, range_str: str, sheet: CalcSheet) -> List[List[Any]]:
@@ -738,13 +847,18 @@ class CalcWorkbook:
         cleaned = range_str.strip()
         m = self._RANGE_REF_FULL_RE.match(cleaned)
         if m:
-            target_sheet = self.sheets.get(m.group(1), sheet) if m.group(1) else sheet
+            target_sheet = self._resolve_target_sheet(m.group(1), sheet)
             start_col = col_to_index(m.group(2))
             start_row = int(m.group(3)) - 1
             end_col = col_to_index(m.group(4))
             end_row = int(m.group(5)) - 1
             r1, r2 = min(start_row, end_row), max(start_row, end_row)
             c1, c2 = min(start_col, end_col), max(start_col, end_col)
+            area = (r2 - r1 + 1) * (c2 - c1 + 1)
+            if area > MAX_RANGE_CELLS:
+                raise _RangeLimitError(
+                    f"2D range {range_str!r} requires {area} cells (limit {MAX_RANGE_CELLS})"
+                )
             matrix: List[List[Any]] = []
             for r in range(r1, r2 + 1):
                 matrix.append([target_sheet.get_value(r, c) for c in range(c1, c2 + 1)])
@@ -1008,11 +1122,17 @@ class CalcWorkbook:
         """Executes one of 40+ spreadsheet functions with Excel error-code trapping."""
         try:
             return self._call_function_inner(fn, args, sheet)
+        except _RangeLimitError as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() range limit exceeded", exc)
+            return "#RANGE!"
+        except _SheetRefError as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() invalid sheet reference", exc)
+            return "#REF!"
         except ZeroDivisionError as exc:
             log_suppressed(_logger, f"CalcWorkbook {fn}() division by zero", exc)
             return "#DIV/0!"
-        except OverflowError as exc:
-            log_suppressed(_logger, f"CalcWorkbook {fn}() numeric overflow", exc)
+        except (OverflowError, InvalidOperation) as exc:
+            log_suppressed(_logger, f"CalcWorkbook {fn}() numeric overflow/invalid op", exc)
             return "#NUM!"
         except ValueError as exc:
             log_suppressed(_logger, f"CalcWorkbook {fn}() domain/value error", exc)
@@ -1040,8 +1160,12 @@ class CalcWorkbook:
                         flat_vals.append(v)
             num_vals = []
             for v in flat_vals:
+                if isinstance(v, bool):
+                    continue
                 try:
-                    num_vals.append(float(v))
+                    fv = float(v)
+                    if math.isfinite(fv):
+                        num_vals.append(fv)
                 except (ValueError, TypeError) as exc:
                     log_suppressed(_logger, f"Ignoring non-numeric value in {fn}()", exc)
 
@@ -1067,9 +1191,12 @@ class CalcWorkbook:
             for a in args:
                 vals = self._resolve_range(a, sheet) if ":" in a else [self.evaluate_formula(a, sheet)]
                 for v in vals:
+                    if isinstance(v, bool):
+                        continue
                     try:
-                        float(v)
-                        cnt += 1
+                        fv = float(v)
+                        if math.isfinite(fv):
+                            cnt += 1
                     except (ValueError, TypeError) as exc:
                         log_suppressed(_logger, "Ignoring non-numeric value in COUNT()", exc)
             return cnt
@@ -1186,18 +1313,37 @@ class CalcWorkbook:
         if fn == "VLOOKUP":
             lookup_val = self.evaluate_formula(args[0], sheet)
             table_range = args[1]
-            col_offset = int(self.evaluate_formula(args[2], sheet)) - 1
+            col_num_1based = self._to_finite_int(self.evaluate_formula(args[2], sheet))
+            if col_num_1based < 1:
+                return "#VALUE!"
+            col_offset = col_num_1based - 1
             m = self._RANGE_REF_FULL_RE.match(table_range.strip())
-            if not m: return None
-            tgt_sheet = self.sheets.get(m.group(1), sheet) if m.group(1) else sheet
+            if not m:
+                return None
+            tgt_sheet = self._resolve_target_sheet(m.group(1), sheet)
             c1 = col_to_index(m.group(2))
             r1 = int(m.group(3)) - 1
             c2 = col_to_index(m.group(4))
             r2 = int(m.group(5)) - 1
-            for r in range(min(r1, r2), max(r1, r2) + 1):
-                first_val = tgt_sheet.get_value(r, c1)
+            c_lo, c_hi = min(c1, c2), max(c1, c2)
+            r_lo, r_hi = min(r1, r2), max(r1, r2)
+            if c_lo + col_offset > c_hi:
+                return "#REF!"
+            # Intersect against populated keys in the lookup column to avoid dense scans.
+            row_span = r_hi - r_lo + 1
+            if row_span <= len(tgt_sheet._grid) and row_span <= MAX_RANGE_CELLS:
+                candidate_rows = range(r_lo, r_hi + 1)
+            else:
+                candidate_rows = sorted(
+                    r for (r, c) in tgt_sheet._grid.keys()
+                    if c == c_lo and r_lo <= r <= r_hi
+                )
+                if len(candidate_rows) > MAX_RANGE_CELLS:
+                    raise _RangeLimitError("VLOOKUP lookup column exceeds MAX_RANGE_CELLS")
+            for r in candidate_rows:
+                first_val = tgt_sheet.get_value(r, c_lo)
                 if first_val is not None and self._values_equal(first_val, lookup_val):
-                    return tgt_sheet.get_value(r, c1 + col_offset)
+                    return tgt_sheet.get_value(r, c_lo + col_offset)
             return None
 
         if fn == "XLOOKUP":
@@ -1208,8 +1354,8 @@ class CalcWorkbook:
             return_2d = self._resolve_range_2d(args[2], sheet)
             has_default = len(args) > 3 and args[3].strip() != ""
             default_val = self.evaluate_formula(args[3], sheet) if has_default else "#N/A"
-            match_mode = int(float(self.evaluate_formula(args[4], sheet))) if len(args) > 4 and args[4].strip() != "" else 0
-            search_mode = int(float(self.evaluate_formula(args[5], sheet))) if len(args) > 5 and args[5].strip() != "" else 1
+            match_mode = self._to_finite_int(self.evaluate_formula(args[4], sheet)) if len(args) > 4 and args[4].strip() != "" else 0
+            search_mode = self._to_finite_int(self.evaluate_formula(args[5], sheet)) if len(args) > 5 and args[5].strip() != "" else 1
 
             # Determine orientation: horizontal (1 row x N cols) vs vertical (N rows x 1 col)
             horizontal = len(lookup_2d) == 1 and len(lookup_2d[0]) > 1
@@ -1276,8 +1422,8 @@ class CalcWorkbook:
             mat = self._resolve_range_2d(args[0], sheet)
             if not mat:
                 return "#REF!"
-            row_num = int(float(self.evaluate_formula(args[1], sheet)))
-            col_num = int(float(self.evaluate_formula(args[2], sheet))) if len(args) > 2 and args[2].strip() != "" else 1
+            row_num = self._to_finite_int(self.evaluate_formula(args[1], sheet))
+            col_num = self._to_finite_int(self.evaluate_formula(args[2], sheet)) if len(args) > 2 and args[2].strip() != "" else 1
             n_rows = len(mat)
             n_cols = len(mat[0])
             # Single-row vector convenience: INDEX(A1:E1, 3) selects column 3
@@ -1298,7 +1444,7 @@ class CalcWorkbook:
                 return "#VALUE!"
             lookup_val = self.evaluate_formula(args[0], sheet)
             arr = self._resolve_range(args[1], sheet, preserve_none=True)
-            match_type = int(float(self.evaluate_formula(args[2], sheet))) if len(args) > 2 and args[2].strip() != "" else 0
+            match_type = self._to_finite_int(self.evaluate_formula(args[2], sheet)) if len(args) > 2 and args[2].strip() != "" else 0
             if match_type == 0:
                 use_wc = isinstance(lookup_val, str) and self._has_wildcard(lookup_val)
                 pat = self._wildcard_to_regex(lookup_val) if use_wc else None
@@ -1404,8 +1550,8 @@ class CalcWorkbook:
             mat = self._resolve_range_2d(args[0], sheet)
             if not mat or not mat[0]:
                 return "#CALC!"
-            sort_index = int(float(self.evaluate_formula(args[1], sheet))) if len(args) > 1 and args[1].strip() != "" else 1
-            sort_order = int(float(self.evaluate_formula(args[2], sheet))) if len(args) > 2 and args[2].strip() != "" else 1
+            sort_index = self._to_finite_int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 and args[1].strip() != "" else 1
+            sort_order = self._to_finite_int(self.evaluate_formula(args[2], sheet)) if len(args) > 2 and args[2].strip() != "" else 1
             by_col = bool(self.evaluate_formula(args[3], sheet)) if len(args) > 3 and args[3].strip() != "" else False
             if sort_order not in (1, -1):
                 return "#VALUE!"
@@ -1469,45 +1615,64 @@ class CalcWorkbook:
         if fn == "TRIM": return str(self.evaluate_formula(args[0], sheet)).strip()
         if fn == "LEFT":
             txt = str(self.evaluate_formula(args[0], sheet))
-            n = int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1
+            n = self._to_finite_int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1
+            if n < 0:
+                return "#VALUE!"
             return txt[:n]
         if fn == "RIGHT":
             txt = str(self.evaluate_formula(args[0], sheet))
-            n = int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1
+            n = self._to_finite_int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 1
+            if n < 0:
+                return "#VALUE!"
             return txt[-n:] if n > 0 else ""
         if fn == "MID":
             txt = str(self.evaluate_formula(args[0], sheet))
-            start = int(self.evaluate_formula(args[1], sheet)) - 1
-            length = int(self.evaluate_formula(args[2], sheet))
+            start = self._to_finite_int(self.evaluate_formula(args[1], sheet)) - 1
+            length = self._to_finite_int(self.evaluate_formula(args[2], sheet))
+            if start < 0 or length < 0:
+                return "#VALUE!"
             return txt[start:start + length]
 
         # 5. Numeric & Financial
         if fn == "ROUND":
             val = float(self.evaluate_formula(args[0], sheet))
-            digits = int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 0
+            if not math.isfinite(val):
+                return "#NUM!"
+            digits = self._to_finite_int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 0
+            digits = max(-300, min(300, digits))
             return round(val, digits)
         if fn == "ROUNDUP":
             val = float(self.evaluate_formula(args[0], sheet))
-            digits = int(float(self.evaluate_formula(args[1], sheet))) if len(args) > 1 else 0
+            if not math.isfinite(val):
+                return "#NUM!"
+            digits = self._to_finite_int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 0
+            digits = max(-300, min(300, digits))
             # Use Decimal ROUND_UP (away from zero) rather than math.ceil so negative
             # numbers follow Excel semantics (e.g. ROUNDUP(-3.1, 0) == -4) without float drift.
             d_val = Decimal(str(val))
             if digits >= 0:
                 quant = Decimal("1") if digits == 0 else Decimal(10) ** (-digits)
-                return float(d_val.quantize(quant, rounding=ROUND_UP))
-            scale = Decimal(10) ** (-digits)
-            return float((d_val / scale).quantize(Decimal("1"), rounding=ROUND_UP) * scale)
+                res = float(d_val.quantize(quant, rounding=ROUND_UP))
+            else:
+                scale = Decimal(10) ** (-digits)
+                res = float((d_val / scale).quantize(Decimal("1"), rounding=ROUND_UP) * scale)
+            return res if math.isfinite(res) else "#NUM!"
         if fn == "ROUNDDOWN":
             val = float(self.evaluate_formula(args[0], sheet))
-            digits = int(float(self.evaluate_formula(args[1], sheet))) if len(args) > 1 else 0
+            if not math.isfinite(val):
+                return "#NUM!"
+            digits = self._to_finite_int(self.evaluate_formula(args[1], sheet)) if len(args) > 1 else 0
+            digits = max(-300, min(300, digits))
             # Use Decimal ROUND_DOWN (toward zero) rather than math.floor so negative
             # numbers truncate toward zero (e.g. ROUNDDOWN(-3.9, 0) == -3).
             d_val = Decimal(str(val))
             if digits >= 0:
                 quant = Decimal("1") if digits == 0 else Decimal(10) ** (-digits)
-                return float(d_val.quantize(quant, rounding=ROUND_DOWN))
-            scale = Decimal(10) ** (-digits)
-            return float((d_val / scale).quantize(Decimal("1"), rounding=ROUND_DOWN) * scale)
+                res = float(d_val.quantize(quant, rounding=ROUND_DOWN))
+            else:
+                scale = Decimal(10) ** (-digits)
+                res = float((d_val / scale).quantize(Decimal("1"), rounding=ROUND_DOWN) * scale)
+            return res if math.isfinite(res) else "#NUM!"
         if fn == "ABS": return abs(float(self.evaluate_formula(args[0], sheet)))
         if fn == "SQRT":
             val = float(self.evaluate_formula(args[0], sheet))
@@ -1599,28 +1764,42 @@ class CalcWorkbook:
             for a in args:
                 if ":" in a: cf_vals.extend(self._resolve_range(a, sheet))
                 else: cf_vals.append(self.evaluate_formula(a, sheet))
-            cfs = [float(c) for c in cf_vals]
+            cfs = []
+            for c in cf_vals:
+                if isinstance(c, bool):
+                    continue
+                fv = float(c)
+                if math.isfinite(fv):
+                    cfs.append(fv)
+            if len(cfs) < 2 or not (any(c > 0 for c in cfs) and any(c < 0 for c in cfs)):
+                return "#NUM!"
             rate = 0.1
-            for _ in range(50):
+            for _ in range(100):
+                if rate <= -1.0 or not math.isfinite(rate):
+                    return "#NUM!"
                 npv = sum(cf / ((1 + rate) ** t) for t, cf in enumerate(cfs))
                 d_npv = sum(-t * cf / ((1 + rate) ** (t + 1)) for t, cf in enumerate(cfs))
-                if abs(d_npv) < 1e-12: break
+                if not math.isfinite(npv) or not math.isfinite(d_npv) or abs(d_npv) < 1e-12:
+                    break
                 new_rate = rate - npv / d_npv
+                if not math.isfinite(new_rate) or new_rate <= -1.0:
+                    return "#NUM!"
                 if abs(new_rate - rate) < 1e-6:
                     return new_rate
                 rate = new_rate
-            return rate
+            # Verify convergence on final rate
+            final_npv = sum(cf / ((1 + rate) ** t) for t, cf in enumerate(cfs))
+            return rate if math.isfinite(final_npv) and abs(final_npv) < 1e-3 else "#NUM!"
 
         # 6. Date & Time Functions
-        import datetime
         if fn == "TODAY":
             return datetime.date.today().strftime("%Y-%m-%d")
         if fn == "NOW":
             return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if fn == "DATE":
-            y = int(float(self.evaluate_formula(args[0], sheet)))
-            m = int(float(self.evaluate_formula(args[1], sheet)))
-            d = int(float(self.evaluate_formula(args[2], sheet)))
+            y = self._to_finite_int(self.evaluate_formula(args[0], sheet))
+            m = self._to_finite_int(self.evaluate_formula(args[1], sheet))
+            d = self._to_finite_int(self.evaluate_formula(args[2], sheet))
             return datetime.date(y, m, d).strftime("%Y-%m-%d")
         if fn in ("YEAR", "MONTH", "DAY"):
             d_val = str(self.evaluate_formula(args[0], sheet)).strip()
@@ -1722,8 +1901,10 @@ class CalcWorkbook:
 
         if fn == "REPLACE":
             text = str(self.evaluate_formula(args[0], sheet))
-            start = int(float(self.evaluate_formula(args[1], sheet))) - 1
-            num_chars = int(float(self.evaluate_formula(args[2], sheet)))
+            start = self._to_finite_int(self.evaluate_formula(args[1], sheet)) - 1
+            num_chars = self._to_finite_int(self.evaluate_formula(args[2], sheet))
+            if start < 0 or num_chars < 0:
+                return "#VALUE!"
             new_s = str(self.evaluate_formula(args[3], sheet))
             return text[:start] + new_s + text[start + num_chars:]
 
@@ -1732,7 +1913,7 @@ class CalcWorkbook:
             return text.title()
 
         if fn == "CHOOSE":
-            idx = int(float(self.evaluate_formula(args[0], sheet)))
+            idx = self._to_finite_int(self.evaluate_formula(args[0], sheet))
             if 1 <= idx < len(args):
                 return self.evaluate_formula(args[idx], sheet)
             return None
@@ -1760,23 +1941,30 @@ class CalcWorkbook:
         return None
 
     def _eval_condition(self, expr: str, sheet: CalcSheet) -> bool:
-        """Evaluates comparison expressions like 'A1>10', 'B2=\"Complete\"'."""
-        ops = [(">=", lambda a, b: a >= b),
-               ("<=", lambda a, b: a <= b),
-               ("!=", lambda a, b: a != b),
-               ("<>", lambda a, b: a != b),
-               (">",  lambda a, b: a > b),
-               ("<",  lambda a, b: a < b),
-               ("=",  lambda a, b: a == b)]
-        for sym, func in ops:
-            if sym in expr:
-                left_s, right_s = expr.split(sym, 1)
-                left_v = self.evaluate_formula(left_s, sheet)
-                right_v = self.evaluate_formula(right_s, sheet)
+        """Evaluates comparison expressions like 'A1>10', 'B2=\"Complete\"' respecting quotes/parens."""
+        op_funcs = {
+            ">=": lambda a, b: a >= b,
+            "<=": lambda a, b: a <= b,
+            "!=": lambda a, b: a != b,
+            "<>": lambda a, b: a != b,
+            ">":  lambda a, b: a > b,
+            "<":  lambda a, b: a < b,
+            "=":  lambda a, b: a == b,
+        }
+        parsed = self._find_top_level_comparison(expr.strip())
+        if parsed is not None:
+            left_s, sym, right_s = parsed
+            func = op_funcs[sym]
+            left_v = self.evaluate_formula(left_s, sheet)
+            right_v = self.evaluate_formula(right_s, sheet)
+            if not isinstance(left_v, bool) and not isinstance(right_v, bool):
                 try:
-                    return func(float(left_v), float(right_v))
-                except (ValueError, TypeError):
-                    return func(str(left_v).strip().lower(), str(right_v).strip().lower())
+                    lf, rf = float(left_v), float(right_v)
+                    if math.isfinite(lf) and math.isfinite(rf):
+                        return func(lf, rf)
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(_logger, "Non-numeric comparison fallback to string in _eval_condition", exc)
+            return func(str(left_v).strip().lower(), str(right_v).strip().lower())
         res = self.evaluate_formula(expr, sheet)
         return bool(res)
 
@@ -1913,22 +2101,45 @@ class CalcWorkbook:
 
         sheets_xml = []
         for s_name, sheet in self.sheets.items():
-            matrix = sheet.to_matrix()
+            clean_sheet_name = _XML_CTRL_RE.sub("", str(s_name))
             rows_xml = []
-            for row in matrix:
+            for r_idx in range(sheet.max_row):
                 cells_xml = []
-                for val in row:
-                    if val is None:
+                for c_idx in range(sheet.max_col):
+                    cell = sheet.get_cell(r_idx, c_idx)
+                    val = cell.value if cell is not None else None
+                    formula_attr = ""
+                    if cell is not None and cell.formula:
+                        clean_f = _XML_CTRL_RE.sub("", str(cell.formula).strip())
+                        if not clean_f.startswith("="):
+                            clean_f = "=" + clean_f
+                        formula_attr = f' table:formula="of:{html.escape(clean_f, quote=True)}"'
+                    if val is None and not formula_attr:
                         cells_xml.append('<table:table-cell/>')
+                    elif val is None:
+                        cells_xml.append(f'<table:table-cell{formula_attr}/>')
                     else:
-                        val_str = str(val)
-                        try:
-                            num = float(val)
-                            cells_xml.append(f'<table:table-cell office:value-type="float" office:value="{num}"><text:p>{html.escape(val_str)}</text:p></table:table-cell>')
-                        except (ValueError, TypeError):
-                            cells_xml.append(f'<table:table-cell office:value-type="string"><text:p>{html.escape(val_str)}</text:p></table:table-cell>')
+                        val_str = _XML_CTRL_RE.sub("", str(val))
+                        is_num = False
+                        num = 0.0
+                        if not isinstance(val, bool):
+                            try:
+                                num = float(val)
+                                is_num = math.isfinite(num)
+                            except (ValueError, TypeError):
+                                is_num = False
+                        if is_num:
+                            cells_xml.append(
+                                f'<table:table-cell{formula_attr} office:value-type="float" office:value="{num}">'
+                                f'<text:p>{html.escape(val_str)}</text:p></table:table-cell>'
+                            )
+                        else:
+                            cells_xml.append(
+                                f'<table:table-cell{formula_attr} office:value-type="string">'
+                                f'<text:p>{html.escape(val_str)}</text:p></table:table-cell>'
+                            )
                 rows_xml.append(f'<table:table-row>{"".join(cells_xml)}</table:table-row>')
-            sheets_xml.append(f'<table:table table:name="{html.escape(s_name)}">{"".join(rows_xml)}</table:table>')
+            sheets_xml.append(f'<table:table table:name="{html.escape(clean_sheet_name, quote=True)}">{"".join(rows_xml)}</table:table>')
 
         content_xml = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'

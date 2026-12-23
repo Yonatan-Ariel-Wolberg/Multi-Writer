@@ -130,11 +130,38 @@ except Exception as _sp_exc:
     SCIPY_AVAILABLE = False
 
 
+def _safe_dpi(dpi: Any, default: int = 300) -> int:
+    """Validates a finite positive DPI clamped to [72, 1200] (guards NaN/Inf OverflowError)."""
+    if isinstance(dpi, bool) or dpi is None:
+        return default
+    try:
+        fv = float(dpi)
+        if not math.isfinite(fv) or fv <= 0:
+            return default
+        return max(72, min(1200, int(round(fv))))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_pos_dim(val: Any, default: float, lo: float, hi: float) -> float:
+    """Validates a finite positive physical dimension clamped to [lo, hi]."""
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        fv = float(val)
+        if not math.isfinite(fv) or fv <= 0:
+            return default
+        return max(lo, min(hi, fv))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _inject_png_phys_chunk(png_bytes: bytes, dpi: int) -> bytes:
     """Insert or replace PNG ``pHYs`` chunk encoding exact pixels-per-meter for ``dpi``."""
     if not png_bytes or not png_bytes.startswith(_PNG_SIGNATURE) or len(png_bytes) < 33:
         return png_bytes
-    ppm = max(1, int(round(float(dpi) / 0.0254)))
+    safe_dpi = _safe_dpi(dpi, default=300)
+    ppm = max(1, int(round(float(safe_dpi) / 0.0254)))
     phys_data = struct.pack(">IIB", ppm, ppm, 1)
     phys_type = b"pHYs"
     phys_crc = zlib.crc32(phys_type + phys_data) & 0xFFFFFFFF
@@ -551,7 +578,7 @@ class PublicationPlotterEngine:
             "ytick.labelsize": 8.0,
             "legend.fontsize": 7.8,
             "legend.frameon": False,
-            "savefig.dpi": max(72, int(dpi)),
+            "savefig.dpi": _safe_dpi(dpi, default=300),
             "savefig.facecolor": t["fig_bg"],
         }
 
@@ -571,23 +598,29 @@ class PublicationPlotterEngine:
                         break
             if dims is not None:
                 w_mm, h_mm = dims
-        if w_mm and h_mm:
+        if w_mm is not None and h_mm is not None:
+            wm = _safe_pos_dim(w_mm, 170.0, 20.0, 1000.0)
+            hm = _safe_pos_dim(h_mm, 110.0, 20.0, 1000.0)
             return (
-                max(2.0, float(w_mm) / 25.4),
-                max(1.5, float(h_mm) / 25.4),
-                f"{float(w_mm):.2f}mm",
-                f"{float(h_mm):.2f}mm",
+                max(2.0, wm / 25.4),
+                max(1.5, hm / 25.4),
+                f"{wm:.2f}mm",
+                f"{hm:.2f}mm",
             )
-        if cfg.width_in and cfg.height_in:
+        if cfg.width_in is not None and cfg.height_in is not None:
+            wi = _safe_pos_dim(cfg.width_in, 6.7, 1.0, 40.0)
+            hi = _safe_pos_dim(cfg.height_in, 4.3, 1.0, 40.0)
             return (
-                max(2.0, float(cfg.width_in)),
-                max(1.5, float(cfg.height_in)),
-                f"{float(cfg.width_in):.2f}in",
-                f"{float(cfg.height_in):.2f}in",
+                max(2.0, wi),
+                max(1.5, hi),
+                f"{wi:.2f}in",
+                f"{hi:.2f}in",
             )
+        w_px = _safe_pos_dim(cfg.width, 760.0, 200.0, 4000.0)
+        h_px = _safe_pos_dim(cfg.height, 440.0, 160.0, 4000.0)
         return (
-            max(3.2, float(cfg.width) / 96.0),
-            max(2.2, float(cfg.height) / 96.0),
+            max(3.2, w_px / 96.0),
+            max(2.2, h_px / 96.0),
             None,
             None,
         )
@@ -1664,9 +1697,13 @@ class PublicationPlotterEngine:
         x_col = cfg.x_col or (dataset.columns[0] if dataset.columns else "")
         y_col = cfg.y_col or (dataset.columns[1] if len(dataset.columns) > 1 else x_col)
         agg = dataset.aggregate(x_col, y_col, cfg.agg_func)
-        items = [(k, abs(float(v))) for k, v in agg.items() if abs(float(v)) > 0][:10]
-        if not items:
-            return cls._draw_empty_notice(ax, cfg, "Positive values required for Pie/Donut Chart")
+        items = [
+            (k, float(v))
+            for k, v in agg.items()
+            if math.isfinite(float(v)) and float(v) > 0.0
+        ][:10]
+        if not items or not math.isfinite(sum(v for _, v in items)):
+            return cls._draw_empty_notice(ax, cfg, "Positive finite values required for Pie/Donut Chart")
         labels = [k for k, _ in items]
         vals = [v for _, v in items]
         colors = cls.get_colors(cfg.palette, len(items))
@@ -2656,7 +2693,7 @@ class PublicationPlotterEngine:
     @staticmethod
     def _chr_sort_key(chrom: str) -> Tuple[int, str]:
         s = re.sub(r"^chr", "", str(chrom).strip(), flags=re.IGNORECASE)
-        if s.isdigit():
+        if s.isascii() and s.isdigit():
             return (int(s), "")
         order = {"X": 23, "Y": 24, "XY": 25, "M": 26, "MT": 26}
         return (order.get(s.upper(), 99), s.upper())
@@ -3024,10 +3061,13 @@ class PublicationPlotterEngine:
     def render_png_bytes(cls, dataset: TabularDataset, config: Any, dpi: int = 600) -> bytes:
         """Render a single publication figure to lossless PNG bytes with exact ``pHYs`` DPI chunk."""
         cfg_in = PublicationPlotConfig.from_plot_config(config)
-        target_dpi = max(72, int(dpi or cfg_in.dpi or 600))
+        target_dpi = _safe_dpi(dpi if dpi is not None else cfg_in.dpi, default=600)
         fig = None
         try:
             fig, cfg, _, _ = cls._build_single_figure(dataset, cfg_in)
+            w_in, h_in = fig.get_size_inches()
+            while (w_in * target_dpi) * (h_in * target_dpi) > 64_000_000 and target_dpi > 72:
+                target_dpi = max(72, int(target_dpi * 0.75))
             buf = io.BytesIO()
             with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=target_dpi)):
                 fig.savefig(buf, format="png", dpi=target_dpi, facecolor=fig.get_facecolor())
@@ -3050,7 +3090,7 @@ class PublicationPlotterEngine:
 
     @classmethod
     def export_png(cls, dataset: TabularDataset, config: Any, file_path: str, dpi: int = 600) -> Dict[str, Any]:
-        target_dpi = max(72, int(dpi))
+        target_dpi = _safe_dpi(dpi, default=600)
         png_bytes = cls.render_png_bytes(dataset, config, dpi=target_dpi)
         atomic_write_bytes(file_path, png_bytes)
         w_px, h_px = struct.unpack(">II", png_bytes[16:24]) if len(png_bytes) >= 24 else (0, 0)
@@ -3164,23 +3204,26 @@ class PublicationPlotterEngine:
             raise ValueError("render_multi_panel requires at least one PanelSpec.")
 
         nrows, ncols, placements = cls._compute_panel_placements(panels, layout=layout)
-        w_in = max(2.5, float(width_mm) / 25.4)
-        h_in = max(2.0, float(height_mm) / 25.4)
+        safe_w_mm = _safe_pos_dim(width_mm, 170.0, 20.0, 1000.0)
+        safe_h_mm = _safe_pos_dim(height_mm, 125.0, 20.0, 1000.0)
+        safe_dpi = _safe_dpi(dpi, default=600)
+        w_in = max(2.5, safe_w_mm / 25.4)
+        h_in = max(2.0, safe_h_mm / 25.4)
 
         w_rat: Optional[List[float]] = None
         if width_ratios:
-            vals = [max(0.1, float(v)) for v in width_ratios]
+            vals = [_safe_pos_dim(v, 1.0, 0.1, 100.0) for v in width_ratios]
             w_rat = (vals + [1.0] * ncols)[:ncols]
         h_rat: Optional[List[float]] = None
         if height_ratios:
-            vals = [max(0.1, float(v)) for v in height_ratios]
+            vals = [_safe_pos_dim(v, 1.0, 0.1, 100.0) for v in height_ratios]
             h_rat = (vals + [1.0] * nrows)[:nrows]
 
-        rc = cls._build_rc_params(theme=theme, dpi=dpi)
+        rc = cls._build_rc_params(theme=theme, dpi=safe_dpi)
         labels_used: List[str] = []
 
         with matplotlib.rc_context(rc):
-            fig = plt.figure(figsize=(w_in, h_in), dpi=min(150, max(96, int(dpi) // 4)))
+            fig = plt.figure(figsize=(w_in, h_in), dpi=min(150, max(96, safe_dpi // 4)))
             try:
                 gs = gridspec.GridSpec(nrows, ncols, figure=fig, width_ratios=w_rat, height_ratios=h_rat)
 
@@ -3237,7 +3280,7 @@ class PublicationPlotterEngine:
             if ext in ("svg", "pdf", "png"):
                 fmt = ext
 
-        target_dpi = max(72, int(dpi))
+        target_dpi = _safe_dpi(dpi, default=600)
         fig = None
         try:
             fig, nrows, ncols, labels = cls._build_multi_panel_figure(
@@ -3788,12 +3831,16 @@ def format_figure_caption_markup(
         return "\n".join(lines)
 
     if mode in ("markdown", "md"):
-        safe_short_comment = clean_short.replace("--", "-")
-        safe_alt = clean_short.replace("]", r"\]")
+        safe_short_comment = clean_short.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        while "--" in safe_short_comment:
+            safe_short_comment = safe_short_comment.replace("--", "-")
+        safe_short_comment = safe_short_comment.strip("-").strip()
+        safe_alt = clean_short.replace("]", r"\]").replace("<", "&lt;").replace(">", "&gt;")
+        safe_full_md = clean_full.replace("<", "&lt;").replace(">", "&gt;")
         out_lines = [
             f"<!-- lof: {safe_short_comment} -->",
             f"![{safe_alt}]({clean_path})",
-            f"*Figure: {clean_full}*",
+            f"*Figure: {safe_full_md}*",
         ]
         return "\n".join(out_lines)
 

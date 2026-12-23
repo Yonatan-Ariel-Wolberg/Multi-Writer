@@ -1,4 +1,4 @@
-"""
+r"""
 Multi-Writer — Live Intra-Document Markdown & LaTeX Outline Navigator
 ======================================================================
 Module:       multi_writer.ui.document_outline
@@ -18,6 +18,7 @@ Purpose:
 import re
 from typing import Any, Dict, List, Optional
 
+from ..core.logging_utils import get_logger, log_suppressed
 from .headless_qt import (
     QFrame,
     QHBoxLayout,
@@ -29,6 +30,8 @@ from .headless_qt import (
     pyqtSignal,
 )
 from .theme import get_theme_tokens, normalize_theme_mode
+
+_logger = get_logger("ui.document_outline")
 
 _MD_HEADING_RE = re.compile(r"^\s*(#{1,6})\s+(.+?)\s*#*\s*$")
 _MD_FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
@@ -206,8 +209,8 @@ class DocumentOutlinePanel(QFrame):
         if line_no is not None:
             try:
                 self.heading_selected.emit(int(line_no))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                log_suppressed(_logger, f"Invalid outline heading line number {line_no!r}", exc)
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
         self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)

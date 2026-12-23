@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .logging_utils import get_logger, log_suppressed
-from .recovery import atomic_write
+from .recovery import atomic_write, atomic_write_bytes
 from .security import PathSecurity, SecurityError
 
 _logger = get_logger("core.plugin_sdk")
@@ -84,6 +84,7 @@ class PluginDescriptor:
     trusted: bool = False
     tampered: bool = False
     description: str = ""
+    bundle_sha256: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -95,6 +96,7 @@ class PluginDescriptor:
             "entrypoint": self.entrypoint,
             "scope": self.scope,
             "sha256": self.sha256,
+            "bundle_sha256": self.bundle_sha256,
             "trusted": self.trusted,
             "tampered": self.tampered,
             "description": self.description,
@@ -102,12 +104,28 @@ class PluginDescriptor:
 
 
 class PluginRegistry:
-    """Capability-scoped registration facade passed to a trusted plugin's `register(registry)` entrypoint."""
+    """
+    Capability-scoped registration facade passed to a trusted plugin's `register(registry)` entrypoint.
 
-    def __init__(self, manager: "PluginManager", descriptor: PluginDescriptor) -> None:
-        self._manager = manager
-        self._descriptor = descriptor
+    Security invariant: NEVER exposes a direct reference to `PluginManager` (`_manager` is absent),
+    preventing plugins from bypassing `_require_capability()` or mutating trust stores.
+    """
+
+    __slots__ = (
+        "_plugin_id",
+        "_allowed",
+        "_submit_registration",
+        "registered_items",
+    )
+
+    def __init__(
+        self,
+        descriptor: PluginDescriptor,
+        submit_registration: Callable[[str, str, Dict[str, Any]], None],
+    ) -> None:
+        self._plugin_id = descriptor.id
         self._allowed = frozenset(descriptor.capabilities)
+        self._submit_registration = submit_registration
         self.registered_items: Dict[str, List[str]] = {
             "template": [],
             "chart": [],
@@ -117,12 +135,12 @@ class PluginRegistry:
 
     @property
     def plugin_id(self) -> str:
-        return self._descriptor.id
+        return self._plugin_id
 
     def _require_capability(self, cap: str) -> None:
         if cap not in self._allowed:
             raise PluginSecurityError(
-                f"Plugin {self._descriptor.id!r} attempted to register {cap!r} "
+                f"Plugin {self._plugin_id!r} attempted to register {cap!r} "
                 f"without declaring {cap!r} in plugin.json capabilities {sorted(self._allowed)}."
             )
 
@@ -136,8 +154,8 @@ class PluginRegistry:
             raise PluginSecurityError("Template specification must be a dictionary.")
         record = dict(template_spec)
         record.setdefault("id", tid)
-        record["plugin_id"] = self._descriptor.id
-        self._manager._templates[tid] = record
+        record["plugin_id"] = self._plugin_id
+        self._submit_registration("template", tid, record)
         self.registered_items["template"].append(tid)
 
     def register_chart(
@@ -153,13 +171,17 @@ class PluginRegistry:
         cid = str(chart_id or "").strip()
         if not cid or not callable(handler):
             raise PluginSecurityError("Chart registration requires a non-empty ID and callable handler.")
-        self._manager._charts[cid] = {
-            "id": cid,
-            "name": name or cid,
-            "description": description,
-            "handler": handler,
-            "plugin_id": self._descriptor.id,
-        }
+        self._submit_registration(
+            "chart",
+            cid,
+            {
+                "id": cid,
+                "name": name or cid,
+                "description": description,
+                "handler": handler,
+                "plugin_id": self._plugin_id,
+            },
+        )
         self.registered_items["chart"].append(cid)
 
     def register_exporter(
@@ -176,14 +198,18 @@ class PluginRegistry:
         eid = str(exporter_id or "").strip()
         if not eid or not callable(handler):
             raise PluginSecurityError("Exporter registration requires a non-empty ID and callable handler.")
-        self._manager._exporters[eid] = {
-            "id": eid,
-            "name": name or eid,
-            "extension": extension,
-            "description": description,
-            "handler": handler,
-            "plugin_id": self._descriptor.id,
-        }
+        self._submit_registration(
+            "exporter",
+            eid,
+            {
+                "id": eid,
+                "name": name or eid,
+                "extension": extension,
+                "description": description,
+                "handler": handler,
+                "plugin_id": self._plugin_id,
+            },
+        )
         self.registered_items["exporter"].append(eid)
 
     def register_linter(
@@ -199,13 +225,17 @@ class PluginRegistry:
         lid = str(linter_id or "").strip()
         if not lid or not callable(handler):
             raise PluginSecurityError("Linter registration requires a non-empty ID and callable handler.")
-        self._manager._linters[lid] = {
-            "id": lid,
-            "name": name or lid,
-            "description": description,
-            "handler": handler,
-            "plugin_id": self._descriptor.id,
-        }
+        self._submit_registration(
+            "linter",
+            lid,
+            {
+                "id": lid,
+                "name": name or lid,
+                "description": description,
+                "handler": handler,
+                "plugin_id": self._plugin_id,
+            },
+        )
         self.registered_items["linter"].append(lid)
 
 
@@ -218,6 +248,55 @@ def compute_file_sha256(filepath: str) -> str:
             if not chunk:
                 break
             hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def compute_plugin_bundle_sha256(plugin_dir: str) -> str:
+    """
+    Compute a deterministic Merkle-like SHA-256 over `plugin.json` and EVERY sibling `.py`
+    module inside `plugin_dir` (sorted by canonical POSIX relative path).
+    Rejects symlinks escaping `plugin_dir` so neither manifest edits nor sibling `.py`
+    tampering can bypass the trust gate.
+    """
+    real_pdir = os.path.realpath(plugin_dir)
+    if not os.path.isdir(real_pdir):
+        raise PluginSecurityError(f"Plugin directory not found: {plugin_dir!r}")
+
+    members: List[Tuple[str, str]] = []
+    for root, dirs, files in os.walk(real_pdir, followlinks=False):
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in ("__pycache__", ".git", ".pytest_cache")
+            and not os.path.islink(os.path.join(root, d))
+        )
+        for fname in sorted(files):
+            low = fname.lower()
+            if fname != PluginManager.MANIFEST_FILENAME and not low.endswith(".py"):
+                continue
+            full_p = os.path.join(root, fname)
+            if os.path.islink(full_p):
+                raise PluginSecurityError(
+                    f"Symlink file rejected inside plugin directory: {fname!r}"
+                )
+            rel_posix = os.path.relpath(full_p, real_pdir).replace("\\", "/")
+            try:
+                safe_p = PathSecurity.safe_join(real_pdir, rel_posix)
+            except SecurityError as exc:
+                raise PluginSecurityError(f"Plugin bundle file escapes root: {exc}") from exc
+            members.append((rel_posix, safe_p))
+
+    members.sort(key=lambda item: item[0])
+    hasher = hashlib.sha256()
+    hasher.update(b"MW-PLUGIN-BUNDLE-v1\x00")
+    for rel_posix, full_p in members:
+        with open(full_p, "rb") as fh:
+            data = fh.read()
+        hasher.update(rel_posix.encode("utf-8"))
+        hasher.update(b"\x00")
+        hasher.update(str(len(data)).encode("ascii"))
+        hasher.update(b"\x00")
+        hasher.update(data)
+        hasher.update(b"\x00")
     return hasher.hexdigest()
 
 
@@ -263,6 +342,7 @@ class PluginManager:
             self.trust_store_path = os.path.abspath(os.path.expanduser(self.DEFAULT_TRUST_STORE))
 
         self._trust_allowlist: Dict[str, str] = {}
+        self._trust_bundle_allowlist: Dict[str, str] = {}
         self._discovered: Dict[str, PluginDescriptor] = {}
         self._loaded_modules: Dict[str, Any] = {}
         self._templates: Dict[str, Dict[str, Any]] = {}
@@ -279,10 +359,11 @@ class PluginManager:
 
     def _load_trust_store(self) -> None:
         self._trust_allowlist.clear()
+        self._trust_bundle_allowlist.clear()
         if not os.path.isfile(self.trust_store_path):
             return
         try:
-            with open(self.trust_store_path, "r", encoding="utf-8") as fh:
+            with open(self.trust_store_path, "r", encoding="utf-8-sig") as fh:
                 raw = json.load(fh)
             if isinstance(raw, dict):
                 entries = raw.get("trusted_plugins", raw)
@@ -292,18 +373,39 @@ class PluginManager:
                         dig_str = str(digest).strip().lower()
                         if _PLUGIN_ID_RE.fullmatch(pid_str) and _SHA256_RE.fullmatch(dig_str):
                             self._trust_allowlist[pid_str] = dig_str
+                bundles = raw.get("trusted_bundles", {})
+                if isinstance(bundles, dict):
+                    for pid, bdig in bundles.items():
+                        pid_str = str(pid).strip()
+                        dig_str = str(bdig).strip().lower()
+                        if _PLUGIN_ID_RE.fullmatch(pid_str) and _SHA256_RE.fullmatch(dig_str):
+                            self._trust_bundle_allowlist[pid_str] = dig_str
         except Exception as exc:
             log_suppressed(_logger, f"Failed loading plugin trust store {self.trust_store_path!r}", exc)
 
     def _save_trust_store(self) -> None:
         payload = {
-            "schema_version": 1,
+            "schema_version": 2,
             "trusted_plugins": dict(sorted(self._trust_allowlist.items())),
+            "trusted_bundles": dict(sorted(self._trust_bundle_allowlist.items())),
         }
-        atomic_write(self.trust_store_path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        atomic_write_bytes(
+            self.trust_store_path,
+            (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+            mode=0o600,
+        )
 
-    def trust_plugin(self, plugin_id: str, sha256: str) -> None:
-        """Explicitly approve a plugin ID pinned to an exact 64-hex-char SHA-256 digest."""
+    def trust_plugin(
+        self,
+        plugin_id: str,
+        sha256: str,
+        *,
+        bundle_sha256: Optional[str] = None,
+    ) -> None:
+        """
+        Explicitly approve a plugin ID pinned to an exact 64-hex-char SHA-256 digest
+        AND automatically pin the full plugin bundle hash (`plugin.json` + all sibling `.py` files).
+        """
         pid = str(plugin_id or "").strip()
         digest = str(sha256 or "").strip().lower()
         if not _PLUGIN_ID_RE.fullmatch(pid):
@@ -312,15 +414,35 @@ class PluginManager:
             raise PluginSecurityError(
                 f"Invalid SHA-256 digest for plugin {pid!r}: expected 64 lowercase hex characters."
             )
+
+        resolved_bundle: Optional[str] = None
+        if bundle_sha256 is not None:
+            b_clean = str(bundle_sha256).strip().lower()
+            if not _SHA256_RE.fullmatch(b_clean):
+                raise PluginSecurityError(f"Invalid bundle SHA-256 digest for plugin {pid!r}.")
+            resolved_bundle = b_clean
+        else:
+            desc = self._discovered.get(pid)
+            if desc is None:
+                self.discover_plugins()
+                desc = self._discovered.get(pid)
+            if desc is not None and os.path.isdir(desc.plugin_dir):
+                resolved_bundle = compute_plugin_bundle_sha256(desc.plugin_dir)
+
         self._trust_allowlist[pid] = digest
+        if resolved_bundle:
+            self._trust_bundle_allowlist[pid] = resolved_bundle
         self._save_trust_store()
 
     def revoke_trust(self, plugin_id: str) -> bool:
         """Remove `plugin_id` from the trust allowlist and unload any active registrations."""
         pid = str(plugin_id or "").strip()
-        existed = pid in self._trust_allowlist
-        if existed:
+        existed = (pid in self._trust_allowlist) or (pid in self._trust_bundle_allowlist)
+        if pid in self._trust_allowlist:
             del self._trust_allowlist[pid]
+        if pid in self._trust_bundle_allowlist:
+            del self._trust_bundle_allowlist[pid]
+        if existed:
             self._save_trust_store()
         self.unload_plugin(pid)
         return existed
@@ -429,9 +551,19 @@ class PluginManager:
             )
 
         sha256_hex = compute_file_sha256(entrypoint_path)
+        bundle_sha256 = compute_plugin_bundle_sha256(real_pdir)
         pinned = self._trust_allowlist.get(pid)
-        trusted = bool(pinned and hmac.compare_digest(pinned, sha256_hex))
-        tampered = bool(pinned and not trusted)
+        pinned_bundle = self._trust_bundle_allowlist.get(pid)
+        entry_or_bundle_ok = bool(
+            pinned
+            and (
+                hmac.compare_digest(pinned, sha256_hex)
+                or hmac.compare_digest(pinned, bundle_sha256)
+            )
+        )
+        bundle_ok = True if not pinned_bundle else hmac.compare_digest(pinned_bundle, bundle_sha256)
+        trusted = bool(entry_or_bundle_ok and bundle_ok)
+        tampered = bool((pinned or pinned_bundle) and not trusted)
 
         return PluginDescriptor(
             id=pid,
@@ -445,6 +577,7 @@ class PluginManager:
             entrypoint_path=entrypoint_path,
             scope=scope,
             sha256=sha256_hex,
+            bundle_sha256=bundle_sha256,
             trusted=trusted,
             tampered=tampered,
             description=description,
@@ -480,6 +613,11 @@ class PluginManager:
                     continue
                 try:
                     desc = self._inspect_plugin_dir(root_dir, candidate_dir, scope)
+                    if desc.id in self._discovered and scope == "project" and self._discovered[desc.id].scope == "user":
+                        msg = f"[project] Blocked project plugin {desc.id!r} attempting to shadow user plugin."
+                        self.last_discovery_errors.append(msg)
+                        log_suppressed(_logger, msg, PluginSecurityError(msg))
+                        continue
                     self._discovered[desc.id] = desc
                     found.append(desc)
                 except (PluginSecurityError, SecurityError) as exc:
@@ -510,9 +648,19 @@ class PluginManager:
 
         desc = self._discovered[plugin_id]
 
+        # Re-inspect manifest & bundle live right before load to catch plugin.json or sibling .py tampering!
+        self._load_trust_store()
+        try:
+            fresh_desc = self._inspect_plugin_dir(os.path.dirname(desc.plugin_dir), desc.plugin_dir, desc.scope)
+        except PluginSecurityError:
+            raise
+
         # Re-verify containment right before load
         try:
-            real_entry = PathSecurity.safe_join(desc.plugin_dir, os.path.relpath(desc.entrypoint_path, desc.plugin_dir))
+            real_entry = PathSecurity.safe_join(
+                fresh_desc.plugin_dir,
+                os.path.relpath(fresh_desc.entrypoint_path, fresh_desc.plugin_dir),
+            )
         except SecurityError as exc:
             raise PluginSecurityError(
                 f"Plugin {plugin_id!r} failed realpath containment check: {exc}"
@@ -521,40 +669,72 @@ class PluginManager:
         if not os.path.isfile(real_entry):
             raise PluginSecurityError(f"Plugin {plugin_id!r} entrypoint disappeared: {real_entry!r}")
 
-        # Re-compute live SHA-256 right before import to detect any tampering
+        # Re-compute BOTH live entrypoint SHA-256 and full bundle SHA-256 (plugin.json + sibling .py)
         live_sha256 = compute_file_sha256(real_entry)
+        live_bundle_sha256 = compute_plugin_bundle_sha256(fresh_desc.plugin_dir)
         pinned = self._trust_allowlist.get(plugin_id)
+        pinned_bundle = self._trust_bundle_allowlist.get(plugin_id)
         if pinned is None:
             raise PluginTrustError(
-                f"Blocked untrusted {desc.scope} plugin {plugin_id!r}. "
+                f"Blocked untrusted {fresh_desc.scope} plugin {plugin_id!r}. "
                 f"Explicitly approve via trust_plugin({plugin_id!r}, {live_sha256!r}) before loading."
             )
-        if not hmac.compare_digest(pinned, live_sha256):
+        if not (
+            hmac.compare_digest(pinned, live_sha256)
+            or hmac.compare_digest(pinned, live_bundle_sha256)
+        ):
             raise PluginTrustError(
-                f"Blocked tampered plugin {plugin_id!r}: SHA-256 mismatch "
+                f"Blocked tampered plugin {plugin_id!r}: entrypoint SHA-256 mismatch "
                 f"(trusted={pinned[:12]}..., actual={live_sha256[:12]}...)."
+            )
+        if pinned_bundle is not None and not hmac.compare_digest(pinned_bundle, live_bundle_sha256):
+            raise PluginTrustError(
+                f"Blocked tampered plugin {plugin_id!r}: plugin.json or sibling .py bundle SHA-256 mismatch "
+                f"(trusted={pinned_bundle[:12]}..., actual={live_bundle_sha256[:12]}...)."
             )
 
         # Clean up any previous registrations for this plugin before reloading
         self.unload_plugin(plugin_id)
 
         safe_slug = re.sub(r"[^A-Za-z0-9_]+", "_", plugin_id)
-        mod_name = f"multi_writer_plugin_{safe_slug}_{live_sha256[:12]}"
+        mod_name = f"multi_writer_plugin_{safe_slug}_{live_bundle_sha256[:12]}"
         spec = importlib.util.spec_from_file_location(mod_name, real_entry)
         if spec is None or spec.loader is None:
             raise PluginSecurityError(f"Could not construct module spec for plugin {plugin_id!r}.")
+
+        # Private closure-scoped registrar prevents plugins from accessing PluginManager via reg._manager
+        allowed_caps = frozenset(fresh_desc.capabilities)
+        stores = {
+            "template": self._templates,
+            "chart": self._charts,
+            "exporter": self._exporters,
+            "linter": self._linters,
+        }
+
+        def _submit_registration(kind: str, item_id: str, record: Dict[str, Any]) -> None:
+            if kind not in allowed_caps or kind not in stores:
+                raise PluginSecurityError(
+                    f"Plugin {plugin_id!r} attempted unauthorized {kind!r} registration."
+                )
+            store = stores[kind]
+            existing = store.get(item_id)
+            if existing is not None and existing.get("plugin_id") not in (None, plugin_id):
+                raise PluginSecurityError(
+                    f"Plugin {plugin_id!r} cannot overwrite {kind!r} ID {item_id!r} owned by {existing.get('plugin_id')!r}."
+                )
+            store[item_id] = record
 
         module = importlib.util.module_from_spec(spec)
         sys.modules[mod_name] = module
         try:
             spec.loader.exec_module(module)
-            reg_fn = getattr(module, desc.entrypoint_func, None)
+            reg_fn = getattr(module, fresh_desc.entrypoint_func, None)
             if not callable(reg_fn):
                 raise PluginSecurityError(
-                    f"Plugin {plugin_id!r} entrypoint {desc.entrypoint!r} does not expose callable "
-                    f"{desc.entrypoint_func!r}."
+                    f"Plugin {plugin_id!r} entrypoint {fresh_desc.entrypoint!r} does not expose callable "
+                    f"{fresh_desc.entrypoint_func!r}."
                 )
-            registry = PluginRegistry(self, desc)
+            registry = PluginRegistry(fresh_desc, _submit_registration)
             reg_fn(registry)
         except Exception:
             sys.modules.pop(mod_name, None)
@@ -565,10 +745,11 @@ class PluginManager:
         return {
             "ok": True,
             "id": plugin_id,
-            "name": desc.name,
-            "version": desc.version,
-            "scope": desc.scope,
+            "name": fresh_desc.name,
+            "version": fresh_desc.version,
+            "scope": fresh_desc.scope,
             "sha256": live_sha256,
+            "bundle_sha256": live_bundle_sha256,
             "registered": dict(registry.registered_items),
         }
 
@@ -650,4 +831,5 @@ __all__ = [
     "PluginRegistry",
     "PluginManager",
     "compute_file_sha256",
+    "compute_plugin_bundle_sha256",
 ]

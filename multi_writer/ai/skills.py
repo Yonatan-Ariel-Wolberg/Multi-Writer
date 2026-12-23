@@ -33,14 +33,79 @@ Key Invariants & Design Notes:
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
 from ..core.security import PathSecurity, SecurityError
+
+_logger = get_logger(__name__)
+_MAX_CUSTOM_SKILL_BYTES = 65_536
+_LINE_BREAK_CTRL_RE = re.compile(r"[\x00-\x1f\x7f\u0085\u2028\u2029]+")
+_ENTAILMENT_STOPWORDS = frozenset({
+    "that", "this", "with", "from", "were", "have", "been", "also", "such", "into",
+    "more", "than", "only", "some", "when", "which", "their", "there", "these", "those",
+    "about", "after", "before", "between", "during", "under", "within", "without",
+    "through", "using", "based", "however", "therefore", "although", "because", "while",
+    "where", "could", "would", "should", "might", "other", "both", "each", "many",
+    "most", "very", "over", "same", "then", "them", "they", "will", "were", "what",
+})
+
+
+def _safe_skill_temperature(value: Any, default: float = 0.25) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        fval = float(value)
+        if not math.isfinite(fval):
+            return default
+    except (TypeError, ValueError):
+        return default
+    return max(0.0, min(2.0, fval))
+
+
+def _safe_skill_max_predict(value: Any, default: int = 420) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        fval = float(value)
+        if not math.isfinite(fval):
+            return default
+        ival = int(fval)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(64, min(2048, ival))
+
+
+def _sanitize_frontmatter_scalar(value: Any, fallback: str = "") -> str:
+    cleaned = _LINE_BREAK_CTRL_RE.sub(" ", str(value if value is not None else "")).strip()
+    return cleaned or fallback
+
+
+def _extract_delimited_spans(text: str, open_tok: str, close_tok: str) -> List[str]:
+    """Linear-time extractor for non-nested CriticMarkup spans (avoids regex backtracking)."""
+    spans: List[str] = []
+    if not text:
+        return spans
+    pos = 0
+    n = len(text)
+    olen = len(open_tok)
+    clen = len(close_tok)
+    while pos < n:
+        start = text.find(open_tok, pos)
+        if start == -1:
+            break
+        end = text.find(close_tok, start + olen)
+        if end == -1:
+            break
+        spans.append(text[start + olen : end])
+        pos = end + clen
+    return spans
 
 
 VALID_SKILL_SCOPES = frozenset({"entire_project", "active_chapter"})
@@ -210,12 +275,12 @@ class OfflineAISkill:
 
     def to_markdown(self) -> str:
         """Serializes this skill to YAML-like frontmatter + Markdown instruction body."""
-        clean_name = str(self.name or self.skill_id).replace("\n", " ").strip()
-        clean_desc = str(self.description or "").replace("\n", " ").strip()
+        clean_name = _sanitize_frontmatter_scalar(self.name or self.skill_id, fallback=str(self.skill_id))
+        clean_desc = _sanitize_frontmatter_scalar(self.description or "", fallback="")
         clean_scope = self.scope if self.scope in VALID_SKILL_SCOPES else "entire_project"
         clean_mods = ", ".join(m for m in self.modules if m in VALID_SKILL_MODULES) or "overview, prose"
-        temp = max(0.0, min(2.0, float(self.temperature)))
-        max_pred = max(64, min(2048, int(self.max_predict)))
+        temp = _safe_skill_temperature(self.temperature, default=0.25)
+        max_pred = _safe_skill_max_predict(self.max_predict, default=420)
         lines = [
             "---",
             f"name: {clean_name}",
@@ -343,10 +408,30 @@ def _strip_latex_comments(text: str) -> str:
 
 
 def _strip_verbatim_blocks(text: str) -> str:
-    """Replaces closed verbatim/lstlisting/minted environments and inline \\verb snippets with spaces."""
+    """Linear-time stripper replacing closed verbatim/lstlisting/minted environments and inline \\verb snippets."""
     if not text:
         return ""
-    cleaned = _VERBATIM_ENV_RE.sub(" ", text)
+    begin_re = re.compile(r"\\begin\{(verbatim\*?|lstlisting|minted)\}")
+    out_parts: List[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = begin_re.search(text, pos)
+        if m is None:
+            out_parts.append(text[pos:])
+            break
+        env_name = m.group(1)
+        end_tok = f"\\end{{{env_name}}}"
+        end_idx = text.find(end_tok, m.end())
+        if end_idx == -1:
+            # Unclosed verbatim block: stop scanning in O(n) without quadratic backtracking
+            out_parts.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        out_parts.append(text[pos : m.start()])
+        out_parts.append(" ")
+        pos = end_idx + len(end_tok)
+    cleaned = "".join(out_parts)
     cleaned = _INLINE_VERB_RE.sub(" ", cleaned)
     return cleaned
 
@@ -634,19 +719,18 @@ def _precheck_academic_rigor_style(bundle: Dict[str, Any]) -> Dict[str, Any]:
 
 def _precheck_latex_biblatex_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
     target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
-    clean_tex = _strip_verbatim_blocks(_strip_latex_comments(text))
+    # Strip verbatim blocks BEFORE `%` comments so literal `%` inside verbatim does not corrupt parsing
+    clean_tex = _strip_latex_comments(_strip_verbatim_blocks(text))
     references = bundle.get("references") or []
     shelf_assets = bundle.get("shelf_assets") or []
 
     findings: List[Dict[str, Any]] = []
 
-    # 1. Citations vs Reference Library (+ fallback/supplement from project `.bib` files!)
+    # 1. Citations vs Reference Library + project `.bib` files (always union both sources)
     cited_keys = _extract_all_citations(clean_tex)
     known_keys = {str(r.get("citekey", "")).strip() for r in references if r.get("citekey")}
-    bib_files_scanned = 0
-    if not known_keys:
-        bib_keys, bib_files_scanned = _extract_bib_keys_from_project(bundle)
-        known_keys |= bib_keys
+    bib_keys, bib_files_scanned = _extract_bib_keys_from_project(bundle)
+    known_keys |= bib_keys
     undefined_cites = sorted(set(cited_keys) - known_keys)
     uncited_refs = sorted(known_keys - set(cited_keys))
     if undefined_cites:
@@ -1638,7 +1722,11 @@ def _precheck_citation_highlight_entailment(bundle: Dict[str, Any]) -> Dict[str,
         keys = _extract_all_citations(sent)
         if not keys:
             continue
-        sent_toks = {w.lower() for w in _WORD_RE.findall(sent) if len(w) >= 4}
+        sent_toks = {
+            w.lower()
+            for w in _WORD_RE.findall(sent)
+            if len(w) >= 4 and w.lower() not in _ENTAILMENT_STOPWORDS
+        }
         for key in keys:
             checked_claims += 1
             ref = ref_map.get(key)
@@ -1653,7 +1741,11 @@ def _precheck_citation_highlight_entailment(bundle: Dict[str, Any]) -> Dict[str,
                 str(ref.get("notes", "")),
                 *hl_texts,
             ])
-            ev_toks = {w.lower() for w in _WORD_RE.findall(evidence_corpus) if len(w) >= 4}
+            ev_toks = {
+                w.lower()
+                for w in _WORD_RE.findall(evidence_corpus)
+                if len(w) >= 4 and w.lower() not in _ENTAILMENT_STOPWORDS
+            }
             overlap = sent_toks & ev_toks
             if ev_toks and len(overlap) == 0:
                 low_overlap_claims += 1
@@ -1695,9 +1787,9 @@ def _precheck_reviewer_rebuttal_drafter(bundle: Dict[str, Any]) -> Dict[str, Any
     combined = f"{text}\n\n{notes_text}"
     findings: List[Dict[str, Any]] = []
 
-    critic_comments = re.findall(r"\{>>([\s\S]*?)<<\}", combined)
+    critic_comments = _extract_delimited_spans(combined, "{>>", "<<}")
     todo_markers = re.findall(r"\b(?:TODO|FIXME|REVIEWER\s*\d*|COMMENT\s*\d*|SUPERVISOR)\s*[:\-]\s*([^\n]{4,140})", combined, re.IGNORECASE)
-    tracked_edits = len(re.findall(r"\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}", combined))
+    tracked_edits = len(_extract_delimited_spans(combined, "{++", "++}")) + len(_extract_delimited_spans(combined, "{--", "--}"))
 
     for idx, cmt in enumerate(critic_comments[:6], start=1):
         findings.append({
@@ -2164,14 +2256,8 @@ def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optio
     scope = meta.get("scope", "entire_project").strip().lower()
     if scope not in VALID_SKILL_SCOPES:
         scope = "entire_project"
-    try:
-        temperature = max(0.0, min(2.0, float(meta.get("temperature", "0.25"))))
-    except ValueError:
-        temperature = 0.25
-    try:
-        max_predict = max(64, min(2048, int(meta.get("max_predict", "420"))))
-    except ValueError:
-        max_predict = 420
+    temperature = _safe_skill_temperature(meta.get("temperature", "0.25"), default=0.25)
+    max_predict = _safe_skill_max_predict(meta.get("max_predict", "420"), default=420)
     modules = _parse_modules_value(meta.get("modules", ""))
     system_prompt = body or f"You are an offline assistant running the '{name}' skill. Be concise and grounded."
 
@@ -2234,15 +2320,25 @@ class SkillRegistry:
             if os.path.islink(fpath) or not os.path.isfile(fpath):
                 continue
             try:
-                with open(fpath, "r", encoding="utf-8") as fh:
-                    raw = fh.read()
+                if os.path.getsize(fpath) > _MAX_CUSTOM_SKILL_BYTES:
+                    log_suppressed(
+                        _logger,
+                        f"Skipping oversized custom skill file '{fname}' (> {_MAX_CUSTOM_SKILL_BYTES} bytes)",
+                        ValueError("custom skill file exceeds size cap"),
+                    )
+                    continue
+                with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
+                    raw = fh.read(_MAX_CUSTOM_SKILL_BYTES + 1)
+                if len(raw) > _MAX_CUSTOM_SKILL_BYTES:
+                    continue
                 stem = os.path.splitext(fname)[0]
                 skill = parse_custom_skill_markdown(raw, skill_id=stem, source_path=fpath)
                 if skill.skill_id in seen_ids:
                     continue
                 seen_ids.add(skill.skill_id)
                 loaded.append(skill)
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed loading custom skill '{fname}'", exc)
                 continue
 
         return loaded
@@ -2292,8 +2388,8 @@ class SkillRegistry:
             system_prompt=skill.system_prompt,
             scope=skill.scope if skill.scope in VALID_SKILL_SCOPES else "entire_project",
             modules=tuple(m for m in skill.modules if m in VALID_SKILL_MODULES) or DEFAULT_CUSTOM_MODULES,
-            temperature=max(0.0, min(2.0, float(skill.temperature))),
-            max_predict=max(64, min(2048, int(skill.max_predict))),
+            temperature=_safe_skill_temperature(skill.temperature, default=0.25),
+            max_predict=_safe_skill_max_predict(skill.max_predict, default=420),
             builtin=False,
             source_path=target_path,
             precheck_fn=_precheck_generic_custom,
@@ -2316,6 +2412,20 @@ class SkillRegistry:
             target_path = PathSecurity.safe_join(skills_dir, safe_fname)
         except (SecurityError, ValueError):
             return False
+        # Fallback: match mixed-case custom skill filenames whose sanitized stem equals safe_id
+        if (not os.path.isfile(target_path) or os.path.islink(target_path)) and os.path.isdir(skills_dir):
+            try:
+                for fname in sorted(os.listdir(skills_dir)):
+                    if not fname.lower().endswith(".md") or fname.startswith("."):
+                        continue
+                    stem = os.path.splitext(fname)[0]
+                    if _sanitize_skill_id(stem) == safe_id:
+                        cand = PathSecurity.safe_join(skills_dir, fname)
+                        if os.path.isfile(cand) and not os.path.islink(cand):
+                            target_path = cand
+                            break
+            except (OSError, SecurityError) as exc:
+                log_suppressed(_logger, "Mixed-case custom skill lookup failed during delete", exc)
         # Refuse symlinks so delete_custom_skill can never unlink a target outside the project directory.
         if not os.path.isfile(target_path) or os.path.islink(target_path):
             return False
@@ -2328,9 +2438,19 @@ class SkillRegistry:
 
 def estimate_token_count(text: str) -> int:
     """Conservative upper-bound token estimator for verifying 1B compact prompt budgets."""
-    # Counting punctuation individually approximates worst-case BPE splitting without external tokenizers.
-    tokens = re.findall(r"[A-Za-z0-9_]+|[^\sA-Za-z0-9_]", text or "")
-    return len(tokens)
+    raw = str(text or "")
+    if not raw or not raw.strip():
+        return 0
+    # Counting punctuation individually approximates worst-case BPE splitting without external tokenizers,
+    # while enforcing a max(1, len(raw)//4) floor so unspaced/long strings cannot collapse to 1 token.
+    tokens = re.findall(r"[A-Za-z0-9_]+|[^\sA-Za-z0-9_]", raw)
+    bpe_est = 0
+    for tok in tokens:
+        if tok.isascii():
+            bpe_est += max(1, (len(tok) + 3) // 4) if len(tok) > 12 else 1
+        else:
+            bpe_est += max(1, (len(tok.encode("utf-8")) + 1) // 2)
+    return max(bpe_est, max(1, len(raw) // 4))
 
 
 def list_skills(project_root: Optional[str] = None) -> List[OfflineAISkill]:

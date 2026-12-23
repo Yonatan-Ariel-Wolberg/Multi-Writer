@@ -53,9 +53,17 @@ _INVALID_XML_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _INVALID_SHEET_NAME_RE = re.compile(r"[:\\/?*\[\]]")
 _CELL_REF_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
 _HEX_COLOR_RE = re.compile(r"^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+_STRICT_NUMBER_RE = re.compile(
+    r"^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$"
+)
+_SAFE_SQREF_RE = re.compile(r"^[A-Za-z]{1,3}\d+(?::[A-Za-z]{1,3}\d+)?(?:\s+[A-Za-z]{1,3}\d+(?::[A-Za-z]{1,3}\d+)?)*$")
 
 _MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024  # 50 MiB
+_MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024  # 150 MiB cumulative across all archive members
 _MAX_ZIP_RATIO = 200.0
+_MAX_EXCEL_ROWS = 1_048_576
+_MAX_EXCEL_COLS = 16_384
+_MAX_IMPORT_DENSE_CELLS = 1_000_000  # Prevents 1-cell ZZ5000 (3.51M) / XFD1048576 OOM amplification
 
 _CF_OPERATOR_MAP: Dict[str, str] = {
     "gt": "greaterThan",
@@ -82,6 +90,7 @@ _CF_OPERATOR_MAP: Dict[str, str] = {
 
 _EXCEL_ERRORS = frozenset({
     "#CYCLE!", "#ERROR!", "#DIV/0!", "#NUM!", "#VALUE!", "#REF!", "#NAME?", "#N/A",
+    "#SPILL!", "#CALC!", "#RANGE!",
 })
 
 
@@ -112,15 +121,24 @@ def _col_letters_to_index(letters: str) -> int:
 
 
 def _sanitize_sheet_name(name: str, used: set, fallback_index: int) -> str:
-    r"""Sanitizes and deduplicates an Excel worksheet name (<= 31 chars, no []:*?/\)."""
-    base = _INVALID_SHEET_NAME_RE.sub("_", str(name or "").strip()).strip("'")
+    r"""Sanitizes and deduplicates an Excel worksheet name (<= 31 chars, no []:*?/\, no XML ctrl chars)."""
+    # Strip illegal XML 1.0 control chars BEFORE dedup so "A" and "A\x00" never collide post-clean.
+    cleaned = _INVALID_XML_CHARS_RE.sub("", str(name or ""))
+    base = _INVALID_SHEET_NAME_RE.sub("_", cleaned.strip()).strip().strip("'")
     if not base:
         base = f"Sheet{fallback_index}"
-    candidate = base[:31]
+    if base.lower() == "history":
+        base = "History_1"
+    candidate = base[:31].strip("'")
+    if not candidate:
+        candidate = f"Sheet{fallback_index}"
     suffix_num = 2
-    while candidate.lower() in used:
+    while candidate.lower() in used or candidate.lower() == "history":
         suffix = f"_{suffix_num}"
-        candidate = f"{base[: 31 - len(suffix)]}{suffix}"
+        head = base[: max(1, 31 - len(suffix))].strip("'")
+        if not head:
+            head = f"Sheet{fallback_index}"[: max(1, 31 - len(suffix))]
+        candidate = f"{head}{suffix}"[:31].strip("'")
         suffix_num += 1
     used.add(candidate.lower())
     return candidate
@@ -159,24 +177,35 @@ def _validate_zip_member_path(member: str, required_prefix: Optional[str] = None
     return norm
 
 
-def _safe_read_zip_member(zf: zipfile.ZipFile, member: str, max_bytes: int = _MAX_ZIP_MEMBER_BYTES) -> bytes:
-    """Reads an OOXML ZIP member with size and compression-ratio Zip-Bomb checks."""
+def _safe_read_zip_member(
+    zf: zipfile.ZipFile,
+    member: str,
+    max_bytes: int = _MAX_ZIP_MEMBER_BYTES,
+    budget: Optional[List[int]] = None,
+) -> bytes:
+    """Reads an OOXML ZIP member with size, cumulative budget, and compression-ratio Zip-Bomb checks."""
     norm = _validate_zip_member_path(member)
     info = zf.getinfo(norm)
     if info.file_size > max_bytes:
         raise ValueError(f"Zip member {norm!r} exceeds size limit ({info.file_size} > {max_bytes})")
-    if info.compress_size > 0 and info.file_size > 1024 * 1024:
+    if info.compress_size > 0 and info.file_size > 256 * 1024:
         if (info.file_size / float(info.compress_size)) > _MAX_ZIP_RATIO:
             raise ValueError(f"Zip Bomb detected in member {norm!r}")
     with zf.open(info, "r") as stream:
         data = stream.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise ValueError(f"Zip member {norm!r} expanded beyond {max_bytes} bytes")
+    if budget is not None:
+        budget[0] += len(data)
+        if budget[0] > _MAX_TOTAL_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"Archive cumulative decompressed size exceeds limit ({_MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)"
+            )
     return data
 
 
 def _try_parse_number(val: Any) -> Optional[Any]:
-    """Parses numeric values cleanly while rejecting bools and non-finite floats."""
+    """Parses strict numeric values cleanly while rejecting bools, non-finite floats, and '1,2,3' lists."""
     if isinstance(val, bool) or val is None:
         return None
     if isinstance(val, int):
@@ -185,7 +214,7 @@ def _try_parse_number(val: Any) -> Optional[Any]:
         return val if math.isfinite(val) else None
     if isinstance(val, str):
         s = val.strip()
-        if not s:
+        if not s or not _STRICT_NUMBER_RE.match(s):
             return None
         clean = s.replace(",", "") if "," in s else s
         try:
@@ -220,7 +249,14 @@ class _SharedStringsBuilder:
         nodes = []
         for s in self._strings:
             esc = html.escape(s, quote=False)
-            preserve = ' xml:space="preserve"' if (s.startswith(" ") or s.endswith(" ") or "\n" in s) else ""
+            needs_preserve = (
+                s != s.strip()
+                or "\n" in s
+                or "\r" in s
+                or "\t" in s
+                or "  " in s
+            )
+            preserve = ' xml:space="preserve"' if needs_preserve else ""
             nodes.append(f"<si><t{preserve}>{esc}</t></si>")
         count = len(self._strings)
         return (
@@ -296,6 +332,8 @@ class XlsxExporter:
                 return f'<c r="{ref}"{s_attr}>{f_xml}</c>'
             if isinstance(value, bool):
                 return f'<c r="{ref}"{s_attr} t="b">{f_xml}<v>{1 if value else 0}</v></c>'
+            if isinstance(value, float) and not math.isfinite(value):
+                return f'<c r="{ref}"{s_attr} t="e">{f_xml}<v>#NUM!</v></c>'
             if isinstance(value, (int, float)) and math.isfinite(float(value)):
                 return f'<c r="{ref}"{s_attr}>{f_xml}<v>{value}</v></c>'
             if isinstance(value, str) and value in _EXCEL_ERRORS:
@@ -309,6 +347,12 @@ class XlsxExporter:
             if style_idx:
                 return f'<c r="{ref}"{s_attr}/>'
             return ""
+
+        if isinstance(value, float) and not math.isfinite(value):
+            return f'<c r="{ref}"{s_attr} t="e"><v>#NUM!</v></c>'
+
+        if isinstance(value, str) and value in _EXCEL_ERRORS:
+            return f'<c r="{ref}"{s_attr} t="e"><v>{_xml_clean(value)}</v></c>'
 
         if force_string:
             sid = shared_strings.add(str(value))
@@ -360,31 +404,53 @@ class XlsxExporter:
     ) -> str:
         columns = list(sheet_spec.get("columns") or [])
         rows = list(sheet_spec.get("rows") or [])
+        allow_inline_formulas = bool(sheet_spec.get("allow_inline_formulas", False))
         raw_formulas = sheet_spec.get("formulas") or {}
         formulas: Dict[Tuple[int, int], str] = {}
         if isinstance(raw_formulas, dict):
             for k, v in raw_formulas.items():
                 if isinstance(k, (tuple, list)) and len(k) == 2 and v:
-                    formulas[(int(k[0]), int(k[1]))] = str(v)
+                    r_k, c_k = int(k[0]), int(k[1])
+                    if r_k < 0 or c_k < 0 or r_k >= _MAX_EXCEL_ROWS or c_k >= _MAX_EXCEL_COLS:
+                        raise ValueError(
+                            f"Formula coordinate ({r_k}, {c_k}) exceeds Excel OOXML limits "
+                            f"({_MAX_EXCEL_ROWS} rows x {_MAX_EXCEL_COLS} cols)"
+                        )
+                    formulas[(r_k, c_k)] = str(v)
 
         bold_cells = set()
         for coord in sheet_spec.get("bold_cells") or ():
             if isinstance(coord, (tuple, list)) and len(coord) == 2:
-                bold_cells.add((int(coord[0]), int(coord[1])))
+                r_b, c_b = int(coord[0]), int(coord[1])
+                if 0 <= r_b < _MAX_EXCEL_ROWS and 0 <= c_b < _MAX_EXCEL_COLS:
+                    bold_cells.add((r_b, c_b))
 
         explicit_widths = list(sheet_spec.get("col_widths") or [])
         has_header = len(columns) > 0
         row_offset = 1 if has_header else 0  # Excel rows before data rows
 
-        # Determine grid extents
+        if len(columns) > _MAX_EXCEL_COLS:
+            raise ValueError(f"Column count {len(columns)} exceeds Excel OOXML limit ({_MAX_EXCEL_COLS})")
+        if len(rows) + row_offset > _MAX_EXCEL_ROWS:
+            raise ValueError(f"Row count {len(rows) + row_offset} exceeds Excel OOXML limit ({_MAX_EXCEL_ROWS})")
+
+        # Determine sparse populated row/col extents without dense O(max_row * max_col) loops!
         max_formula_row = max((r + 1 for (r, _) in formulas), default=0)
         max_formula_col = max((c + 1 for (_, c) in formulas), default=0)
+        if max_formula_row + row_offset > _MAX_EXCEL_ROWS:
+            raise ValueError(
+                f"Formula row {max_formula_row + row_offset} exceeds Excel OOXML limit ({_MAX_EXCEL_ROWS})"
+            )
         num_data_rows = max(len(rows), max_formula_row)
         max_row_len = max((len(r) for r in rows if isinstance(r, (list, tuple))), default=0)
+        if max_row_len > _MAX_EXCEL_COLS:
+            raise ValueError(f"Row width {max_row_len} exceeds Excel OOXML limit ({_MAX_EXCEL_COLS})")
         num_cols = max(len(columns), max_row_len, max_formula_col, 1)
 
-        # Track auto-width character counts per column
-        col_char_widths: List[float] = [10.0] * num_cols
+        # Track auto-width character counts sparsely per column index
+        col_char_widths: Dict[int, float] = {}
+        for c_i in range(min(num_cols, max(len(columns), max_row_len, len(explicit_widths)))):
+            col_char_widths[c_i] = 10.0
 
         xml_rows: List[str] = []
 
@@ -393,7 +459,7 @@ class XlsxExporter:
             h_cells: List[str] = []
             for c_idx, col_name in enumerate(columns):
                 col_txt = str(col_name)
-                col_char_widths[c_idx] = max(col_char_widths[c_idx], min(50.0, len(col_txt) + 4.0))
+                col_char_widths[c_idx] = max(col_char_widths.get(c_idx, 10.0), min(50.0, len(col_txt) + 4.0))
                 ref = f"{_col_index_to_letters(c_idx)}1"
                 cell_xml = XlsxExporter._encode_cell_xml(
                     ref,
@@ -407,27 +473,52 @@ class XlsxExporter:
                     h_cells.append(cell_xml)
             xml_rows.append(f'<row r="1">{"".join(h_cells)}</row>')
 
-        # Data rows
-        for r_idx in range(num_data_rows):
+        # Index sparse formulas & bold cells by row so empty gap rows cost O(0)
+        formulas_by_row: Dict[int, Dict[int, str]] = {}
+        for (fr, fc), f_str in formulas.items():
+            formulas_by_row.setdefault(fr, {})[fc] = f_str
+        bold_by_row: Dict[int, set] = {}
+        for (br, bc) in bold_cells:
+            bold_by_row.setdefault(br, set()).add(bc)
+
+        populated_row_indices = sorted(
+            set(range(len(rows))) | set(formulas_by_row.keys()) | set(bold_by_row.keys())
+        )
+
+        for r_idx in populated_row_indices:
             excel_row_num = r_idx + 1 + row_offset
+            if excel_row_num > _MAX_EXCEL_ROWS:
+                raise ValueError(
+                    f"Excel row {excel_row_num} exceeds OOXML limit ({_MAX_EXCEL_ROWS})"
+                )
             row_vals = rows[r_idx] if r_idx < len(rows) and isinstance(rows[r_idx], (list, tuple)) else []
+            row_f_map = formulas_by_row.get(r_idx, {})
+            row_b_set = bold_by_row.get(r_idx, set())
+            populated_cols = sorted(set(range(len(row_vals))) | set(row_f_map.keys()) | row_b_set)
             row_cells_xml: List[str] = []
-            for c_idx in range(num_cols):
+
+            for c_idx in populated_cols:
                 val = row_vals[c_idx] if c_idx < len(row_vals) else None
-                formula_str = formulas.get((r_idx, c_idx))
+                formula_str = row_f_map.get(c_idx)
+                force_str = False
                 if formula_str is None and isinstance(val, str) and val.startswith("="):
-                    formula_str = val
-                    val = None
+                    if allow_inline_formulas:
+                        formula_str = val
+                        val = None
+                    else:
+                        # Never auto-promote untrusted '=...'' string cells to live <f> formulas!
+                        force_str = True
                 elif formula_str is not None and isinstance(val, str) and val.startswith("="):
-                    # Avoid storing formula string itself as cached numeric/text value
                     val = None
 
                 display_len = len(str(val)) if val is not None else (len(str(formula_str)) if formula_str else 0)
                 if display_len > 0:
-                    col_char_widths[c_idx] = max(col_char_widths[c_idx], min(50.0, display_len + 3.0))
+                    col_char_widths[c_idx] = max(
+                        col_char_widths.get(c_idx, 10.0), min(50.0, display_len + 3.0)
+                    )
 
                 style_idx = 0
-                if (r_idx, c_idx) in bold_cells:
+                if c_idx in row_b_set:
                     style_idx = 2
                 elif not has_header and r_idx == 0 and sheet_spec.get("style_first_row_as_header"):
                     style_idx = 1
@@ -439,6 +530,7 @@ class XlsxExporter:
                     formula=formula_str,
                     style_idx=style_idx,
                     shared_strings=shared_strings,
+                    force_string=force_str,
                 )
                 if cell_xml:
                     row_cells_xml.append(cell_xml)
@@ -447,8 +539,23 @@ class XlsxExporter:
                 xml_rows.append(f'<row r="{excel_row_num}">{"".join(row_cells_xml)}</row>')
 
         # Freeze panes configuration
-        eff_freeze_row = int(sheet_spec.get("freeze_row", 1 if freeze_header else 0) or 0)
-        eff_freeze_col = int(sheet_spec.get("freeze_col", 0) or 0)
+        def _safe_freeze_int(raw: Any, default_v: int, hi: int) -> int:
+            if raw is None or isinstance(raw, bool):
+                return default_v
+            try:
+                fv = float(raw)
+                if not math.isfinite(fv):
+                    return default_v
+                return max(0, min(hi, int(fv)))
+            except (TypeError, ValueError, OverflowError):
+                return default_v
+
+        eff_freeze_row = _safe_freeze_int(
+            sheet_spec.get("freeze_row", 1 if freeze_header else 0),
+            1 if freeze_header else 0,
+            _MAX_EXCEL_ROWS - 1,
+        )
+        eff_freeze_col = _safe_freeze_int(sheet_spec.get("freeze_col", 0), 0, _MAX_EXCEL_COLS - 1)
         tab_sel_attr = ' tabSelected="1"' if tab_selected else ""
         if eff_freeze_row > 0 or eff_freeze_col > 0:
             pane_attrs = []
@@ -473,17 +580,27 @@ class XlsxExporter:
         else:
             sheet_views_xml = f'<sheetViews><sheetView{tab_sel_attr} workbookViewId="0"/></sheetViews>'
 
-        # Column widths <cols>
+        # Column widths <cols> (sparse-safe, NaN/Inf guarded)
         cols_entries: List[str] = []
-        for c_idx in range(num_cols):
-            w = float(explicit_widths[c_idx]) if c_idx < len(explicit_widths) else col_char_widths[c_idx]
-            w_clamped = max(6.0, min(80.0, w))
+        width_col_indices = sorted(set(col_char_widths.keys()) | set(range(len(explicit_widths))))
+        if not width_col_indices:
+            width_col_indices = [0]
+        for c_idx in width_col_indices:
+            w = col_char_widths.get(c_idx, 10.0)
+            if c_idx < len(explicit_widths):
+                try:
+                    ew = float(explicit_widths[c_idx])
+                    if math.isfinite(ew):
+                        w = ew
+                except (TypeError, ValueError, OverflowError) as exc:
+                    log_suppressed(_logger, f"Invalid explicit column width for col {c_idx}", exc)
+            w_clamped = max(6.0, min(80.0, w)) if math.isfinite(w) else 10.0
             col_1 = c_idx + 1
             cols_entries.append(f'<col min="{col_1}" max="{col_1}" width="{w_clamped:.2f}" customWidth="1"/>')
         cols_xml = f"<cols>{''.join(cols_entries)}</cols>"
 
         # Optional <conditionalFormatting> blocks
-        total_excel_rows = max(1, num_data_rows + row_offset)
+        total_excel_rows = max(1, min(_MAX_EXCEL_ROWS, num_data_rows + row_offset))
         default_start_row = 2 if (has_header and total_excel_rows >= 2) else 1
         default_sqref = f"A{default_start_row}:{_col_index_to_letters(num_cols - 1)}{total_excel_rows}"
         cf_blocks: List[str] = []
@@ -492,7 +609,11 @@ class XlsxExporter:
             raw_op = str(rule.get("operator") or rule.get("type") or "gt").strip().lower()
             op = _CF_OPERATOR_MAP.get(raw_op, "greaterThan")
             sqref = str(rule.get("sqref") or rule.get("range") or default_sqref).strip()
+            if not _SAFE_SQREF_RE.match(sqref):
+                sqref = default_sqref
             thresh = rule.get("formula", rule.get("threshold", 0))
+            if isinstance(thresh, float) and not math.isfinite(thresh):
+                continue
             if isinstance(thresh, str) and not _try_parse_number(thresh) and not thresh.startswith('"'):
                 formula_val = f'"{thresh}"'
             else:
@@ -537,8 +658,10 @@ class XlsxExporter:
               ``(row, col)`` within ``rows`` to formula strings such as ``"=SUM(A2:A10)"``
             - ``col_widths``: optional ``list[float]``
         """
-        if not output_path:
-            raise ValueError("output_path cannot be empty")
+        if not output_path or "\x00" in str(output_path):
+            raise ValueError("output_path must be a non-empty valid path")
+        if os.path.isdir(output_path):
+            raise IsADirectoryError(f"output_path is an existing directory: {output_path}")
         if not output_path.lower().endswith(".xlsx"):
             output_path = f"{output_path}.xlsx"
 
@@ -658,16 +781,13 @@ class XlsxExporter:
         EVERY live ``<f>`` formula, cached evaluated ``<v>`` values, bold styles,
         freeze panes, auto-sized column widths, and conditional formatting rules.
         """
-        # Ensure unevaluated formula cells have fresh cached <v> values before writing
-        needs_eval = False
-        for sheet in workbook.sheets.values():
-            for cell in sheet._grid.values():
-                if cell.formula and cell.value is None:
-                    needs_eval = True
-                    break
-            if needs_eval:
-                break
-        if needs_eval and hasattr(workbook, "evaluate_all"):
+        # Always refresh formula caches before exporting so upstream edits never emit stale <v> values
+        has_formulas = any(
+            cell.formula
+            for sheet in workbook.sheets.values()
+            for cell in sheet._grid.values()
+        )
+        if has_formulas and hasattr(workbook, "evaluate_all"):
             workbook.evaluate_all()
 
         sheets_payload: Dict[str, Dict[str, Any]] = {}
@@ -738,6 +858,7 @@ class XlsxExporter:
                 "columns": columns,
                 "rows": rows_data,
                 "formulas": formulas,
+                "allow_inline_formulas": True,
                 "bold_cells": bold_cells,
                 "freeze_row": freeze_r,
                 "freeze_col": freeze_c,
@@ -778,13 +899,14 @@ class XlsxExporter:
             raise FileNotFoundError(f"Excel file not found: {xlsx_path}")
 
         parsed_sheets: List[Dict[str, Any]] = []
+        budget = [0]
         with zipfile.ZipFile(xlsx_path, "r") as zf:
             namelist = set(zf.namelist())
 
             # 1. Shared strings table
             shared_strings: List[str] = []
             if "xl/sharedStrings.xml" in namelist:
-                ss_root = ET.fromstring(_safe_read_zip_member(zf, "xl/sharedStrings.xml"))
+                ss_root = ET.fromstring(_safe_read_zip_member(zf, "xl/sharedStrings.xml", budget=budget))
                 for si in ss_root.findall(".//{*}si"):
                     parts = [t.text or "" for t in si.findall(".//{*}t")]
                     shared_strings.append("".join(parts))
@@ -793,7 +915,7 @@ class XlsxExporter:
             sheet_entries: List[Tuple[str, str]] = []
             rel_map: Dict[str, str] = {}
             if "xl/_rels/workbook.xml.rels" in namelist:
-                rel_root = ET.fromstring(_safe_read_zip_member(zf, "xl/_rels/workbook.xml.rels"))
+                rel_root = ET.fromstring(_safe_read_zip_member(zf, "xl/_rels/workbook.xml.rels", budget=budget))
                 for rel in rel_root.findall(".//{*}Relationship"):
                     rid = rel.attrib.get("Id")
                     target = rel.attrib.get("Target")
@@ -801,7 +923,7 @@ class XlsxExporter:
                         rel_map[rid] = target
 
             if "xl/workbook.xml" in namelist:
-                wb_root = ET.fromstring(_safe_read_zip_member(zf, "xl/workbook.xml"))
+                wb_root = ET.fromstring(_safe_read_zip_member(zf, "xl/workbook.xml", budget=budget))
                 for idx, s_el in enumerate(wb_root.findall(".//{*}sheet"), start=1):
                     s_name = s_el.attrib.get("name", f"Sheet{idx}")
                     rid = s_el.attrib.get(f"{{{_REL_DOC_NS}}}id")
@@ -827,18 +949,22 @@ class XlsxExporter:
 
             # 3. Parse each worksheet XML
             for s_name, sheet_path in sheet_entries:
-                ws_root = ET.fromstring(_safe_read_zip_member(zf, sheet_path))
+                ws_root = ET.fromstring(_safe_read_zip_member(zf, sheet_path, budget=budget))
                 freeze_row = 0
                 freeze_col = 0
                 pane_el = ws_root.find(".//{*}pane")
                 if pane_el is not None and pane_el.attrib.get("state") == "frozen":
                     try:
-                        freeze_row = int(float(pane_el.attrib.get("ySplit", "0")))
-                    except ValueError as exc:
+                        y_fv = float(pane_el.attrib.get("ySplit", "0"))
+                        if math.isfinite(y_fv):
+                            freeze_row = max(0, min(_MAX_EXCEL_ROWS, int(y_fv)))
+                    except (ValueError, OverflowError, TypeError) as exc:
                         log_suppressed(_logger, f"Invalid ySplit in {sheet_path}", exc)
                     try:
-                        freeze_col = int(float(pane_el.attrib.get("xSplit", "0")))
-                    except ValueError as exc:
+                        x_fv = float(pane_el.attrib.get("xSplit", "0"))
+                        if math.isfinite(x_fv):
+                            freeze_col = max(0, min(_MAX_EXCEL_COLS, int(x_fv)))
+                    except (ValueError, OverflowError, TypeError) as exc:
                         log_suppressed(_logger, f"Invalid xSplit in {sheet_path}", exc)
 
                 cells: Dict[Tuple[int, int], Any] = {}
@@ -850,7 +976,7 @@ class XlsxExporter:
                 seq_row = 0
                 for row_el in ws_root.findall(".//{*}row"):
                     r_attr = row_el.attrib.get("r")
-                    if r_attr and r_attr.isdigit():
+                    if r_attr and r_attr.isascii() and r_attr.isdigit():
                         row_idx = int(r_attr) - 1
                     else:
                         row_idx = seq_row
@@ -866,6 +992,11 @@ class XlsxExporter:
                         else:
                             col_idx = seq_col
                         seq_col = col_idx + 1
+
+                        if row_idx < 0 or col_idx < 0 or row_idx >= _MAX_EXCEL_ROWS or col_idx >= _MAX_EXCEL_COLS:
+                            raise ValueError(
+                                f"Cell coordinate ({row_idx}, {col_idx}) in {sheet_path} exceeds Excel OOXML limits"
+                            )
 
                         if row_idx > max_row_idx:
                             max_row_idx = row_idx
@@ -923,7 +1054,17 @@ class XlsxExporter:
     def import_xlsx_raw(xlsx_path: str) -> Dict[str, Dict[str, Any]]:
         """Returns unshifted 0-indexed sheet dicts preserving exact cell coordinates and formulas."""
         raw_list = XlsxExporter._parse_xlsx_internal(xlsx_path)
-        return {entry["name"]: entry for entry in raw_list}
+        out: Dict[str, Dict[str, Any]] = {}
+        used: set = set()
+        for idx, entry in enumerate(raw_list, start=1):
+            orig_name = str(entry["name"] or f"Sheet{idx}")
+            key = orig_name
+            if key.lower() in used:
+                key = _sanitize_sheet_name(orig_name, used, idx)
+            else:
+                used.add(key.lower())
+            out[key] = entry
+        return out
 
     @staticmethod
     def import_xlsx_sheets(xlsx_path: str) -> Dict[str, Dict[str, Any]]:
@@ -934,9 +1075,12 @@ class XlsxExporter:
         """
         raw_list = XlsxExporter._parse_xlsx_internal(xlsx_path)
         result: Dict[str, Dict[str, Any]] = {}
+        used: set = set()
 
-        for entry in raw_list:
-            s_name = entry["name"]
+        for idx, entry in enumerate(raw_list, start=1):
+            orig_name = str(entry["name"] or f"Sheet{idx}")
+            s_name = _sanitize_sheet_name(orig_name, used, idx) if orig_name.lower() in used else orig_name
+            used.add(s_name.lower())
             max_r = entry["max_row"]
             max_c = entry["max_col"]
             cells: Dict[Tuple[int, int], Any] = entry["cells"]
@@ -946,6 +1090,15 @@ class XlsxExporter:
             if max_r == 0 or max_c == 0:
                 result[s_name] = {"columns": [], "rows": [], "formulas": {}}
                 continue
+
+            dense_cells = max_r * max_c
+            if dense_cells > _MAX_IMPORT_DENSE_CELLS or (
+                len(cells) > 0 and dense_cells > max(50_000, len(cells) * 1000)
+            ):
+                raise ValueError(
+                    f"Worksheet {s_name!r} dimensions ({max_r}x{max_c} = {dense_cells:,} cells "
+                    f"from {len(cells):,} populated) exceed safe dense import limit"
+                )
 
             grid: List[List[Any]] = [
                 [cells.get((r, c), None) for c in range(max_c)]

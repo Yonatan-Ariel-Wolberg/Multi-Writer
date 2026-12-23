@@ -1,4 +1,4 @@
-const CACHE_NAME = 'multiwriter-v3';
+const CACHE_NAME = 'multiwriter-v4';
 const CORE_ASSETS = [
   './',
   './index.html',

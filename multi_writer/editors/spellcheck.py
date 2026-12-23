@@ -536,6 +536,15 @@ _SYSTEM_DICT_CANDIDATES: Tuple[str, ...] = (
 )
 
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz"
+MAX_SUGGEST_TOKEN_LEN: int = 40
+_EDITS1_MAX_LEN: int = 24
+_LATEX_MASK_ENVS = frozenset({
+    "equation", "equation*", "align", "align*", "gather", "gather*",
+    "multline", "multline*", "eqnarray", "eqnarray*", "math", "math*",
+    "displaymath", "displaymath*", "lstlisting", "lstlisting*",
+    "verbatim", "verbatim*", "tikzpicture", "tikzpicture*", "minted", "minted*",
+})
+_LATEX_ENV_TOKEN_RE = re.compile(r"\\(begin|end)\{([A-Za-z]+\*?)\}")
 _WORD_FILE_RE = re.compile(r"[a-z][a-z'\-]*")
 _ADD_WORD_RE = re.compile(r"[a-zA-Z][a-zA-Z'\-]*")
 _ACRONYM_RE = re.compile(r"[A-Z]{2,}s?")
@@ -545,11 +554,7 @@ _MASK_PATTERNS: Tuple[re.Pattern, ...] = (
     # 1. Fenced code & inline code
     re.compile(r"```[\s\S]*?```"),
     re.compile(r"`[^`\n]+`"),
-    # 2. LaTeX math & verbatim environments
-    re.compile(
-        r"\\begin\{(?:equation|align|gather|multline|eqnarray|math|displaymath|lstlisting|verbatim|tikzpicture)\*?\}[\s\S]*?"
-        r"\\end\{(?:equation|align|gather|multline|eqnarray|math|displaymath|lstlisting|verbatim|tikzpicture)\*?\}"
-    ),
+    # 2. LaTeX math delimiters (note: LaTeX \begin{...}...\end{...} envs are masked in linear O(N) time!)
     re.compile(r"\$\$[\s\S]*?\$\$"),
     re.compile(r"\\\[[\s\S]*?\\\]"),
     re.compile(r"(?<!\\)\$[^$\n]+\$"),
@@ -571,6 +576,57 @@ _MASK_PATTERNS: Tuple[re.Pattern, ...] = (
     re.compile(r"www\.[^\s)\]>]+"),
     re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
 )
+
+
+def _mask_latex_environments_linear(text: str) -> str:
+    """
+    Mask matching LaTeX math/verbatim environments (`\\begin{ENV}...\\end{ENV}`) in strict
+    O(N) linear time (eliminating quadratic ReDoS on unclosed `\\begin{equation}` runs and
+    preventing mismatched `\\begin{equation}...\\end{verbatim}` prose swallowing).
+    """
+    if "\\begin{" not in text:
+        return text
+
+    # Collect matching spans using per-env opening stacks
+    open_stacks: Dict[str, List[int]] = {}
+    spans: List[Tuple[int, int]] = []
+    for m in _LATEX_ENV_TOKEN_RE.finditer(text):
+        kind = m.group(1)
+        env = m.group(2)
+        if env not in _LATEX_MASK_ENVS:
+            continue
+        if kind == "begin":
+            open_stacks.setdefault(env, []).append(m.start())
+        else:
+            stack = open_stacks.get(env)
+            if stack:
+                start_pos = stack.pop()
+                spans.append((start_pos, m.end()))
+
+    if not spans:
+        return text
+
+    # Merge overlapping/nested spans in O(K log K) and blank non-newline chars in O(N)
+    spans.sort()
+    merged: List[Tuple[int, int]] = []
+    for s, e in spans:
+        if merged and s <= merged[-1][1]:
+            if e > merged[-1][1]:
+                merged[-1] = (merged[-1][0], e)
+        else:
+            merged.append((s, e))
+
+    parts: List[str] = []
+    cursor = 0
+    for s, e in merged:
+        if s > cursor:
+            parts.append(text[cursor:s])
+        seg = text[s:e]
+        parts.append(_NON_NEWLINE_RE.sub(" ", seg) if "\n" in seg else (" " * (e - s)))
+        cursor = e
+    if cursor < len(text):
+        parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def _word_letter_mask(word: str) -> int:
@@ -636,7 +692,9 @@ def _levenshtein_bounded(a: str, b: str, max_dist: int = 2) -> int:
 
 
 def _edits1(word: str) -> Set[str]:
-    """Generate all strings at edit distance 1 (insert, delete, transpose, replace)."""
+    """Generate all strings at edit distance 1 (capped at token len <= MAX_SUGGEST_TOKEN_LEN)."""
+    if not word or len(word) > MAX_SUGGEST_TOKEN_LEN:
+        return set()
     splits = [(word[:i], word[i:]) for i in range(len(word) + 1)]
     deletes = [L + R[1:] for L, R in splits if R]
     transposes = [L + R[1] + R[0] + R[2:] for L, R in splits if len(R) > 1]
@@ -758,7 +816,7 @@ class OfflineSpellChecker:
             return 0
         loaded = 0
         try:
-            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            with open(path, "r", encoding="utf-8-sig", errors="ignore") as fh:
                 for line in fh:
                     w = line.strip()
                     if not w or w.startswith("#"):
@@ -868,9 +926,17 @@ class OfflineSpellChecker:
             self.save_project_dictionary()
         return True
 
+    def _is_valid_stem(self, candidate: str) -> bool:
+        """Accept `candidate` only if present in dictionary and NOT blocked by active locale lock."""
+        if candidate in self._project_words:
+            return True
+        if self._blocked_variants and candidate in self._blocked_variants:
+            return False
+        return candidate in self._words
+
     def _matches_known_stem(self, word: str) -> bool:
-        """Check regular English inflections/derivations against known dictionary roots."""
-        if word in self._words:
+        """Check regular English inflections/derivations against known dictionary roots (locale-lock safe)."""
+        if self._is_valid_stem(word):
             return True
 
         # Possessive 's
@@ -878,71 +944,71 @@ class OfflineSpellChecker:
             if self._matches_known_stem(word[:-2]):
                 return True
 
-        # Prefix stripping for productive academic prefixes (non-, pre-, sub-, un-, re-, multi-, inter-, co-, over-, under-, auto-, semi-, anti-, post-, pseudo-)
+        # Prefix stripping for productive academic prefixes
         for pref in ("pseudo", "multi", "inter", "under", "super", "micro", "macro", "hyper",
                      "anti", "auto", "semi", "over", "post", "non", "pre", "sub", "mis", "dis", "un", "re", "co"):
             if word.startswith(pref) and len(word) - len(pref) >= 4:
                 rem = word[len(pref):]
-                if rem in self._words:
+                if self._is_valid_stem(rem):
                     return True
 
         # Plurals / 3rd-person singular
         if word.endswith("ies") and len(word) > 4:
-            if (word[:-3] + "y") in self._words:
+            if self._is_valid_stem(word[:-3] + "y"):
                 return True
         if word.endswith("es") and len(word) > 4:
-            if word[:-2] in self._words or word[:-1] in self._words:
+            if self._is_valid_stem(word[:-2]) or self._is_valid_stem(word[:-1]):
                 return True
         if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
-            if word[:-1] in self._words:
+            if self._is_valid_stem(word[:-1]):
                 return True
 
         # Past tense / participles (-ed, -ied, -d, doubled consonant)
         if word.endswith("ied") and len(word) > 4:
-            if (word[:-3] + "y") in self._words:
+            if self._is_valid_stem(word[:-3] + "y"):
                 return True
         if word.endswith("ed") and len(word) > 4:
             stem = word[:-2]
-            if stem in self._words or (stem + "e") in self._words:
+            if self._is_valid_stem(stem) or self._is_valid_stem(stem + "e"):
                 return True
-            if len(stem) >= 3 and stem[-1] == stem[-2] and stem[:-1] in self._words:
+            if len(stem) >= 3 and stem[-1] == stem[-2] and self._is_valid_stem(stem[:-1]):
                 return True
 
         # Progressive / gerund (-ing, silent-e drop, doubled consonant)
         if word.endswith("ing") and len(word) > 5:
             stem = word[:-3]
-            if stem in self._words or (stem + "e") in self._words:
+            if self._is_valid_stem(stem) or self._is_valid_stem(stem + "e"):
                 return True
-            if len(stem) >= 3 and stem[-1] == stem[-2] and stem[:-1] in self._words:
+            if len(stem) >= 3 and stem[-1] == stem[-2] and self._is_valid_stem(stem[:-1]):
                 return True
 
         # Comparative / superlative / agentive (-er, -est, -ier, -iest)
-        if word.endswith("ier") and len(word) > 4 and (word[:-3] + "y") in self._words:
+        if word.endswith("ier") and len(word) > 4 and self._is_valid_stem(word[:-3] + "y"):
             return True
-        if word.endswith("iest") and len(word) > 5 and (word[:-4] + "y") in self._words:
+        if word.endswith("iest") and len(word) > 5 and self._is_valid_stem(word[:-4] + "y"):
             return True
         if word.endswith("er") and len(word) > 4:
             stem = word[:-2]
-            if stem in self._words or (stem + "e") in self._words:
+            if self._is_valid_stem(stem) or self._is_valid_stem(stem + "e"):
                 return True
-            if len(stem) >= 3 and stem[-1] == stem[-2] and stem[:-1] in self._words:
+            if len(stem) >= 3 and stem[-1] == stem[-2] and self._is_valid_stem(stem[:-1]):
                 return True
         if word.endswith("est") and len(word) > 5:
             stem = word[:-3]
-            if stem in self._words or (stem + "e") in self._words:
+            if self._is_valid_stem(stem) or self._is_valid_stem(stem + "e"):
                 return True
 
         # Derivational suffixes (-ly, -ily, -ness, -ment, -ful, -less, -able, -ible, -ity, -ally, -al)
-        if word.endswith("ily") and len(word) > 4 and (word[:-3] + "y") in self._words:
+        if word.endswith("ily") and len(word) > 4 and self._is_valid_stem(word[:-3] + "y"):
             return True
-        if word.endswith("ally") and len(word) > 5 and (word[:-2] in self._words or word[:-4] in self._words):
+        if word.endswith("ally") and len(word) > 5 and (self._is_valid_stem(word[:-2]) or self._is_valid_stem(word[:-4])):
             return True
         for suf in ("ness", "ment", "less", "able", "ible", "ful", "ity", "ly", "al"):
             if word.endswith(suf) and len(word) - len(suf) >= 3:
                 stem = word[:-len(suf)]
-                if stem in self._words or (stem + "e") in self._words:
+                if self._is_valid_stem(stem) or self._is_valid_stem(stem + "e"):
                     return True
-                if suf == "ness" and stem.endswith("i") and (stem[:-1] + "y") in self._words:
+                if suf == "ness" and stem.endswith("i") and self._is_valid_stem(stem[:-1] + "y"):
                     return True
 
         return False
@@ -1003,6 +1069,10 @@ class OfflineSpellChecker:
         is_title = raw[:1].isupper() and raw[1:].islower()
         low = raw.replace("’", "'").lower()
 
+        # Guard against O(L^2) memory/CPU explosion on long tokens (e.g. DNA sequences / hashes)
+        if len(low) > MAX_SUGGEST_TOKEN_LEN:
+            return []
+
         cache_key = (low, max_suggestions)
         cached_ranked = self._suggest_cache.get(cache_key)
         if cached_ranked is not None:
@@ -1035,8 +1105,8 @@ class OfflineSpellChecker:
             if prev is None or key < prev:
                 scored[cand] = key
 
-        # Distance-1 fast lookup via generated edits intersected with lexicon (C-level set intersection)
-        e1 = _edits1(low)
+        # Distance-1 fast lookup via generated edits intersected with lexicon (bounded length <= 24)
+        e1: Set[str] = _edits1(low) if len(low) <= _EDITS1_MAX_LEN else set()
         for cand in e1 & words_set:
             _register(cand, 1)
 
@@ -1162,7 +1232,7 @@ class OfflineSpellChecker:
                 return " " * len(s)
             return _NON_NEWLINE_RE.sub(" ", s)
 
-        masked = text
+        masked = _mask_latex_environments_linear(text)
         for pat in _MASK_PATTERNS:
             masked = pat.sub(_blank, masked)
         return masked
@@ -1246,7 +1316,7 @@ def load_custom_dictionary(dict_path: str) -> Set[str]:
     if not dict_path or not os.path.isfile(dict_path):
         return words
     try:
-        with open(dict_path, "r", encoding="utf-8", errors="ignore") as fh:
+        with open(dict_path, "r", encoding="utf-8-sig", errors="ignore") as fh:
             for line in fh:
                 w = line.strip()
                 if not w or w.startswith("#"):

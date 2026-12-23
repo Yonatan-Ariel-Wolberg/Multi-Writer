@@ -23,7 +23,13 @@ Key Invariants & Design Notes:
 import difflib
 import html
 import os
+import re
 from typing import Any, List, Optional, Tuple
+
+MAX_HTMLDIFF_LINES: int = 2000
+MAX_HTMLDIFF_CHARS: int = 500_000
+_DIFF_COMPACT_THRESHOLD_LINES: int = 300
+_CTRL_SENTINEL_RE = re.compile(r"[\x00\x01]")
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
@@ -211,6 +217,8 @@ class ManuscriptDiffViewer(QWidget):
 
         self.orig_text: str = ""
         self.rev_text: str = ""
+        self._orig_loaded: bool = False
+        self._rev_loaded: bool = False
         self.orig_title: str = "Original"
         self.rev_title: str = "Revised"
 
@@ -311,9 +319,10 @@ class ManuscriptDiffViewer(QWidget):
                 self.viewer = QTextBrowser()
             else:
                 try:
-                    # Enforce offline sandbox: block remote URLs, popups, and native plugins
+                    # Enforce offline sandbox: block JS, remote URLs, popups, and native plugins
                     if QWebEngineSettings is not None:
                         settings = self.viewer.settings()
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
@@ -594,9 +603,9 @@ class ManuscriptDiffViewer(QWidget):
             badge_fg = t["accent"]
 
         status_parts = []
-        if self.orig_text:
+        if self._orig_loaded or self.orig_text:
             status_parts.append(f"Original loaded: <b>{html.escape(self.orig_title)}</b>")
-        if self.rev_text:
+        if self._rev_loaded or self.rev_text:
             status_parts.append(f"Revised loaded: <b>{html.escape(self.rev_title)}</b>")
         status_note = (
             f"<p style='color:{badge_fg}; background:{badge_bg}; padding:8px 12px; border-radius:6px; margin-top:14px;'>"
@@ -661,18 +670,93 @@ class ManuscriptDiffViewer(QWidget):
         self._last_html = empty_html
         self.viewer.setHtml(empty_html)
 
-    def _render_diff_html(self) -> None:
-        orig_lines = self.orig_text.splitlines(keepends=True)
-        rev_lines = self.rev_text.splitlines(keepends=True)
+    @staticmethod
+    def _sanitize_diff_text(text: str) -> str:
+        """Strip leading UTF-8 BOM, normalize CRLF/CR, and neutralize difflib \\x00/\\x01 sentinels."""
+        s = str(text or "")
+        if s.startswith("\ufeff"):
+            s = s[1:]
+        s = s.replace("\r\n", "\n").replace("\r", "\n")
+        # Python difflib._mdiff uses \x00 and \x01 as internal span markers; escape them safely
+        s = _CTRL_SENTINEL_RE.sub(lambda m: f"\\x{ord(m.group(0)):02x}", s)
+        return s
 
-        differ = difflib.HtmlDiff(wrapcolumn=80)
-        table_html = differ.make_table(
-            orig_lines,
-            rev_lines,
-            fromdesc=self.orig_title,
-            todesc=self.rev_title,
-            context=False,
+    @staticmethod
+    def _build_compact_unified_html(
+        orig_lines: List[str],
+        rev_lines: List[str],
+        safe_orig_title: str,
+        safe_rev_title: str,
+        notice: str,
+    ) -> str:
+        """Fast O(N) unified-diff HTML fallback when documents exceed HtmlDiff size caps."""
+        udiff = list(
+            difflib.unified_diff(
+                orig_lines[:MAX_HTMLDIFF_LINES],
+                rev_lines[:MAX_HTMLDIFF_LINES],
+                fromfile=safe_orig_title,
+                tofile=safe_rev_title,
+                lineterm="",
+                n=3,
+            )
         )
+        rows = [
+            f'<tr><th class="diff_header" colspan="2">{safe_orig_title} &rarr; {safe_rev_title}</th></tr>',
+            f'<tr><td colspan="2"><i>{html.escape(notice)}</i></td></tr>',
+        ]
+        for ln in udiff[:MAX_HTMLDIFF_LINES]:
+            esc = html.escape(ln)
+            if ln.startswith("+") and not ln.startswith("+++"):
+                rows.append(f'<tr><td class="diff_next">+</td><td class="diff_add">{esc}</td></tr>')
+            elif ln.startswith("-") and not ln.startswith("---"):
+                rows.append(f'<tr><td class="diff_next">-</td><td class="diff_sub">{esc}</td></tr>')
+            elif ln.startswith("@@"):
+                rows.append(f'<tr><td class="diff_next">@</td><td class="diff_chg">{esc}</td></tr>')
+            else:
+                rows.append(f'<tr><td class="diff_next">&nbsp;</td><td>{esc}</td></tr>')
+        if not udiff:
+            rows.append('<tr><td colspan="2">No textual differences detected.</td></tr>')
+        return '<table class="diff" cellspacing="0" cellpadding="0"><tbody>' + "".join(rows) + "</tbody></table>"
+
+    def _render_diff_html(self) -> None:
+        safe_orig_title = html.escape(str(self.orig_title or "Original"), quote=True)
+        safe_rev_title = html.escape(str(self.rev_title or "Revised"), quote=True)
+
+        norm_orig = self._sanitize_diff_text(self.orig_text)
+        norm_rev = self._sanitize_diff_text(self.rev_text)
+        orig_lines = norm_orig.splitlines()
+        rev_lines = norm_rev.splitlines()
+
+        total_chars = len(norm_orig) + len(norm_rev)
+        max_lines = max(len(orig_lines), len(rev_lines))
+
+        if norm_orig == norm_rev:
+            table_html = (
+                '<table class="diff" cellspacing="0" cellpadding="0"><tbody>'
+                f'<tr><th class="diff_header">{safe_orig_title}</th>'
+                f'<th class="diff_header">{safe_rev_title}</th></tr>'
+                '<tr><td colspan="2"><i>No differences — both drafts are identical.</i></td></tr>'
+                '</tbody></table>'
+            )
+        elif max_lines > MAX_HTMLDIFF_LINES or total_chars > MAX_HTMLDIFF_CHARS:
+            notice = (
+                f"Large diff capped for responsiveness ({len(orig_lines):,} vs {len(rev_lines):,} lines, "
+                f"{total_chars:,} chars; showing compact unified diff up to {MAX_HTMLDIFF_LINES:,} lines)."
+            )
+            table_html = self._build_compact_unified_html(
+                orig_lines, rev_lines, safe_orig_title, safe_rev_title, notice
+            )
+        else:
+            use_context = max_lines > _DIFF_COMPACT_THRESHOLD_LINES
+            differ = difflib.HtmlDiff(wrapcolumn=None)
+            table_html = differ.make_table(
+                orig_lines,
+                rev_lines,
+                fromdesc=safe_orig_title,
+                todesc=safe_rev_title,
+                context=use_context,
+                numlines=3,
+            )
 
         theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
         t = get_theme_tokens(dark=self._is_dark_theme, mode=theme_mode)
@@ -833,8 +917,10 @@ class ManuscriptDiffViewer(QWidget):
 
     def set_diff(self, original_text: str, revised_text: str,
                  original_title: str = "Original", revised_title: str = "Revised") -> None:
-        self.orig_text = original_text
-        self.rev_text = revised_text
+        self.orig_text = original_text if original_text is not None else ""
+        self.rev_text = revised_text if revised_text is not None else ""
+        self._orig_loaded = True
+        self._rev_loaded = True
         self.orig_title = original_title
         self.rev_title = revised_title
         self._has_diff = True
@@ -851,8 +937,9 @@ class ManuscriptDiffViewer(QWidget):
         p, _ = QFileDialog.getOpenFileName(self, "Select Original Draft")
         if p:
             try:
-                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                with open(p, "r", encoding="utf-8-sig", errors="replace") as f:
                     self.orig_text = f.read()
+                self._orig_loaded = True
                 self.orig_title = self._display_filename(p)
                 self.btn_load_orig.setText(f"Original: {self.orig_title}")
                 if not self._has_diff:
@@ -865,8 +952,9 @@ class ManuscriptDiffViewer(QWidget):
         p, _ = QFileDialog.getOpenFileName(self, "Select Revised Draft")
         if p:
             try:
-                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                with open(p, "r", encoding="utf-8-sig", errors="replace") as f:
                     self.rev_text = f.read()
+                self._rev_loaded = True
                 self.rev_title = self._display_filename(p)
                 self.btn_load_rev.setText(f"Revised: {self.rev_title}")
                 if not self._has_diff:
@@ -876,7 +964,7 @@ class ManuscriptDiffViewer(QWidget):
                 QMessageBox.critical(self, "File Read Error", f"Could not read revised draft:\n{exc}")
 
     def _compare_files(self):
-        if self.orig_text and self.rev_text:
+        if (self._orig_loaded or self.orig_text) and (self._rev_loaded or self.rev_text):
             self.set_diff(
                 self.orig_text,
                 self.rev_text,

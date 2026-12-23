@@ -68,7 +68,12 @@ META_NS = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
 SVG_NS = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
 MANIFEST_NS = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
 
-_INVALID_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
+_INVALID_XML_CTRL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
+_MAX_ODT_IMAGE_BYTES = 50 * 1024 * 1024
+_ODT_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_ODT_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
 _SECTION_ORIENT_RE = re.compile(
     r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
@@ -112,11 +117,11 @@ def _normalize_odt_pagenum_fmt(raw_fmt: str) -> str:
 
 
 def _split_odt_pipe_row(raw_row: str) -> List[str]:
-    """Split a Markdown pipe-table row safely without breaking `[[diag:Row|Col]]`."""
+    """Split a Markdown pipe-table row safely without breaking `[[diag:Row|Col]]` or inline `` `code|pipes` ``."""
     inner = (raw_row or "").strip()
     if inner.startswith("|"):
         inner = inner[1:]
-    if inner.endswith("|"):
+    if inner.endswith("|") and not inner.endswith(r"\|"):
         inner = inner[:-1]
     cells: List[str] = []
     buf: List[str] = []
@@ -124,35 +129,112 @@ def _split_odt_pipe_row(raw_row: str) -> List[str]:
     n = len(inner)
     b_depth = 0
     c_depth = 0
+    in_code = False
     while i < n:
         ch = inner[i]
-        if ch == "\\" and i + 1 < n:
+        if ch == "\\" and not in_code and i + 1 < n:
             if inner[i + 1] == "|":
                 buf.append("|")
             else:
                 buf.append(inner[i : i + 2])
             i += 2
             continue
-        if ch == "[":
-            b_depth += 1
+        if ch == "`":
+            in_code = not in_code
             buf.append(ch)
-        elif ch == "]":
-            b_depth = max(0, b_depth - 1)
-            buf.append(ch)
-        elif ch == "{":
-            c_depth += 1
-            buf.append(ch)
-        elif ch == "}":
-            c_depth = max(0, c_depth - 1)
-            buf.append(ch)
-        elif ch == "|" and b_depth == 0 and c_depth == 0:
-            cells.append("".join(buf).strip())
-            buf = []
+            i += 1
+            continue
+        if not in_code:
+            if ch == "[":
+                b_depth += 1
+                buf.append(ch)
+            elif ch == "]":
+                b_depth = max(0, b_depth - 1)
+                buf.append(ch)
+            elif ch == "{":
+                c_depth += 1
+                buf.append(ch)
+            elif ch == "}":
+                c_depth = max(0, c_depth - 1)
+                buf.append(ch)
+            elif ch == "|" and b_depth == 0 and c_depth == 0:
+                cells.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
         else:
             buf.append(ch)
         i += 1
     cells.append("".join(buf).strip())
     return cells
+
+
+def _detect_odt_image_magic(raw: bytes, ext_low: str) -> bool:
+    """Validate that raw file bytes actually match the declared image extension."""
+    if not raw:
+        return False
+    if ext_low == ".png":
+        return raw.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext_low in (".jpg", ".jpeg"):
+        return raw.startswith(b"\xff\xd8\xff")
+    if ext_low == ".gif":
+        return raw.startswith((b"GIF87a", b"GIF89a"))
+    if ext_low == ".bmp":
+        return raw.startswith(b"BM")
+    if ext_low == ".webp":
+        return len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"
+    if ext_low == ".svg":
+        head = raw[:1024].lstrip()
+        return head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in raw[:2048])
+    return False
+
+
+def _sanitize_odt_svg_bytes(raw: bytes) -> Optional[bytes]:
+    """Strip DTD/XXE, <script>, <foreignObject>, on* handlers, and external href/url() from embedded SVG."""
+    try:
+        text = _INVALID_XML_CTRL_RE.sub("", raw.decode("utf-8", errors="replace"))
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
+            text = _ODT_SVG_DOCTYPE_RE.sub("", text)
+        root = ET.fromstring(text.encode("utf-8"))
+    except Exception as exc:
+        log_suppressed(_logger, "Rejected invalid SVG asset during ODT export", exc)
+        return None
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+    if _local(root.tag) != "svg":
+        return None
+    blocked = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+
+    def _clean(el: ET.Element) -> None:
+        for ch in list(el):
+            if _local(ch.tag) in blocked:
+                el.remove(ch)
+            else:
+                _clean(ch)
+        for ak in list(el.attrib):
+            lk = _local(ak)
+            val = _INVALID_XML_CTRL_RE.sub("", el.attrib[ak])
+            if lk.startswith("on"):
+                del el.attrib[ak]
+                continue
+            if lk in ("href", "src"):
+                compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
+                if compact.startswith("#") or re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
+                    el.attrib[ak] = val
+                else:
+                    del el.attrib[ak]
+                continue
+            if lk == "style" and _ODT_SVG_STYLE_EXT_URL_RE.search(val):
+                el.attrib[ak] = _ODT_SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
+                continue
+            el.attrib[ak] = val
+
+    _clean(root)
+    ET.register_namespace("", "http://www.w3.org/2000/svg")
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=False)
 
 
 def _clean_odt_diag_cell(cell_text: str) -> str:
@@ -520,11 +602,16 @@ class OdtExporter:
         output_path: str,
         base_dir: Optional[str] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
-        """Resolve a local Markdown image strictly inside `base_dir` / output root."""
+        """Resolve a local Markdown image strictly inside explicit `base_dir` (fail-closed when `base_dir is None`)."""
         cleaned = (raw_target or "").strip()
         if not cleaned or "\x00" in cleaned:
             return None, None
         if cleaned.lower().startswith(_REMOTE_URI_PREFIXES):
+            return None, None
+
+        # Fail closed on local image filesystem reads when no explicit base_dir root was granted (blocks LFI)
+        if not base_dir:
+            _logger.warning("Blocked local image read during ODT export with base_dir=None: %r", raw_target)
             return None, None
 
         norm_slashes = cleaned.replace("\\", "/")
@@ -533,50 +620,30 @@ class OdtExporter:
             _logger.warning("Blocked parent-traversal image path during ODT export: %r", raw_target)
             return None, None
 
-        out_root = os.path.realpath(os.path.dirname(os.path.abspath(output_path)))
-        if base_dir:
-            allowed_roots = [os.path.realpath(os.path.abspath(base_dir))]
-        else:
-            allowed_roots = [out_root]
-            cwd_root = os.path.realpath(os.getcwd())
-            if cwd_root not in allowed_roots:
-                allowed_roots.append(cwd_root)
-
+        real_root = os.path.realpath(os.path.abspath(base_dir))
         is_abs = os.path.isabs(cleaned) or bool(re.match(r"^[A-Za-z]:", cleaned))
-        roots_to_check = [allowed_roots[0]] if is_abs else allowed_roots
-
-        matched_cand: Optional[str] = None
-        matched_root: Optional[str] = None
-        for root in roots_to_check:
-            cand = cleaned if is_abs else os.path.join(root, norm_slashes)
-            if not _is_within_root(cand, root):
-                continue
-            if os.path.isfile(cand):
-                matched_cand = cand
-                matched_root = root
-                break
-
-        if not matched_cand or not matched_root:
+        cand = cleaned if is_abs else os.path.join(real_root, norm_slashes)
+        if not _is_within_root(cand, real_root) or not os.path.isfile(cand):
             return None, None
 
-        _, ext = os.path.splitext(matched_cand)
+        _, ext = os.path.splitext(cand)
         ext_low = ext.lower()
         if ext_low not in _SUPPORTED_IMAGE_EXTS:
             return None, None
 
-        real_primary = os.path.realpath(matched_cand)
+        real_primary = os.path.realpath(cand)
         if ext_low == ".svg":
             return real_primary, real_primary
 
-        sib_svg = os.path.splitext(matched_cand)[0] + ".svg"
-        if _is_within_root(sib_svg, matched_root) and os.path.isfile(sib_svg):
+        sib_svg = os.path.splitext(cand)[0] + ".svg"
+        if _is_within_root(sib_svg, real_root) and os.path.isfile(sib_svg):
             return real_primary, os.path.realpath(sib_svg)
 
         return real_primary, None
 
     @classmethod
     def _validate_archive_safety(cls, zf: zipfile.ZipFile) -> None:
-        """Enforce Zip-Slip path hygiene and metadata-level Zip-Bomb bounds on an `.odt` archive."""
+        """Enforce Zip-Slip path hygiene, symlink blocking, and Zip-Bomb bounds on an `.odt` archive."""
         infos = zf.infolist()
         if len(infos) > cls.MAX_ODT_FILES:
             raise ValueError(
@@ -588,6 +655,9 @@ class OdtExporter:
             raw_name = info.filename
             if "\x00" in raw_name:
                 raise ValueError(f"Unsafe NUL byte in ODT archive member: {raw_name!r}")
+            # Reject POSIX symlink entries inside archive
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                raise ValueError(f"Unsafe symlink entry in ODT archive: {raw_name!r}")
             norm_slashes = raw_name.replace("\\", "/")
             if norm_slashes.startswith("/") or re.match(r"^[A-Za-z]:", norm_slashes):
                 raise ValueError(f"Zip-Slip blocked (absolute archive path): {raw_name!r}")
@@ -607,7 +677,7 @@ class OdtExporter:
                 raise ValueError(
                     f"ODT archive uncompressed size exceeds safe total limit ({cls.MAX_ODT_TOTAL_BYTES} bytes)."
                 )
-            if info.file_size > 1024 * 1024 and info.compress_size > 0:
+            if info.file_size > 256 * 1024 and info.compress_size > 0:
                 ratio = info.file_size / float(info.compress_size)
                 if ratio > cls.MAX_ODT_COMPRESSION_RATIO:
                     raise ValueError(
@@ -620,8 +690,9 @@ class OdtExporter:
         zf: zipfile.ZipFile,
         member: str,
         max_bytes: Optional[int] = None,
+        total_budget: Optional[List[int]] = None,
     ) -> bytes:
-        """Stream-read an archive member enforcing a hard byte ceiling even on spoofed ZIP headers."""
+        """Stream-read an archive member enforcing hard byte, cumulative, and compression-ratio ceilings."""
         cap = cls.MAX_ODT_MEMBER_BYTES if max_bytes is None else int(max_bytes)
         info = zf.getinfo(member)
         if info.file_size > cap:
@@ -638,6 +709,17 @@ class OdtExporter:
                     raise ValueError(
                         f"ODT member {member!r} exceeded streaming decompression limit ({cap} bytes)."
                     )
+                if total_budget is not None:
+                    total_budget[0] += len(buf)
+                    if total_budget[0] > cls.MAX_ODT_TOTAL_BYTES:
+                        raise ValueError(
+                            f"ODT archive exceeded cumulative decompression limit ({cls.MAX_ODT_TOTAL_BYTES} bytes)."
+                        )
+                if total > 256 * 1024 and info.compress_size > 0:
+                    if (total / float(info.compress_size)) > cls.MAX_ODT_COMPRESSION_RATIO:
+                        raise ValueError(
+                            f"Zip-Bomb suspected during streaming read of ODT member {member!r}."
+                        )
                 chunks.append(buf)
         return b"".join(chunks)
 
@@ -978,6 +1060,8 @@ class OdtExporter:
         """Export Markdown text to a valid OASIS ODF 1.2 `.odt` archive written atomically."""
         if not output_path or not str(output_path).strip():
             raise ValueError("Output path must not be empty.")
+        if os.path.isdir(output_path):
+            raise ValueError(f"Output path is a directory: {output_path!r}")
         if not output_path.lower().endswith(".odt"):
             output_path = f"{output_path}.odt"
 
@@ -1309,9 +1393,13 @@ class OdtExporter:
         def _emit_table(raw_rows: List[str]) -> None:
             nonlocal pending_orient_switch, pending_pagenum_switch, pending_titlepage, uses_titlepage
             parsed_rows: List[List[str]] = []
-            for r in raw_rows:
+            for raw_idx, r in enumerate(raw_rows):
                 cells = [_clean_odt_diag_cell(c) for c in _split_odt_pipe_row(r)]
-                if cells and all(_TABLE_SEP_CELL_RE.match(c) or set(c).issubset({"-", ":", " "}) for c in cells):
+                if (
+                    raw_idx == 1
+                    and cells
+                    and all(_TABLE_SEP_CELL_RE.match(c) or set(c).issubset({"-", ":", " "}) for c in cells)
+                ):
                     continue
                 if cells:
                     parsed_rows.append(cells)
@@ -1393,13 +1481,26 @@ class OdtExporter:
         def _add_picture_part(src_path: str, prefix: str = "img") -> Optional[str]:
             if not src_path or not os.path.isfile(src_path):
                 return None
-            with open(src_path, "rb") as fh:
-                raw = fh.read()
-            if not raw:
-                return None
             ext = os.path.splitext(src_path)[1].lower()
             if ext not in _EXT_TO_MEDIA_TYPE:
                 return None
+            try:
+                if os.path.getsize(src_path) > _MAX_ODT_IMAGE_BYTES:
+                    return None
+                with open(src_path, "rb") as fh:
+                    raw = fh.read(_MAX_ODT_IMAGE_BYTES + 1)
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed reading ODT image asset {src_path!r}", exc)
+                return None
+            if not raw or len(raw) > _MAX_ODT_IMAGE_BYTES:
+                return None
+            if not _detect_odt_image_magic(raw, ext):
+                return None
+            if ext == ".svg":
+                san = _sanitize_odt_svg_bytes(raw)
+                if not san:
+                    return None
+                raw = san
             img_counter[0] += 1
             arc_name = f"Pictures/{prefix}_{img_counter[0]:03d}{ext}"
             pictures_bytes[arc_name] = raw
@@ -1765,7 +1866,16 @@ class OdtExporter:
                 for arc_path, img_bytes in pictures_bytes.items():
                     zf.writestr(arc_path, img_bytes, compress_type=zipfile.ZIP_DEFLATED)
 
-            atomic_write_bytes(output_path, buf.getvalue())
+            # Verify-before-overwrite: check ZIP CRC integrity and parse every core XML part before replacing disk file
+            odt_payload = buf.getvalue()
+            with zipfile.ZipFile(io.BytesIO(odt_payload), "r") as check_zf:
+                bad_member = check_zf.testzip()
+                if bad_member is not None:
+                    raise ValueError(f"Generated ODT failed ZIP integrity check on member: {bad_member}")
+                for xml_part in ("META-INF/manifest.xml", "meta.xml", "styles.xml", "content.xml"):
+                    ET.fromstring(check_zf.read(xml_part))
+
+            atomic_write_bytes(output_path, odt_payload)
             return output_path
         finally:
             try:
@@ -1970,9 +2080,15 @@ class OdtExporter:
                 elif tag == f"{{{TEXT_NS}}}note":
                     cit_el = child.find(f"{{{TEXT_NS}}}note-citation")
                     body_el = child.find(f"{{{TEXT_NS}}}note-body")
-                    lbl = ("".join(cit_el.itertext()).strip() if cit_el is not None else "") or str(len(footnotes_out) + 1)
+                    raw_lbl = ("".join(cit_el.itertext()).strip() if cit_el is not None else "") or str(len(footnotes_out) + 1)
                     note_txt = "".join(body_el.itertext()).strip() if body_el is not None else ""
+                    lbl = raw_lbl
                     if note_txt:
+                        if lbl in footnotes_out and footnotes_out[lbl] != note_txt:
+                            suffix = 2
+                            while f"{raw_lbl}-{suffix}" in footnotes_out:
+                                suffix += 1
+                            lbl = f"{raw_lbl}-{suffix}"
                         footnotes_out[lbl] = note_txt
                     pieces.append(f"[^{lbl}]")
                 elif tag == f"{{{OFFICE_NS}}}annotation":
@@ -2014,15 +2130,22 @@ class OdtExporter:
             names = set(zf.namelist())
             if "content.xml" not in names:
                 raise ValueError("Invalid ODT format: content.xml missing")
-            content_bytes = cls._read_zip_member_streaming(zf, "content.xml")
+            total_budget = [0]
+            content_bytes = cls._read_zip_member_streaming(zf, "content.xml", total_budget=total_budget)
             styles_bytes = (
-                cls._read_zip_member_streaming(zf, "styles.xml")
+                cls._read_zip_member_streaming(zf, "styles.xml", total_budget=total_budget)
                 if "styles.xml" in names
                 else None
             )
 
         content_root = ET.fromstring(content_bytes)
-        styles_root = ET.fromstring(styles_bytes) if styles_bytes else None
+        styles_root: Optional[ET.Element] = None
+        if styles_bytes:
+            try:
+                styles_root = ET.fromstring(styles_bytes)
+            except ET.ParseError as exc:
+                log_suppressed(_logger, f"Corrupt styles.xml in {odt_path!r}; continuing with defaults", exc)
+                styles_root = None
         style_maps = cls._resolve_odt_style_maps(content_root, styles_root)
 
         body_text = content_root.find(f".//{{{OFFICE_NS}}}body/{{{OFFICE_NS}}}text")
@@ -2070,88 +2193,116 @@ class OdtExporter:
                 cur = style_maps["style_parent"].get(cur, "")
             return False
 
-        for child in body_text:
-            tag = child.tag
-            if tag == f"{{{TEXT_NS}}}h":
-                sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
-                _maybe_switch_orientation(sname)
-                raw_lvl = child.get(f"{{{TEXT_NS}}}outline-level") or "1"
-                lvl = max(1, min(6, int(raw_lvl))) if raw_lvl.isdigit() else 1
-                txt = cls._extract_odf_inline_markdown(
-                    child, style_maps, footnotes_out, is_heading=True
-                ).strip()
-                if txt:
-                    md_blocks.append(f"{'#' * lvl} {txt}")
+        def _extract_list_lines(list_el: ET.Element, depth: int = 0) -> List[str]:
+            lname = list_el.get(f"{{{TEXT_NS}}}style-name") or ""
+            is_ordered = style_maps["list_style_ordered"].get(
+                lname, "number" in lname.lower()
+            )
+            indent = "  " * min(depth, 6)
+            out_l: List[str] = []
+            for idx_li, li in enumerate(list_el.findall(f"./{{{TEXT_NS}}}list-item"), 1):
+                p_parts = [
+                    cls._extract_odf_inline_markdown(p_el, style_maps, footnotes_out).strip()
+                    for p_el in li.findall(f"./{{{TEXT_NS}}}p")
+                ]
+                item_txt = " ".join(p for p in p_parts if p).strip()
+                if item_txt:
+                    prefix = f"{idx_li}. " if is_ordered else "- "
+                    out_l.append(f"{indent}{prefix}{item_txt}")
+                for nested in li.findall(f"./{{{TEXT_NS}}}list"):
+                    out_l.extend(_extract_list_lines(nested, depth + 1))
+            return out_l
 
-            elif tag == f"{{{TEXT_NS}}}p":
-                sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
-                _maybe_switch_orientation(sname)
-                if sname == "P_PageBreak":
-                    md_blocks.append("---pagebreak---")
-                    continue
-                is_code = _is_style_or_parent(sname, ("Preformatted_20_Text", "MW_CodeBlock"))
-                is_quote = _is_style_or_parent(sname, ("Quotations", "MW_Blockquote"))
-                if is_code:
-                    raw_code = cls._extract_odf_inline_markdown(
-                        child, style_maps, footnotes_out, is_code_block=True
-                    )
-                    if raw_code.strip():
-                        md_blocks.append(f"```\n{raw_code.rstrip()}\n```")
-                    continue
-                txt = cls._extract_odf_inline_markdown(child, style_maps, footnotes_out).strip()
-                if not txt:
-                    continue
-                if sname == "Title":
-                    md_blocks.append(f"# {txt}")
-                elif is_quote:
-                    md_blocks.append(f"> {txt}")
-                else:
-                    md_blocks.append(txt)
+        def _process_container(container: ET.Element, depth: int = 0) -> None:
+            if depth > 16:
+                return
+            for child in container:
+                tag = child.tag
+                if tag == f"{{{TEXT_NS}}}section":
+                    _process_container(child, depth + 1)
+                elif tag == f"{{{TEXT_NS}}}h":
+                    sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
+                    _maybe_switch_orientation(sname)
+                    raw_lvl = child.get(f"{{{TEXT_NS}}}outline-level") or "1"
+                    lvl = max(1, min(6, int(raw_lvl))) if raw_lvl.isdigit() else 1
+                    txt = cls._extract_odf_inline_markdown(
+                        child, style_maps, footnotes_out, is_heading=True
+                    ).strip()
+                    if txt:
+                        md_blocks.append(f"{'#' * lvl} {txt}")
 
-            elif tag == f"{{{TEXT_NS}}}list":
-                lname = child.get(f"{{{TEXT_NS}}}style-name") or ""
-                is_ordered = style_maps["list_style_ordered"].get(
-                    lname, "number" in lname.lower()
-                )
-                l_lines: List[str] = []
-                for idx_li, li in enumerate(child.findall(f"./{{{TEXT_NS}}}list-item"), 1):
-                    p_parts = [
-                        cls._extract_odf_inline_markdown(p_el, style_maps, footnotes_out).strip()
-                        for p_el in li.findall(f"./{{{TEXT_NS}}}p")
-                    ]
-                    item_txt = " ".join(p for p in p_parts if p).strip()
-                    if item_txt:
-                        prefix = f"{idx_li}. " if is_ordered else "- "
-                        l_lines.append(f"{prefix}{item_txt}")
-                if l_lines:
-                    md_blocks.append("\n".join(l_lines))
+                elif tag == f"{{{TEXT_NS}}}p":
+                    sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
+                    _maybe_switch_orientation(sname)
+                    if sname == "P_PageBreak":
+                        md_blocks.append("---pagebreak---")
+                        continue
+                    is_code = _is_style_or_parent(sname, ("Preformatted_20_Text", "MW_CodeBlock"))
+                    is_quote = _is_style_or_parent(sname, ("Quotations", "MW_Blockquote"))
+                    if is_code:
+                        raw_code = cls._extract_odf_inline_markdown(
+                            child, style_maps, footnotes_out, is_code_block=True
+                        )
+                        if raw_code.strip():
+                            md_blocks.append(f"```\n{raw_code.rstrip()}\n```")
+                        continue
+                    txt = cls._extract_odf_inline_markdown(child, style_maps, footnotes_out).strip()
+                    if not txt:
+                        continue
+                    if sname == "Title":
+                        md_blocks.append(f"# {txt}")
+                    elif is_quote:
+                        md_blocks.append(f"> {txt}")
+                    else:
+                        md_blocks.append(txt)
 
-            elif tag == f"{{{TABLE_NS}}}table":
-                tstyle = child.get(f"{{{TABLE_NS}}}style-name") or ""
-                _maybe_switch_orientation(tstyle)
-                all_rows: List[ET.Element] = []
-                for sub in child:
-                    if sub.tag == f"{{{TABLE_NS}}}table-header-rows":
-                        all_rows.extend(sub.findall(f"./{{{TABLE_NS}}}table-row"))
-                    elif sub.tag == f"{{{TABLE_NS}}}table-row":
-                        all_rows.append(sub)
-                t_lines: List[str] = []
-                for r_idx, row in enumerate(all_rows):
-                    cells: List[str] = []
-                    for cell in row.findall(f"./{{{TABLE_NS}}}table-cell"):
-                        cell_ps = [
-                            cls._extract_odf_inline_markdown(
-                                cp, style_maps, footnotes_out, is_heading=(r_idx == 0)
-                            ).strip()
-                            for cp in cell.findall(f"./{{{TEXT_NS}}}p")
-                        ]
-                        cells.append(" ".join(cp for cp in cell_ps if cp).replace("\n", " ").strip())
-                    if cells:
-                        t_lines.append("| " + " | ".join(cells) + " |")
-                        if r_idx == 0:
-                            t_lines.append("| " + " | ".join(["---"] * len(cells)) + " |")
-                if t_lines:
-                    md_blocks.append("\n".join(t_lines))
+                elif tag == f"{{{TEXT_NS}}}list":
+                    l_lines = _extract_list_lines(child, depth=0)
+                    if l_lines:
+                        md_blocks.append("\n".join(l_lines))
+
+                elif tag == f"{{{TABLE_NS}}}table":
+                    tstyle = child.get(f"{{{TABLE_NS}}}style-name") or ""
+                    _maybe_switch_orientation(tstyle)
+                    all_rows: List[ET.Element] = []
+                    for sub in child:
+                        if sub.tag == f"{{{TABLE_NS}}}table-header-rows":
+                            all_rows.extend(sub.findall(f"./{{{TABLE_NS}}}table-row"))
+                        elif sub.tag == f"{{{TABLE_NS}}}table-row":
+                            all_rows.append(sub)
+                    t_lines: List[str] = []
+                    for r_idx, row in enumerate(all_rows):
+                        cells: List[str] = []
+                        for cell in row:
+                            if cell.tag not in (
+                                f"{{{TABLE_NS}}}table-cell",
+                                f"{{{TABLE_NS}}}covered-table-cell",
+                            ):
+                                continue
+                            raw_rep = cell.get(f"{{{TABLE_NS}}}number-columns-repeated") or "1"
+                            rep = max(1, min(64, int(raw_rep))) if raw_rep.isdigit() else 1
+                            if cell.tag == f"{{{TABLE_NS}}}covered-table-cell":
+                                cell_txt = ""
+                            else:
+                                cell_ps = [
+                                    cls._extract_odf_inline_markdown(
+                                        cp, style_maps, footnotes_out, is_heading=(r_idx == 0)
+                                    ).strip()
+                                    for cp in cell.findall(f"./{{{TEXT_NS}}}p")
+                                ]
+                                cell_txt = " ".join(cp for cp in cell_ps if cp).replace("\n", " ").strip()
+                            # Avoid trailing empty repetition explosion on LibreOffice default repeated empty cells
+                            if not cell_txt and rep > 8:
+                                rep = 1
+                            cells.extend([cell_txt] * rep)
+                        if cells:
+                            t_lines.append("| " + " | ".join(cells) + " |")
+                            if r_idx == 0:
+                                t_lines.append("| " + " | ".join(["---"] * len(cells)) + " |")
+                    if t_lines:
+                        md_blocks.append("\n".join(t_lines))
+
+        _process_container(body_text)
 
         if footnotes_out:
             fn_lines = [f"[^{lbl}]: {body}" for lbl, body in footnotes_out.items()]

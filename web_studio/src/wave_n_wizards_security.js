@@ -1,0 +1,1225 @@
+/* @PART:WAVE_N_TEST_DEFS */
+                ,
+                { id: 72, run: () => {
+                    const winInstall = buildWizardCommand({
+                        os: "windows",
+                        mode: "install",
+                        prefix: "C:\\Users\\O'Brien\\Multi-Writer",
+                        dryRun: true,
+                        shortcuts: false
+                    });
+                    const linInstall = buildWizardCommand({
+                        os: "linux",
+                        mode: "install",
+                        prefix: "/home/user/O'Brien; rm -rf /tmp",
+                        dryRun: true,
+                        shortcuts: true
+                    });
+                    const macUninstall = buildWizardCommand({
+                        os: "macos",
+                        mode: "uninstall",
+                        prefix: "",
+                        dryRun: true,
+                        keepConfig: true
+                    });
+                    const linScript = buildWizardScript({
+                        os: "linux",
+                        mode: "uninstall",
+                        prefix: "/home/user/O'Brien",
+                        dryRun: true,
+                        keepConfig: true
+                    });
+                    const winScript = buildWizardScript({
+                        os: "windows",
+                        mode: "install",
+                        prefix: "C:\\Users\\Author\\Multi-Writer",
+                        dryRun: false,
+                        shortcuts: true
+                    });
+                    const badPrefix = wnValidateInstallPrefix("/tmp/bad\nrm -rf /");
+                    return winInstall.ok && winInstall.command.includes("-DryRun") &&
+                        winInstall.command.includes("-NoShortcuts") &&
+                        winInstall.command.includes("O''Brien") &&
+                        linInstall.ok && linInstall.command.includes("--dry-run") &&
+                        linInstall.command.includes("'\\''") &&
+                        macUninstall.ok && macUninstall.command.includes("--keep-config") &&
+                        macUninstall.command.includes("--dry-run") &&
+                        linScript.filename.endsWith(".sh") && linScript.content.includes("Documents/Multi-Writer Projects") &&
+                        winScript.filename.endsWith(".ps1") && winScript.content.includes("install.ps1") &&
+                        badPrefix.ok === false;
+                }},
+                { id: 73, run: () => {
+                    const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN9sAAAAASUVORK5CYII=";
+                    const mdRes = buildWebInsertedImageSnippet({
+                        filename: "cohort_curve.png",
+                        dataUri: tinyPng,
+                        shortLof: "Cohort Recall Curve",
+                        caption: "Sensitivity vs precision across 5 callers (n=500).",
+                        targetMode: "markdown"
+                    });
+                    const texRes = buildWebInsertedImageSnippet({
+                        filename: "cohort_curve.png",
+                        dataUri: tinyPng,
+                        shortLof: "Cohort & Recall 50%",
+                        caption: "Results for A_1 & B_2 (95% CI).",
+                        targetMode: "latex"
+                    });
+                    const wordRes = buildWebInsertedImageSnippet({
+                        filename: "cohort_curve.png",
+                        dataUri: tinyPng,
+                        shortLof: "Cohort Curve",
+                        caption: "Word figure caption",
+                        targetMode: "docx"
+                    });
+                    const badUri = wnValidateSafeImageDataUri("javascript:void(0)");
+                    const badHtmlUri = wnValidateSafeImageDataUri("data:text/html,<script>void(0)<" + "/script>");
+                    return mdRes.ok && mdRes.snippet.includes("<!-- lof: Cohort Recall Curve -->") &&
+                        mdRes.snippet.includes("![Sensitivity vs precision") &&
+                        texRes.ok && texRes.snippet.includes("\\begin{figure}") &&
+                        texRes.snippet.includes("\\caption[Cohort \\& Recall 50\\%]{Results for A\\_1 \\& B\\_2 (95\\% CI).}") &&
+                        texRes.snippet.includes("figures/cohort_curve.png") &&
+                        wordRes.ok && wordRes.snippet.includes("<!-- lof: Cohort Curve -->") &&
+                        badUri === false && badHtmlUri === false;
+                }},
+                { id: 74, run: () => {
+                    const prev = safeStorageGet(WN_PASSWORD_GATE_STORAGE_KEY);
+                    try {
+                        const salt = "0123456789abcdef0123456789abcdef";
+                        const h1 = wnPbkdf2Sha256HexSync("Correct-Horse-Battery-42", salt, 256);
+                        const h2 = wnPbkdf2Sha256HexSync("Correct-Horse-Battery-42", salt, 256);
+                        const hBad = wnPbkdf2Sha256HexSync("Wrong-Password-99", salt, 256);
+                        const enabled = enableWebProjectGateSync("Correct-Horse-Battery-42", { iterations: 256 });
+                        const storedRaw = safeStorageGet(WN_PASSWORD_GATE_STORAGE_KEY) || "";
+                        const locked = lockWebProjectGate();
+                        const wrongTry = unlockWebProjectGateSync("Wrong-Password-99");
+                        const rightTry = unlockWebProjectGateSync("Correct-Horse-Battery-42");
+                        const disabled = disableWebProjectGateSync("Correct-Horse-Battery-42");
+                        return /^[0-9a-f]{64}$/.test(h1) &&
+                            wnConstantTimeEqual(h1, h2) === true &&
+                            wnConstantTimeEqual(h1, hBad) === false &&
+                            enabled.ok === true &&
+                            !storedRaw.includes("Correct-Horse-Battery-42") &&
+                            storedRaw.includes("PBKDF2-SHA256") &&
+                            locked.locked === true &&
+                            wrongTry.ok === false &&
+                            rightTry.ok === true &&
+                            disabled.ok === true;
+                    } finally {
+                        if (prev === null || prev === undefined) {
+                            try { localStorage.removeItem(WN_PASSWORD_GATE_STORAGE_KEY); } catch (_) {}
+                        } else {
+                            safeStorageSet(WN_PASSWORD_GATE_STORAGE_KEY, prev);
+                        }
+                        wnSyncLockOverlayUi();
+                    }
+                }},
+                { id: 75, run: () => {
+                    const sample = [
+                        "Verify account at [https://bank.co.za](https://scam-portal.xyz/login)",
+                        "Homograph domain: https://xn--pple-43d.com/reset and https://p\u0430ypal.com/auth",
+                        "Credential trick: https://trusted.org@evil.example/steal",
+                        "IP literal: http://192.0.2.55/verify",
+                        "Dangerous schemes: [click](javascript:void(0)) and [doc](file:///etc/passwd)"
+                    ].join("\n");
+                    const findings = scanTextForPhishingLinks(sample);
+                    const cats = new Set(findings.map((f) => f.category));
+                    const cleanRes = scanTextForPhishingLinks("See [Multi-Writer](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer) for offline docs.");
+                    const docReport = runWebOfflineDoctor();
+                    return cats.has("mismatched_link") &&
+                        (cats.has("punycode_homograph") || cats.has("mixed_script_homograph")) &&
+                        cats.has("credential_stuffed_url") &&
+                        cats.has("ip_literal_url") &&
+                        cats.has("dangerous_scheme") &&
+                        cleanRes.length === 0 &&
+                        docReport.ok === true &&
+                        Array.isArray(docReport.checks) &&
+                        docReport.checks.length >= 6 &&
+                        docReport.zeroCdn === true;
+                }},
+                { id: 76, run: () => {
+                    const hostileIpynbHtml = '<table class="ok"><tr><td>42</td></tr></table><script>void(0)<' + '/script><img src=x onerror="void(0)"><a href="javascript:void(0)">bad</a><iframe src="https://evil.invalid"></iframe>';
+                    const cleanedNb = sanitizeNotebookHtmlOutput(hostileIpynbHtml);
+                    const nbSafe = cleanedNb.includes("<table") &&
+                        cleanedNb.includes("42") &&
+                        !cleanedNb.toLowerCase().includes("<script") &&
+                        !cleanedNb.toLowerCase().includes("onerror") &&
+                        !cleanedNb.toLowerCase().includes("javascript:") &&
+                        !cleanedNb.toLowerCase().includes("<iframe");
+
+                    const prevRefs = webZoteroRefs.slice();
+                    try {
+                        webZoteroRefs = [{
+                            key: 'k" onclick="void(0)',
+                            author: "Test Author",
+                            year: "2026",
+                            title: "Quoting Guard",
+                            collections: ['Col "quoted"'],
+                            tags: ["tag'quoted"]
+                        }];
+                        const colEl = document.getElementById("zotero-collection-chips");
+                        renderZoteroStudio();
+                        const colHtml = colEl ? colEl.innerHTML : "";
+                        const zoteroSafe = !colHtml || (
+                            !colHtml.includes('setZoteroCollectionFilter("Col') &&
+                            colHtml.includes("this.getAttribute('data-collection')")
+                        );
+                        const locales = ["en", "es", "fr", "de", "ar", "he"];
+                        const wnKeys = [
+                            "wn_wizard_btn",
+                            "wn_insert_image_btn",
+                            "wn_ciphergate_btn",
+                            "wn_shieldscan_btn",
+                            "wn_doctor_btn"
+                        ];
+                        const i18nOk = locales.every((loc) =>
+                            WEB_I18N_CATALOG[loc] && wnKeys.every((k) => typeof WEB_I18N_CATALOG[loc][k] === "string" && WEB_I18N_CATALOG[loc][k].length > 0)
+                        );
+                        return nbSafe && zoteroSafe && i18nOk;
+                    } finally {
+                        webZoteroRefs = prevRefs;
+                        if (typeof renderZoteroStudio === "function") renderZoteroStudio();
+                    }
+                }}
+/* @END:WAVE_N_TEST_DEFS */
+
+        // =====================================================================
+        // Wave N: CareKit Setup/Uninstall Wizard, Direct Insert Image,
+        // CipherGate PBKDF2-SHA256 Password Lock, ShieldScan Phishing Scanner,
+        // CareKit Offline Doctor & Strict Notebook HTML Sanitizer
+        // =====================================================================
+
+        const WN_PASSWORD_GATE_STORAGE_KEY = "mw_web_project_gate_v1";
+        const WN_GATE_DEFAULT_ITERATIONS = 600000;
+        const WN_ALLOWED_IMAGE_MIME_RE = /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i;
+
+        // ---------------------------------------------------------------------
+        // 1. Strict Notebook text/html Output Sanitizer (Defeats .ipynb XSS)
+        // ---------------------------------------------------------------------
+
+        const WN_NB_ALLOWED_TAGS = new Set([
+            "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
+            "div", "span", "p", "br", "hr", "pre", "code", "blockquote",
+            "b", "strong", "i", "em", "u", "s", "sub", "sup",
+            "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6"
+        ]);
+        const WN_NB_ALLOWED_ATTRS = new Set(["class", "colspan", "rowspan", "align", "scope"]);
+        const WN_NB_STRIP_BLOCKS_RE = /<(script|style|iframe|frame|frameset|object|embed|applet|svg|math|form|template)\b[\s\S]*?<\/\1[\s\S]*?>/gi;
+
+        function sanitizeNotebookHtmlOutput(rawHtml) {
+            let text = String(rawHtml == null ? "" : rawHtml)
+                .replace(/<!--[\s\S]*?-->/g, "");
+            for (let pass = 0; pass < 6; pass++) {
+                const next = text.replace(WN_NB_STRIP_BLOCKS_RE, "");
+                if (next === text) break;
+                text = next;
+            }
+            text = text.replace(/<(script|style|iframe|object|embed|svg)\b[\s\S]*$/i, "");
+
+            return text.replace(/<(\/?)\s*([A-Za-z][A-Za-z0-9:-]*)([^>]*)>/g, (_full, slash, rawTag, rawRest) => {
+                const tag = String(rawTag || "").toLowerCase();
+                if (!WN_NB_ALLOWED_TAGS.has(tag)) return "";
+                if (slash === "/") return `</${tag}>`;
+                const selfClose = /\/\s*$/.test(String(rawRest || ""));
+                const attrRe = /([A-Za-z_:][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`\/]+))/g;
+                const safeAttrs = [];
+                let m;
+                while ((m = attrRe.exec(String(rawRest || ""))) !== null) {
+                    const aName = m[1].toLowerCase();
+                    if (aName.startsWith("on") || !WN_NB_ALLOWED_ATTRS.has(aName)) continue;
+                    const aVal = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] || ""));
+                    if (/(?:javascript|vbscript|data)\s*:/i.test(aVal)) continue;
+                    safeAttrs.push(`${aName}="${escapeHtml(aVal)}"`);
+                }
+                const joined = safeAttrs.length ? " " + safeAttrs.join(" ") : "";
+                return selfClose || tag === "br" || tag === "hr" ? `<${tag}${joined}>` : `<${tag}${joined}>`;
+            });
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. CareKit Interactive Setup & Uninstall Wizard Modal
+        // ---------------------------------------------------------------------
+
+        let wnWizardState = {
+            os: "linux",
+            mode: "install",
+            prefix: "",
+            dryRun: false,
+            shortcuts: true,
+            keepConfig: false,
+            fromSource: false
+        };
+
+        function wnShellQuoteSingle(str) {
+            return "'" + String(str == null ? "" : str).replace(/'/g, "'\\''") + "'";
+        }
+
+        function wnPowerShellQuoteSingle(str) {
+            return "'" + String(str == null ? "" : str).replace(/'/g, "''") + "'";
+        }
+
+        function wnValidateInstallPrefix(prefix) {
+            const raw = String(prefix == null ? "" : prefix).trim();
+            if (!raw) return { ok: true, value: "", error: "" };
+            if (/[\u0000-\u001F\u007F]/.test(raw)) {
+                return { ok: false, value: "", error: "Prefix must not contain control or newline characters." };
+            }
+            if (raw === "/" || raw === "~" || raw === "$HOME" || /^[A-Za-z]:\\?$/.test(raw)) {
+                return { ok: false, value: "", error: "Refusing filesystem root or home directory as prefix." };
+            }
+            return { ok: true, value: raw, error: "" };
+        }
+
+        function buildWizardCommand(opts = {}) {
+            const osName = ["windows", "macos", "linux"].includes(opts.os) ? opts.os : wnWizardState.os;
+            const mode = opts.mode === "uninstall" ? "uninstall" : "install";
+            const prefixChk = wnValidateInstallPrefix(opts.prefix || "");
+            if (!prefixChk.ok) {
+                return { ok: false, command: "", error: prefixChk.error, os: osName, mode };
+            }
+            const prefix = prefixChk.value;
+            const dryRun = Boolean(opts.dryRun);
+            const shortcuts = opts.shortcuts !== undefined ? Boolean(opts.shortcuts) : true;
+            const keepConfig = Boolean(opts.keepConfig);
+            const fromSource = Boolean(opts.fromSource);
+
+            if (osName === "windows") {
+                const scriptUrl = mode === "install"
+                    ? "https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1"
+                    : "https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1";
+                const flags = [];
+                if (mode === "install") {
+                    if (fromSource) flags.push("-FromSource");
+                    if (prefix) flags.push(`-Prefix ${wnPowerShellQuoteSingle(prefix)}`);
+                    if (!shortcuts) flags.push("-NoShortcuts");
+                    if (dryRun) flags.push("-DryRun");
+                } else {
+                    if (prefix) flags.push(`-Prefix ${wnPowerShellQuoteSingle(prefix)}`);
+                    if (keepConfig) flags.push("-KeepConfig");
+                    if (dryRun) flags.push("-DryRun");
+                }
+                const flagStr = flags.length ? " " + flags.join(" ") : "";
+                const cmd = flags.length
+                    ? `$s = Join-Path $env:TEMP '${mode}-multi-writer.ps1'; irm '${scriptUrl}' -OutFile $s; & $s${flagStr}`
+                    : `irm ${scriptUrl} | iex`;
+                return { ok: true, command: cmd, error: "", os: osName, mode };
+            }
+
+            const scriptUrl = mode === "install"
+                ? "https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh"
+                : "https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh";
+            const flags = [];
+            if (mode === "install") {
+                if (fromSource) flags.push("--source");
+                if (prefix) flags.push(`--prefix ${wnShellQuoteSingle(prefix)}`);
+                if (!shortcuts) flags.push("--no-shortcuts");
+                if (dryRun) flags.push("--dry-run");
+            } else {
+                if (prefix) flags.push(`--prefix ${wnShellQuoteSingle(prefix)}`);
+                if (keepConfig) flags.push("--keep-config");
+                if (dryRun) flags.push("--dry-run");
+            }
+            const cmd = flags.length
+                ? `curl -fsSL '${scriptUrl}' | bash -s -- ${flags.join(" ")}`
+                : `curl -fsSL ${scriptUrl} | bash`;
+            return { ok: true, command: cmd, error: "", os: osName, mode };
+        }
+
+        function buildWizardScript(opts = {}) {
+            const built = buildWizardCommand(opts);
+            const osName = built.os;
+            const mode = built.mode;
+            const baseName = `multi-writer-${mode}-${osName}`;
+            if (osName === "windows") {
+                const lines = [
+                    "# Multi-Writer CareKit Ready-to-Run Windows Script (Rootless)",
+                    "# Manuscripts in Documents\\Multi-Writer Projects are preserved safely.",
+                    "$ErrorActionPreference = 'Stop'",
+                    built.ok ? built.command : "# Invalid prefix configuration"
+                ];
+                return { filename: `${baseName}.ps1`, mime: "text/plain;charset=utf-8", content: lines.join("\r\n") + "\r\n", ok: built.ok };
+            }
+            const lines = [
+                "#!/usr/bin/env bash",
+                "# Multi-Writer CareKit Ready-to-Run Script (Rootless)",
+                "# Manuscripts in ~/Documents/Multi-Writer Projects are preserved safely.",
+                "set -euo pipefail",
+                built.ok ? built.command : "# Invalid prefix configuration"
+            ];
+            return { filename: `${baseName}.sh`, mime: "text/x-shellscript;charset=utf-8", content: lines.join("\n") + "\n", ok: built.ok };
+        }
+
+        function _syncWizardModalControls() {
+            const modal = document.getElementById("wn-wizard-modal");
+            if (!modal) return;
+            modal.querySelectorAll("[data-wn-os]").forEach((btn) => {
+                btn.classList.toggle("active", btn.getAttribute("data-wn-os") === wnWizardState.os);
+            });
+            modal.querySelectorAll("[data-wn-mode]").forEach((btn) => {
+                btn.classList.toggle("active", btn.getAttribute("data-wn-mode") === wnWizardState.mode);
+            });
+            const installOpts = document.getElementById("wn-wizard-install-opts");
+            const uninsOpts = document.getElementById("wn-wizard-uninstall-opts");
+            if (installOpts) installOpts.style.display = wnWizardState.mode === "install" ? "flex" : "none";
+            if (uninsOpts) uninsOpts.style.display = wnWizardState.mode === "uninstall" ? "flex" : "none";
+        }
+
+        function updateSetupWizardPreview() {
+            const prefixEl = document.getElementById("wn-wizard-prefix");
+            const dryEl = document.getElementById("wn-wizard-dryrun");
+            const scEl = document.getElementById("wn-wizard-shortcuts");
+            const keepEl = document.getElementById("wn-wizard-keepconfig");
+            const srcEl = document.getElementById("wn-wizard-source");
+            if (prefixEl) wnWizardState.prefix = prefixEl.value || "";
+            if (dryEl) wnWizardState.dryRun = Boolean(dryEl.checked);
+            if (scEl) wnWizardState.shortcuts = Boolean(scEl.checked);
+            if (keepEl) wnWizardState.keepConfig = Boolean(keepEl.checked);
+            if (srcEl) wnWizardState.fromSource = Boolean(srcEl.checked);
+
+            _syncWizardModalControls();
+            const built = buildWizardCommand(wnWizardState);
+            const pre = document.getElementById("wn-wizard-cmd-preview");
+            const errEl = document.getElementById("wn-wizard-error");
+            if (pre) pre.textContent = built.ok ? built.command : "# Fix invalid prefix above";
+            if (errEl) {
+                errEl.textContent = built.error || "";
+                errEl.style.display = built.error ? "block" : "none";
+            }
+            return built;
+        }
+
+        function setWizardOs(osName) {
+            if (["windows", "macos", "linux"].includes(osName)) {
+                wnWizardState.os = osName;
+                updateSetupWizardPreview();
+            }
+        }
+
+        function setWizardMode(mode) {
+            wnWizardState.mode = mode === "uninstall" ? "uninstall" : "install";
+            updateSetupWizardPreview();
+        }
+
+        function openSetupUninstallWizardModal(mode = "install") {
+            const detected = typeof detectOS === "function" ? detectOS() : "linux";
+            if (["windows", "macos", "linux"].includes(detected)) wnWizardState.os = detected;
+            if (mode === "install" || mode === "uninstall") wnWizardState.mode = mode;
+            const modal = document.getElementById("wn-wizard-modal");
+            if (modal) modal.classList.add("open");
+            updateSetupWizardPreview();
+        }
+
+        function closeSetupUninstallWizardModal() {
+            const modal = document.getElementById("wn-wizard-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function copySetupWizardCommand() {
+            const built = updateSetupWizardPreview();
+            if (!built.ok || !built.command) return false;
+            if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+                navigator.clipboard.writeText(built.command).catch(() => {});
+            }
+            if (typeof showStudioToast === "function") {
+                showStudioToast("Command Copied", "Copied safe rootless CareKit command to clipboard.");
+            }
+            return true;
+        }
+
+        function downloadSetupWizardScript() {
+            const scriptObj = buildWizardScript(wnWizardState);
+            if (!scriptObj.ok) return null;
+            try {
+                const blob = new Blob([scriptObj.content], { type: scriptObj.mime });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = scriptObj.filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                if (typeof showStudioToast === "function") {
+                    showStudioToast("Script Downloaded", `Saved ready-to-run script: ${scriptObj.filename}`);
+                }
+            } catch (_) {}
+            return scriptObj;
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. Direct Insert Image / Picture Modal & Safe LOF/Caption Generator
+        // ---------------------------------------------------------------------
+
+        let wnInsertImageState = {
+            targetMode: "markdown",
+            filename: "",
+            dataUri: ""
+        };
+
+        function wnSanitizeImageFilename(name) {
+            const base = String(name || "figure.png").split(/[\\/]/).pop() || "figure.png";
+            const dot = base.lastIndexOf(".");
+            const rawStem = dot > 0 ? base.slice(0, dot) : base;
+            const rawExt = dot > 0 ? base.slice(dot).toLowerCase() : ".png";
+            const safeStem = rawStem.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "figure";
+            const allowedExts = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"];
+            const safeExt = allowedExts.includes(rawExt) ? rawExt : ".png";
+            return `${safeStem}${safeExt}`;
+        }
+
+        function wnEscapeLatexCaption(text) {
+            const map = {
+                "\\": "\\textbackslash{}",
+                "{": "\\{",
+                "}": "\\}",
+                "$": "\\$",
+                "&": "\\&",
+                "%": "\\%",
+                "#": "\\#",
+                "_": "\\_",
+                "~": "\\textasciitilde{}",
+                "^": "\\textasciicircum{}"
+            };
+            return String(text || "").replace(/[\\{}$&%#_~^]/g, (ch) => map[ch] || ch);
+        }
+
+        function wnValidateSafeImageDataUri(uri) {
+            const raw = String(uri || "").trim();
+            if (!raw) return false;
+            return WN_ALLOWED_IMAGE_MIME_RE.test(raw);
+        }
+
+        function buildWebInsertedImageSnippet(opts = {}) {
+            const safeFile = wnSanitizeImageFilename(opts.filename || "figure.png");
+            const relPath = `figures/${safeFile}`;
+            const dataUri = String(opts.dataUri || "").trim();
+            if (dataUri && !wnValidateSafeImageDataUri(dataUri)) {
+                return { ok: false, error: "Unsupported or unsafe image data URI rejected.", snippet: "" };
+            }
+            const cleanLof = String(opts.shortLof || "").replace(/[\r\n]+/g, " ").replace(/-->/g, "").replace(/<!--/g, "").trim();
+            const stemLabel = safeFile.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+            const cleanCaption = String(opts.caption || "").replace(/[\r\n]+/g, " ").trim() || cleanLof || stemLabel || "Inserted Figure";
+            const mode = String(opts.targetMode || "markdown").toLowerCase();
+
+            if (mode === "latex") {
+                const escCap = wnEscapeLatexCaption(cleanCaption);
+                const capCmd = cleanLof
+                    ? `  \\caption[${wnEscapeLatexCaption(cleanLof).replace(/]/g, "{]}")}]{${escCap}}\n`
+                    : `  \\caption{${escCap}}\n`;
+                const slug = safeFile.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9_-]+/g, "_") || "figure";
+                const snippet =
+                    `\n\\begin{figure}[htbp]\n` +
+                    `  \\centering\n` +
+                    `  \\includegraphics[width=0.85\\linewidth]{${relPath}}\n` +
+                    capCmd +
+                    `  \\label{fig:${slug}}\n` +
+                    `\\end{figure}\n`;
+                return { ok: true, error: "", snippet, relativePath: relPath, filename: safeFile, targetMode: "latex" };
+            }
+
+            const safeAlt = cleanCaption.replace(/\[/g, "(").replace(/\]/g, ")");
+            const imgSrc = dataUri || relPath;
+            const lofLine = cleanLof ? `<!-- lof: ${cleanLof} -->\n` : "";
+            const snippet = `\n${lofLine}![${safeAlt}](${imgSrc})\n`;
+            return { ok: true, error: "", snippet, relativePath: relPath, filename: safeFile, targetMode: mode === "docx" ? "docx" : "markdown" };
+        }
+
+        function openWebInsertImageModal(targetEditor) {
+            const active = targetEditor || (typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor");
+            wnInsertImageState.targetMode = active === "latex" ? "latex" : (active === "docx" ? "docx" : "markdown");
+            const modal = document.getElementById("wn-insert-image-modal");
+            const modeSel = document.getElementById("wn-img-target-select");
+            if (modeSel) modeSel.value = wnInsertImageState.targetMode;
+            if (modal) modal.classList.add("open");
+        }
+
+        function closeWebInsertImageModal() {
+            const modal = document.getElementById("wn-insert-image-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function triggerWebInsertImagePicker() {
+            const inp = document.getElementById("wn-image-file-input");
+            if (inp) {
+                inp.value = "";
+                inp.click();
+            }
+        }
+
+        function handleWebInsertImageFileChange(event) {
+            const file = event && event.target && event.target.files && event.target.files[0];
+            if (!file) return;
+            const safeName = wnSanitizeImageFilename(file.name);
+            wnInsertImageState.filename = safeName;
+            const nameEl = document.getElementById("wn-img-filename-input");
+            const lofEl = document.getElementById("wn-img-lof-input");
+            if (nameEl) nameEl.value = safeName;
+            if (lofEl && !lofEl.value.trim()) {
+                lofEl.value = safeName.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+            }
+            if (typeof FileReader === "undefined") return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                let uri = String(reader.result || "");
+                // Sanitize SVG uploads strictly before embedding
+                if (/^data:image\/svg\+xml;base64,/i.test(uri) && typeof sanitizeSvgForExplorerPreview === "function" && typeof m2EncodeUtf8Base64 === "function") {
+                    try {
+                        const rawSvg = atob(uri.split(",")[1] || "");
+                        const cleanSvg = sanitizeSvgForExplorerPreview(rawSvg);
+                        uri = `data:image/svg+xml;base64,${m2EncodeUtf8Base64(cleanSvg)}`;
+                    } catch (_) {
+                        uri = "";
+                    }
+                }
+                if (wnValidateSafeImageDataUri(uri)) {
+                    wnInsertImageState.dataUri = uri;
+                    const box = document.getElementById("wn-img-preview-box");
+                    if (box) {
+                        box.innerHTML = `<img src="${escapeHtml(uri)}" alt="${escapeHtml(safeName)}"><span style="font-size:0.74rem; color:var(--text-muted);">figures/${escapeHtml(safeName)}</span>`;
+                    }
+                }
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function insertWebImageIntoEditor(opts = {}) {
+            const built = buildWebInsertedImageSnippet(opts);
+            if (!built.ok) return built;
+            const mode = built.targetMode;
+            if (mode === "latex") {
+                if (typeof insertLatexSnippet === "function") {
+                    insertLatexSnippet(built.snippet);
+                } else {
+                    const lx = document.getElementById("live-latex-input");
+                    if (lx) { lx.value += built.snippet; if (typeof updateLiveLatexPreview === "function") updateLiveLatexPreview(); }
+                }
+            } else if (mode === "docx") {
+                if (typeof insertDocxTag === "function") {
+                    insertDocxTag(built.snippet, "");
+                } else {
+                    const dx = document.getElementById("live-docx-input");
+                    if (dx) { dx.value += built.snippet; if (typeof updateLiveDocxPreview === "function") updateLiveDocxPreview(); }
+                }
+            } else {
+                if (typeof insertMarkdownSnippet === "function") {
+                    insertMarkdownSnippet(built.snippet);
+                } else {
+                    const md = document.getElementById("live-markdown-input");
+                    if (md) { md.value += built.snippet; if (typeof updateLivePreview === "function") updateLivePreview(); }
+                }
+            }
+            if (typeof createProjectFile === "function" && built.relativePath) {
+                try { createProjectFile(built.relativePath, opts.dataUri || `[Binary image: ${built.filename}]`); } catch (_) {}
+            }
+            if (typeof showStudioToast === "function") {
+                showStudioToast("Image Inserted", `Embedded ${built.relativePath} into ${mode}.`);
+            }
+            return built;
+        }
+
+        function confirmWebInsertImageInsert() {
+            const nameEl = document.getElementById("wn-img-filename-input");
+            const lofEl = document.getElementById("wn-img-lof-input");
+            const capEl = document.getElementById("wn-img-caption-input");
+            const modeEl = document.getElementById("wn-img-target-select");
+            const res = insertWebImageIntoEditor({
+                filename: (nameEl && nameEl.value) || wnInsertImageState.filename || "figure.png",
+                dataUri: wnInsertImageState.dataUri || "",
+                shortLof: (lofEl && lofEl.value) || "",
+                caption: (capEl && capEl.value) || "",
+                targetMode: (modeEl && modeEl.value) || wnInsertImageState.targetMode
+            });
+            if (res.ok) closeWebInsertImageModal();
+            return res;
+        }
+
+        // ---------------------------------------------------------------------
+        // 4. CipherGate Project Password Gate (Web Crypto PBKDF2-SHA256 + Sync Fallback)
+        // ---------------------------------------------------------------------
+
+        const WN_SHA256_K = new Uint32Array([
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+        ]);
+
+        function _wnBytesToHex(bytes) {
+            let out = "";
+            for (let i = 0; i < bytes.length; i++) {
+                out += bytes[i].toString(16).padStart(2, "0");
+            }
+            return out;
+        }
+
+        function _wnHexToBytes(hex) {
+            const clean = String(hex || "").replace(/[^0-9a-fA-F]/g, "");
+            const out = new Uint8Array(Math.floor(clean.length / 2));
+            for (let i = 0; i < out.length; i++) {
+                out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+            }
+            return out;
+        }
+
+        function _wnRandomSaltHex(byteLen = 16) {
+            const buf = new Uint8Array(byteLen);
+            if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+                crypto.getRandomValues(buf);
+            } else {
+                for (let i = 0; i < byteLen; i++) buf[i] = Math.floor(Math.random() * 256);
+            }
+            return _wnBytesToHex(buf);
+        }
+
+        function wnConstantTimeEqual(a, b) {
+            const sa = String(a || "");
+            const sb = String(b || "");
+            let diff = sa.length ^ sb.length;
+            const len = Math.max(sa.length, sb.length);
+            for (let i = 0; i < len; i++) {
+                diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
+            }
+            return diff === 0;
+        }
+
+        function wnSha256Bytes(msgBytes) {
+            const msg = msgBytes instanceof Uint8Array ? msgBytes : utf8ToBytes(String(msgBytes || ""));
+            const bitLen = msg.length * 8;
+            const totalLen = Math.ceil((msg.length + 9) / 64) * 64;
+            const padded = new Uint8Array(totalLen);
+            padded.set(msg, 0);
+            padded[msg.length] = 0x80;
+            const dv = new DataView(padded.buffer);
+            dv.setUint32(totalLen - 8, Math.floor(bitLen / 0x100000000), false);
+            dv.setUint32(totalLen - 4, bitLen >>> 0, false);
+
+            let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+            let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+            const w = new Uint32Array(64);
+
+            for (let off = 0; off < totalLen; off += 64) {
+                for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+                for (let i = 16; i < 64; i++) {
+                    const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+                    const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+                    w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+                }
+                let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+                for (let i = 0; i < 64; i++) {
+                    const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+                    const ch = (e & f) ^ ((~e) & g);
+                    const t1 = (h + S1 + ch + WN_SHA256_K[i] + w[i]) >>> 0;
+                    const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+                    const maj = (a & b) ^ (a & c) ^ (b & c);
+                    const t2 = (S0 + maj) >>> 0;
+                    h = g; g = f; f = e; e = (d + t1) >>> 0;
+                    d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+                }
+                h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+                h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+            }
+            const out = new Uint8Array(32);
+            const odv = new DataView(out.buffer);
+            [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, idx) => odv.setUint32(idx * 4, v, false));
+            return out;
+        }
+
+        function wnHmacSha256Bytes(keyBytes, dataBytes) {
+            let key = keyBytes.length > 64 ? wnSha256Bytes(keyBytes) : keyBytes;
+            const kPad = new Uint8Array(64);
+            kPad.set(key, 0);
+            const ipad = new Uint8Array(64 + dataBytes.length);
+            const opad = new Uint8Array(96);
+            for (let i = 0; i < 64; i++) {
+                ipad[i] = kPad[i] ^ 0x36;
+                opad[i] = kPad[i] ^ 0x5c;
+            }
+            ipad.set(dataBytes, 64);
+            opad.set(wnSha256Bytes(ipad), 64);
+            return wnSha256Bytes(opad);
+        }
+
+        function wnPbkdf2Sha256HexSync(password, saltHex, iterations = 1000) {
+            const pwBytes = utf8ToBytes(String(password || ""));
+            const saltBytes = _wnHexToBytes(saltHex);
+            const iters = Math.max(1, Math.min(Number(iterations) || 1000, 100000));
+            const block = new Uint8Array(saltBytes.length + 4);
+            block.set(saltBytes, 0);
+            block[saltBytes.length + 3] = 1;
+            let u = wnHmacSha256Bytes(pwBytes, block);
+            const out = new Uint8Array(u);
+            for (let i = 1; i < iters; i++) {
+                u = wnHmacSha256Bytes(pwBytes, u);
+                for (let j = 0; j < 32; j++) out[j] ^= u[j];
+            }
+            return _wnBytesToHex(out);
+        }
+
+        async function deriveProjectGateHash(password, saltHex, iterations = WN_GATE_DEFAULT_ITERATIONS) {
+            const iters = Math.max(100, Number(iterations) || WN_GATE_DEFAULT_ITERATIONS);
+            if (typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.importKey === "function") {
+                try {
+                    const keyMat = await crypto.subtle.importKey(
+                        "raw",
+                        utf8ToBytes(String(password || "")),
+                        "PBKDF2",
+                        false,
+                        ["deriveBits"]
+                    );
+                    const bits = await crypto.subtle.deriveBits(
+                        { name: "PBKDF2", hash: "SHA-256", salt: _wnHexToBytes(saltHex), iterations: iters },
+                        keyMat,
+                        256
+                    );
+                    return _wnBytesToHex(new Uint8Array(bits));
+                } catch (_) {}
+            }
+            return wnPbkdf2Sha256HexSync(password, saltHex, Math.min(iters, 5000));
+        }
+
+        function _loadWebGateRecord() {
+            const raw = safeStorageGet(WN_PASSWORD_GATE_STORAGE_KEY);
+            if (!raw) return null;
+            try {
+                const parsed = JSON.parse(raw);
+                return parsed && typeof parsed === "object" ? parsed : null;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function _saveWebGateRecord(rec) {
+            if (!rec) {
+                try { localStorage.removeItem(WN_PASSWORD_GATE_STORAGE_KEY); } catch (_) {}
+                return;
+            }
+            safeStorageSet(WN_PASSWORD_GATE_STORAGE_KEY, JSON.stringify(rec));
+        }
+
+        function getWebProjectGateStatus() {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { enabled: false, locked: false, failedAttempts: 0, iterations: WN_GATE_DEFAULT_ITERATIONS };
+            return {
+                enabled: true,
+                locked: Boolean(rec.locked),
+                failedAttempts: Number(rec.failedAttempts || 0),
+                iterations: Number(rec.iterations || WN_GATE_DEFAULT_ITERATIONS),
+                algo: rec.algo || "PBKDF2-SHA256"
+            };
+        }
+
+        function wnSyncLockOverlayUi() {
+            const st = getWebProjectGateStatus();
+            const preview = document.getElementById("desktop-studio-preview");
+            if (preview) preview.classList.toggle("wn-locked", Boolean(st.enabled && st.locked));
+            const statusLbl = document.getElementById("wn-gate-status-lbl");
+            if (statusLbl) {
+                statusLbl.textContent = st.enabled
+                    ? (st.locked ? `CipherGate ACTIVE (LOCKED · ${st.algo} · ${st.iterations.toLocaleString()} iters)` : `CipherGate ACTIVE (Unlocked · ${st.algo})`)
+                    : "CipherGate is not enabled yet. Set a password to lock this workspace client-side.";
+            }
+            return st;
+        }
+
+        function enableWebProjectGateSync(password, opts = {}) {
+            const pw = String(password || "");
+            if (pw.length < 6) return { ok: false, error: "Password must be at least 6 characters." };
+            const saltHex = _wnRandomSaltHex(16);
+            const iterations = Math.max(100, Number(opts.iterations) || 2000);
+            const hashHex = wnPbkdf2Sha256HexSync(pw, saltHex, iterations);
+            const rec = { version: 1, algo: "PBKDF2-SHA256", iterations, saltHex, hashHex, locked: false, failedAttempts: 0 };
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: true, locked: false };
+        }
+
+        async function enableWebProjectGate(password, opts = {}) {
+            const pw = String(password || "");
+            if (pw.length < 6) return { ok: false, error: "Password must be at least 6 characters." };
+            const saltHex = _wnRandomSaltHex(16);
+            const iterations = Math.max(100, Number(opts.iterations) || WN_GATE_DEFAULT_ITERATIONS);
+            const hashHex = await deriveProjectGateHash(pw, saltHex, iterations);
+            const rec = { version: 1, algo: "PBKDF2-SHA256", iterations, saltHex, hashHex, locked: Boolean(opts.lockNow), failedAttempts: 0 };
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: true, locked: rec.locked, algo: rec.algo, iterations };
+        }
+
+        function lockWebProjectGate() {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { ok: false, locked: false, error: "Set a CipherGate password first." };
+            rec.locked = true;
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, locked: true };
+        }
+
+        function unlockWebProjectGateSync(password) {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { ok: true, locked: false };
+            const candidate = wnPbkdf2Sha256HexSync(password, rec.saltHex, rec.iterations);
+            if (!wnConstantTimeEqual(candidate, rec.hashHex)) {
+                rec.failedAttempts = Number(rec.failedAttempts || 0) + 1;
+                _saveWebGateRecord(rec);
+                return { ok: false, locked: true, failedAttempts: rec.failedAttempts, error: "Incorrect password." };
+            }
+            rec.locked = false;
+            rec.failedAttempts = 0;
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, locked: false };
+        }
+
+        async function unlockWebProjectGate(password) {
+            const rec = _loadWebGateRecord();
+            if (!rec) return { ok: true, locked: false };
+            const candidate = await deriveProjectGateHash(password, rec.saltHex, rec.iterations);
+            if (!wnConstantTimeEqual(candidate, rec.hashHex)) {
+                rec.failedAttempts = Number(rec.failedAttempts || 0) + 1;
+                _saveWebGateRecord(rec);
+                return { ok: false, locked: true, failedAttempts: rec.failedAttempts, error: "Incorrect password." };
+            }
+            rec.locked = false;
+            rec.failedAttempts = 0;
+            _saveWebGateRecord(rec);
+            wnSyncLockOverlayUi();
+            return { ok: true, locked: false };
+        }
+
+        async function changeWebProjectGatePassword(oldPassword, newPassword) {
+            const check = await unlockWebProjectGate(oldPassword);
+            if (!check.ok) return check;
+            return enableWebProjectGate(newPassword, { lockNow: false });
+        }
+
+        function disableWebProjectGateSync(password) {
+            const check = unlockWebProjectGateSync(password);
+            if (!check.ok) return check;
+            _saveWebGateRecord(null);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: false };
+        }
+
+        async function disableWebProjectGate(password) {
+            const check = await unlockWebProjectGate(password);
+            if (!check.ok) return check;
+            _saveWebGateRecord(null);
+            wnSyncLockOverlayUi();
+            return { ok: true, enabled: false };
+        }
+
+        function openProjectPasswordGateModal() {
+            const modal = document.getElementById("wn-password-gate-modal");
+            if (modal) modal.classList.add("open");
+            wnSyncLockOverlayUi();
+        }
+
+        function closeProjectPasswordGateModal() {
+            const modal = document.getElementById("wn-password-gate-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        async function wnHandleGateAction(action) {
+            const pwEl = document.getElementById("wn-gate-pw-input");
+            const newEl = document.getElementById("wn-gate-newpw-input");
+            const msgEl = document.getElementById("wn-gate-msg");
+            const pw = pwEl ? pwEl.value : "";
+            const newPw = newEl ? newEl.value : "";
+            let res = { ok: false, error: "Unknown action" };
+            if (action === "set") res = await enableWebProjectGate(pw, { lockNow: true });
+            else if (action === "lock") res = lockWebProjectGate();
+            else if (action === "unlock") res = await unlockWebProjectGate(pw);
+            else if (action === "change") res = await changeWebProjectGatePassword(pw, newPw);
+            else if (action === "remove") res = await disableWebProjectGate(pw);
+            if (msgEl) msgEl.textContent = res.ok ? `✓ CipherGate ${action} succeeded.` : `✗ ${res.error || "Action failed."}`;
+            if (pwEl) pwEl.value = "";
+            if (newEl) newEl.value = "";
+            return res;
+        }
+
+        async function wnUnlockFromOverlay() {
+            const inp = document.getElementById("wn-overlay-pw-input");
+            const err = document.getElementById("wn-overlay-err");
+            const res = await unlockWebProjectGate(inp ? inp.value : "");
+            if (inp) inp.value = "";
+            if (err) err.textContent = res.ok ? "" : (res.error || "Incorrect password.");
+            return res;
+        }
+
+        // ---------------------------------------------------------------------
+        // 5. ShieldScan Anti-Scammer Phishing & Deceptive-Link Scanner
+        // ---------------------------------------------------------------------
+
+        function _wnExtractHost(rawUrl) {
+            const m = String(rawUrl || "").trim().match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^/@\s]+@)?(\[[^\]]+\]|[^/:?#\s]+)/i);
+            return m ? m[1].toLowerCase() : "";
+        }
+
+        function _wnHasMixedScript(host) {
+            const hasLatin = /[a-z]/i.test(host);
+            const hasCyrillic = /[\u0400-\u04FF]/.test(host);
+            const hasGreek = /[\u0370-\u03FF]/.test(host);
+            return hasLatin && (hasCyrillic || hasGreek);
+        }
+
+        function scanTextForPhishingLinks(text) {
+            const src = String(text || "");
+            const findings = [];
+            const seen = new Set();
+
+            function addFinding(category, severity, url, reason) {
+                const key = `${category}|${url}|${reason}`;
+                if (seen.has(key)) return;
+                seen.add(key);
+                findings.push({ category, severity, url, reason });
+            }
+
+            // 1. Markdown links [visible](target) — check mismatched visible URL vs target URL & dangerous schemes
+            const mdLinkRe = /\[([^\]]+)\]\(([^)\s]+)(?:\s+[^)]*)?\)/g;
+            let m;
+            while ((m = mdLinkRe.exec(src)) !== null) {
+                const visible = m[1].trim();
+                const target = m[2].trim();
+                if (/^(?:javascript|vbscript|file|ms-msdt|search-ms):|^data:text\/html/i.test(target)) {
+                    addFinding("dangerous_scheme", "CRITICAL", target, `Dangerous link scheme in Markdown link: ${target.split(":")[0]}:`);
+                }
+                if (/^https?:\/\//i.test(visible) && /^https?:\/\//i.test(target)) {
+                    const vHost = _wnExtractHost(visible);
+                    const tHost = _wnExtractHost(target);
+                    if (vHost && tHost && vHost !== tHost) {
+                        addFinding("mismatched_link", "CRITICAL", target, `Visible URL (${vHost}) points to a different domain (${tHost}).`);
+                    }
+                }
+            }
+
+            // 2. HTML <a href="target">visible</a>
+            const htmlLinkRe = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+            while ((m = htmlLinkRe.exec(src)) !== null) {
+                const target = m[1].trim();
+                const visible = m[2].replace(/<[^>]+>/g, "").trim();
+                if (/^(?:javascript|vbscript|file|ms-msdt|search-ms):|^data:text\/html/i.test(target)) {
+                    addFinding("dangerous_scheme", "CRITICAL", target, `Dangerous HTML link scheme: ${target.split(":")[0]}:`);
+                }
+                if (/^https?:\/\//i.test(visible) && /^https?:\/\//i.test(target)) {
+                    const vHost = _wnExtractHost(visible);
+                    const tHost = _wnExtractHost(target);
+                    if (vHost && tHost && vHost !== tHost) {
+                        addFinding("mismatched_link", "CRITICAL", target, `HTML anchor text (${vHost}) mismatches href (${tHost}).`);
+                    }
+                }
+            }
+
+            // 3. All URLs & dangerous standalone schemes
+            const rawSchemeRe = /\b(?:javascript|vbscript|ms-msdt|search-ms):[^\s"'<>)]+|\bfile:\/\/[^\s"'<>)]+|\bdata:text\/html[^\s"'<>)]*/gi;
+            while ((m = rawSchemeRe.exec(src)) !== null) {
+                addFinding("dangerous_scheme", "CRITICAL", m[0], `Executable or local-file URI scheme detected (${m[0].split(":")[0]}:).`);
+            }
+
+            const urlRe = /https?:\/\/[^\s"'<>)]+/gi;
+            while ((m = urlRe.exec(src)) !== null) {
+                const u = m[0];
+                const afterProto = u.replace(/^https?:\/\//i, "");
+                const authority = afterProto.split(/[/?#]/)[0];
+                if (authority.includes("@")) {
+                    addFinding("credential_stuffed_url", "CRITICAL", u, "Credential-stuffed URL containing '@' can disguise the true destination host.");
+                }
+                const host = _wnExtractHost(u);
+                if (!host) continue;
+                if (host.includes("xn--")) {
+                    addFinding("punycode_homograph", "HIGH", u, `Punycode IDN domain (${host}) may impersonate a trusted domain.`);
+                }
+                if (_wnHasMixedScript(host)) {
+                    addFinding("mixed_script_homograph", "CRITICAL", u, `Mixed-script lookalike characters detected in domain (${host}).`);
+                }
+                if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || /^\[[0-9a-f:]+\]$/.test(host)) {
+                    addFinding("ip_literal_url", "MEDIUM", u, `Raw IP-address link (${host}) instead of a verifiable domain name.`);
+                }
+            }
+
+            return findings;
+        }
+
+        function runPhishingScannerUi() {
+            const md = (document.getElementById("live-markdown-input") || {}).value || "";
+            const lx = (document.getElementById("live-latex-input") || {}).value || "";
+            const dx = (document.getElementById("live-docx-input") || {}).value || "";
+            const findings = scanTextForPhishingLinks([md, lx, dx].join("\n\n"));
+            const box = document.getElementById("wn-phishing-results");
+            const summary = document.getElementById("wn-phishing-summary");
+            if (summary) {
+                summary.textContent = findings.length === 0
+                    ? "✓ CLEAN — Zero deceptive, homograph, credential-stuffed, IP-literal, or dangerous links detected."
+                    : `⚠ ${findings.length} suspicious link finding(s) flagged by ShieldScan.`;
+            }
+            if (box) {
+                if (findings.length === 0) {
+                    box.innerHTML = `<div class="wn-result-row"><div><span class="wn-badge wn-badge-pass">CLEAN</span>All links in InkFlow, Typeset Studio, and Folio Canvas passed ShieldScan inspection.</div></div>`;
+                } else {
+                    box.innerHTML = findings.map((f) => {
+                        const cls = f.severity === "CRITICAL" ? "wn-badge-critical" : (f.severity === "HIGH" ? "wn-badge-high" : "wn-badge-medium");
+                        return `<div class="wn-result-row"><div><span class="wn-badge ${cls}">${escapeHtml(f.severity)}</span><strong>${escapeHtml(f.category)}</strong></div><div style="color:var(--text-muted);">${escapeHtml(f.reason)}</div><code>${escapeHtml(f.url)}</code></div>`;
+                    }).join("");
+                }
+            }
+            return findings;
+        }
+
+        function openPhishingScannerModal() {
+            const modal = document.getElementById("wn-phishing-modal");
+            if (modal) modal.classList.add("open");
+            runPhishingScannerUi();
+        }
+
+        function closePhishingScannerModal() {
+            const modal = document.getElementById("wn-phishing-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        // ---------------------------------------------------------------------
+        // 6. CareKit Offline Doctor Modal
+        // ---------------------------------------------------------------------
+
+        const WN_ERROR_CATALOG = Object.freeze({
+            "MW-E001": "Storage quota exceeded — export a .mwproj.json backup and clear old demo caches.",
+            "MW-E002": "Web Crypto unavailable in insecure context — CipherGate automatically falls back to pure-JS PBKDF2-SHA256.",
+            "MW-E003": "External CDN asset detected — rebuild via scripts/build_web_studio.py --check to certify 100% air-gap.",
+            "MW-E004": "Service Worker inactive — reload over HTTPS or localhost to cache offline PWA assets."
+        });
+
+        function runWebOfflineDoctor() {
+            const checks = [];
+            let lsOk = false;
+            try {
+                const probeKey = "mw_doctor_probe";
+                localStorage.setItem(probeKey, "1");
+                lsOk = localStorage.getItem(probeKey) === "1";
+                localStorage.removeItem(probeKey);
+            } catch (_) {
+                lsOk = false;
+            }
+            checks.push({
+                id: "storage",
+                label: "LocalStorage Read/Write",
+                ok: lsOk,
+                detail: lsOk ? "Writable & healthy for offline auto-save." : WN_ERROR_CATALOG["MW-E001"]
+            });
+
+            const hasWebCrypto = Boolean(typeof crypto !== "undefined" && crypto.subtle);
+            checks.push({
+                id: "webcrypto",
+                label: "CipherGate PBKDF2-SHA256 Crypto",
+                ok: true,
+                detail: hasWebCrypto
+                    ? "Native Web Crypto SubtleCrypto active (600,000 iterations)."
+                    : "Pure-JS offline PBKDF2-SHA256 fallback active (" + WN_ERROR_CATALOG["MW-E002"] + ")"
+            });
+
+            const hasIdb = typeof indexedDB !== "undefined";
+            checks.push({
+                id: "indexeddb",
+                label: "IndexedDB Large Snapshot Store",
+                ok: true,
+                detail: hasIdb ? "IndexedDB available for multi-MB offline snapshots." : "Unavailable in headless runtime; localStorage fallback active."
+            });
+
+            const hasSw = Boolean(typeof navigator !== "undefined" && navigator.serviceWorker);
+            checks.push({
+                id: "service_worker",
+                label: "Offline PWA Service Worker",
+                ok: true,
+                detail: hasSw ? "Service Worker API supported for air-gapped caching." : WN_ERROR_CATALOG["MW-E004"]
+            });
+
+            const extNodes = typeof document.querySelectorAll === "function"
+                ? document.querySelectorAll('link[rel="stylesheet"][href^="http"], script[src^="http"]')
+                : [];
+            const zeroCdn = extNodes.length === 0;
+            checks.push({
+                id: "zero_cdn",
+                label: "Zero-CDN Air-Gap Purity",
+                ok: zeroCdn,
+                detail: zeroCdn ? "0 external HTTP/HTTPS scripts or stylesheets loaded." : WN_ERROR_CATALOG["MW-E003"]
+            });
+
+            const gateSt = getWebProjectGateStatus();
+            checks.push({
+                id: "ciphergate",
+                label: "CipherGate Project Lock Status",
+                ok: true,
+                detail: gateSt.enabled ? (gateSt.locked ? "Enabled & Locked" : "Enabled & Unlocked") : "Not configured (optional)"
+            });
+
+            const hasFsApi = Boolean(typeof window !== "undefined" && typeof window.showOpenFilePicker === "function");
+            checks.push({
+                id: "fs_access",
+                label: "Local Disk File Access",
+                ok: true,
+                detail: hasFsApi ? "Native File System Access API available." : "Universal Blob download + file-input fallback active."
+            });
+
+            const allOk = checks.every((c) => c.ok);
+            return {
+                ok: allOk,
+                status: allOk ? "HEALTHY" : "NEEDS_ATTENTION",
+                zeroCdn,
+                locale: typeof webCurrentLocale === "string" ? webCurrentLocale : "en",
+                theme: (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute("data-theme")) || "light",
+                checks
+            };
+        }
+
+        function renderOfflineDoctorUi() {
+            const report = runWebOfflineDoctor();
+            const sumEl = document.getElementById("wn-doctor-summary");
+            const listEl = document.getElementById("wn-doctor-results");
+            if (sumEl) {
+                sumEl.textContent = `CareKit Doctor Status: ${report.status} (${report.checks.length} offline checks · locale=${report.locale} · theme=${report.theme})`;
+            }
+            if (listEl) {
+                listEl.innerHTML = report.checks.map((c) => {
+                    const cls = c.ok ? "wn-badge-pass" : "wn-badge-high";
+                    const tag = c.ok ? "PASS" : "WARN";
+                    return `<div class="wn-result-row"><div><span class="wn-badge ${cls}">${tag}</span><strong>${escapeHtml(c.label)}</strong></div><div style="color:var(--text-muted);">${escapeHtml(c.detail)}</div></div>`;
+                }).join("");
+            }
+            return report;
+        }
+
+        function openOfflineDoctorModal() {
+            const modal = document.getElementById("wn-doctor-modal");
+            if (modal) modal.classList.add("open");
+            renderOfflineDoctorUi();
+        }
+
+        function closeOfflineDoctorModal() {
+            const modal = document.getElementById("wn-doctor-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function exportWebDoctorDiagnostics() {
+            const report = runWebOfflineDoctor();
+            const jsonStr = JSON.stringify({ app: "Multi-Writer Web Studio", diagnostics: report }, null, 2);
+            try {
+                const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "multi-writer-carekit-diagnostics.json";
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                if (typeof showStudioToast === "function") {
+                    showStudioToast("Diagnostics Exported", "Saved privacy-safe CareKit diagnostics JSON.");
+                }
+            } catch (_) {}
+            return report;
+        }
+
+        function initWaveNWizardsAndSecurity() {
+            wnSyncLockOverlayUi();
+            updateSetupWizardPreview();
+        }

@@ -61,7 +61,41 @@ HIGHLIGHT_COLOR_HEX: Dict[str, Dict[str, str]] = {
     "pink": {"bg": "#fbcfe8", "border": "#db2777", "fg": "#500724"},
 }
 
-_LATEX_SPECIAL_RE = re.compile(r"([&%$#_])")
+_LATEX_SPECIAL_MAP: Dict[str, str] = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+_LATEX_SPECIAL_RE = re.compile(r"[\\&%$#_{}~^]")
+_SAFE_CITEKEY_RE = re.compile(r"[^A-Za-z0-9_.:/\-]+")
+_MAX_PDF_FALLBACK_FILE_BYTES = 50 * 1024 * 1024  # 50 MiB
+_MAX_PDF_STREAM_DECOMP_BYTES = 2 * 1024 * 1024   # 2 MiB per FlateDecode stream
+_MAX_PDF_TOTAL_DECOMP_BYTES = 16 * 1024 * 1024   # 16 MiB total decompressed budget
+_MAX_PDF_DECOMP_RATIO = 100.0
+
+
+class EncryptedPdfError(ValueError):
+    """Raised when attempting to read a password-encrypted PDF without decryption."""
+
+
+def _safe_page_int(val: Any, default: int = 1, min_val: int = 1) -> int:
+    import math as _math
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not _math.isfinite(fv):
+        return default
+    return max(min_val, int(fv))
 
 
 def _utc_now_iso() -> str:
@@ -76,8 +110,9 @@ def _normalize_color(color: Optional[str]) -> str:
 
 
 def _escape_latex_quote(text: str) -> str:
-    """Escapes common LaTeX special characters inside quoted passages."""
-    return _LATEX_SPECIAL_RE.sub(r"\\\1", text)
+    """Escapes all 10 LaTeX special characters in a single pass, blocking \\write18 and command injection."""
+    clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(text or ""))
+    return _LATEX_SPECIAL_RE.sub(lambda m: _LATEX_SPECIAL_MAP[m.group(0)], clean)
 
 
 def format_highlight_quote(
@@ -96,9 +131,9 @@ def format_highlight_quote(
     - LaTeX:    ``\\begin{quote}...\\end{quote}\\cite[p.~N]{citekey}``
     """
     clean_quote = re.sub(r"\s+", " ", str(quote or "")).strip()
-    clean_key = str(citekey or "").strip()
-    clean_note = re.sub(r"\s+", " ", str(note or "")).strip()
-    page_num = max(1, int(page or 1))
+    clean_key = _SAFE_CITEKEY_RE.sub("_", str(citekey or "").strip()).strip("_") if str(citekey or "").strip() else ""
+    clean_note = re.sub(r"[\r\n\s]+", " ", str(note or "")).strip()
+    page_num = _safe_page_int(page, default=1, min_val=1)
     mode = str(fmt or "markdown").strip().lower()
 
     if mode in ("latex", "tex"):
@@ -108,7 +143,8 @@ def format_highlight_quote(
         else:
             out = f"\\begin{{quote}}\n{escaped}\n\\end{{quote}} % p. {page_num}"
         if include_note and clean_note:
-            out += f"\n% Note: {clean_note}"
+            safe_note = _escape_latex_quote(clean_note).replace("\r", " ").replace("\n", " ")
+            out += f"\n% Note: {safe_note}"
         return out
 
     # Default: clean Pandoc/Markdown blockquote + citation
@@ -124,11 +160,18 @@ def format_highlight_quote(
 def _fallback_extract_pdf_pages_pure_python(pdf_path: str) -> List[str]:
     """
     Pure-Python minimal PDF text extractor used only when `pypdf` is unavailable
-    or fails on a non-standard PDF stream.
+    or fails on a non-standard PDF stream. Enforces strict FlateDecode zip-bomb
+    decompression caps and rejects encrypted PDFs instead of reading ciphertext.
     """
     try:
+        fsize = os.path.getsize(pdf_path)
+        if fsize > _MAX_PDF_FALLBACK_FILE_BYTES:
+            raise ValueError(
+                f"PDF file size ({fsize} bytes) exceeds safe pure-Python fallback limit "
+                f"({_MAX_PDF_FALLBACK_FILE_BYTES} bytes)."
+            )
         with open(pdf_path, "rb") as fh:
-            raw = fh.read()
+            raw = fh.read(_MAX_PDF_FALLBACK_FILE_BYTES + 1)
     except OSError as exc:
         log_suppressed(_logger, f"Fallback PDF read failed for {pdf_path}", exc)
         return []
@@ -136,16 +179,35 @@ def _fallback_extract_pdf_pages_pure_python(pdf_path: str) -> List[str]:
     if not raw.startswith(b"%PDF"):
         return []
 
+    if re.search(rb"/Encrypt\b", raw):
+        raise EncryptedPdfError(f"PDF {os.path.basename(pdf_path)!r} is encrypted; cannot extract plaintext.")
+
     import zlib
 
     streams: List[bytes] = []
+    total_decomp_bytes = 0
     for match in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, flags=re.DOTALL):
         chunk = match.group(1)
         try:
-            streams.append(zlib.decompress(chunk))
+            decomp = zlib.decompressobj()
+            out_bytes = decomp.decompress(chunk, _MAX_PDF_STREAM_DECOMP_BYTES + 1)
+            if len(out_bytes) > _MAX_PDF_STREAM_DECOMP_BYTES or decomp.unconsumed_tail:
+                raise ValueError(
+                    f"PDF FlateDecode stream exceeded safe decompression cap ({_MAX_PDF_STREAM_DECOMP_BYTES} bytes)"
+                )
+            if len(chunk) > 0 and len(out_bytes) > 256 * 1024 and (len(out_bytes) / float(len(chunk))) > _MAX_PDF_DECOMP_RATIO:
+                raise ValueError(
+                    f"PDF FlateDecode zip-bomb ratio exceeded ({len(out_bytes)} from {len(chunk)} bytes)"
+                )
+            total_decomp_bytes += len(out_bytes)
+            if total_decomp_bytes > _MAX_PDF_TOTAL_DECOMP_BYTES:
+                raise ValueError(
+                    f"PDF cumulative FlateDecode budget exceeded ({_MAX_PDF_TOTAL_DECOMP_BYTES} bytes)"
+                )
+            streams.append(out_bytes)
         except zlib.error as exc:
             log_suppressed(_logger, "PDF stream is not FlateDecode-compressed; treating as raw text stream", exc)
-            streams.append(chunk)
+            streams.append(chunk[:_MAX_PDF_STREAM_DECOMP_BYTES])
 
     pages: List[str] = []
     for st in streams:
@@ -215,17 +277,43 @@ class LocalPdfDocument:
         used_pypdf = False
         try:
             from pypdf import PdfReader
+            try:
+                from pypdf.errors import FileNotDecryptedError
+            except ImportError:
+                FileNotDecryptedError = ()  # type: ignore[misc,assignment]
 
             reader = PdfReader(self.pdf_path)
+            if getattr(reader, "is_encrypted", False):
+                dec_ok = False
+                try:
+                    dec_res = reader.decrypt("")
+                    dec_ok = bool(dec_res)
+                except Exception as dec_exc:
+                    log_suppressed(_logger, f"Empty-password PDF decrypt attempt failed for {self.pdf_path}", dec_exc)
+                    dec_ok = False
+                if not dec_ok:
+                    raise EncryptedPdfError(
+                        f"PDF is password-encrypted and cannot be read without decryption: {os.path.basename(self.pdf_path)!r}"
+                    )
             for idx, page in enumerate(reader.pages, start=1):
                 try:
                     txt = page.extract_text() or ""
+                except FileNotDecryptedError as enc_exc:
+                    raise EncryptedPdfError(
+                        f"PDF is password-encrypted and cannot be read: {os.path.basename(self.pdf_path)!r}"
+                    ) from enc_exc
                 except Exception as exc:
                     log_suppressed(_logger, f"pypdf extract_text failed on page {idx} of {self.pdf_path}", exc)
                     txt = ""
                 extracted.append(txt)
             used_pypdf = True
+        except EncryptedPdfError:
+            raise
         except Exception as exc:
+            if type(exc).__name__ == "FileNotDecryptedError" or "not been decrypted" in str(exc).lower():
+                raise EncryptedPdfError(
+                    f"PDF is password-encrypted and cannot be read: {os.path.basename(self.pdf_path)!r}"
+                ) from exc
             log_suppressed(_logger, f"pypdf unavailable or failed for {self.pdf_path}; using pure-Python fallback", exc)
 
         if not used_pypdf:
@@ -417,7 +505,7 @@ class LocalPdfDocument:
         return {
             "id": str(raw.get("id") or f"hl_{uuid.uuid4().hex[:10]}"),
             "citekey": str(raw.get("citekey") or default_citekey or "").strip(),
-            "page": max(1, int(raw.get("page") or 1)),
+            "page": _safe_page_int(raw.get("page"), default=1, min_val=1),
             "quote": str(raw.get("quote") or "").strip(),
             "note": str(raw.get("note") or "").strip(),
             "color": _normalize_color(raw.get("color")),
@@ -425,12 +513,16 @@ class LocalPdfDocument:
         }
 
     def set_highlights(self, highlights: Optional[List[Dict[str, Any]]]) -> None:
-        """Replaces in-memory highlights with normalized copies (e.g. from ReferenceItem.highlights)."""
-        self.highlights = [
-            self._normalize_highlight_dict(h, default_citekey=self.citekey)
-            for h in (highlights or [])
-            if isinstance(h, dict) and str(h.get("quote") or "").strip()
-        ]
+        """Replaces in-memory highlights with normalized copies, skipping corrupt items safely."""
+        clean_list: List[Dict[str, Any]] = []
+        for h in (highlights or []):
+            if not isinstance(h, dict) or not str(h.get("quote") or "").strip():
+                continue
+            try:
+                clean_list.append(self._normalize_highlight_dict(h, default_citekey=self.citekey))
+            except (TypeError, ValueError, OverflowError) as exc:
+                log_suppressed(_logger, "Skipping malformed highlight entry during normalization", exc)
+        self.highlights = clean_list
 
     def add_highlight(
         self,
@@ -448,7 +540,7 @@ class LocalPdfDocument:
         record = {
             "id": str(highlight_id or f"hl_{uuid.uuid4().hex[:10]}"),
             "citekey": str(citekey if citekey is not None else self.citekey).strip(),
-            "page": max(1, int(page or 1)),
+            "page": _safe_page_int(page, default=1, min_val=1),
             "quote": clean_quote,
             "note": str(note or "").strip(),
             "color": _normalize_color(color),
@@ -908,9 +1000,11 @@ class LocalPdfReaderWidget(QWidget):
     def _sync_after_load(self) -> None:
         total = self.document.page_count
         self._current_page = 1 if total > 0 else 0
+        import html as _html
+        safe_fname = _html.escape(os.path.basename(self.document.pdf_path) or "Offline PDF Reader")
+        safe_ck = _html.escape(self.document.citekey) if self.document.citekey else ""
         self.lbl_title.setText(
-            f"<b>{os.path.basename(self.document.pdf_path) or 'Offline PDF Reader'}</b>"
-            + (f" [{self.document.citekey}]" if self.document.citekey else "")
+            f"<b>{safe_fname}</b>" + (f" [{safe_ck}]" if safe_ck else "")
         )
         self.spin_page.blockSignals(True)
         self.spin_page.setRange(1, max(1, total))
@@ -1210,7 +1304,15 @@ def ocr_pdf_page_if_scanned(
         ``tesseract <png> stdout -l <lang>`` with ``shell=False`` and bounded timeout.
       * When absent, degrades gracefully with clear offline installation guidance.
     """
-    idx = int(page_index)
+    import math as _math
+    if isinstance(page_index, bool) or page_index is None:
+        idx = -1
+    else:
+        try:
+            pf = float(page_index)
+            idx = int(pf) if _math.isfinite(pf) else -1
+        except (TypeError, ValueError, OverflowError):
+            idx = -1
     if idx < 0:
         return {
             "ok": False,
@@ -1219,7 +1321,7 @@ def ocr_pdf_page_if_scanned(
             "page_index": idx,
             "engine": None,
             "tesseract_available": bool(shutil.which("tesseract")),
-            "message": f"Invalid negative page_index: {idx}. Expected 0-indexed page >= 0.",
+            "message": f"Invalid page_index: {page_index!r}. Expected finite 0-indexed page >= 0.",
         }
     if not pdf_path or not os.path.isfile(pdf_path):
         return {
@@ -1292,11 +1394,16 @@ def ocr_pdf_page_if_scanned(
         if not _SAFE_OCR_LANG_RE.match(safe_lang):
             safe_lang = "eng"
 
+        try:
+            tf = float(timeout_sec if timeout_sec is not None else 30.0)
+            eff_timeout = max(5.0, min(300.0, tf)) if _math.isfinite(tf) else 30.0
+        except (TypeError, ValueError, OverflowError):
+            eff_timeout = 30.0
         proc = subprocess.run(
             [tesseract_bin, img_path, "stdout", "-l", safe_lang],
             capture_output=True,
             text=True,
-            timeout=max(5.0, float(timeout_sec or 30.0)),
+            timeout=eff_timeout,
             shell=False,
             check=False,
         )

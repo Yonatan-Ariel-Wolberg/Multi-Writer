@@ -168,6 +168,14 @@ _FORBIDDEN_REMOTE_SUBCOMMANDS = frozenset({
 
 _BRANCH_FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f~^:?*\[\\]|(\.\.)|(@\{)|(//)")
 
+# Mandatory config-override flags defeating passive .git/config RCE
+# (core.fsmonitor, diff.external, credential.helper) on every Git subprocess invocation.
+SAFE_GIT_CONFIG_ARGS: tuple = (
+    "-c", "core.fsmonitor=false",
+    "-c", "diff.external=",
+    "-c", "credential.helper=",
+)
+
 
 class GitCommandError(RuntimeError):
     """Raised when a strictly local Git subprocess exits with an error."""
@@ -326,17 +334,21 @@ class LocalGitService:
         check: bool = True,
         timeout: float = 30.0,
     ) -> subprocess.CompletedProcess:
-        """Execute a strictly local Git command with `shell=False` and `GIT_TERMINAL_PROMPT=0`."""
+        """Execute a strictly local Git command with passive .git/config RCE guards and `shell=False`."""
         cmd_name = str(subcommand).strip()
         if cmd_name in _FORBIDDEN_REMOTE_SUBCOMMANDS or cmd_name not in _ALLOWED_LOCAL_SUBCOMMANDS:
             raise GitSecurityError(
                 f"Git subcommand {cmd_name!r} is forbidden by LocalGitService (strictly local-only)."
             )
 
-        argv: List[str] = ["git"]
+        argv: List[str] = ["git", *SAFE_GIT_CONFIG_ARGS]
         if extra_config:
             for item in extra_config:
-                argv.extend(["-c", str(item)])
+                item_str = str(item)
+                key_low = item_str.split("=", 1)[0].strip().lower()
+                if key_low in ("core.fsmonitor", "diff.external", "credential.helper"):
+                    raise GitSecurityError(f"Refusing to override hardened Git config key: {key_low!r}")
+                argv.extend(["-c", item_str])
         argv.append(cmd_name)
         argv.extend(str(a) for a in args)
 
@@ -455,7 +467,7 @@ class LocalGitService:
         if path is not None:
             rel_path = self._validate_repo_path(path)
 
-        args: List[str] = ["--no-color"]
+        args: List[str] = ["--no-color", "--no-ext-diff"]
         if staged:
             args.append("--cached")
         if rel_path is not None:
@@ -587,9 +599,9 @@ class LocalGitService:
         return name
 
     def checkout_branch(self, branch_name: str) -> str:
-        """Switch working tree to an existing local branch."""
+        """Switch working tree to an existing local branch (disambiguated via `--`)."""
         name = self._validate_branch_name(branch_name)
-        self._run_git("checkout", [name], check=True)
+        self._run_git("checkout", [name, "--"], check=True)
         return name
 
     def revert_file(self, path: str) -> None:

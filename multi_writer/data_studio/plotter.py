@@ -61,12 +61,95 @@ _SVG_ID_ATTR_RE = re.compile(r'\bid="([^"]+)"')
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
+def _safe_dpi(dpi: Any, default: int = 300) -> int:
+    if isinstance(dpi, bool) or dpi is None:
+        return default
+    try:
+        fv = float(dpi)
+        if not math.isfinite(fv) or fv <= 0:
+            return default
+        return max(72, min(1200, int(round(fv))))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _safe_pos_float(val: Any, default: float, lo: float, hi: float) -> float:
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        fv = float(val)
+        if not math.isfinite(fv) or fv <= 0:
+            return default
+        return max(lo, min(hi, fv))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+_PLOTTER_UNSAFE_SVG_TAGS = frozenset({
+    "script", "foreignobject", "iframe", "object", "embed", "applet",
+    "animate", "set", "animatetransform", "animatemotion", "animatecolor",
+    "mpath", "handler", "listener", "meta", "link", "base",
+})
+_PLOTTER_UNSAFE_CSS_RE = re.compile(r"(?:url\s*\(|@import|expression\s*\(|javascript\s*:)", re.IGNORECASE)
+_PLOTTER_SAFE_DATA_IMG_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_svg_string(svg_text: str) -> str:
+    """Rejects DTD/ENTITY declarations and scrubs active script/foreignObject/event/URI vectors via XML AST."""
+    s = str(svg_text or "")
+    if len(s.encode("utf-8", errors="ignore")) > 25 * 1024 * 1024:
+        raise ValueError("SVG input exceeds 25 MiB safety limit.")
+    if re.search(r"<!\s*ENTITY\b|<!\s*DOCTYPE[^>]*\[", s, flags=re.IGNORECASE):
+        raise ValueError("SVG input containing <!ENTITY> or internal <!DOCTYPE> subset is rejected.")
+    # Reject raw DOCTYPE declarations too (prevent XXE/DTD ambiguity)
+    if re.search(r"<!\s*DOCTYPE\b", s, flags=re.IGNORECASE):
+        raise ValueError("SVG input containing <!DOCTYPE> declaration is rejected.")
+    try:
+        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+        root = ET.fromstring(s.encode("utf-8"))
+    except ET.ParseError:
+        return s
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1].lower() if isinstance(tag, str) else ""
+
+    def _href_ok(val: str) -> bool:
+        compact = re.sub(r"[\x00-\x20]+", "", str(val or "")).strip()
+        if not compact or compact.startswith("#"):
+            return True
+        return bool(_PLOTTER_SAFE_DATA_IMG_RE.match(compact))
+
+    def _scrub(elem: ET.Element) -> None:
+        for child in list(elem):
+            if _local(child.tag) in _PLOTTER_UNSAFE_SVG_TAGS:
+                elem.remove(child)
+            else:
+                _scrub(child)
+        for attr in list(elem.attrib.keys()):
+            aname = _local(attr)
+            aval = str(elem.attrib.get(attr, "") or "")
+            if aname.startswith("on"):
+                del elem.attrib[attr]
+            elif aname == "href" and not _href_ok(aval):
+                del elem.attrib[attr]
+            elif aname == "style" and _PLOTTER_UNSAFE_CSS_RE.search(aval):
+                del elem.attrib[attr]
+
+    _scrub(root)
+    return ET.tostring(root, encoding="unicode")
+
+
 def _inject_png_phys_chunk(png_bytes: bytes, dpi: int) -> bytes:
     """Insert or replace a PNG ``pHYs`` chunk encoding exact pixels-per-meter for ``dpi``."""
     if not png_bytes or not png_bytes.startswith(_PNG_SIGNATURE) or len(png_bytes) < 33:
         return png_bytes
 
-    ppm = max(1, int(round(float(dpi) / 0.0254)))
+    safe_dpi = _safe_dpi(dpi, default=300)
+    ppm = max(1, int(round(float(safe_dpi) / 0.0254)))
     phys_data = struct.pack(">IIB", ppm, ppm, 1)
     phys_type = b"pHYs"
     phys_crc = zlib.crc32(phys_type + phys_data) & 0xFFFFFFFF
@@ -259,17 +342,21 @@ class TableauPlotterEngine:
     @classmethod
     def _resolve_dimensions(cls, config: PlotConfig) -> Tuple[int, int, Optional[str], Optional[str]]:
         """Resolves viewBox (w, h) plus optional physical SVG width/height strings (mm or in)."""
-        # Convert physical journal print sizes into CSS 96-DPI user units while preserving exact
-        # mm/in root attributes so print engines keep column widths (e.g., 85mm / 170mm) intact
-        if config.width_mm and config.height_mm:
-            w = max(240, int(round(float(config.width_mm) * 96.0 / 25.4)))
-            h = max(180, int(round(float(config.height_mm) * 96.0 / 25.4)))
-            return w, h, f"{float(config.width_mm):.2f}mm", f"{float(config.height_mm):.2f}mm"
-        if config.width_in and config.height_in:
-            w = max(240, int(round(float(config.width_in) * 96.0)))
-            h = max(180, int(round(float(config.height_in) * 96.0)))
-            return w, h, f"{float(config.width_in):.2f}in", f"{float(config.height_in):.2f}in"
-        return int(config.width), int(config.height), None, None
+        if config.width_mm is not None and config.height_mm is not None:
+            w_mm = _safe_pos_float(config.width_mm, 170.0, 20.0, 1000.0)
+            h_mm = _safe_pos_float(config.height_mm, 110.0, 20.0, 1000.0)
+            w = max(240, min(4000, int(round(w_mm * 96.0 / 25.4))))
+            h = max(180, min(4000, int(round(h_mm * 96.0 / 25.4))))
+            return w, h, f"{w_mm:.2f}mm", f"{h_mm:.2f}mm"
+        if config.width_in is not None and config.height_in is not None:
+            w_in = _safe_pos_float(config.width_in, 6.7, 1.0, 40.0)
+            h_in = _safe_pos_float(config.height_in, 4.3, 1.0, 40.0)
+            w = max(240, min(4000, int(round(w_in * 96.0))))
+            h = max(180, min(4000, int(round(h_in * 96.0))))
+            return w, h, f"{w_in:.2f}in", f"{h_in:.2f}in"
+        w = int(round(_safe_pos_float(config.width, 760.0, 160.0, 4000.0)))
+        h = int(round(_safe_pos_float(config.height, 440.0, 120.0, 4000.0)))
+        return w, h, None, None
 
     @classmethod
     def render_svg(cls, dataset: TabularDataset, config: PlotConfig, backend: str = "auto") -> str:
@@ -817,18 +904,29 @@ class TableauPlotterEngine:
         if not nums:
             return cls._empty_svg(w, h, "Numeric column required for Histogram")
 
-        # Binning (Sturges' Rule)
+        # Binning (Sturges' Rule) with overflow/subnormal-safe scaled bin width
+        nums = [v for v in nums if math.isfinite(v)]
+        if not nums:
+            return cls._empty_svg(w, h, "Finite numeric column required for Histogram")
         num_bins = min(20, max(5, int(math.ceil(math.log2(len(nums)) + 1))))
         min_v, max_v = min(nums), max(nums)
-        bin_width = (max_v - min_v) / num_bins if (max_v - min_v) > 0 else 1.0
+        bin_width = (max_v / float(num_bins)) - (min_v / float(num_bins))
 
-        bins = [0] * num_bins
-        for val in nums:
-            idx = int((val - min_v) / bin_width)
-            # Fold the exact upper endpoint (val == max_v) into the rightmost closed bin
-            if idx >= num_bins:
-                idx = num_bins - 1
-            bins[idx] += 1
+        if not math.isfinite(bin_width) or bin_width <= 0.0:
+            # Degenerate constant or subnormal span: fold safely into 1 bin without ZeroDivisionError
+            num_bins = 1
+            bins = [len(nums)]
+            bin_width = 0.0
+        else:
+            bins = [0] * num_bins
+            for val in nums:
+                raw_ratio = (val / bin_width) - (min_v / bin_width) if not math.isfinite(val - min_v) else ((val - min_v) / bin_width)
+                if not math.isfinite(raw_ratio):
+                    idx = num_bins - 1 if val >= max_v else 0
+                else:
+                    idx = int(raw_ratio)
+                idx = max(0, min(num_bins - 1, idx))
+                bins[idx] += 1
 
         max_count = max(bins)
         color = cls.get_colors(config.palette, 1)[0]
@@ -955,10 +1053,14 @@ class TableauPlotterEngine:
         y_col = config.y_col or (dataset.columns[1] if len(dataset.columns) > 1 else x_col)
 
         agg = dataset.aggregate(x_col, y_col, config.agg_func)
-        items = sorted(agg.items(), key=lambda x: x[1], reverse=True)[:8]
+        items = sorted(
+            [(k, float(v)) for k, v in agg.items() if math.isfinite(float(v)) and float(v) > 0.0],
+            key=lambda x: x[1],
+            reverse=True,
+        )[:8]
         total = sum(v for _, v in items)
-        if total <= 0:
-            return cls._empty_svg(w, h, "Zero total values for Pie Chart")
+        if total <= 0 or not math.isfinite(total):
+            return cls._empty_svg(w, h, "Positive total values required for Pie Chart")
 
         colors = cls.get_colors(config.palette, len(items))
         svg_parts = [cls._svg_header(w, h, config.title)]
@@ -966,30 +1068,41 @@ class TableauPlotterEngine:
         current_angle = 0.0
         for idx, (cat, val) in enumerate(items):
             pct = val / total
-            angle_span = pct * 2 * math.pi
-            start_angle = current_angle
-            end_angle = current_angle + angle_span
-            current_angle = end_angle
-
-            x1 = cx + radius * math.cos(start_angle)
-            y1 = cy + radius * math.sin(start_angle)
-            x2 = cx + radius * math.cos(end_angle)
-            y2 = cy + radius * math.sin(end_angle)
-
-            # SVG elliptical arc requires large-arc-flag=1 whenever wedge angle exceeds 180 degrees;
-            # donut paths reverse sweep (0) along the inner radius to carve out the hollow ring
-            large_arc = 1 if angle_span > math.pi else 0
-            if inner_r > 0:
-                ix1 = cx + inner_r * math.cos(end_angle)
-                iy1 = cy + inner_r * math.sin(end_angle)
-                ix2 = cx + inner_r * math.cos(start_angle)
-                iy2 = cy + inner_r * math.sin(start_angle)
-                path_d = f"M {x1:.2f} {y1:.2f} A {radius} {radius} 0 {large_arc} 1 {x2:.2f} {y2:.2f} L {ix1:.2f} {iy1:.2f} A {inner_r} {inner_r} 0 {large_arc} 0 {ix2:.2f} {iy2:.2f} Z"
-            else:
-                path_d = f"M {cx:.2f} {cy:.2f} L {x1:.2f} {y1:.2f} A {radius} {radius} 0 {large_arc} 1 {x2:.2f} {y2:.2f} Z"
-
             col = colors[idx]
-            svg_parts.append(f'<path d="{path_d}" fill="{col}" stroke="#ffffff" stroke-width="2"><title>{html.escape(cat)}: {val:,.2f} ({pct*100:.1f}%)</title></path>')
+            if len(items) == 1 or pct >= 0.999999:
+                # Single 100% wedge: SVG A-arc start==end renders nothing, so draw exact circles
+                if inner_r > 0:
+                    svg_parts.append(
+                        f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{radius:.2f}" fill="{col}" stroke="#ffffff" stroke-width="2">'
+                        f'<title>{html.escape(cat)}: {val:,.2f} (100.0%)</title></circle>'
+                    )
+                    svg_parts.append(f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{inner_r:.2f}" fill="#ffffff"/>')
+                else:
+                    svg_parts.append(
+                        f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{radius:.2f}" fill="{col}" stroke="#ffffff" stroke-width="2">'
+                        f'<title>{html.escape(cat)}: {val:,.2f} (100.0%)</title></circle>'
+                    )
+            else:
+                angle_span = pct * 2 * math.pi
+                start_angle = current_angle
+                end_angle = current_angle + angle_span
+                current_angle = end_angle
+
+                x1 = cx + radius * math.cos(start_angle)
+                y1 = cy + radius * math.sin(start_angle)
+                x2 = cx + radius * math.cos(end_angle)
+                y2 = cy + radius * math.sin(end_angle)
+
+                large_arc = 1 if angle_span > math.pi else 0
+                if inner_r > 0:
+                    ix1 = cx + inner_r * math.cos(end_angle)
+                    iy1 = cy + inner_r * math.sin(end_angle)
+                    ix2 = cx + inner_r * math.cos(start_angle)
+                    iy2 = cy + inner_r * math.sin(start_angle)
+                    path_d = f"M {x1:.2f} {y1:.2f} A {radius} {radius} 0 {large_arc} 1 {x2:.2f} {y2:.2f} L {ix1:.2f} {iy1:.2f} A {inner_r} {inner_r} 0 {large_arc} 0 {ix2:.2f} {iy2:.2f} Z"
+                else:
+                    path_d = f"M {cx:.2f} {cy:.2f} L {x1:.2f} {y1:.2f} A {radius} {radius} 0 {large_arc} 1 {x2:.2f} {y2:.2f} Z"
+                svg_parts.append(f'<path d="{path_d}" fill="{col}" stroke="#ffffff" stroke-width="2"><title>{html.escape(cat)}: {val:,.2f} ({pct*100:.1f}%)</title></path>')
 
             # Legend
             leg_y = 65 + idx * 22
@@ -2049,6 +2162,7 @@ class TableauPlotterEngine:
 
         for idx, item in enumerate(panels):
             lbl, panel_svg, _, panel_sub = cls._normalize_panel_entry(item, idx, panel_labels=panel_labels)
+            panel_svg = _sanitize_svg_string(panel_svg)
 
             r_i, c_i = divmod(idx, ncols)
             px = gap + c_i * (panel_width + gap)
@@ -2411,9 +2525,25 @@ class TableauPlotterEngine:
             nonlocal idx
             val = float(tokens[idx])
             idx += 1
-            return val
+            return val if math.isfinite(val) else 0.0
+
+        def _next_arc_flag() -> int:
+            """Parses a single-bit W3C SVG arc flag ('0' or '1'), splitting compact tokens like '01'."""
+            nonlocal idx, n
+            tok = tokens[idx]
+            if tok in ("0", "1"):
+                idx += 1
+                return int(tok)
+            if len(tok) >= 2 and tok[0] in ("0", "1"):
+                flag_bit = int(tok[0])
+                remainder = tok[1:]
+                tokens[idx] = remainder
+                return flag_bit
+            val = _next_float()
+            return 1 if int(round(val)) != 0 else 0
 
         while idx < n:
+            prev_idx = idx
             if _is_cmd(tokens[idx]):
                 cmd = tokens[idx]
                 idx += 1
@@ -2425,7 +2555,7 @@ class TableauPlotterEngine:
                     subpaths.append((curr_pts, False))
                     curr_pts = []
                 first = True
-                while idx + 1 < n and not _is_cmd(tokens[idx]):
+                while idx + 1 < n and not _is_cmd(tokens[idx]) and not _is_cmd(tokens[idx + 1]):
                     nx, ny = _next_float(), _next_float()
                     if cmd == "m":
                         nx += cx
@@ -2440,7 +2570,7 @@ class TableauPlotterEngine:
                 last_ctrl_c = last_ctrl_q = None
 
             elif cmd in ("L", "l"):
-                while idx + 1 < n and not _is_cmd(tokens[idx]):
+                while idx + 1 < n and not _is_cmd(tokens[idx]) and not _is_cmd(tokens[idx + 1]):
                     nx, ny = _next_float(), _next_float()
                     if cmd == "l":
                         nx += cx
@@ -2464,12 +2594,23 @@ class TableauPlotterEngine:
                 last_ctrl_c = last_ctrl_q = None
 
             elif cmd in ("A", "a"):
-                while idx + 6 < n and not _is_cmd(tokens[idx]):
+                # W3C SVG 1.1 arc grammar allows compact flag syntax like "A10 10 0 01 20 20"
+                # (where "01" is a single token representing large-arc=0, sweep=1).
+                while idx < n and not _is_cmd(tokens[idx]):
+                    arc_start_idx = idx
+                    if idx + 2 >= n or _is_cmd(tokens[idx + 1]) or _is_cmd(tokens[idx + 2]):
+                        break
                     rx = _next_float()
                     ry = _next_float()
                     rot = _next_float()
-                    large_arc = int(round(_next_float()))
-                    sweep = int(round(_next_float()))
+                    if idx >= n or _is_cmd(tokens[idx]):
+                        break
+                    large_arc = _next_arc_flag()
+                    if idx >= n or _is_cmd(tokens[idx]):
+                        break
+                    sweep = _next_arc_flag()
+                    if idx + 1 >= n or _is_cmd(tokens[idx]) or _is_cmd(tokens[idx + 1]):
+                        break
                     ex, ey = _next_float(), _next_float()
                     if cmd == "a":
                         ex += cx
@@ -2477,6 +2618,8 @@ class TableauPlotterEngine:
                     arc_pts = cls._sample_svg_arc(cx, cy, rx, ry, rot, large_arc, sweep, ex, ey)
                     curr_pts.extend(arc_pts)
                     cx, cy = ex, ey
+                    if idx <= arc_start_idx:
+                        break
                 last_ctrl_c = last_ctrl_q = None
 
             elif cmd in ("C", "c"):
@@ -2562,6 +2705,11 @@ class TableauPlotterEngine:
                 cmd = ""
             else:
                 idx += 1
+
+            # Strict loop progress invariant: truncated trailing coordinates for any
+            # command (M/L/A/C/S/Q/T) must never spin indefinitely.
+            if idx <= prev_idx:
+                break
 
         if curr_pts:
             subpaths.append((curr_pts, False))
@@ -2937,7 +3085,8 @@ class TableauPlotterEngine:
                 _render_text_node(node, cur_tx, cur_ty, cur_sx, cur_sy, cur_inh)
 
         try:
-            root = ET.fromstring(svg_content)
+            safe_svg = _sanitize_svg_string(svg_content)
+            root = ET.fromstring(safe_svg)
             _collect_defs(root)
             init_sx = render_w / max(1.0, vb_w)
             init_sy = render_h / max(1.0, vb_h)
@@ -2969,27 +3118,33 @@ class TableauPlotterEngine:
         natively at full DPI via ``PublicationPlotterEngine``; otherwise rasterizes ``svg_content``
         via cairosvg -> rsvg-convert -> inkscape -> Pillow pure-Python fallback.
         """
+        target_dpi = _safe_dpi(dpi, default=600)
         if dataset is not None and config is not None and PublicationPlotterEngine.is_available():
             cfg = PublicationPlotConfig.from_plot_config(config)
-            if width_mm and height_mm:
-                cfg.width_mm = float(width_mm)
-                cfg.height_mm = float(height_mm)
-            return PublicationPlotterEngine.export_png(dataset, cfg, file_path, dpi=dpi)
-        m_vb = re.search(r'viewBox="([^"]+)"', svg_content or "")
+            if width_mm is not None and height_mm is not None:
+                cfg.width_mm = _safe_pos_float(width_mm, 170.0, 20.0, 1000.0)
+                cfg.height_mm = _safe_pos_float(height_mm, 110.0, 20.0, 1000.0)
+            return PublicationPlotterEngine.export_png(dataset, cfg, file_path, dpi=target_dpi)
+        svg_content = _sanitize_svg_string(svg_content or "")
+        m_vb = re.search(r'viewBox="([^"]+)"', svg_content)
         vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, 760.0, 440.0
         if m_vb:
-            parts = [float(p) for p in m_vb.group(1).replace(",", " ").split()[:4]]
-            if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
-                vb_x, vb_y, vb_w, vb_h = parts[0], parts[1], parts[2], parts[3]
+            try:
+                parts = [float(p) for p in m_vb.group(1).replace(",", " ").split()[:4]]
+                if len(parts) == 4 and all(math.isfinite(p) for p in parts) and parts[2] > 0 and parts[3] > 0:
+                    vb_x, vb_y, vb_w, vb_h = parts[0], parts[1], min(10000.0, parts[2]), min(10000.0, parts[3])
+            except (ValueError, OverflowError) as exc:
+                log_suppressed(_logger, "Malformed SVG viewBox; using defaults", exc)
 
-        target_dpi = max(72, int(dpi))
-        if width_mm and height_mm:
-            px_w = max(64, int(round(float(width_mm) / 25.4 * target_dpi)))
-            px_h = max(64, int(round(float(height_mm) / 25.4 * target_dpi)))
+        if width_mm is not None and height_mm is not None:
+            w_mm = _safe_pos_float(width_mm, 170.0, 20.0, 1000.0)
+            h_mm = _safe_pos_float(height_mm, 110.0, 20.0, 1000.0)
+            px_w = max(64, min(8192, int(round(w_mm / 25.4 * target_dpi))))
+            px_h = max(64, min(8192, int(round(h_mm / 25.4 * target_dpi))))
         else:
             scale = target_dpi / 96.0
-            px_w = max(64, int(round(vb_w * scale)))
-            px_h = max(64, int(round(vb_h * scale)))
+            px_w = max(64, min(8192, int(round(vb_w * scale))))
+            px_h = max(64, min(8192, int(round(vb_h * scale))))
 
         # 1. CairoSVG backend
         try:

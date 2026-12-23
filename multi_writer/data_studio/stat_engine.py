@@ -474,17 +474,42 @@ class RLibrary:
             res["mean_difference"] = res["mean"]
             return res
 
+        if isinstance(mu, bool) or mu is None:
+            raise ValueError(f"t_test null mean mu must be a finite number, got {mu!r}")
+        try:
+            mu_f = float(mu)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"t_test null mean mu must be a finite number, got {mu!r}") from exc
+        if not math.isfinite(mu_f):
+            raise ValueError(f"t_test null mean mu must be finite, got {mu!r}")
+        mu = mu_f
+
+        def _safe_var(vals: List[float], mean_v: float) -> float:
+            # Scaled sum of squares prevents OverflowError on extreme values like [1e308, -1e308].
+            scale = max((abs(v - mean_v) for v in vals), default=0.0)
+            if scale == 0.0:
+                return 0.0
+            if not math.isfinite(scale):
+                return float("inf")
+            ss_scaled = sum(((v - mean_v) / scale) ** 2 for v in vals)
+            return (scale * scale) * (ss_scaled / (len(vals) - 1))
+
+        def _clamp_prob(p: float) -> float:
+            if not math.isfinite(p):
+                raise ValueError(f"Computed non-finite p-value: {p!r}")
+            return min(1.0, max(0.0, p))
+
         x_clean = _clean_single(x)
         n_x = len(x_clean)
         if n_x < 2:
             raise ValueError("Sample x must have at least 2 observations")
 
         mean_x = sum(x_clean) / n_x
-        var_x = sum((v - mean_x) ** 2 for v in x_clean) / (n_x - 1)
+        var_x = _safe_var(x_clean, mean_x)
 
         if y is None:
             # One-sample t-test
-            se = math.sqrt(var_x / n_x)
+            se = math.sqrt(var_x / n_x) if math.isfinite(var_x) else float("inf")
             diff = mean_x - mu
             df = n_x - 1
             if se <= 1e-15:
@@ -499,7 +524,7 @@ class RLibrary:
                 "test": "One Sample t-test",
                 "t_statistic": t_stat,
                 "df": df,
-                "p_value": min(1.0, max(0.0, p_val)),
+                "p_value": _clamp_prob(p_val),
                 "mean": mean_x,
                 "mu": mu
             }
@@ -509,7 +534,7 @@ class RLibrary:
         if n_y < 2:
             raise ValueError("Sample y must have at least 2 observations")
         mean_y = sum(y_clean) / n_y
-        var_y = sum((v - mean_y) ** 2 for v in y_clean) / (n_y - 1)
+        var_y = _safe_var(y_clean, mean_y)
 
         # Welch's Two-Sample t-test (unequal variance)
         se = math.sqrt(var_x / n_x + var_y / n_y)
@@ -531,7 +556,7 @@ class RLibrary:
             "test": "Welch Two Sample t-test",
             "t_statistic": t_stat,
             "df": df,
-            "p_value": min(1.0, max(0.0, p_val)),
+            "p_value": _clamp_prob(p_val),
             "mean_x": mean_x,
             "mean_y": mean_y,
             "mean_difference": mean_x - mean_y
@@ -599,10 +624,20 @@ class RLibrary:
     @staticmethod
     def cor_test(x: List[float], y: List[float]) -> Dict[str, Any]:
         """Pearson correlation coefficient test with t-test and p-value."""
-        pairs = [(float(x[i]), float(y[i])) for i in range(min(len(x), len(y))) if x[i] is not None and y[i] is not None]
+        pairs = []
+        for i in range(min(len(x), len(y))):
+            xi, yi = x[i], y[i]
+            if xi is None or yi is None or isinstance(xi, bool) or isinstance(yi, bool):
+                continue
+            try:
+                fx, fy = float(xi), float(yi)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(fx) and math.isfinite(fy):
+                pairs.append((fx, fy))
         n = len(pairs)
         if n < 3:
-            raise ValueError("Need at least 3 pairs for correlation test")
+            raise ValueError("Need at least 3 finite pairs for correlation test")
         xs = [p[0] for p in pairs]
         ys = [p[1] for p in pairs]
         mx = sum(xs) / n
@@ -634,7 +669,15 @@ class ExcelEngine:
     @staticmethod
     def VLOOKUP(lookup_val: Any, table: List[List[Any]], col_index: int, exact_match: bool = True) -> Any:
         """Excel VLOOKUP implementation."""
-        col_idx = col_index - 1  # 1-indexed to 0-indexed
+        if isinstance(col_index, bool) or col_index is None:
+            return None
+        try:
+            col_i = int(col_index)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if col_i < 1:
+            return None
+        col_idx = col_i - 1  # 1-indexed to 0-indexed
         for row in table:
             if not row:
                 continue
@@ -768,7 +811,7 @@ class StataEngine:
     @staticmethod
     def summarize(values: List[float], detail: bool = True) -> Dict[str, Any]:
         """Stata 'summarize var, detail' output metrics."""
-        clean = sorted([float(v) for v in values if v is not None and not math.isnan(float(v))])
+        clean = sorted(_clean_finite_floats(values))
         n = len(clean)
         if n == 0:
             return {"obs": 0}
@@ -961,32 +1004,45 @@ class StatisticaEngine:
         """
         Calculates Six Sigma process capability indices Cp, Cpk, Pp, Ppk, and defect PPM.
         """
-        clean = [float(v) for v in values if v is not None and not math.isnan(float(v))]
+        usl_f, lsl_f = float(usl), float(lsl)
+        if not (math.isfinite(usl_f) and math.isfinite(lsl_f)) or usl_f <= lsl_f:
+            raise ValueError("USL and LSL must be finite with USL > LSL")
+        clean = _clean_finite_floats(values)
         n = len(clean)
         if n < 3:
-            raise ValueError("Need at least 3 points for capability analysis")
+            raise ValueError("Need at least 3 finite points for capability analysis")
         mean = sum(clean) / n
         var = sum((x - mean) ** 2 for x in clean) / (n - 1)
         sigma = math.sqrt(var)
 
-        # Cp & Cpk
-        tolerance = usl - lsl
-        cp = tolerance / (6.0 * sigma) if sigma > 0 else float('inf')
-        cpu = (usl - mean) / (3.0 * sigma) if sigma > 0 else float('inf')
-        cpl = (mean - lsl) / (3.0 * sigma) if sigma > 0 else float('inf')
-        cpk = min(cpu, cpl)
-
-        # Expected out-of-spec PPM
-        p_above = 1.0 - StatDistributions.pnorm((usl - mean) / sigma) if sigma > 0 else 0.0
-        p_below = StatDistributions.pnorm((lsl - mean) / sigma) if sigma > 0 else 0.0
-        ppm = (p_above + p_below) * 1_000_000.0
+        tolerance = usl_f - lsl_f
+        if sigma > 0.0:
+            cp = tolerance / (6.0 * sigma)
+            cpu = (usl_f - mean) / (3.0 * sigma)
+            cpl = (mean - lsl_f) / (3.0 * sigma)
+            cpk = min(cpu, cpl)
+            p_above = 1.0 - StatDistributions.pnorm((usl_f - mean) / sigma)
+            p_below = StatDistributions.pnorm((lsl_f - mean) / sigma)
+            ppm = (p_above + p_below) * 1_000_000.0
+        else:
+            cp = float("inf")
+            if lsl_f <= mean <= usl_f:
+                cpu = float("inf")
+                cpl = float("inf")
+                cpk = float("inf")
+                ppm = 0.0
+            else:
+                cpu = float("inf") if mean <= usl_f else float("-inf")
+                cpl = float("inf") if mean >= lsl_f else float("-inf")
+                cpk = float("-inf")
+                ppm = 1_000_000.0
 
         return {
             "n": n,
             "mean": mean,
             "sigma": sigma,
-            "USL": usl,
-            "LSL": lsl,
+            "USL": usl_f,
+            "LSL": lsl_f,
             "Cp": cp,
             "Cpu": cpu,
             "Cpl": cpl,
@@ -1003,7 +1059,11 @@ class StatisticaEngine:
         """
         Shewhart X-bar and R control chart calculation with UCL, CL, and LCL.
         """
-        clean = [float(v) for v in values if v is not None and not math.isnan(float(v))]
+        sg = _require_finite_int(subgroup_size, "subgroup_size")
+        if sg < 2 or sg > 10:
+            raise ValueError(f"subgroup_size must be an integer between 2 and 10, got {subgroup_size!r}")
+        subgroup_size = sg
+        clean = _clean_finite_floats(values)
         num_subgroups = len(clean) // subgroup_size
         if num_subgroups < 2:
             raise ValueError("Insufficient data points for subgrouped control chart")
@@ -1422,6 +1482,45 @@ def kruskal_wallis(*groups: Any) -> Dict[str, Any]:
     }
 
 
+def _require_finite_int(val: Any, name: str = "value") -> int:
+    """Strictly validates finite integer arguments, blocking bool, NaN, and Inf OverflowError."""
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be a finite integer, got {val!r}")
+    if isinstance(val, int):
+        return val
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a finite integer, got {val!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    return int(fv)
+
+
+def _parse_binary_indicator(val: Any) -> Optional[int]:
+    """Parses strict binary 0/1 or bool indicator, returning None for NaN/Inf/None/invalid."""
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        return 1 if val else 0
+    if isinstance(val, int):
+        return val if val in (0, 1) else None
+    if isinstance(val, float):
+        if not math.isfinite(val):
+            return None
+        if val == 0.0:
+            return 0
+        if val == 1.0:
+            return 1
+        return None
+    s = str(val).strip().lower()
+    if s in ("0", "0.0", "false"):
+        return 0
+    if s in ("1", "1.0", "true"):
+        return 1
+    return None
+
+
 def fisher_exact_2x2(
     a: int,
     b: int,
@@ -1430,7 +1529,10 @@ def fisher_exact_2x2(
     alternative: str = "two-sided",
 ) -> Dict[str, Any]:
     """Exact 2x2 Fisher's exact test via log-gamma hypergeometric PMF (zero overflow)."""
-    ia, ib, ic, id_ = int(a), int(b), int(c), int(d)
+    ia = _require_finite_int(a, "a")
+    ib = _require_finite_int(b, "b")
+    ic = _require_finite_int(c, "c")
+    id_ = _require_finite_int(d, "d")
     if min(ia, ib, ic, id_) < 0:
         raise ValueError("Contingency table counts must be non-negative integers.")
 
@@ -1448,6 +1550,11 @@ def fisher_exact_2x2(
             "n": 0,
             "alternative": alternative.lower(),
         }
+
+    k_min = max(0, c1 - r2)
+    k_max = min(r1, c1)
+    if (k_max - k_min) > 1_000_000:
+        raise ValueError(f"Fisher exact support size ({k_max - k_min + 1:,}) exceeds safe pure-Python cap.")
 
     log_const = (
         math.lgamma(r1 + 1)
@@ -1467,8 +1574,6 @@ def fisher_exact_2x2(
         )
         return math.exp(log_p) if log_p > -745.0 else 0.0
 
-    k_min = max(0, c1 - r2)
-    k_max = min(r1, c1)
     p_obs = _hypergeom_prob(ia)
 
     alt = alternative.lower()
@@ -1500,13 +1605,15 @@ def fisher_exact_2x2(
 
 def clopper_pearson_ci(k: int, n: int, alpha: float = 0.05) -> Dict[str, Any]:
     """Exact Clopper-Pearson binomial confidence interval for k successes in n trials."""
-    ik, in_ = int(k), int(n)
+    ik = _require_finite_int(k, "k")
+    in_ = _require_finite_int(n, "n")
     if in_ <= 0:
         raise ValueError("Total trials n must be a positive integer.")
     if ik < 0 or ik > in_:
         raise ValueError("Success count k must satisfy 0 <= k <= n.")
-    if not (0.0 < alpha < 1.0):
-        raise ValueError("alpha must be in (0, 1).")
+    if isinstance(alpha, bool) or not math.isfinite(float(alpha)) or not (0.0 < float(alpha) < 1.0):
+        raise ValueError("alpha must be finite and in (0, 1).")
+    alpha = float(alpha)
 
     lower = 0.0 if ik == 0 else _beta_ppf_pure(alpha / 2.0, float(ik), float(in_ - ik + 1))
     upper = 1.0 if ik == in_ else _beta_ppf_pure(1.0 - alpha / 2.0, float(ik + 1), float(in_ - ik))
@@ -1535,7 +1642,8 @@ def adjust_pvalues(pvals: List[float], method: str = "bh") -> List[float]:
     meth = (method or "bh").strip().lower()
 
     if meth in ("bonferroni", "bonf"):
-        return [min(1.0, max(0.0, p * m)) if math.isfinite(p) else float("nan") for p in raw]
+        valid_cnt = sum(1 for p in raw if math.isfinite(p))
+        return [min(1.0, max(0.0, p * valid_cnt)) if math.isfinite(p) else float("nan") for p in raw]
 
     valid_idx = [i for i, p in enumerate(raw) if math.isfinite(p)]
     mv = len(valid_idx)
@@ -1870,12 +1978,17 @@ def kaplan_meier(
 
     records: List[Tuple[float, int]] = []
     for t, e in zip(times, events):
-        ft = float(t)
-        ie = 1 if int(bool(e)) else 0
-        if math.isfinite(ft):
+        if t is None or isinstance(t, bool):
+            continue
+        try:
+            ft = float(t)
+        except (TypeError, ValueError):
+            continue
+        ie = _parse_binary_indicator(e)
+        if math.isfinite(ft) and ft >= 0.0 and ie is not None:
             records.append((ft, ie))
     if not records:
-        raise ValueError("No finite survival times provided.")
+        raise ValueError("No valid non-negative finite survival times with binary (0/1) events provided.")
 
     records.sort(key=lambda r: r[0])
     n_total = len(records)
@@ -1953,8 +2066,32 @@ def log_rank_test(
     if len(t1) != len(e1) or len(t2) != len(e2) or not t1 or not t2:
         raise ValueError("log_rank_test requires non-empty paired (times, events) for both groups.")
 
-    g1 = [(float(t), 1 if int(bool(e)) else 0) for t, e in zip(t1, e1) if math.isfinite(float(t))]
-    g2 = [(float(t), 1 if int(bool(e)) else 0) for t, e in zip(t2, e2) if math.isfinite(float(t))]
+    g1: List[Tuple[float, int]] = []
+    for t, e in zip(t1, e1):
+        if t is None or isinstance(t, bool):
+            continue
+        try:
+            ft = float(t)
+        except (TypeError, ValueError):
+            continue
+        ie = _parse_binary_indicator(e)
+        if math.isfinite(ft) and ft >= 0.0 and ie is not None:
+            g1.append((ft, ie))
+
+    g2: List[Tuple[float, int]] = []
+    for t, e in zip(t2, e2):
+        if t is None or isinstance(t, bool):
+            continue
+        try:
+            ft = float(t)
+        except (TypeError, ValueError):
+            continue
+        ie = _parse_binary_indicator(e)
+        if math.isfinite(ft) and ft >= 0.0 and ie is not None:
+            g2.append((ft, ie))
+
+    if not g1 or not g2:
+        raise ValueError("Both groups require at least 1 valid finite non-negative survival time and binary event.")
 
     event_times = sorted(set(t for t, e in g1 if e == 1) | set(t for t, e in g2 if e == 1))
     obs1 = 0.0
@@ -2152,14 +2289,18 @@ def bootstrap_ci(
     n = len(clean)
     if n < 2:
         raise ValueError("bootstrap_ci requires at least 2 finite observations.")
-    if n_boot < 10:
-        raise ValueError("n_boot must be at least 10.")
+    nb_int = _require_finite_int(n_boot, "n_boot")
+    if nb_int < 10 or nb_int > 200_000:
+        raise ValueError(f"n_boot must be between 10 and 200,000, got {n_boot!r}")
+    if isinstance(alpha, bool) or not math.isfinite(float(alpha)) or not (0.0 < float(alpha) < 1.0):
+        raise ValueError(f"alpha must be finite and in (0, 1), got {alpha!r}")
+    alpha = float(alpha)
 
     # Use an isolated Random(seed) instance so bootstrap resampling never mutates global random state
     rng = random.Random(seed)
     estimate = float(stat_fn(clean))
     replicates: List[float] = []
-    for _ in range(int(n_boot)):
+    for _ in range(nb_int):
         sample = [clean[rng.randrange(n)] for _ in range(n)]
         val = float(stat_fn(sample))
         if math.isfinite(val):
@@ -2207,11 +2348,23 @@ def roc_pr_calibration_metrics(
     if len(y_true) != len(y_prob) or not y_true:
         raise ValueError("roc_pr_calibration_metrics requires equal-length non-empty y_true and y_prob.")
 
+    nb = _require_finite_int(n_bins, "n_bins")
+    nb = max(2, min(1000, nb))
+    if isinstance(threshold, bool) or not math.isfinite(float(threshold)):
+        raise ValueError(f"threshold must be finite, got {threshold!r}")
+    threshold = float(threshold)
+
     pairs: List[Tuple[int, float]] = []
     for yt, yp in zip(y_true, y_prob):
-        fp = float(yp)
+        iy = _parse_binary_indicator(yt)
+        if iy is None or yp is None or isinstance(yp, bool):
+            continue
+        try:
+            fp = float(yp)
+        except (TypeError, ValueError):
+            continue
         if math.isfinite(fp):
-            pairs.append((1 if int(bool(yt)) else 0, max(0.0, min(1.0, fp))))
+            pairs.append((iy, max(0.0, min(1.0, fp))))
     n = len(pairs)
     n_pos = sum(y for y, _ in pairs)
     n_neg = n - n_pos
@@ -2268,7 +2421,6 @@ def roc_pr_calibration_metrics(
 
     # Expected Calibration Error (ECE) over n_bins uniform bins in [0, 1];
     # the final bin is closed on the right [lo, 1.0] so exact probability 1.0 is never dropped
-    nb = max(2, int(n_bins))
     ece = 0.0
     cal_bins: List[Dict[str, Any]] = []
     for b in range(nb):

@@ -3367,6 +3367,7 @@
 /* {{WAVE_K_CSS}} */
 /* {{WAVE_I_CSS}} */
 /* {{WAVE_M2_CSS}} */
+/* {{WAVE_N_CSS}} */
     </style>
 </head>
 <body>
@@ -3436,9 +3437,10 @@
 
             <!-- Automated 1-Line Terminal Install / Clean Uninstall Toggle -->
             <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px;">
-                <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px;">
+                <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px; flex-wrap:wrap;">
                     <button type="button" class="platform-chip active" id="mode-install-btn" onclick="switchTerminalMode('install')">⚡ 1-Line Install</button>
                     <button type="button" class="platform-chip" id="mode-uninstall-btn" onclick="switchTerminalMode('uninstall')">🧹 Clean Uninstall</button>
+                    <button type="button" class="platform-chip" id="btn-open-setup-wizard" onclick="openSetupUninstallWizardModal('install')" data-i18n="wn_wizard_btn">🧙 CareKit Setup &amp; Uninstall Wizard</button>
                 </div>
                 <span id="terminal-safety-note" style="font-size:0.78rem; color:var(--text-muted);">
                     Manuscripts in <code>Documents/Multi-Writer Projects</code> are kept safe on uninstall.
@@ -3510,6 +3512,17 @@
         </div>
 
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
+            <!-- Wave N CipherGate Client-Side Lock Overlay -->
+            <div class="wn-studio-lock-overlay" id="wn-studio-lock-overlay" role="dialog" aria-modal="true" aria-label="CipherGate Workspace Lock">
+                <div class="wn-lock-card">
+                    <div style="font-size:1.8rem;">🔒</div>
+                    <h3 style="margin:0; color:var(--text-strong);">CipherGate Workspace Locked</h3>
+                    <p style="margin:0; font-size:0.82rem; color:var(--text-muted);">Protected client-side with PBKDF2-SHA256 (zero plaintext stored).</p>
+                    <input type="password" id="wn-overlay-pw-input" class="wn-input" placeholder="Enter project password to unlock..." onkeydown="if(event.key==='Enter') wnUnlockFromOverlay()">
+                    <div id="wn-overlay-err" style="font-size:0.76rem; color:#e11d48; min-height:16px;"></div>
+                    <button type="button" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="wnUnlockFromOverlay()">🔓 Unlock Workspace</button>
+                </div>
+            </div>
             <!-- Window Titlebar -->
             <div class="studio-titlebar">
                 <div class="window-dots">
@@ -3523,13 +3536,17 @@
                 <div class="studio-titlebar-actions">
                     <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.75rem; color: var(--emerald); font-weight: 600;">● Local Auto-Save Active</span>
                     <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
+                    <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
                     <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
-                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="Open Project Files &amp; Nested Directory Tree (Ctrl+Shift+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
+                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="Atlas Explorer — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
                     <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
                     <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
-                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="ShieldScan — Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 ShieldScan</button>
+                    <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="CipherGate — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 CipherGate</button>
+                    <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="CareKit — Offline System Doctor &amp; Troubleshooter" aria-label="CareKit Offline Doctor" data-i18n="wn_doctor_btn">🩺 CareKit Doctor</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
@@ -3715,22 +3732,22 @@
                         <button type="button" class="studio-io-btn" onclick="toggleMobileBinderDrawer()" style="margin-left:auto;">☰ Drawer</button>
                     </div>
 
-                    <!-- Grouped Workspace Sub-Tabs (clean 2px underline; only active workspace tabs shown) -->
+                    <!-- Grouped Workspace Sub-Tabs (Proprietary Module Taxonomy; format badges in tooltips) -->
                     <div class="studio-tabs" role="tablist" aria-label="Multi-Writer Studio Modules">
-                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" onclick="showStudioTab('editor')">Markdown</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
+                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" title="InkFlow — Live Markdown &amp; Math (.md)" onclick="showStudioTab('editor')">InkFlow</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" title="Typeset Studio — LaTeX Typesetting &amp; Multi-File Projects (.tex / .zip)" onclick="showStudioTab('latex')">Typeset Studio</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" title="Folio Canvas — Paginated Word &amp; LibreOffice Layout (.docx / .odt)" onclick="showStudioTab('docx')">Folio Canvas</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" title="CastBook — Story Bible, Scenes &amp; Chapters (.scriv)" onclick="showStudioTab('chapters')">CastBook</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" title="SlideCraft — Presentation Decks &amp; Speaker Notes (.pptx / Beamer)" onclick="showStudioTab('slides')">SlideCraft</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" title="QuillBinder — Corkboard &amp; Binder Index Cards (.scriv)" onclick="showStudioTab('corkboard')">QuillBinder</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" title="ArcBoard — 2D Plotlines &amp; Narrative Timeline" onclick="showStudioTab('plottr')">ArcBoard</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" title="FractalPlan — 10-Step Story Architecture Wizard" onclick="showStudioTab('snowflake')">FractalPlan</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" title="CiteVault — Offline Reference &amp; Citation Manager (.bib / .ris)" onclick="showStudioTab('zotero')">CiteVault</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" title="GridCalc, QueryForge &amp; VectorPlot — Spreadsheets, SQL &amp; Charts (.xlsx / .csv)" onclick="showStudioTab('datastudio')">GridCalc &amp; VectorPlot</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" title="LabBench — Offline Python/R/SQL Notebook Studio (.ipynb)" onclick="showStudioTab('notebook')">LabBench</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" title="DataLoom — Visual ETL &amp; Analytical DAG Pipeline" onclick="showStudioTab('knime')">DataLoom</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" title="TabulaPress &amp; VectorPlot — Figures &amp; Booktabs Tables Shelf" onclick="showStudioTab('assetshelf')">TabulaPress Shelf</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" title="ChronoDiff — Local Git, Visual Diff &amp; Snapshots" onclick="showStudioTab('diff')">ChronoDiff</button>
                     </div>
 
             <!-- Tab 1: Live Markdown & LaTeX Math Editor -->
@@ -3744,6 +3761,7 @@
                         <button type="button" id="btn-md-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'markdown')" title="Return to Portrait Page Section Break (/portrait)">↕ Portrait Break</button>
                         <button type="button" id="btn-md-pagenum-break" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertPageNumberDirective('roman', 1, 'markdown')" title="Insert per-section page numbering directive (/pagenumber)">🔢 Page Numbering</button>
                         <button type="button" id="btn-md-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('markdown')" title="Open Visual Complex Table Builder (merge/split, \diagbox, footnotes)">▦ Table Builder</button>
+                        <button type="button" id="btn-md-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('markdown')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
                         <button type="button" id="btn-md-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openSvgAnnotatorModal('mermaid')" title="Open Interactive Offline SVG Figure Annotator">🎨 SVG Annotator</button>
 <!-- {{WAVE_K_MD_TOOLBAR}} -->
                         <span class="slash-cmd-hint" title="Type /landscape, /portrait, /pagenumber, or /mermaid then press Enter or Tab">Slash: /landscape · /portrait · /pagenumber · /mermaid</span>
@@ -3799,6 +3817,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexTag('\\textit{', '}')"><i>I</i> Italic</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
+                        <button type="button" id="btn-latex-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('latex')" title="Insert Image / Picture from file with \caption[LOF]{Full Caption}" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
                         <button type="button" id="btn-latex-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'latex')" title="Insert pdflscape \begin{landscape} section (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-latex-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'latex')" title="Insert \end{landscape} return to portrait (/portrait)">↕ Portrait</button>
@@ -3923,6 +3942,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n- ', '')">• Bullet</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n1. ', '')">1. Number</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n| Metric | Baseline | Proposed |\n| :--- | :--- | :--- |\n| Latency | 45ms | 12ms |\n', '')">▦ Table</button>
+                        <button type="button" id="btn-docx-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('docx')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
@@ -5185,6 +5205,184 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
+    <!-- Wave N Modal 1: CareKit Interactive Setup & Graceful Uninstall Wizard -->
+    <div id="wn-wizard-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-wizard-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-wizard-modal-title" class="wn-modal-title" data-i18n="wn_wizard_title">CareKit Interactive Setup &amp; Graceful Uninstall Wizard</h3>
+                    <div class="wn-modal-subtitle">100% Zero-GPL · Rootless · Fail-Closed SHA-256 · Manuscript-Safe</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeSetupUninstallWizardModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div class="wn-seg-group" role="group" aria-label="Target OS">
+                        <button type="button" class="wn-seg-btn" data-wn-os="windows" onclick="setWizardOs('windows')">🪟 Windows</button>
+                        <button type="button" class="wn-seg-btn" data-wn-os="macos" onclick="setWizardOs('macos')">🍎 macOS</button>
+                        <button type="button" class="wn-seg-btn active" data-wn-os="linux" onclick="setWizardOs('linux')">🐧 Linux</button>
+                    </div>
+                    <div class="wn-seg-group" role="group" aria-label="Wizard Mode">
+                        <button type="button" class="wn-seg-btn active" data-wn-mode="install" onclick="setWizardMode('install')">⚡ Install</button>
+                        <button type="button" class="wn-seg-btn" data-wn-mode="uninstall" onclick="setWizardMode('uninstall')">🧹 Clean Uninstall</button>
+                    </div>
+                </div>
+                <div class="wn-form-grid">
+                    <div class="wn-field">
+                        <label for="wn-wizard-prefix">Custom Install Prefix (optional, rootless)</label>
+                        <input type="text" id="wn-wizard-prefix" class="wn-input" placeholder="Leave blank for OS per-user default" oninput="updateSetupWizardPreview()">
+                    </div>
+                </div>
+                <div class="wn-checkbox-row">
+                    <label><input type="checkbox" id="wn-wizard-dryrun" onchange="updateSetupWizardPreview()"> <span data-i18n="wn_dry_run">Dry-Run Preview (zero disk changes)</span></label>
+                </div>
+                <div class="wn-checkbox-row" id="wn-wizard-install-opts">
+                    <label><input type="checkbox" id="wn-wizard-shortcuts" checked onchange="updateSetupWizardPreview()"> Create Desktop &amp; Menu Shortcuts</label>
+                    <label><input type="checkbox" id="wn-wizard-source" onchange="updateSetupWizardPreview()"> Install from Source (.venv)</label>
+                </div>
+                <div class="wn-checkbox-row" id="wn-wizard-uninstall-opts" style="display:none;">
+                    <label><input type="checkbox" id="wn-wizard-keepconfig" onchange="updateSetupWizardPreview()"> <span data-i18n="wn_keep_config">Keep user config preferences on uninstall</span></label>
+                </div>
+                <div id="wn-wizard-error" style="display:none; color:#e11d48; font-size:0.78rem; font-weight:600;"></div>
+                <pre id="wn-wizard-cmd-preview" class="wn-cmd-preview"></pre>
+                <div class="wn-safety-banner" data-i18n="wn_manuscript_safe">Manuscript Safety Guarantee: Documents/Multi-Writer Projects is NEVER deleted.</div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="wn-wizard-copy-btn" class="copy-btn" onclick="copySetupWizardCommand()" data-i18n="wn_copy_cmd">📋 Copy Safe Command</button>
+                    <button type="button" id="wn-wizard-download-btn" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="downloadSetupWizardScript()" data-i18n="wn_download_script">⬇ Download Ready-to-Run Script</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeSetupUninstallWizardModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 2: Direct Insert Image / Picture Modal -->
+    <div id="wn-insert-image-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-img-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-img-modal-title" class="wn-modal-title" data-i18n="wn_insert_image_title">Insert Image / Picture with LOF Header &amp; Caption</h3>
+                    <div class="wn-modal-subtitle">Embeds safely into InkFlow (Markdown), Typeset Studio (LaTeX), or Folio Canvas (Word)</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeWebInsertImageModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                    <button type="button" id="wn-img-pick-btn" class="copy-btn" onclick="triggerWebInsertImagePicker()">📂 Choose Image File...</button>
+                    <select id="wn-img-target-select" class="word-select" aria-label="Target Editor Format">
+                        <option value="markdown">InkFlow (Markdown + LOF)</option>
+                        <option value="latex">Typeset Studio (LaTeX \figure)</option>
+                        <option value="docx">Folio Canvas (Word)</option>
+                    </select>
+                </div>
+                <div id="wn-img-preview-box" class="wn-img-preview-box">
+                    <span style="font-size:0.8rem; color:var(--text-muted);">Choose a local PNG, JPEG, SVG, WebP, or GIF image (stays 100% in your browser).</span>
+                </div>
+                <div class="wn-form-grid">
+                    <div class="wn-field">
+                        <label for="wn-img-filename-input">Figure Filename (figures/...)</label>
+                        <input type="text" id="wn-img-filename-input" class="wn-input" placeholder="e.g. fig1_results.png">
+                    </div>
+                    <div class="wn-field">
+                        <label for="wn-img-lof-input">Short LOF Header</label>
+                        <input type="text" id="wn-img-lof-input" class="wn-input" placeholder="Concise List of Figures heading">
+                    </div>
+                </div>
+                <div class="wn-field">
+                    <label for="wn-img-caption-input">Full Descriptive Caption</label>
+                    <input type="text" id="wn-img-caption-input" class="wn-input" placeholder="Full detailed caption shown under the figure">
+                </div>
+            </div>
+            <div class="wn-modal-footer">
+                <button type="button" class="copy-btn" onclick="closeWebInsertImageModal()" data-i18n="modal_close">Close</button>
+                <button type="button" id="wn-img-insert-confirm" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="confirmWebInsertImageInsert()" data-i18n="modal_insert_editor">Insert into Editor</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 3: CipherGate Project Password Gate Modal -->
+    <div id="wn-password-gate-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-gate-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-gate-modal-title" class="wn-modal-title" data-i18n="wn_ciphergate_title">CipherGate — Project Password Gate (PBKDF2-SHA256)</h3>
+                    <div class="wn-modal-subtitle">Client-side Web Crypto PBKDF2-SHA256 (600,000 iterations) · Zero plaintext stored</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeProjectPasswordGateModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-gate-status-lbl" class="wn-safety-banner">CipherGate is not enabled yet.</div>
+                <div class="wn-form-grid">
+                    <div class="wn-field">
+                        <label for="wn-gate-pw-input">Current / New Password (min 6 chars)</label>
+                        <input type="password" id="wn-gate-pw-input" class="wn-input" placeholder="Enter strong workspace password">
+                    </div>
+                    <div class="wn-field">
+                        <label for="wn-gate-newpw-input">New Password (for Change only)</label>
+                        <input type="password" id="wn-gate-newpw-input" class="wn-input" placeholder="Optional replacement password">
+                    </div>
+                </div>
+                <div id="wn-gate-msg" style="font-size:0.8rem; color:var(--text-muted); min-height:18px;"></div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('set')">🔒 Set &amp; Lock</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('lock')">🔐 Lock Now</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('unlock')">🔓 Unlock</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('change')">🔑 Change</button>
+                    <button type="button" class="copy-btn" onclick="wnHandleGateAction('remove')">🗑 Remove</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeProjectPasswordGateModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 4: ShieldScan Anti-Scammer Phishing Scanner Modal -->
+    <div id="wn-phishing-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-phishing-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-phishing-modal-title" class="wn-modal-title" data-i18n="wn_shieldscan_title">ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner</h3>
+                    <div class="wn-modal-subtitle">Detects mismatched visible/target URLs, Punycode/homographs, @-credentials, IP literals &amp; dangerous schemes</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closePhishingScannerModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-phishing-summary" class="wn-safety-banner">Scanning active documents...</div>
+                <div id="wn-phishing-results" class="wn-list-box"></div>
+            </div>
+            <div class="wn-modal-footer">
+                <button type="button" class="copy-btn" onclick="runPhishingScannerUi()" data-i18n="modal_rescan">Re-Scan Now</button>
+                <button type="button" class="copy-btn" onclick="closePhishingScannerModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave N Modal 5: CareKit Offline System Doctor Modal -->
+    <div id="wn-doctor-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-doctor-modal-title">
+        <div class="wn-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-doctor-modal-title" class="wn-modal-title" data-i18n="wn_doctor_title">CareKit Offline Self-Troubleshooter &amp; System Doctor</h3>
+                    <div class="wn-modal-subtitle">Inspects storage, PBKDF2 Web Crypto, IndexedDB, PWA Service Worker &amp; Zero-CDN purity offline</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeOfflineDoctorModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-doctor-summary" class="wn-safety-banner">Running offline diagnostics...</div>
+                <div id="wn-doctor-results" class="wn-list-box"></div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" class="copy-btn" onclick="renderOfflineDoctorUi()">🩺 Re-Run Checks</button>
+                    <button type="button" class="copy-btn" onclick="exportWebDoctorDiagnostics()">⬇ Export Diagnostics JSON</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeOfflineDoctorModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -5196,7 +5394,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 71 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 76 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -5456,6 +5654,26 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div class="test-item-row" id="test-row-71">
                     <span>test_waveM2_project_explorer_6locale_i18n_rtl_and_folder_fallback (6-locale en/es/fr/de/ar/he + RTL explorer translations &amp; offline File System Access API folder fallback)</span>
                     <span class="test-status-badge status-pending" id="badge-71">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-72">
+                    <span>test_waveN_carekit_setup_uninstall_wizard_quoting_and_scripts (OS picker Win/macOS/Linux, Install vs Uninstall, --dry-run, safe single-quoting &amp; ready-to-run .sh/.ps1 export)</span>
+                    <span class="test-status-badge status-pending" id="badge-72">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-73">
+                    <span>test_waveN_insert_image_lof_caption_across_md_latex_word (Direct Insert Image modal, Short LOF header + caption, LaTeX escaping &amp; data URI XSS blocking)</span>
+                    <span class="test-status-badge status-pending" id="badge-73">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-74">
+                    <span>test_waveN_ciphergate_pbkdf2_password_lock_unlock_no_plaintext (PBKDF2-SHA256 client-side lock/unlock, wrong-password rejection &amp; zero plaintext storage)</span>
+                    <span class="test-status-badge status-pending" id="badge-74">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-75">
+                    <span>test_waveN_shieldscan_phishing_scanner_and_carekit_doctor (Mismatched links, Punycode/Cyrillic homographs, @-credentials, IP literals, dangerous schemes &amp; Offline Doctor)</span>
+                    <span class="test-status-badge status-pending" id="badge-75">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-76">
+                    <span>test_waveN_zotero_onclick_xss_ipynb_html_sanitizer_and_6locale_i18n (Zotero attribute quoting fix, LabBench .ipynb text/html XSS sanitization &amp; 6-locale Wave N i18n)</span>
+                    <span class="test-status-badge status-pending" id="badge-76">PENDING</span>
                 </div>
             </div>
         </div>
@@ -14890,6 +15108,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
 /* {{WAVE_I_TEST_DEFS}} */
 /* {{WAVE_L_TEST_DEFS}} */
 /* {{WAVE_M2_TEST_DEFS}} */
+/* {{WAVE_N_TEST_DEFS}} */
             ];
 
             testDefinitions.forEach(t => {
@@ -16361,7 +16580,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const headers = (ds && ds.headers) || [];
             if (chipsEl) {
                 chipsEl.innerHTML = `<span style="font-size:0.76rem; font-weight:700; color:var(--text-muted);">Placeholders:</span>` +
-                    headers.map((h) => `<button type="button" class="web-mm-chip" onclick="insertMailMergePlaceholder(${JSON.stringify(String(h))})">{{${escapeHtml(h)}}}</button>`).join("");
+                    headers.map((h) => `<button type="button" class="web-mm-chip" data-mm-field="${escapeHtml(String(h))}" onclick="insertMailMergePlaceholder(this.getAttribute('data-mm-field'))">{{${escapeHtml(h)}}}</button>`).join("");
             }
 
             const docs = generateMailMergeDocuments(tplEl ? tplEl.value : "", ds, { format: "docx" });
@@ -16998,7 +17217,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 colEl.innerHTML = `<span class="zotero-chip-label">Collections:</span>` +
                     collections.map((c) => {
                         const cls = c === webZoteroActiveCollection ? "zotero-chip active" : "zotero-chip";
-                        return `<button type="button" class="${cls}" data-collection="${escapeHtml(c)}" onclick="setZoteroCollectionFilter(${JSON.stringify(c)})">${escapeHtml(c)}</button>`;
+                        return `<button type="button" class="${cls}" data-collection="${escapeHtml(c)}" onclick="setZoteroCollectionFilter(this.getAttribute('data-collection'))">${escapeHtml(c)}</button>`;
                     }).join("");
             }
             if (tagEl) {
@@ -17006,7 +17225,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     tags.map((t) => {
                         const cls = t === webZoteroActiveTag ? "zotero-chip active" : "zotero-chip";
                         const lbl = t === "All" ? "All Tags" : `#${t}`;
-                        return `<button type="button" class="${cls}" data-tag="${escapeHtml(t)}" onclick="setZoteroTagFilter(${JSON.stringify(t)})">${escapeHtml(lbl)}</button>`;
+                        return `<button type="button" class="${cls}" data-tag="${escapeHtml(t)}" onclick="setZoteroTagFilter(this.getAttribute('data-tag'))">${escapeHtml(lbl)}</button>`;
                     }).join("");
             }
 
@@ -17038,7 +17257,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                             `<p>Citation Key: <code>[@${escapeHtml(r.key)}]</code> • ${escapeHtml(venue)}${doiFrag}</p>` +
                             `<div style="margin-top:5px;">${colBadges}${tagBadges}</div>` +
                             `</div>` +
-                            `<button type="button" class="copy-btn" onclick="copyCitation(${JSON.stringify(`[@${r.key}]`)})">Insert Citation</button>` +
+                            `<button type="button" class="copy-btn" data-cite-key="${escapeHtml(`[@${r.key}]`)}" onclick="copyCitation(this.getAttribute('data-cite-key'))">Insert Citation</button>` +
                             `</div>`;
                     }).join("");
                 }
@@ -17183,7 +17402,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         `<div class="zotero-dup-card" data-dup-cluster="${cl.clusterId}">` +
                         `<div><strong>Duplicate Cluster #${cl.clusterId}</strong> (${escapeHtml(cl.reason)})<br>` +
                         `<span style="color:var(--text-muted);">Keys: ${cl.keys.map((k) => `<code>${escapeHtml(k)}</code>`).join(" + ")}</span></div>` +
-                        `<button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="mergeZoteroClusterUi(${JSON.stringify(cl.keys)})">🔀 Merge Cluster</button>` +
+                        `<button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" data-dup-keys="${escapeHtml(JSON.stringify(cl.keys))}" onclick="mergeZoteroClusterUi(JSON.parse(this.getAttribute('data-dup-keys') || '[]'))">🔀 Merge Cluster</button>` +
                         `</div>`
                     ).join("");
                     panel.innerHTML = `<div style="font-size:0.84rem; font-weight:700; color:var(--amber);">⚠ Found ${clusters.length} duplicate cluster(s) ready to merge:</div>${cards}`;
@@ -19003,7 +19222,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         const chunks = cell.outputs.map((o) => {
                             if (o.output_type === "stream") return `<pre style="margin:0; white-space:pre-wrap;">${escapeHtml((o.text || []).join(""))}</pre>`;
                             if (o.output_type === "error") return `<div style="color:#f43f5e; font-family:monospace;">${escapeHtml(o.ename || "Error")}: ${escapeHtml(o.evalue || "")}</div>`;
-                            if (o.data && o.data["text/html"]) return (o.data["text/html"] || []).join("");
+                            if (o.data && o.data["text/html"]) return typeof sanitizeNotebookHtmlOutput === "function" ? sanitizeNotebookHtmlOutput((o.data["text/html"] || []).join("")) : escapeHtml((o.data["text/html"] || []).join(""));
                             if (o.data && o.data["text/plain"]) return `<pre style="margin:0; color:var(--emerald); font-weight:600;">${escapeHtml((o.data["text/plain"] || []).join(""))}</pre>`;
                             return "";
                         }).join("");
@@ -21473,12 +21692,14 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof initWaveKStudio === "function") initWaveKStudio();
             if (typeof initWaveIUx === "function") initWaveIUx();
             if (typeof initWaveM2Explorer === "function") initWaveM2Explorer();
+            if (typeof initWaveNWizardsAndSecurity === "function") initWaveNWizardsAndSecurity();
         });
 
 /* {{WAVE_K_JS}} */
 /* {{WAVE_I_JS}} */
 /* {{WAVE_L_JS}} */
 /* {{WAVE_M2_JS}} */
+/* {{WAVE_N_JS}} */
     </script>
 </body>
 </html>

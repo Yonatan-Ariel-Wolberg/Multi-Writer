@@ -25,6 +25,8 @@ Key Invariants & Design Notes:
 import hashlib
 import json
 import os
+import re
+import shutil
 import stat
 import tempfile
 import zipfile
@@ -32,7 +34,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+from .logging_utils import get_logger, log_suppressed
 from .recovery import _fsync_directory, atomic_write_bytes
+
+_logger = get_logger("core.project_backup")
+
+_WINDOWS_RESERVED_STEMS = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+_ILLEGAL_RELPATH_CHARS_RE = re.compile(r'[:*?"<>|\x00-\x1f\x7f]')
 
 MANIFEST_FILENAME = "BACKUP_MANIFEST.json"
 MAX_FILES = 10000
@@ -80,9 +92,15 @@ def _is_safe_relpath(rel_posix: str) -> bool:
     norm = rel_posix.replace("\\", "/")
     if len(norm) >= 2 and norm[1] == ":" and norm[0].isalpha():
         return False
+    if _ILLEGAL_RELPATH_CHARS_RE.search(norm):
+        return False
     parts = [p for p in norm.split("/") if p]
     if not parts or any(p in ("..", ".") for p in parts):
         return False
+    for part in parts:
+        stem = part.split(".", 1)[0].rstrip(" ").upper()
+        if stem in _WINDOWS_RESERVED_STEMS:
+            return False
     return True
 
 
@@ -200,8 +218,8 @@ def create_project_backup(project_dir: str, output_zip_path: str) -> Dict[str, A
         if tmp_path.exists():
             try:
                 tmp_path.unlink()
-            except OSError:
-                pass
+            except OSError as rm_exc:
+                log_suppressed(_logger, f"Failed cleaning up temp backup archive {tmp_path}", rm_exc)
         raise
 
     archive_sha256, archive_bytes = _sha256_file(dest_zip)
@@ -234,13 +252,20 @@ def verify_project_backup(
         with zipfile.ZipFile(str(archive), "r") as zf:
             infos = zf.infolist()
             seen_names = set()
+            seen_norm_lower = set()
             file_member_count = 0
 
             for info in infos:
                 name = info.filename
+                norm_name = name.replace("\\", "/")
+                norm_key = norm_name.rstrip("/").lower()
                 if name in seen_names:
                     errors.append(f"Duplicate ZIP member name blocked: {name!r}")
+                elif not name.endswith("/") and norm_key in seen_norm_lower:
+                    errors.append(f"Duplicate ZIP member path/case collision blocked: {name!r}")
                 seen_names.add(name)
+                if not name.endswith("/"):
+                    seen_norm_lower.add(norm_key)
 
                 if _is_zip_symlink(info):
                     errors.append(f"Symlink archive member blocked: {name!r}")
@@ -267,10 +292,18 @@ def verify_project_backup(
             manifest_budget = min(max_uncompressed_bytes, 32 * 1024 * 1024)
             try:
                 manifest_raw = _read_zip_member_bounded(zf, MANIFEST_FILENAME, manifest_budget)
-                manifest = json.loads(manifest_raw.decode("utf-8"))
+                manifest = json.loads(manifest_raw.decode("utf-8-sig"))
             except Exception as exc:
                 errors.append(f"Corrupt or oversized {MANIFEST_FILENAME}: {exc}")
                 return {"valid": False, "errors": errors, "file_count": 0, "manifest": {}}
+
+            if not isinstance(manifest, dict):
+                errors.append("Malformed manifest: root must be a JSON object.")
+                return {"valid": False, "errors": errors, "file_count": 0, "manifest": {}}
+
+            if manifest.get("schema_version") not in (1, None):
+                errors.append(f"Unsupported backup manifest schema_version: {manifest.get('schema_version')!r}")
+                return {"valid": False, "errors": errors, "file_count": 0, "manifest": manifest}
 
             entries = manifest.get("files")
             if not isinstance(entries, list):
@@ -308,6 +341,14 @@ def verify_project_backup(
                     errors.append(str(bomb_err))
                     return {"valid": False, "errors": errors, "file_count": len(entries), "manifest": manifest}
                 total_decompressed += actual_bytes
+                if "bytes" in entry and entry["bytes"] is not None:
+                    try:
+                        if int(entry["bytes"]) != actual_bytes:
+                            errors.append(
+                                f"Byte length mismatch for {rel}: manifest={entry['bytes']}, actual={actual_bytes}"
+                            )
+                    except (TypeError, ValueError):
+                        errors.append(f"Malformed manifest byte count for {rel}")
                 if actual_sha.lower() != want_sha:
                     errors.append(
                         f"SHA-256 tamper/corruption detected for {rel}: expected {want_sha}, got {actual_sha}"
@@ -360,21 +401,51 @@ def restore_project_backup(
     dest_root.mkdir(parents=True, exist_ok=True)
     restored = 0
     total_restored_bytes = 0
-    with zipfile.ZipFile(str(Path(zip_path).resolve()), "r") as zf:
-        for entry in verification["manifest"].get("files", []):
-            rel = str(entry["path"])
-            out_path = (dest_root / rel).resolve()
-            # Double-check canonical containment before writing
-            if os.path.commonpath([str(dest_root), str(out_path)]) != str(dest_root):
-                raise ValueError(f"Path escape blocked during restore: {rel!r}")
-            if out_path.is_symlink():
-                raise ValueError(f"Refusing to overwrite symlink target during restore: {rel!r}")
+    staging_dir = Path(tempfile.mkdtemp(prefix=".mw_restore_stage_", dir=str(dest_root)))
+    try:
+        staged_targets: List[Tuple[Path, Path]] = []
+        with zipfile.ZipFile(str(Path(zip_path).resolve()), "r") as zf:
+            for entry in verification["manifest"].get("files", []):
+                rel = str(entry["path"])
+                norm_rel = rel.replace("\\", "/")
+                # CRITICAL: Inspect raw target AND every intermediate component under dest_root
+                # BEFORE calling .resolve(), because .resolve() dereferences symlinks!
+                raw_walk = dest_root
+                for part in [p for p in norm_rel.split("/") if p]:
+                    raw_walk = raw_walk / part
+                    if raw_walk.is_symlink():
+                        raise ValueError(
+                            f"Refusing to overwrite or traverse symlink target during restore: {rel!r}"
+                        )
+
+                raw_out = dest_root / norm_rel
+                if raw_out.is_symlink():
+                    raise ValueError(f"Refusing to overwrite symlink target during restore: {rel!r}")
+
+                out_path = raw_out.resolve()
+                # Double-check canonical containment before writing
+                if os.path.commonpath([str(dest_root), str(out_path)]) != str(dest_root):
+                    raise ValueError(f"Path escape blocked during restore: {rel!r}")
+
+                stage_out = (staging_dir / norm_rel).resolve()
+                if os.path.commonpath([str(staging_dir), str(stage_out)]) != str(staging_dir):
+                    raise ValueError(f"Stage path escape blocked during restore: {rel!r}")
+
+                stage_out.parent.mkdir(parents=True, exist_ok=True)
+                remaining = max_uncompressed_bytes - total_restored_bytes
+                data = _read_zip_member_bounded(zf, rel, remaining)
+                total_restored_bytes += len(data)
+                atomic_write_bytes(str(stage_out), data)
+                staged_targets.append((stage_out, out_path))
+
+        # Promote verified staged files atomically into dest_root
+        for stage_out, out_path in staged_targets:
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            remaining = max_uncompressed_bytes - total_restored_bytes
-            data = _read_zip_member_bounded(zf, rel, remaining)
-            total_restored_bytes += len(data)
-            atomic_write_bytes(str(out_path), data)
+            with open(str(stage_out), "rb") as sfh:
+                atomic_write_bytes(str(out_path), sfh.read())
             restored += 1
+    finally:
+        shutil.rmtree(str(staging_dir), ignore_errors=True)
 
     return {
         "restored_dir": str(dest_root),

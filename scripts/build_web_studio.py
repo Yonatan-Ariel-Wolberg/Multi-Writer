@@ -15,6 +15,8 @@ from modular source files under `web_studio/src/`:
   - wave_l_links.js
   - wave_m2_explorer.css
   - wave_m2_explorer.js
+  - wave_n_wizards_security.css
+  - wave_n_wizards_security.js
 
 Enforces strict air-gap & security invariants:
   1. Zero unreplaced `{{...}}` template markers.
@@ -103,12 +105,15 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
     wave_l_js_raw = _read_lf(src_dir / "wave_l_links.js")
     wave_m2_css = _read_lf(src_dir / "wave_m2_explorer.css").rstrip("\n")
     wave_m2_js_raw = _read_lf(src_dir / "wave_m2_explorer.js")
+    wave_n_css = _read_lf(src_dir / "wave_n_wizards_security.css").rstrip("\n")
+    wave_n_js_raw = _read_lf(src_dir / "wave_n_wizards_security.js")
 
     ui_parts, _ = _extract_parts(wave_k_ui_raw, HTML_PART_RE)
     js_parts, features_body = _extract_parts(wave_k_features_raw, JS_PART_RE)
     wave_i_parts, wave_i_body = _extract_parts(wave_i_js_raw, JS_PART_RE)
     wave_l_parts, wave_l_body = _extract_parts(wave_l_js_raw, JS_PART_RE)
     wave_m2_parts, wave_m2_body = _extract_parts(wave_m2_js_raw, JS_PART_RE)
+    wave_n_parts, wave_n_body = _extract_parts(wave_n_js_raw, JS_PART_RE)
 
     required_ui_parts = (
         "WAVE_K_MD_TOOLBAR",
@@ -131,11 +136,14 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
         raise ValueError("Missing /* @PART:WAVE_L_TEST_DEFS */ block in wave_l_links.js")
     if "WAVE_M2_TEST_DEFS" not in wave_m2_parts:
         raise ValueError("Missing /* @PART:WAVE_M2_TEST_DEFS */ block in wave_m2_explorer.js")
+    if "WAVE_N_TEST_DEFS" not in wave_n_parts:
+        raise ValueError("Missing /* @PART:WAVE_N_TEST_DEFS */ block in wave_n_wizards_security.js")
 
     assembled = base_html
     assembled = _replace_once(assembled, "/* {{WAVE_K_CSS}} */", wave_k_css, "WAVE_K_CSS")
     assembled = _replace_once(assembled, "/* {{WAVE_I_CSS}} */", wave_i_css, "WAVE_I_CSS")
     assembled = _replace_once(assembled, "/* {{WAVE_M2_CSS}} */", wave_m2_css, "WAVE_M2_CSS")
+    assembled = _replace_once(assembled, "/* {{WAVE_N_CSS}} */", wave_n_css, "WAVE_N_CSS")
     for part_name in required_ui_parts:
         assembled = _replace_once(
             assembled,
@@ -166,6 +174,12 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
         "/* {{WAVE_M2_TEST_DEFS}} */",
         wave_m2_parts["WAVE_M2_TEST_DEFS"],
         "WAVE_M2_TEST_DEFS",
+    )
+    assembled = _replace_once(
+        assembled,
+        "/* {{WAVE_N_TEST_DEFS}} */",
+        wave_n_parts["WAVE_N_TEST_DEFS"],
+        "WAVE_N_TEST_DEFS",
     )
 
     combined_js = "\n\n".join(
@@ -212,6 +226,15 @@ def assemble_web_studio(src_dir: pathlib.Path = SRC_DIR) -> str:
     )
     assembled = _replace_once(assembled, "/* {{WAVE_M2_JS}} */", wave_m2_js_wrapped, "WAVE_M2_JS")
 
+    wave_n_js_wrapped = "\n".join(
+        [
+            "        // === BEGIN MODULAR SOURCE: web_studio/src/wave_n_wizards_security.js ===",
+            wave_n_body,
+            "        // === END MODULAR SOURCE: web_studio/src/wave_n_wizards_security.js ===",
+        ]
+    )
+    assembled = _replace_once(assembled, "/* {{WAVE_N_JS}} */", wave_n_js_wrapped, "WAVE_N_JS")
+
     if not assembled.endswith("\n"):
         assembled += "\n"
     return assembled
@@ -244,6 +267,16 @@ def audit_assembled_html(html_text: str) -> list:
 
     if not inline_blocks:
         errors.append("No inline <script> blocks found in assembled HTML")
+
+    # HTML5 tokenizer guard: ANY '</script' followed by whitespace, '/', or '>'
+    # inside an inline <script> (even inside JS comments or string literals!)
+    # prematurely closes the <script> element and breaks the entire page.
+    script_close_tokens = re.findall(r"</script(?=[\s/>])", html_text, re.IGNORECASE)
+    if len(script_close_tokens) != len(inline_blocks):
+        errors.append(
+            f"HTML5 premature script-close hazard: found {len(script_close_tokens)} "
+            f"'</script' tokens for {len(inline_blocks)} inline <script> block(s)"
+        )
 
     for idx, body in enumerate(inline_blocks):
         if FORBIDDEN_EVAL_RE.search(body):

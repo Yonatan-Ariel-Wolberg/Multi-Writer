@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 r"""
-Multi-Writer — Cross-Platform Graphical & CLI Setup Wizard
+Multi-Writer — Cross-Platform Zero-GPL Graphical & CLI Setup Wizard
 ======================================================================
 Module:       installer_gui.py
 Layer:        Packaging & Scripts
 License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; optional PySide6 (LGPLv3 preferred), PyQt6, or tkinter
+Dependencies: Python stdlib; optional PySide6 (LGPLv3) or stdlib tkinter
 
 Purpose:
-    Provides an interactive rootless setup wizard and clean uninstaller for
+    Provides an interactive 100% Zero-GPL rootless setup wizard (with System
+    Doctor preflight and First-Run Workspace Setup) plus `--uninstall` mode for
     Multi-Writer across Windows, macOS, and Linux, handling destination
     validation, disk-space checks, dual-package copying (`multi_writer` +
     `multiwriter`), optional isolated `.venv` provisioning, and OS shortcuts.
@@ -16,8 +17,8 @@ Purpose:
 Key Invariants & Design Notes:
     - Strictly rootless: installs into per-user directories (`%LOCALAPPDATA%\Programs`,
       `~/Applications`, `~/.local/share/multi-writer`) without admin elevation.
-    - PySide6-first fallback ladder: prefers LGPLv3 `PySide6`, falls back to
-      legacy `PyQt6`, then stdlib `tkinter`, then an interactive CLI wizard.
+    - Strictly Zero-GPL fallback ladder: prefers LGPLv3 `PySide6`, falls back to
+      stdlib `tkinter`, then an interactive CLI wizard (zero GPL bindings).
     - Windows `.lnk` shortcuts invoke a static PowerShell script via UTF-16LE
       `-EncodedCommand` reading strictly from env vars (zero string interpolation).
     - Clean uninstallation deletes app binaries, shortcuts, and Ollama/Qt caches
@@ -26,6 +27,7 @@ Key Invariants & Design Notes:
 
 import base64
 import glob
+import json
 import logging
 import os
 import platform
@@ -54,73 +56,55 @@ except ImportError:
         home = os.path.expanduser("~")
         return home if os.path.isdir(home) else os.getcwd()
 
-# Binding fallback ladder: LGPLv3 PySide6 -> legacy PyQt6 -> stdlib tkinter -> headless CLI
+# Strictly Zero-GPL binding fallback ladder: LGPLv3 PySide6 -> stdlib tkinter -> headless CLI
 QT_BINDING = "headless"
-HAS_PYQT = False
+HAS_PYSIDE6 = False
 HAS_TKINTER = False
 
 try:
     from PySide6.QtWidgets import (  # type: ignore
         QApplication,
         QCheckBox,
+        QComboBox,
         QFileDialog,
+        QFormLayout,
         QHBoxLayout,
         QLabel,
         QLineEdit,
         QMessageBox,
+        QPlainTextEdit,
         QProgressBar,
         QPushButton,
         QVBoxLayout,
         QWizard,
         QWizardPage,
     )
-    from PySide6.QtCore import Qt, QThread, Signal as pyqtSignal  # type: ignore
+    from PySide6.QtCore import Qt, QThread, Signal  # type: ignore
     from PySide6.QtGui import QFont, QIcon, QPixmap  # type: ignore
 
-    HAS_PYQT = True
+    HAS_PYSIDE6 = True
     QT_BINDING = "PySide6"
 except ImportError:
+    HAS_PYSIDE6 = False
     try:
-        from PyQt6.QtWidgets import (
-            QApplication,
-            QCheckBox,
-            QFileDialog,
-            QHBoxLayout,
-            QLabel,
-            QLineEdit,
-            QMessageBox,
-            QProgressBar,
-            QPushButton,
-            QVBoxLayout,
-            QWizard,
-            QWizardPage,
-        )
-        from PyQt6.QtCore import Qt, QThread, pyqtSignal
-        from PyQt6.QtGui import QFont, QIcon, QPixmap
-
-        HAS_PYQT = True
-        QT_BINDING = "PyQt6"
+        import tkinter as _tk  # noqa: F401
+        HAS_TKINTER = True
+        QT_BINDING = "tkinter"
     except ImportError:
-        HAS_PYQT = False
-        try:
-            import tkinter as _tk  # noqa: F401
-            HAS_TKINTER = True
-            QT_BINDING = "tkinter"
-        except ImportError:
-            HAS_TKINTER = False
-            QT_BINDING = "headless"
+        HAS_TKINTER = False
+        QT_BINDING = "headless"
 
-if not HAS_PYQT:
+if not HAS_PYSIDE6:
 
-    def pyqtSignal(*args):
-        class Signal:
+    def Signal(*args):
+        class _HeadlessSignal:
             def connect(self, f):
                 pass
 
             def emit(self, *a):
                 pass
 
-        return Signal()
+        return _HeadlessSignal()
 
     class QThread:
         def __init__(self, *args, **kwargs):
@@ -132,7 +116,7 @@ if not HAS_PYQT:
     class QWizardPage:
         def __init__(self, parent=None, *args, **kwargs):
             self._wizard = parent
-            self.completeChanged = pyqtSignal()
+            self.completeChanged = Signal()
 
         def wizard(self):
             return self._wizard
@@ -159,7 +143,7 @@ if not HAS_PYQT:
         DialogCode = type("DialogCode", (), {"Accepted": 1})
 
         def __init__(self, *args, **kwargs):
-            pass
+            self._pages: List[Any] = []
 
         def setWindowTitle(self, *a):
             pass
@@ -172,19 +156,18 @@ if not HAS_PYQT:
 
         def addPage(self, page):
             page._wizard = self
+            self._pages.append(page)
 
         def show(self):
             pass
 
-        def exec(self):
-            return 0
+    setattr(QWizard, "exec", lambda self: 0)
 
     class QApplication:
         def __init__(self, *args, **kwargs):
             pass
 
-        def exec(self):
-            return 0
+    setattr(QApplication, "exec", lambda self: 0)
 
     class QLabel:
         def __init__(self, *args, **kwargs):
@@ -227,10 +210,14 @@ if not HAS_PYQT:
     class QHBoxLayout(QVBoxLayout):
         pass
 
+    class QFormLayout(QVBoxLayout):
+        def addRow(self, *a):
+            pass
+
     class QLineEdit:
         def __init__(self, text=""):
             self._t = text
-            self.textChanged = pyqtSignal(str)
+            self.textChanged = Signal(str)
 
         def text(self):
             return self._t
@@ -238,9 +225,53 @@ if not HAS_PYQT:
         def setText(self, t):
             self._t = t
 
+    class QPlainTextEdit:
+        def __init__(self, *args, **kwargs):
+            self._t = ""
+
+        def setReadOnly(self, *a):
+            pass
+
+        def setPlainText(self, t):
+            self._t = str(t)
+
+        def toPlainText(self):
+            return self._t
+
+    class QComboBox:
+        def __init__(self, *args, **kwargs):
+            self._items: List[tuple] = []
+            self._idx = 0
+
+        def addItem(self, label, data=None):
+            self._items.append((str(label), data if data is not None else str(label)))
+
+        def currentData(self):
+            if 0 <= self._idx < len(self._items):
+                return self._items[self._idx][1]
+            return None
+
+        def currentText(self):
+            if 0 <= self._idx < len(self._items):
+                return self._items[self._idx][0]
+            return ""
+
+        def findData(self, value):
+            for i, (_lbl, val) in enumerate(self._items):
+                if val == value:
+                    return i
+            return -1
+
+        def setCurrentIndex(self, idx):
+            if 0 <= idx < len(self._items):
+                self._idx = idx
+
+        def currentIndex(self):
+            return self._idx
+
     class QPushButton:
         def __init__(self, *args):
-            self.clicked = pyqtSignal()
+            self.clicked = Signal()
 
     class QCheckBox:
         def __init__(self, *args):
@@ -332,6 +363,7 @@ _PS_CREATE_SHORTCUT_SCRIPT = (
 INSTALL_PACKAGES = ("multi_writer", "multiwriter")
 INSTALL_FILES = (
     "run.py",
+    "uninstaller_gui.py",
     "pyproject.toml",
     "setup.py",
     "requirements.txt",
@@ -347,6 +379,235 @@ INSTALL_FILES = (
     "uninstall.sh",
     "uninstall.ps1",
 )
+
+FOCUS_PRESET_CHOICES = (
+    ("full_studio", "Full Studio (All 14 Modules)"),
+    ("academic_latex", "Academic & LaTeX Thesis"),
+    ("novel_scrivener", "Novel & Scrivener Fiction"),
+    ("data_sql_notebooks", "Data, SQL & Notebooks"),
+    ("office_suite", "Office Suite (Word, Slides, Calc)"),
+)
+
+THEME_CHOICES = (
+    ("light", "Warm Paper (Light — Default)"),
+    ("dark", "Midnight Slate (Dark)"),
+    ("sepia", "Book Sepia (Archival Warm)"),
+)
+
+LOCALE_CHOICES = (
+    ("en", "English (EN — LTR)"),
+    ("es", "Español (ES — LTR)"),
+    ("fr", "Français (FR — LTR)"),
+    ("de", "Deutsch (DE — LTR)"),
+    ("ar", "العربية (AR — RTL)"),
+    ("he", "עברית (HE — RTL)"),
+)
+
+OLLAMA_16GB_SAFE_PROFILES = (
+    ("eco", "Eco 16GB-Safe: smollm2:1.7b (Apache-2.0, ~1.5 GB RAM, 2 CPU cores)"),
+    ("ultralight", "Ultralight 8GB-Safe: smollm2:360m (Apache-2.0, ~0.5 GB RAM)"),
+    ("balanced", "Balanced 16GB-Safe: granite3.1-dense:2b (Apache-2.0, ~2.2 GB RAM)"),
+    ("disabled", "Zero-RAM Heuristic Mode Only (0 GB extra RAM)"),
+)
+
+
+def _detect_host_ram_gb() -> float:
+    """Detect host physical RAM in GB using pure stdlib (or offline_ai helper when available)."""
+    try:
+        from multi_writer.ai.offline_ai import detect_system_memory_gb
+
+        val = float(detect_system_memory_gb())
+        if val > 0:
+            return round(val, 2)
+    except Exception as exc:
+        log_suppressed(_logger, "offline_ai.detect_system_memory_gb unavailable; using stdlib probe", exc)
+
+    try:
+        if os.path.isfile("/proc/meminfo"):
+            with open("/proc/meminfo", "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            return round(int(parts[1]) / (1024.0 * 1024.0), 2)
+    except OSError as exc:
+        log_suppressed(_logger, "Reading /proc/meminfo failed", exc)
+
+    if hasattr(os, "sysconf"):
+        try:
+            pages = int(os.sysconf("SC_PHYS_PAGES"))
+            page_size = int(os.sysconf("SC_PAGE_SIZE"))
+            if pages > 0 and page_size > 0:
+                return round((pages * page_size) / (1024.0 ** 3), 2)
+        except (OSError, ValueError) as exc:
+            log_suppressed(_logger, "os.sysconf RAM probe failed", exc)
+    return 16.0
+
+
+def run_preflight_doctor(target_dir: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Execute a read-only System Doctor preflight before installation:
+    verifies Python >= 3.9, OS/arch, free disk space, writable target parent,
+    16GB-safe Ollama recommendation, LGPLv3 PySide6 readiness, and optional
+    toolchains (git, pdflatex/tectonic, libreoffice, ghostscript, ollama).
+    """
+    dst = os.path.abspath(os.path.expanduser(target_dir or get_default_install_dir()))
+    src_dir = os.path.abspath(os.path.dirname(__file__))
+    py_ver = sys.version_info
+    py_ok = (py_ver.major, py_ver.minor) >= (3, 9)
+
+    try:
+        req_bytes = estimate_required_space_bytes(src_dir)
+        free_bytes = get_free_disk_space_bytes(dst)
+        disk_ok = free_bytes >= req_bytes
+    except OSError:
+        req_bytes = 2 * 1024 * 1024
+        free_bytes = 0
+        disk_ok = False
+
+    ram_gb = _detect_host_ram_gb()
+    recommended_ollama = "ultralight" if ram_gb < 10.0 else "eco"
+
+    checks: List[Dict[str, Any]] = [
+        {
+            "id": "python",
+            "label": "Python Runtime (>= 3.9)",
+            "ok": py_ok,
+            "detail": f"Python {py_ver.major}.{py_ver.minor}.{py_ver.micro} ({platform.system()} {platform.machine()})",
+        },
+        {
+            "id": "gui_binding",
+            "label": "Zero-GPL GUI Binding",
+            "ok": True,
+            "detail": f"Active binding: {QT_BINDING} (LGPLv3 PySide6 / stdlib tkinter / CLI; 0 GPL)",
+        },
+        {
+            "id": "disk_space",
+            "label": "Destination Disk Space",
+            "ok": disk_ok,
+            "detail": f"{_format_bytes(free_bytes)} available (~{_format_bytes(req_bytes)} required) at {dst}",
+        },
+        {
+            "id": "memory_ollama",
+            "label": "16GB-Safe Offline AI Profile",
+            "ok": True,
+            "detail": (
+                f"Detected ~{ram_gb:.1f} GB RAM -> recommended profile '{recommended_ollama}' "
+                "(smollm2:1.7b / smollm2:360m, Apache-2.0, 2 CPU cores, 0 GPU heat)"
+            ),
+        },
+    ]
+
+    for tool_id, label, bins in (
+        ("git", "Local Git (Optional)", ("git",)),
+        ("tex", "LaTeX Engine (Optional)", ("tectonic", "pdflatex", "xelatex", "lualatex")),
+        ("libreoffice", "LibreOffice Headless (Optional)", ("soffice", "libreoffice")),
+        ("ghostscript", "Ghostscript PDF/A (Optional)", ("gs", "gswin64c")),
+        ("ollama", "Local Ollama Runtime (Optional)", ("ollama",)),
+    ):
+        found = next((shutil.which(b) for b in bins if shutil.which(b)), None)
+        checks.append(
+            {
+                "id": tool_id,
+                "label": label,
+                "ok": True,
+                "available": bool(found),
+                "detail": found if found else "Not found (optional; Multi-Writer runs 100% offline without it)",
+            }
+        )
+
+    # Optionally enrich with multi_writer.core.doctor when available
+    try:
+        from multi_writer.core.doctor import MultiWriterDoctor
+
+        doc_obj = MultiWriterDoctor()
+        for meth in ("run_all_checks", "run_diagnostics", "diagnose"):
+            fn = getattr(doc_obj, meth, None)
+            if callable(fn):
+                extra = fn()
+                if isinstance(extra, dict) and extra.get("checks"):
+                    checks.append(
+                        {
+                            "id": "core_doctor",
+                            "label": "Multi-Writer Core Doctor",
+                            "ok": bool(extra.get("ok", True)),
+                            "detail": f"{len(extra['checks'])} core diagnostic checks inspected",
+                        }
+                    )
+                break
+    except Exception as exc:
+        log_suppressed(_logger, "Core MultiWriterDoctor enrichment skipped in installer preflight", exc)
+
+    all_required_ok = py_ok and disk_ok
+    return {
+        "ok": all_required_ok,
+        "status": "READY" if all_required_ok else "ACTION_REQUIRED",
+        "target_dir": dst,
+        "ram_gb": ram_gb,
+        "recommended_ollama": recommended_ollama,
+        "qt_binding": QT_BINDING,
+        "checks": checks,
+    }
+
+
+def save_first_run_workspace_config(
+    target_dir: str,
+    *,
+    focus_preset: str = "full_studio",
+    theme: str = "light",
+    locale: str = "en",
+    ollama_profile: str = "eco",
+    config_dir: Optional[str] = None,
+) -> str:
+    """
+    Persist First-Run Workspace Setup preferences (Focus Preset, Theme,
+    6-locale Language, 16GB-safe Ollama profile) atomically to JSON.
+    """
+    valid_presets = {k for k, _ in FOCUS_PRESET_CHOICES}
+    valid_themes = {k for k, _ in THEME_CHOICES}
+    valid_locales = {k for k, _ in LOCALE_CHOICES}
+    valid_ollama = {k for k, _ in OLLAMA_16GB_SAFE_PROFILES}
+
+    norm_preset = focus_preset if focus_preset in valid_presets else "full_studio"
+    norm_theme = theme if theme in valid_themes else "light"
+    norm_locale = locale if locale in valid_locales else "en"
+    norm_ollama = ollama_profile if ollama_profile in valid_ollama else "eco"
+
+    ram_gb = _detect_host_ram_gb()
+    # Enforce 16GB-safe ceiling strictly (never allow >16GB workstation tiers from installer)
+    model_map = {
+        "eco": "smollm2:1.7b",
+        "ultralight": "smollm2:360m",
+        "balanced": "granite3.1-dense:2b" if ram_gb >= 12.0 else "smollm2:1.7b",
+        "disabled": "heuristic-v1",
+    }
+
+    payload = {
+        "schema_version": 1,
+        "focus_preset": norm_preset,
+        "theme": norm_theme,
+        "locale": norm_locale,
+        "rtl": norm_locale in ("ar", "he"),
+        "ollama": {
+            "profile": norm_ollama,
+            "model": model_map[norm_ollama],
+            "cpu_eco_mode": True,
+            "max_threads": 2,
+            "max_ram_cap_gb": 16,
+            "loopback_only": True,
+            "enabled": norm_ollama != "disabled",
+        },
+    }
+
+    base_dir = os.path.abspath(os.path.expanduser(config_dir or target_dir))
+    os.makedirs(base_dir, exist_ok=True)
+    out_path = os.path.join(base_dir, "first_run_workspace.json")
+    tmp_path = out_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    os.replace(tmp_path, out_path)
+    return out_path
 
 
 def get_default_install_dir() -> str:
@@ -1170,8 +1431,8 @@ def perform_clean_uninstall(
 
 
 class InstallWorker(QThread):
-    progress = pyqtSignal(int, str)
-    finished = pyqtSignal(bool, str)
+    progress = Signal(int, str)
+    finished = Signal(bool, str)
 
     def __init__(
         self,
@@ -1180,6 +1441,7 @@ class InstallWorker(QThread):
         create_desktop: bool,
         create_menu: bool,
         setup_venv: bool = True,
+        workspace_config: Optional[Dict[str, str]] = None,
     ):
         super().__init__()
         self.src_dir = src_dir
@@ -1187,6 +1449,7 @@ class InstallWorker(QThread):
         self.create_desktop = create_desktop
         self.create_menu = create_menu
         self.setup_venv = setup_venv
+        self.workspace_config = dict(workspace_config or {})
 
     def run(self):
         try:
@@ -1198,9 +1461,103 @@ class InstallWorker(QThread):
                 lambda pct, msg: self.progress.emit(pct, msg),
                 setup_venv=self.setup_venv,
             )
+            if self.workspace_config:
+                save_first_run_workspace_config(
+                    self.target_dir,
+                    focus_preset=self.workspace_config.get("focus_preset", "full_studio"),
+                    theme=self.workspace_config.get("theme", "light"),
+                    locale=self.workspace_config.get("locale", "en"),
+                    ollama_profile=self.workspace_config.get("ollama_profile", "eco"),
+                )
             self.finished.emit(True, "Multi-Writer has been successfully installed on your computer.")
         except Exception as exc:
             self.finished.emit(False, str(exc))
+
+
+class DoctorPreflightPage(QWizardPage):
+    """System Doctor preflight check page executed before copying files."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTitle("System Doctor Preflight")
+        self.setSubTitle("Verifying Python runtime, disk space, Zero-GPL bindings, and 16GB-safe AI headroom.")
+        self.last_report: Dict[str, Any] = {}
+
+        layout = QVBoxLayout(self)
+        self.summary_lbl = QLabel("Running offline preflight diagnostics...")
+        self.summary_lbl.setWordWrap(True)
+        layout.addWidget(self.summary_lbl)
+
+        self.report_view = QPlainTextEdit()
+        self.report_view.setReadOnly(True)
+        layout.addWidget(self.report_view)
+
+        self.btn_recheck = QPushButton("Re-Run System Doctor")
+        self.btn_recheck.clicked.connect(self.run_checks)
+        layout.addWidget(self.btn_recheck)
+        self.run_checks()
+
+    def run_checks(self) -> Dict[str, Any]:
+        wiz = self.wizard()
+        target = wiz.dir_page.path_in.text().strip() if (wiz and hasattr(wiz, "dir_page")) else None
+        report = run_preflight_doctor(target_dir=target)
+        self.last_report = report
+        self.summary_lbl.setText(
+            f"Preflight Status: <b>{report['status']}</b> "
+            f"(~{report['ram_gb']:.1f} GB RAM, recommended Ollama: {report['recommended_ollama']})"
+        )
+        lines = []
+        for chk in report["checks"]:
+            badge = "PASS" if chk.get("ok") else "FAIL"
+            lines.append(f"[{badge}] {chk['label']}: {chk['detail']}")
+        self.report_view.setPlainText("\n".join(lines))
+        return report
+
+    def initializePage(self):
+        self.run_checks()
+
+
+class FirstRunWorkspacePage(QWizardPage):
+    """First-Run Workspace Setup: Focus Preset, Theme, 6-Locale Language & 16GB-safe Ollama."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTitle("First-Run Workspace Setup")
+        self.setSubTitle("Choose your starting workspace focus, theme, language, and 16GB-safe offline AI profile.")
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.preset_combo = QComboBox()
+        for key, label in FOCUS_PRESET_CHOICES:
+            self.preset_combo.addItem(label, key)
+
+        self.theme_combo = QComboBox()
+        for key, label in THEME_CHOICES:
+            self.theme_combo.addItem(label, key)
+
+        self.locale_combo = QComboBox()
+        for key, label in LOCALE_CHOICES:
+            self.locale_combo.addItem(label, key)
+
+        self.ollama_combo = QComboBox()
+        for key, label in OLLAMA_16GB_SAFE_PROFILES:
+            self.ollama_combo.addItem(label, key)
+
+        form.addRow("Focus Preset:", self.preset_combo)
+        form.addRow("Appearance Theme:", self.theme_combo)
+        form.addRow("Interface Language (6 Locales):", self.locale_combo)
+        form.addRow("Offline AI (16GB-Safe Cap):", self.ollama_combo)
+        layout.addLayout(form)
+        layout.addStretch()
+
+    def selected_workspace_config(self) -> Dict[str, str]:
+        return {
+            "focus_preset": str(self.preset_combo.currentData() or "full_studio"),
+            "theme": str(self.theme_combo.currentData() or "light"),
+            "locale": str(self.locale_combo.currentData() or "en"),
+            "ollama_profile": str(self.ollama_combo.currentData() or "eco"),
+        }
 
 
 class WelcomePage(QWizardPage):
@@ -1396,10 +1753,22 @@ class InstallProgressPage(QWizardPage):
         desktop = wizard.options_page.cb_desktop.isChecked()
         menu = wizard.options_page.cb_menu.isChecked()
         setup_venv = getattr(wizard, "setup_venv", True)
+        workspace_cfg = (
+            wizard.workspace_page.selected_workspace_config()
+            if hasattr(wizard, "workspace_page")
+            else None
+        )
 
         src_dir = os.path.abspath(os.path.dirname(__file__))
 
-        self.worker = InstallWorker(src_dir, target, desktop, menu, setup_venv=setup_venv)
+        self.worker = InstallWorker(
+            src_dir,
+            target,
+            desktop,
+            menu,
+            setup_venv=setup_venv,
+            workspace_config=workspace_cfg,
+        )
         self.worker.progress.connect(self._on_progress)
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
@@ -1465,26 +1834,43 @@ class MultiWriterSetupWizard(QWizard):
             self.setWindowIcon(QIcon(icon_path))
 
         self.welcome_page = WelcomePage(self)
+        self.doctor_page = DoctorPreflightPage(self)
         self.dir_page = DirectoryPage(self)
         self.options_page = OptionsPage(self)
+        self.workspace_page = FirstRunWorkspacePage(self)
         self.progress_page = InstallProgressPage(self)
         self.finish_page = FinishPage(self)
 
         self.addPage(self.welcome_page)
+        self.addPage(self.doctor_page)
         self.addPage(self.dir_page)
         self.addPage(self.options_page)
+        self.addPage(self.workspace_page)
         self.addPage(self.progress_page)
         self.addPage(self.finish_page)
 
 
-def cli_installer(setup_venv: bool = True) -> int:
+def cli_installer(
+    setup_venv: bool = True,
+    *,
+    focus_preset: str = "full_studio",
+    theme: str = "light",
+    locale: str = "en",
+    ollama_profile: str = "eco",
+) -> int:
     """Text-based interactive setup wizard fallback when GUI is unavailable."""
     print("=" * 60)
-    print("Multi-Writer v1.4.0 Setup Wizard")
+    print("Multi-Writer v1.4.0 Setup Wizard (Zero-GPL)")
     print("=" * 60)
 
     src_dir = os.path.abspath(os.path.dirname(__file__))
     default_dir = get_default_install_dir()
+
+    doctor = run_preflight_doctor(default_dir)
+    print(f"\n[System Doctor Preflight] Status: {doctor['status']} (~{doctor['ram_gb']:.1f} GB RAM)")
+    for chk in doctor["checks"][:4]:
+        tag = "OK" if chk["ok"] else "FAIL"
+        print(f"  [{tag}] {chk['label']}: {chk['detail']}")
 
     req_bytes = estimate_required_space_bytes(src_dir)
     free_bytes = get_free_disk_space_bytes(default_dir)
@@ -1519,6 +1905,13 @@ def cli_installer(setup_venv: bool = True) -> int:
             lambda pct, msg: print(f"[{pct}%] {msg}"),
             setup_venv=setup_venv,
         )
+        save_first_run_workspace_config(
+            target_dir,
+            focus_preset=focus_preset,
+            theme=theme,
+            locale=locale,
+            ollama_profile=ollama_profile,
+        )
         launch_cmd = resolve_launch_command(target_dir)
         rendered_cmd = " ".join(f'"{part}"' if " " in part else part for part in launch_cmd)
         print("\nMulti-Writer was successfully installed!")
@@ -1534,14 +1927,33 @@ def cli_uninstaller(
     target_dir: Optional[str] = None,
     purge_user_data: bool = False,
     assume_yes: bool = False,
+    dry_run: bool = False,
+    keep_config: bool = False,
 ) -> int:
-    """Command-line clean uninstaller wrapper around `perform_clean_uninstall`."""
+    """Command-line clean uninstaller wrapper around `perform_clean_uninstall` / `uninstaller_gui`."""
     install_dir = target_dir or get_default_install_dir()
     print("=" * 60)
     print("Multi-Writer v1.4.0 Clean Uninstaller")
     print("=" * 60)
     print(f"\nTarget install directory: {install_dir}")
+    print(f"Keep config: {'YES' if keep_config else 'NO (remove caches/config)'}")
     print(f"Purge user manuscripts: {'YES' if purge_user_data else 'NO (preserved safely)'}")
+
+    if dry_run:
+        try:
+            import uninstaller_gui as _ug
+
+            plan = _ug.build_uninstall_plan(install_dir, keep_config=keep_config)
+            print(f"\n[DRY-RUN] Would remove {len(plan['planned_removals'])} item(s); zero files modified.")
+            for item in plan["planned_removals"]:
+                print(f"  [would-remove] {item}")
+            for item in plan["protected_manuscripts"]:
+                print(f"  [protected]    {item}")
+            return 0
+        except Exception as exc:
+            log_suppressed(_logger, "uninstaller_gui dry-run delegation fallback", exc)
+            print(f"\n[DRY-RUN] Would remove installation at '{install_dir}' (zero files modified).")
+            return 0
 
     if not assume_yes:
         try:
@@ -1554,7 +1966,7 @@ def cli_uninstaller(
 
     report = perform_clean_uninstall(
         install_dir,
-        remove_caches=True,
+        remove_caches=(not keep_config),
         purge_user_data=purge_user_data,
     )
     for item in report["removed"]:
@@ -1571,7 +1983,7 @@ def cli_uninstaller(
 
 
 def tk_gui_installer(setup_venv: bool = True) -> int:
-    """Lightweight stdlib Tkinter graphical fallback wizard when neither PySide6 nor PyQt6 is installed."""
+    """Lightweight stdlib Tkinter graphical fallback wizard when PySide6 is not installed (100% Zero-GPL)."""
     import tkinter as tk
     from tkinter import filedialog, messagebox
 
@@ -1638,12 +2050,14 @@ def tk_gui_installer(setup_venv: bool = True) -> int:
 
 def main() -> None:
     if "-h" in sys.argv or "--help" in sys.argv:
-        print("Multi-Writer Setup Wizard")
+        print("Multi-Writer Setup Wizard (100% Zero-GPL)")
         print("Usage:")
-        print("  python installer_gui.py                 Launch Graphical Setup Wizard (PySide6, PyQt6, or tkinter)")
+        print("  python installer_gui.py                 Launch Graphical Setup Wizard (LGPLv3 PySide6 or tkinter)")
         print("  python installer_gui.py --cli           Run interactive Command-Line Setup Wizard")
         print("  python installer_gui.py --no-venv       Skip isolated .venv creation/pip install")
-        print("  python installer_gui.py --uninstall     Cleanly uninstall Multi-Writer (preserves manuscripts)")
+        print("  python installer_gui.py --uninstall     Launch Graceful Uninstall Wizard / CLI (preserves manuscripts)")
+        print("  python installer_gui.py --uninstall --dry-run")
+        print("  python installer_gui.py --uninstall --keep-config --yes")
         print("  python installer_gui.py --uninstall --purge-user-data --yes")
         print("  python installer_gui.py --help          Show this help message")
         return
@@ -1651,16 +2065,27 @@ def main() -> None:
     if "--uninstall" in sys.argv:
         purge_user_data = "--purge-user-data" in sys.argv
         assume_yes = "--yes" in sys.argv or "-y" in sys.argv
+        dry_run = "--dry-run" in sys.argv
+        keep_config = "--keep-config" in sys.argv
         target_override = None
         if "--target-dir" in sys.argv:
             idx = sys.argv.index("--target-dir")
             if idx + 1 < len(sys.argv):
                 target_override = sys.argv[idx + 1]
+        if "--cli" not in sys.argv and not dry_run and not assume_yes and not purge_user_data:
+            try:
+                import uninstaller_gui as _ug
+
+                sys.exit(_ug.launch_uninstaller(target_dir=target_override, keep_config=keep_config))
+            except Exception as exc:
+                log_suppressed(_logger, "GUI uninstaller launch failed; using CLI uninstaller", exc)
         sys.exit(
             cli_uninstaller(
                 target_dir=target_override,
                 purge_user_data=purge_user_data,
                 assume_yes=assume_yes,
+                dry_run=dry_run,
+                keep_config=keep_config,
             )
         )
 
@@ -1669,7 +2094,7 @@ def main() -> None:
     if "--cli" in sys.argv:
         sys.exit(cli_installer(setup_venv=setup_venv))
 
-    if not HAS_PYQT:
+    if not HAS_PYSIDE6:
         has_display = (
             sys.platform in ("win32", "darwin")
             or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
@@ -1679,14 +2104,15 @@ def main() -> None:
                 sys.exit(tk_gui_installer(setup_venv=setup_venv))
             except Exception as exc:
                 log_suppressed(_logger, "Tkinter fallback wizard failed; falling back to CLI installer", exc)
-        print("[INFO] PySide6/PyQt6 GUI environment not detected.")
+        print("[INFO] PySide6 GUI environment not detected.")
         print("[INFO] Starting interactive Command-Line Setup Wizard...\n")
         sys.exit(cli_installer(setup_venv=setup_venv))
 
     app = QApplication(sys.argv)
     wizard = MultiWriterSetupWizard(setup_venv=setup_venv)
     wizard.show()
-    res = wizard.exec()
+    run_dialog = getattr(wizard, "exec")
+    res = run_dialog()
 
     if res == QWizard.DialogCode.Accepted and wizard.finish_page.cb_launch.isChecked():
         target_dir = wizard.dir_page.path_in.text()

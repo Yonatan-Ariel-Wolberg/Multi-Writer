@@ -2,26 +2,57 @@
 # Multi-Writer Clean Windows Uninstaller
 # Usage in PowerShell:
 #   irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex
-# Optional flag to also delete user manuscripts:
-#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -PurgeUserData
+# Optional flags:
+#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -DryRun
+#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -KeepConfig
+#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Prefix "<custom-dir>"
+#   powershell -ExecutionPolicy Bypass -File uninstall.ps1 -PurgeUserData -Yes
 # ==============================================================================
 param(
-    [switch]$PurgeUserData = $false
+    [switch]$PurgeUserData = $false,
+    [switch]$DryRun = $false,
+    [switch]$KeepConfig = $false,
+    [string]$Prefix = "",
+    [switch]$Yes = $false
 )
 
 $ErrorActionPreference = "Continue"
+$script:RemovedCount = 0
 
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "          Multi-Writer Clean Windows Uninstaller          " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host ""
 
+if ($DryRun) {
+    Write-Host "Mode: DRY-RUN preview (zero files or registry keys will be modified)" -ForegroundColor Cyan
+}
+
+function Test-ProtectedPath {
+    param([string]$Candidate)
+    if (-not $Candidate -or ($Candidate -match '[\r\n\x00]')) { return $true }
+    $norm = $Candidate.TrimEnd('\', '/')
+    if ($norm -match '^[A-Za-z]:$') { return $true }
+    if ($env:USERPROFILE -and ($norm -ieq $env:USERPROFILE.TrimEnd('\', '/'))) { return $true }
+    return $false
+}
+
 function Remove-PathSafely {
     param([string]$TargetPath)
+    if (Test-ProtectedPath $TargetPath) {
+        Write-Host "  ! Refused protected path: $TargetPath" -ForegroundColor Red
+        return
+    }
     if ($TargetPath -and (Test-Path -LiteralPath $TargetPath)) {
+        if ($DryRun) {
+            Write-Host "  [DRY-RUN would remove]: $TargetPath" -ForegroundColor Cyan
+            $script:RemovedCount++
+            return
+        }
         try {
             Remove-Item -LiteralPath $TargetPath -Recurse -Force -ErrorAction Stop
             Write-Host "  ✓ Removed: $TargetPath" -ForegroundColor Green
+            $script:RemovedCount++
         } catch {
             Write-Host "  ! Could not remove ${TargetPath}: $($_.Exception.Message)" -ForegroundColor Yellow
         }
@@ -29,28 +60,34 @@ function Remove-PathSafely {
 }
 
 # 1. Stop running Multi-Writer processes gracefully (never killing this PowerShell process)
-Write-Host "Stopping running Multi-Writer processes..." -ForegroundColor Yellow
-try {
-    Get-Process -Name "Multi-Writer" -ErrorAction SilentlyContinue | ForEach-Object {
-        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
-    }
-} catch {}
+if (-not $DryRun) {
+    Write-Host "Stopping running Multi-Writer processes..." -ForegroundColor Yellow
+    try {
+        Get-Process -Name "Multi-Writer" -ErrorAction SilentlyContinue | ForEach-Object {
+            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
 
-try {
-    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessId -ne $PID -and
-        $_.CommandLine -and
-        (
-            (($_.Name -match '^pythonw?(\.exe)?$') -and ($_.CommandLine -match 'Multi-Writer[\\/]+run\.py')) -or
-            (($_.Name -match '^ollama(\.exe)?$') -and (
-                ($_.ExecutablePath -and $_.ExecutablePath -match 'Multi-Writer|ollama_bundle') -or
-                ($_.CommandLine -match 'Multi-Writer|ollama_bundle')
-            ))
-        )
-    } | ForEach-Object {
-        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-    }
-} catch {}
+    try {
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $PID -and
+            $_.CommandLine -and
+            (
+                (($_.Name -match '^pythonw?(\.exe)?$') -and ($_.CommandLine -match 'Multi-Writer[\\/]+run\.py')) -or
+                (($_.Name -match '^ollama(\.exe)?$') -and (
+                    ($_.ExecutablePath -and $_.ExecutablePath -match 'Multi-Writer|ollama_bundle') -or
+                    ($_.CommandLine -match 'Multi-Writer|ollama_bundle')
+                ))
+            )
+        } | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
+}
+
+if ($Prefix) {
+    Remove-PathSafely $Prefix
+}
 
 # 2. Invoke Inno Setup silent uninstaller if present
 $perUserUninsCandidates = @(
@@ -59,6 +96,10 @@ $perUserUninsCandidates = @(
 )
 foreach ($uninsExe in $perUserUninsCandidates) {
     if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $uninsExe)) {
+        if ($DryRun) {
+            Write-Host "  [DRY-RUN would invoke Inno Setup uninstaller]: $uninsExe" -ForegroundColor Cyan
+            continue
+        }
         Write-Host "Running Inno Setup uninstaller: $uninsExe" -ForegroundColor Yellow
         try {
             Start-Process -FilePath $uninsExe -ArgumentList "/VERYSILENT", "/NORESTART" -Wait -ErrorAction Stop
@@ -124,8 +165,12 @@ if ($env:LOCALAPPDATA) {
 }
 
 if ($env:APPDATA) {
-    Remove-PathSafely (Join-Path $env:APPDATA "MultiWriterStudio")
-    Remove-PathSafely (Join-Path $env:APPDATA "Multi-Writer")
+    if (-not $KeepConfig) {
+        Remove-PathSafely (Join-Path $env:APPDATA "MultiWriterStudio")
+        Remove-PathSafely (Join-Path $env:APPDATA "Multi-Writer")
+    } else {
+        Write-Host "  ✓ Kept user preferences in APPDATA (-KeepConfig)." -ForegroundColor Cyan
+    }
 }
 
 # 4. Remove Desktop & Start Menu shortcuts
@@ -157,11 +202,17 @@ foreach ($smDir in $startMenuDirs) {
 # 5. Clean per-user Windows Registry keys (Uninstall entry & Qt QSettings)
 Write-Host "Cleaning user registry keys..." -ForegroundColor Yellow
 $regKeys = @(
-    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer",
-    "HKCU:\Software\MultiWriterStudio"
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer"
 )
+if (-not $KeepConfig) {
+    $regKeys += "HKCU:\Software\MultiWriterStudio"
+}
 foreach ($regPath in $regKeys) {
     if (Test-Path -LiteralPath $regPath) {
+        if ($DryRun) {
+            Write-Host "  [DRY-RUN would remove registry key]: $regPath" -ForegroundColor Cyan
+            continue
+        }
         try {
             Remove-Item -LiteralPath $regPath -Recurse -Force -ErrorAction Stop
             Write-Host "  ✓ Removed registry key: $regPath" -ForegroundColor Green
@@ -190,7 +241,11 @@ if ($PurgeUserData) {
 
 Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Green
-Write-Host "  ✓ Multi-Writer has been cleanly uninstalled!            " -ForegroundColor Green
+if ($DryRun) {
+    Write-Host "  ✓ Dry-run complete: $($script:RemovedCount) item(s) previewed (0 modified)." -ForegroundColor Cyan
+} else {
+    Write-Host "  ✓ Multi-Writer has been cleanly uninstalled ($($script:RemovedCount) item(s) removed)!" -ForegroundColor Green
+}
 Write-Host "==========================================================" -ForegroundColor Green
 if ($PurgeUserData) {
     Write-Host "User manuscripts were also removed (-PurgeUserData)." -ForegroundColor Yellow

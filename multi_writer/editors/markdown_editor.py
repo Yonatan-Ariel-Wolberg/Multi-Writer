@@ -636,8 +636,8 @@ def compute_focus_span(text: str, cursor_pos: int, mode: str) -> Optional[Tuple[
     pos = max(0, min(int(cursor_pos), n))
 
     if norm_mode == "paragraph":
-        # Find paragraph boundaries delimited by blank lines (\n\s*\n)
-        breaks = [(m.start(), m.end()) for m in re.finditer(r"\n[ \t]*\n", text)]
+        # Find paragraph boundaries delimited by blank lines (\r?\n[ \t]*\r?\n)
+        breaks = [(m.start(), m.end()) for m in re.finditer(r"\r?\n[ \t]*\r?\n", text)]
         start = 0
         end = n
         for b_start, b_end in breaks:
@@ -781,29 +781,43 @@ def discover_project_images(project_dir: Optional[str]) -> List[str]:
     return found
 
 
+# Linear-time non-backtracking trigger regexes (zero nested quantifiers -> immune to ReDoS)
 _MD_CITE_TRIGGER_RE = re.compile(
-    r"\[@(?:[^\]\n]*[;,]\s*@)?([a-zA-Z0-9_:\-\.]*)$"
+    r"\[@([^\]\n]*)$"
 )
 _PLURAL_CITE_TRIGGER_RE = re.compile(
     r"\\(parencites|textcites|autocites|cites)\*?"
-    r"(?:\s*\([^)]*\)){0,2}"
-    r"(?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]*\})*"
-    r"(?:\s*\[[^\]]*\]){0,2}\s*\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$",
+    r"(?:\s*\([^)\n]*\)){0,2}"
+    r"(?:\s*\[[^\]\n]*\]){0,2}\s*\{([^{}\n]*)$",
     re.IGNORECASE,
 )
 _SINGLE_CITE_TRIGGER_RE = re.compile(
     r"\\(parencite|textcite|autocite|citep|citet|cite)\*?"
-    r"(?:\s*\[[^\]]*\]){0,2}\s*\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$",
+    r"(?:\s*\[[^\]\n]*\]){0,2}\s*\{([^{}\n]*)$",
     re.IGNORECASE,
 )
 _REF_TRIGGER_RE = re.compile(
-    r"\\(eqref|autoref|pageref|cref|Cref|ref)\{(?:[^},{}]*,\s*)*([a-zA-Z0-9_:\-\.]*)$"
+    r"\\(eqref|autoref|pageref|cref|Cref|ref)\{([^{}\n]*)$"
 )
+_VALID_KEY_PREFIX_RE = re.compile(r"^[a-zA-Z0-9_:\-\.]*$")
 _BEGIN_ENV_TRIGGER_RE = re.compile(r"\\begin\{([a-zA-Z0-9*_\-]*)$")
 _INCLUDEGRAPHICS_TRIGGER_RE = re.compile(
     r"\\includegraphics\*?(?:\s*\[[^\]]*\])?\s*\{([^{}\n]*)$"
 )
 _LATEX_CMD_TRIGGER_RE = re.compile(r"(?<!\\)\\([a-zA-Z]{2,})$")
+
+
+def _extract_trailing_key_prefix(group_body: str, *, sep: str = ",") -> Optional[str]:
+    """Extract the trailing citation/label prefix in O(N) time with zero regex backtracking."""
+    if sep == ";":
+        # Markdown multi-citations: [@key1; @pre or [@pre
+        parts = re.split(r"[;,]\s*@", group_body)
+        tail = parts[-1]
+    else:
+        tail = group_body.rsplit(",", 1)[-1].lstrip()
+    if _VALID_KEY_PREFIX_RE.fullmatch(tail):
+        return tail
+    return None
 
 
 def get_completion_candidates(
@@ -830,7 +844,7 @@ def get_completion_candidates(
     - Notion-style slash commands: `/` (at start of line or after whitespace)
     - Common LaTeX commands: `\\cmd` (2+ letters)
     """
-    before = text_before_cursor or ""
+    before = (text_before_cursor or "")[-512:]
     if not before:
         return ("", "", [])
 
@@ -855,31 +869,51 @@ def get_completion_candidates(
     # 1. Markdown Pandoc citation trigger: [@...
     m_md = _MD_CITE_TRIGGER_RE.search(before)
     if m_md:
-        prefix = m_md.group(1)
-        return ("[@", prefix, _filter_sorted(ref_keys, prefix))
+        prefix = _extract_trailing_key_prefix(m_md.group(1), sep=";")
+        if prefix is not None:
+            return ("[@", prefix, _filter_sorted(ref_keys, prefix))
 
     # 2. BibLaTeX plural multi-cite commands (\parencites, \textcites, \autocites, \cites)
+    #    Handles multiple preceding {key1}[pre]{key2} groups linearly via bounded scan
     m_pl = _PLURAL_CITE_TRIGGER_RE.search(before)
+    if not m_pl and "\\" in before and "{" in before:
+        last_brace = before.rfind("{")
+        if last_brace != -1 and "}" not in before[last_brace:]:
+            tail_body = before[last_brace + 1 :]
+            if "\n" not in tail_body:
+                head_before = before[:last_brace]
+                m_pl_cmd = re.search(
+                    r"\\(parencites|textcites|autocites|cites)\*?(?:[^{}\n]*\{[^{}\n]*\})*[^\\{}\n]*$",
+                    head_before,
+                    re.IGNORECASE,
+                )
+                if m_pl_cmd:
+                    prefix = _extract_trailing_key_prefix(tail_body, sep=",")
+                    if prefix is not None:
+                        return (f"\\{m_pl_cmd.group(1).lower()}{{", prefix, _filter_sorted(ref_keys, prefix))
     if m_pl:
         cmd = m_pl.group(1).lower()
-        prefix = m_pl.group(2)
-        return (f"\\{cmd}{{", prefix, _filter_sorted(ref_keys, prefix))
+        prefix = _extract_trailing_key_prefix(m_pl.group(2), sep=",")
+        if prefix is not None:
+            return (f"\\{cmd}{{", prefix, _filter_sorted(ref_keys, prefix))
 
     # 3. Standard / Natbib / BibLaTeX singular cite commands (\cite, \citep, \citet, \parencite, \textcite, \autocite)
     m_sg = _SINGLE_CITE_TRIGGER_RE.search(before)
     if m_sg:
         cmd = m_sg.group(1).lower()
-        prefix = m_sg.group(2)
-        return (f"\\{cmd}{{", prefix, _filter_sorted(ref_keys, prefix))
+        prefix = _extract_trailing_key_prefix(m_sg.group(2), sep=",")
+        if prefix is not None:
+            return (f"\\{cmd}{{", prefix, _filter_sorted(ref_keys, prefix))
 
     # 4. Cross-reference triggers (\ref{, \eqref{, \autoref{, \cref{, \Cref{, \pageref{)
     m_ref = _REF_TRIGGER_RE.search(before)
     if m_ref:
         cmd = m_ref.group(1)
-        prefix = m_ref.group(2)
-        uncommented = re.sub(r"(?<!\\)%[^\n]*", "", full_text or "")
-        labels = re.findall(r"\\label\{([^}]+)\}", uncommented)
-        return (f"\\{cmd}{{", prefix, _filter_sorted(labels, prefix))
+        prefix = _extract_trailing_key_prefix(m_ref.group(2), sep=",")
+        if prefix is not None:
+            uncommented = re.sub(r"(?<!\\)%[^\n]*", "", full_text or "")
+            labels = re.findall(r"\\label\{([^}]+)\}", uncommented)
+            return (f"\\{cmd}{{", prefix, _filter_sorted(labels, prefix))
 
     # 5. LaTeX \begin{...} environment trigger
     m_env = _BEGIN_ENV_TRIGGER_RE.search(before)
@@ -1917,8 +1951,13 @@ class OverleafMarkdownEditor(QWidget):
     def _update_preview(self):
         md = self.editor.toPlainText()
         theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+        refs_sig = hashlib.sha256(
+            json.dumps(sorted((str(k), str(v)) for k, v in (self.references_dict or {}).items())).encode(
+                "utf-8", errors="surrogatepass"
+            )
+        ).hexdigest()[:16]
         content_hash = hashlib.sha256(
-            f"{md}|{len(self.references_dict)}|{self._is_dark_theme}|{theme_mode}".encode("utf-8")
+            f"{md}|{refs_sig}|{self._is_dark_theme}|{theme_mode}".encode("utf-8", errors="surrogatepass")
         ).hexdigest()
         if content_hash == getattr(self, "_last_rendered_hash", None):
             return

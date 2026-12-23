@@ -34,10 +34,12 @@ Key Invariants & Design Notes:
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 import re
+import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
 from .headless_qt import (
@@ -71,6 +73,462 @@ _logger = get_logger("ui.suite_tabs_mixin")
 def _safe_slug(name: str, fallback: str = "manuscript") -> str:
     slug = re.sub(r"[^A-Za-z0-9_\-]+", "_", (name or "").strip()).strip("_")
     return slug or fallback
+
+
+_IMAGE_EXTENSIONS = frozenset({
+    ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".pdf", ".eps",
+})
+
+_LATEX_SPECIAL_MAP = {
+    "\\": r"\textbackslash{}",
+    "{": r"\{",
+    "}": r"\}",
+    "$": r"\$",
+    "&": r"\&",
+    "%": r"\%",
+    "#": r"\#",
+    "_": r"\_",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+
+
+def _escape_latex_text(text: str) -> str:
+    """Escape LaTeX special characters cleanly for captions and LOF short headings."""
+    return "".join(_LATEX_SPECIAL_MAP.get(ch, ch) for ch in str(text or ""))
+
+
+def _sha256_file_bytes(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _copy_image_into_project_figures(
+    project_root: Optional[str],
+    image_path: str,
+) -> Tuple[str, str]:
+    """
+    Copy `image_path` safely into `<project_root>/figures/` with filename sanitization,
+    collision avoidance, and strict containment check.
+    Returns `(relative_or_display_path, absolute_target_path)`.
+    """
+    src_abs = os.path.realpath(os.path.abspath(os.path.expanduser(str(image_path))))
+    if not os.path.isfile(src_abs):
+        raise FileNotFoundError(f"Image file not found: {image_path}")
+
+    base_name = os.path.basename(src_abs)
+    stem, ext = os.path.splitext(base_name)
+    ext_low = ext.lower()
+    if ext_low not in _IMAGE_EXTENSIONS:
+        raise ValueError(f"Unsupported image file extension: {ext or '(none)'}")
+
+    safe_stem = re.sub(r"[^A-Za-z0-9_\-]+", "_", stem).strip("_") or "figure"
+    safe_name = f"{safe_stem}{ext_low}"
+
+    if not project_root or not os.path.isdir(str(project_root)):
+        return src_abs.replace("\\", "/"), src_abs
+
+    root_real = os.path.realpath(os.path.abspath(str(project_root)))
+    figures_dir = os.path.join(root_real, "figures")
+    os.makedirs(figures_dir, exist_ok=True)
+    figures_real = os.path.realpath(figures_dir)
+    if os.path.commonpath([root_real, figures_real]) != root_real:
+        raise ValueError("Refusing to copy image outside project root (figures symlink escape).")
+
+    src_hash = _sha256_file_bytes(src_abs)
+    dst_abs = os.path.join(figures_real, safe_name)
+    counter = 2
+    while os.path.lexists(dst_abs):
+        if os.path.realpath(dst_abs) == src_abs:
+            rel_same = os.path.relpath(dst_abs, root_real).replace("\\", "/")
+            return rel_same, dst_abs
+        if os.path.isfile(dst_abs) and not os.path.islink(dst_abs):
+            try:
+                if _sha256_file_bytes(dst_abs) == src_hash:
+                    rel_dup = os.path.relpath(dst_abs, root_real).replace("\\", "/")
+                    return rel_dup, dst_abs
+            except OSError as exc:
+                log_suppressed(_logger, f"Could not hash existing figure {dst_abs}", exc)
+        dst_abs = os.path.join(figures_real, f"{safe_stem}_{counter}{ext_low}")
+        counter += 1
+
+    if os.path.commonpath([figures_real, os.path.realpath(os.path.dirname(dst_abs))]) != figures_real:
+        raise ValueError("Resolved destination figure path escapes figures/ directory.")
+
+    shutil.copy2(src_abs, dst_abs)
+    rel_path = os.path.relpath(dst_abs, root_real).replace("\\", "/")
+    return rel_path, dst_abs
+
+
+def _format_inserted_image_snippet(
+    rel_path: str,
+    *,
+    short_lof_title: str = "",
+    caption: str = "",
+    target_mode: str = "markdown",
+) -> str:
+    """Build a properly formatted image insertion snippet for Markdown, LaTeX, or Word."""
+    posix_path = str(rel_path or "").replace("\\", "/")
+    stem = os.path.splitext(os.path.basename(posix_path))[0]
+    label_slug = _safe_slug(stem, fallback="figure").lower()
+    clean_short = str(short_lof_title or "").replace("\r", " ").replace("\n", " ").strip()
+    clean_caption = str(caption or "").replace("\r", " ").replace("\n", " ").strip()
+    if not clean_caption:
+        clean_caption = clean_short or stem.replace("_", " ").strip() or "Inserted Figure"
+    mode = str(target_mode or "markdown").strip().lower()
+
+    if mode == "latex":
+        esc_cap = _escape_latex_text(clean_caption)
+        if clean_short:
+            esc_short = _escape_latex_text(clean_short).replace("]", "{]}")
+            cap_line = f"  \\caption[{esc_short}]{{{esc_cap}}}\n"
+        else:
+            cap_line = f"  \\caption{{{esc_cap}}}\n"
+        return (
+            "\n\\begin{figure}[htbp]\n"
+            "  \\centering\n"
+            f"  \\includegraphics[width=0.85\\linewidth]{{{posix_path}}}\n"
+            f"{cap_line}"
+            f"  \\label{{fig:{label_slug}}}\n"
+            "\\end{figure}\n"
+        )
+
+    # Markdown & Word (DOCX) unified format with short LOF directive
+    safe_short = clean_short.replace("-->", "").replace("<!--", "")
+    safe_alt = clean_caption.replace("[", "(").replace("]", ")")
+    if safe_short:
+        return f"\n<!-- lof: {safe_short} -->\n![{safe_alt}]({posix_path})\n"
+    return f"\n![{safe_alt}]({posix_path})\n"
+
+
+class _InsertImageDialog(QDialog):
+    """Unified dialog to pick a local image, copy it into figures/, and set LOF heading + caption."""
+
+    def __init__(self, host_window: Any, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self.insert_result: Optional[Dict[str, Any]] = None
+        self.setObjectName("InsertImageFromFileDialog")
+        self.setWindowTitle("Insert Image / Picture from File")
+        self.resize(520, 280)
+
+        root = QVBoxLayout(self)
+        form = QFormLayout()
+
+        path_row = QHBoxLayout()
+        self.path_edit = QLineEdit(self)
+        self.path_edit.setObjectName("InsertImagePathEdit")
+        self.path_edit.setPlaceholderText("Select PNG, JPEG, SVG, WebP, GIF, or TIFF image...")
+        self.btn_browse = QPushButton("Browse...", self)
+        self.btn_browse.setObjectName("InsertImageBrowseBtn")
+        self.btn_browse.clicked.connect(self._on_browse)
+        path_row.addWidget(self.path_edit, 1)
+        path_row.addWidget(self.btn_browse)
+
+        self.lof_edit = QLineEdit(self)
+        self.lof_edit.setObjectName("InsertImageLofEdit")
+        self.lof_edit.setPlaceholderText("Short List of Figures (LOF) heading (optional)")
+
+        self.caption_edit = QLineEdit(self)
+        self.caption_edit.setObjectName("InsertImageCaptionEdit")
+        self.caption_edit.setPlaceholderText("Full descriptive figure caption")
+
+        self.mode_combo = QComboBox(self)
+        self.mode_combo.setObjectName("InsertImageModeCombo")
+        for label, key in (
+            ("Auto-Detect Active Editor", "auto"),
+            ("Markdown (<!-- lof: ... --> + ![...])", "markdown"),
+            ("LaTeX (\\begin{figure} + \\caption[short]{full})", "latex"),
+            ("Word (.docx)", "word"),
+        ):
+            self.mode_combo.addItem(label, key)
+
+        form.addRow("Image File:", path_row)
+        form.addRow("Short LOF Header:", self.lof_edit)
+        form.addRow("Full Caption:", self.caption_edit)
+        form.addRow("Insert Format:", self.mode_combo)
+        root.addLayout(form)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.btn_insert = QPushButton("Copy to figures/ & Insert", self)
+        self.btn_insert.setObjectName("InsertImageConfirmBtn")
+        self.btn_insert.clicked.connect(self._on_insert)
+        self.btn_cancel = QPushButton("Cancel", self)
+        self.btn_cancel.setObjectName("InsertImageCancelBtn")
+        self.btn_cancel.clicked.connect(lambda _c=False: self.reject())
+        btn_row.addWidget(self.btn_insert)
+        btn_row.addWidget(self.btn_cancel)
+        root.addLayout(btn_row)
+
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _InsertImageDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#InsertImageFromFileDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QLineEdit, QComboBox {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 4px 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def _on_browse(self, _checked: bool = False) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Image / Picture",
+            "",
+            "Images (*.png *.jpg *.jpeg *.svg *.gif *.webp *.bmp *.tif *.tiff);;All Files (*)",
+        )
+        if path:
+            self.path_edit.setText(path)
+            if not self.lof_edit.text().strip():
+                stem = os.path.splitext(os.path.basename(path))[0].replace("_", " ").strip()
+                self.lof_edit.setText(stem.title() if stem else "Figure")
+
+    def _on_insert(self, _checked: bool = False) -> None:
+        path = self.path_edit.text().strip()
+        if not path:
+            QMessageBox.warning(self, "Insert Image", "Select an image file first.")
+            return
+        mode_val = str(self.mode_combo.currentData() or "auto")
+        target_mode = None if mode_val == "auto" else mode_val
+        try:
+            self.insert_result = self._host_window.insert_image_from_file(
+                path,
+                short_lof_title=self.lof_edit.text().strip(),
+                caption=self.caption_edit.text().strip(),
+                target_mode=target_mode,
+                interactive=False,
+            )
+            self.accept()
+        except Exception as exc:
+            log_suppressed(_logger, f"Insert Image failed for {path!r}", exc)
+            QMessageBox.critical(self, "Insert Image Failed", str(exc))
+
+
+class _ProjectPasswordGateDialog(QDialog):
+    """CipherGate Project Password Gate control dialog (Set / Lock / Unlock / Change / Remove)."""
+
+    def __init__(self, host_window: Any, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self.last_result: Optional[Dict[str, Any]] = None
+        self.setObjectName("ProjectPasswordGateDialog")
+        self.setWindowTitle("CipherGate — Project Password Gate (PBKDF2-SHA256)")
+        self.resize(540, 300)
+
+        root = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.pw_edit = QLineEdit(self)
+        self.pw_edit.setObjectName("GatePasswordEdit")
+        self.pw_edit.setPlaceholderText("Current or new project password")
+        if hasattr(self.pw_edit, "setEchoMode"):
+            self.pw_edit.setEchoMode(QLineEdit.EchoMode.Password)
+
+        self.new_pw_edit = QLineEdit(self)
+        self.new_pw_edit.setObjectName("GateNewPasswordEdit")
+        self.new_pw_edit.setPlaceholderText("New password (only required when changing password)")
+        if hasattr(self.new_pw_edit, "setEchoMode"):
+            self.new_pw_edit.setEchoMode(QLineEdit.EchoMode.Password)
+
+        self.chk_encrypt = QCheckBox("Encrypt project files at rest (AES-256-GCM) when locked", self)
+        self.chk_encrypt.setObjectName("GateEncryptAtRestCheck")
+
+        form.addRow("Password:", self.pw_edit)
+        form.addRow("New Password:", self.new_pw_edit)
+        root.addLayout(form)
+        root.addWidget(self.chk_encrypt)
+
+        self.lbl_status = QLabel("", self)
+        self.lbl_status.setObjectName("GateStatusLabel")
+        root.addWidget(self.lbl_status)
+
+        btn_row = QHBoxLayout()
+        self.btn_set = QPushButton("Set Password", self)
+        self.btn_set.setObjectName("GateSetBtn")
+        self.btn_set.clicked.connect(self._on_set)
+
+        self.btn_lock = QPushButton("Lock Now", self)
+        self.btn_lock.setObjectName("GateLockBtn")
+        self.btn_lock.clicked.connect(self._on_lock)
+
+        self.btn_unlock = QPushButton("Unlock", self)
+        self.btn_unlock.setObjectName("GateUnlockBtn")
+        self.btn_unlock.clicked.connect(self._on_unlock)
+
+        self.btn_change = QPushButton("Change Password", self)
+        self.btn_change.setObjectName("GateChangeBtn")
+        self.btn_change.clicked.connect(self._on_change)
+
+        self.btn_remove = QPushButton("Remove Gate", self)
+        self.btn_remove.setObjectName("GateRemoveBtn")
+        self.btn_remove.clicked.connect(self._on_remove)
+
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.setObjectName("GateCloseBtn")
+        self.btn_close.clicked.connect(lambda _c=False: self.accept())
+
+        for b in (self.btn_set, self.btn_lock, self.btn_unlock, self.btn_change, self.btn_remove, self.btn_close):
+            btn_row.addWidget(b)
+        root.addLayout(btn_row)
+
+        self._refresh_state()
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _ProjectPasswordGateDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#ProjectPasswordGateDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QLineEdit {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 4px 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def _refresh_state(self) -> None:
+        gated = self._host_window.is_project_password_gated()
+        self.lbl_status.setText(
+            "Status: Password Gate ACTIVE (.mw_access.gate.json present)"
+            if gated
+            else "Status: Unlocked / No Project Password Gate configured."
+        )
+
+    def _on_set(self, _checked: bool = False) -> None:
+        pw = self.pw_edit.text()
+        if not pw:
+            self.lbl_status.setText("Enter a non-empty password to set the project gate.")
+            return
+        res = self._host_window.set_project_password(pw, encrypt_at_rest=bool(self.chk_encrypt.isChecked()))
+        self.last_result = res
+        self.lbl_status.setText(str(res.get("message") or ("Password gate enabled." if res.get("ok") else res.get("error"))))
+
+    def _on_lock(self, _checked: bool = False) -> None:
+        pw = self.pw_edit.text() or None
+        res = self._host_window.lock_project_password(pw)
+        self.last_result = res
+        self.lbl_status.setText(str(res.get("message") or ("Project locked." if res.get("ok") else res.get("error"))))
+
+    def _on_unlock(self, _checked: bool = False) -> None:
+        res = self._host_window.unlock_project_password(self.pw_edit.text())
+        self.last_result = res
+        self.lbl_status.setText(str(res.get("message") or ("Project unlocked." if res.get("ok") else res.get("error"))))
+
+    def _on_change(self, _checked: bool = False) -> None:
+        res = self._host_window.change_project_password(self.pw_edit.text(), self.new_pw_edit.text())
+        self.last_result = res
+        self.lbl_status.setText(str(res.get("message") or ("Password updated." if res.get("ok") else res.get("error"))))
+
+    def _on_remove(self, _checked: bool = False) -> None:
+        res = self._host_window.remove_project_password(self.pw_edit.text())
+        self.last_result = res
+        self.lbl_status.setText(str(res.get("message") or ("Password gate removed." if res.get("ok") else res.get("error"))))
+
+
+class _MultiWriterDoctorDialog(QDialog):
+    """CareKit offline Multi-Writer System Doctor & Self-Troubleshooter dialog (lazy-imports doctor.py)."""
+
+    def __init__(self, host_window: Any, project_dir: Optional[str] = None, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self._project_dir = project_dir
+        self.last_report: Optional[Dict[str, Any]] = None
+        self.setObjectName("MultiWriterDoctorDialog")
+        self.setWindowTitle("CareKit — Multi-Writer System Doctor & Offline Troubleshooter")
+        self.resize(620, 420)
+
+        root = QVBoxLayout(self)
+        self.lbl_summary = QLabel("Click Run Diagnostics to inspect Python, Qt, TeX, Ollama, locks & WAL health.", self)
+        self.lbl_summary.setObjectName("DoctorSummaryLabel")
+        root.addWidget(self.lbl_summary)
+
+        self.output_view = QPlainTextEdit(self)
+        self.output_view.setObjectName("DoctorOutputView")
+        self.output_view.setReadOnly(True)
+        root.addWidget(self.output_view, 1)
+
+        btn_row = QHBoxLayout()
+        self.btn_run = QPushButton("Run Diagnostics", self)
+        self.btn_run.setObjectName("DoctorRunBtn")
+        self.btn_run.clicked.connect(lambda _c=False: self.refresh_diagnostics(repair=False))
+
+        self.btn_repair = QPushButton("Safe Repair Locks / WAL", self)
+        self.btn_repair.setObjectName("DoctorRepairBtn")
+        self.btn_repair.clicked.connect(lambda _c=False: self.refresh_diagnostics(repair=True))
+
+        self.btn_export = QPushButton("Export Sanitized Diagnostics...", self)
+        self.btn_export.setObjectName("DoctorExportBtn")
+        self.btn_export.clicked.connect(lambda _c=False: self._host_window.export_support_diagnostics(show_dialog=True))
+
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.setObjectName("DoctorCloseBtn")
+        self.btn_close.clicked.connect(lambda _c=False: self.accept())
+
+        for b in (self.btn_run, self.btn_repair, self.btn_export):
+            btn_row.addWidget(b)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_close)
+        root.addLayout(btn_row)
+
+        self.refresh_diagnostics(repair=False)
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _MultiWriterDoctorDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#MultiWriterDoctorDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QPlainTextEdit {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def refresh_diagnostics(self, *, repair: bool = False) -> Dict[str, Any]:
+        report = self._host_window.run_system_doctor(project_dir=self._project_dir, repair=repair)
+        self.last_report = report
+        status = str(report.get("status") or ("OK" if report.get("ok") else "WARN"))
+        checks = report.get("checks") or []
+        self.lbl_summary.setText(f"Doctor Status: {status} ({len(checks)} check(s))")
+        lines = [f"=== Multi-Writer System Doctor ({status}) ==="]
+        for chk in checks:
+            if isinstance(chk, dict):
+                code = chk.get("code") or chk.get("name") or "CHECK"
+                st = chk.get("status") or ("PASS" if chk.get("ok") else "WARN")
+                msg = chk.get("message") or chk.get("detail") or ""
+                hint = chk.get("fix_hint") or chk.get("hint") or ""
+                lines.append(f"[{st}] {code}: {msg}" + (f" -> Fix: {hint}" if hint else ""))
+            else:
+                lines.append(f"- {chk}")
+        if report.get("repairs"):
+            lines.append("\nSafe Repairs Applied:")
+            for rep in report["repairs"]:
+                lines.append(f"  * {rep}")
+        if report.get("error"):
+            lines.append(f"\nNotice: {report['error']}")
+        self.output_view.setPlainText("\n".join(lines))
+        return report
 
 
 class _LanSyncControlDialog(QDialog):
@@ -1952,12 +2410,52 @@ class SuiteTabsMixin:
                 "keywords": "diagnostics support zip sanitized privacy redacted logs manifest",
                 "callback": lambda: self.export_support_diagnostics(),
             },
+            {
+                "id": "insert:image_from_file",
+                "category": "Insert",
+                "label": "Insert Image / Picture from File...",
+                "shortcut": "",
+                "keywords": "insert image picture photo figure png jpg svg lof caption figures",
+                "callback": lambda: self.open_insert_image_dialog(),
+            },
+            {
+                "id": "security:project_password_gate",
+                "category": "Security",
+                "label": "Project Password Gate (Set / Lock / Change / Remove)...",
+                "shortcut": "",
+                "keywords": "password gate lock unlock change remove pbkdf2 project security protect",
+                "callback": lambda: self.open_project_password_gate_dialog(),
+            },
+            {
+                "id": "security:phishing_scanner",
+                "category": "Security",
+                "label": "Anti-Scammer Phishing & Deceptive Link Scanner",
+                "shortcut": "",
+                "keywords": "phishing scammer link url punycode homograph security scan deceptive",
+                "callback": lambda: self.run_phishing_link_scan(),
+            },
+            {
+                "id": "tool:system_doctor",
+                "category": "Tools",
+                "label": "Multi-Writer System Doctor & Troubleshooter...",
+                "shortcut": "",
+                "keywords": "doctor diagnostics troubleshoot repair wal lockfile health check",
+                "callback": lambda: self.open_doctor_dialog(),
+            },
+            {
+                "id": "import:universal_15_formats",
+                "category": "Import",
+                "label": "Open / Import Any Document (15 Formats)...",
+                "shortcut": "",
+                "keywords": "universal open import 15 formats md tex zip docx dot odt scriv pptx xlsx csv epub html rtf ipynb bib ris",
+                "callback": lambda: self.open_universal_document(),
+            },
             # Wave I UX Polish: Focus Presets, Welcome Hub & Keyboard Shortcut Cheat-Sheet
             {
                 "id": "view:project_file_explorer",
                 "category": "View",
                 "label": "Toggle Project Files Explorer",
-                "shortcut": "Ctrl+Shift+E",
+                "shortcut": "Ctrl+Alt+E",
                 "keywords": "project files explorer directory tree folder overleaf vscode sidebar",
                 "callback": lambda: self.toggle_project_explorer(),
             },
@@ -2097,6 +2595,12 @@ class SuiteTabsMixin:
             menu_import.addAction(act_scriv_import)
             self._act_import_scrivener = act_scriv_import
 
+        if "Open / Import Any Document (15 Formats)..." not in existing_labels:
+            act_univ_import = QAction("Open / Import Any Document (15 Formats)...", self)
+            act_univ_import.triggered.connect(lambda _c=False: self.open_universal_document())
+            menu_import.addAction(act_univ_import)
+            self._act_universal_import = act_univ_import
+
     def _populate_suite_export_menu(self, menu_export: Any) -> None:
         """Append PowerPoint, Excel, Jupyter, and Scrivener actions to File -> Export (and File -> Import)."""
         if menu_export is None:
@@ -2216,6 +2720,29 @@ class SuiteTabsMixin:
         menu_tools.addAction(act_diag)
         self._act_support_diagnostics = act_diag
 
+        # Wave N Security, Doctor & Universal Input Tools menu items
+        menu_tools.addSeparator()
+
+        act_pw_gate = QAction("Project Password Gate (Set / Lock / Change / Remove)...", self)
+        act_pw_gate.triggered.connect(lambda _c=False: self.open_project_password_gate_dialog())
+        menu_tools.addAction(act_pw_gate)
+        self._act_project_password_gate = act_pw_gate
+
+        act_phish = QAction("Anti-Scammer Phishing & Link Scanner...", self)
+        act_phish.triggered.connect(lambda _c=False: self.run_phishing_link_scan())
+        menu_tools.addAction(act_phish)
+        self._act_phishing_scanner = act_phish
+
+        act_doctor = QAction("Multi-Writer System Doctor & Troubleshooter...", self)
+        act_doctor.triggered.connect(lambda _c=False: self.open_doctor_dialog())
+        menu_tools.addAction(act_doctor)
+        self._act_system_doctor = act_doctor
+
+        act_univ_open = QAction("Open / Import Any Document (15 Formats)...", self)
+        act_univ_open.triggered.connect(lambda _c=False: self.open_universal_document())
+        menu_tools.addAction(act_univ_open)
+        self._act_universal_open = act_univ_open
+
         # Wave I UX Polish Tools menu items
         menu_tools.addSeparator()
 
@@ -2291,8 +2818,8 @@ class SuiteTabsMixin:
         act_explorer = QAction("Toggle Project Files Explorer", self)
         act_explorer.setCheckable(True)
         act_explorer.setChecked(bool(getattr(self, "project_explorer_visible", True)))
-        act_explorer.setShortcut(QKeySequence("Ctrl+Shift+E"))
-        act_explorer.setToolTip("Show or hide the Project Files directory tree side panel (Ctrl+Shift+E)")
+        act_explorer.setShortcut(QKeySequence("Ctrl+Alt+E"))
+        act_explorer.setToolTip("Show or hide the Project Files directory tree side panel (Ctrl+Alt+E)")
         act_explorer.triggered.connect(lambda _c=False: self.toggle_project_explorer())
         menu_view.addAction(act_explorer)
         self.act_toggle_project_explorer = act_explorer
@@ -2510,6 +3037,12 @@ class SuiteTabsMixin:
             act_smart_diag.triggered.connect(lambda _c=False: self.open_smart_diagram_dialog())
             menu_insert.addAction(act_smart_diag)
             self._act_insert_smart_diagram = act_smart_diag
+
+        if "Insert Image / Picture from File..." not in existing_labels:
+            act_img = QAction("Insert Image / Picture from File...", self)
+            act_img.triggered.connect(lambda _c=False: self.open_insert_image_dialog())
+            menu_insert.addAction(act_img)
+            self._act_insert_image_from_file = act_img
 
         return menu_insert
 
@@ -2994,6 +3527,525 @@ class SuiteTabsMixin:
         if show_dialog:
             QMessageBox.information(self, "Support Diagnostics Exported", f"{msg}\n\n{res['output_zip']}")
         return res
+
+    # ------------------------------------------------------------------
+    # Wave N Unified Image Insertion, Project Password Gate, Doctor,
+    # Anti-Scammer Phishing Scanner & Universal 15-Format Input Router
+    # ------------------------------------------------------------------
+
+    def _detect_active_insert_mode(self) -> str:
+        """Detect whether the user is currently editing Markdown, LaTeX, or Word."""
+        tabs = getattr(self, "tabs", None)
+        cur_widget = tabs.currentWidget() if (tabs is not None and callable(getattr(tabs, "currentWidget", None))) else None
+        if cur_widget is not None:
+            if cur_widget is getattr(self, "latex_editor_tab", None):
+                return "latex"
+            if cur_widget is getattr(self, "docx_tab", None):
+                return "word"
+            if cur_widget is getattr(self, "editor_tab", None):
+                return "markdown"
+        return self._active_wavej_editor_mode()
+
+    def open_insert_image_dialog(self, *, exec_dialog: bool = True) -> Any:
+        """Open the unified Insert Image / Picture from File dialog."""
+        dlg = _InsertImageDialog(self, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def insert_image_from_file(
+        self,
+        image_path: Optional[str] = None,
+        *,
+        short_lof_title: Optional[str] = None,
+        caption: Optional[str] = None,
+        target_mode: Optional[str] = None,
+        copy_to_figures: bool = True,
+        interactive: Optional[bool] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Copy a local image safely into `<project>/figures/` and insert it with
+        a short LOF heading and full caption into Markdown, LaTeX, or Word.
+        """
+        is_interactive = (image_path is None) if interactive is None else bool(interactive)
+        chosen_path = image_path
+        if not chosen_path:
+            chosen_path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Insert Image / Picture from File",
+                "",
+                "Images (*.png *.jpg *.jpeg *.svg *.gif *.webp *.bmp *.tif *.tiff);;All Files (*)",
+            )
+        if not chosen_path:
+            return None
+
+        proj = getattr(self, "project", None)
+        proj_root = getattr(proj, "root_dir", None) if proj is not None else None
+        if copy_to_figures:
+            rel_path, copied_abs = _copy_image_into_project_figures(proj_root, chosen_path)
+        else:
+            copied_abs = os.path.realpath(os.path.abspath(os.path.expanduser(str(chosen_path))))
+            if not os.path.isfile(copied_abs):
+                raise FileNotFoundError(f"Image file not found: {chosen_path}")
+            rel_path = copied_abs.replace("\\", "/")
+
+        mode = str(target_mode or self._detect_active_insert_mode() or "markdown").strip().lower()
+        if mode == "docx":
+            mode = "word"
+        snippet = _format_inserted_image_snippet(
+            rel_path,
+            short_lof_title=short_lof_title or "",
+            caption=caption or "",
+            target_mode=mode,
+        )
+
+        inserted_into = "markdown"
+        if mode == "latex":
+            inserted_into = "latex"
+            if hasattr(self, "_insert_data_to_latex_editor"):
+                self._insert_data_to_latex_editor(snippet)
+            elif getattr(self, "latex_editor_tab", None) is not None and hasattr(self.latex_editor_tab, "insert_text_at_cursor"):
+                self.latex_editor_tab.insert_text_at_cursor(snippet)
+            else:
+                self._insert_wavej_snippet(snippet)
+        elif mode == "word":
+            inserted_into = "word"
+            docx_tab = getattr(self, "docx_tab", None)
+            if docx_tab is not None and callable(getattr(docx_tab, "insert_image", None)):
+                try:
+                    docx_tab.insert_image(copied_abs, caption=caption or short_lof_title or "")
+                except TypeError:
+                    docx_tab.insert_image(copied_abs)
+            elif docx_tab is not None and callable(getattr(docx_tab, "insert_text_at_cursor", None)):
+                docx_tab.insert_text_at_cursor(snippet)
+            elif docx_tab is not None and callable(getattr(docx_tab, "get_text", None)) and callable(getattr(docx_tab, "set_text", None)):
+                cur = docx_tab.get_text() or ""
+                docx_tab.set_text(cur + snippet)
+            else:
+                self._insert_wavej_snippet(snippet)
+        else:
+            inserted_into = "markdown"
+            if hasattr(self, "_insert_data_to_markdown_editor"):
+                self._insert_data_to_markdown_editor(snippet)
+            elif getattr(self, "editor_tab", None) is not None and hasattr(self.editor_tab, "insert_text_at_cursor"):
+                self.editor_tab.insert_text_at_cursor(snippet)
+            else:
+                self._insert_wavej_snippet(snippet)
+
+        # Refresh Project Explorer tree if visible so new figures/ file appears immediately
+        explorer = getattr(self, "project_explorer_dock", None)
+        if explorer is not None and callable(getattr(explorer, "refresh", None)):
+            try:
+                explorer.refresh()
+            except Exception as exc:
+                log_suppressed(_logger, "Failed refreshing Project Explorer after image copy", exc)
+
+        self._on_suite_status_message(f"Inserted image {os.path.basename(copied_abs)} ({inserted_into})")
+        if is_interactive:
+            QMessageBox.information(
+                self,
+                "Image Inserted",
+                f"Copied image to {rel_path} and inserted into {inserted_into}.",
+            )
+        return {
+            "ok": True,
+            "source_path": str(chosen_path),
+            "copied_path": copied_abs,
+            "relative_path": rel_path,
+            "target_mode": inserted_into,
+            "short_lof_title": short_lof_title or "",
+            "caption": caption or "",
+            "snippet": snippet,
+        }
+
+    def _resolve_gate_project_dir(self, project_dir: Optional[str] = None) -> Optional[str]:
+        target = project_dir or getattr(getattr(self, "project", None), "root_dir", None)
+        if target and os.path.isdir(str(target)):
+            return os.path.abspath(str(target))
+        return None
+
+    def is_project_password_gated(self, *, project_dir: Optional[str] = None) -> bool:
+        """Return True if the project directory currently has a ProjectPasswordGate enabled."""
+        root = self._resolve_gate_project_dir(project_dir)
+        if not root:
+            return False
+        try:
+            from ..core.vault_privacy import ProjectPasswordGate
+
+            return bool(ProjectPasswordGate.is_gated(root))
+        except ImportError as exc:
+            log_suppressed(_logger, "ProjectPasswordGate unavailable in vault_privacy", exc)
+            return os.path.isfile(os.path.join(root, ".mw_access.gate.json"))
+        except Exception as exc:
+            log_suppressed(_logger, f"ProjectPasswordGate.is_gated failed for {root!r}", exc)
+            return False
+
+    def set_project_password(
+        self,
+        password: str,
+        *,
+        project_dir: Optional[str] = None,
+        encrypt_at_rest: bool = False,
+    ) -> Dict[str, Any]:
+        """Enable or lock a ProjectPasswordGate on the active project directory."""
+        root = self._resolve_gate_project_dir(project_dir)
+        if not root:
+            return {"ok": False, "error": "No active project directory loaded."}
+        try:
+            from ..core.vault_privacy import ProjectPasswordGate
+        except ImportError as exc:
+            log_suppressed(_logger, "ProjectPasswordGate not available yet in vault_privacy", exc)
+            return {"ok": False, "error": "ProjectPasswordGate module is not installed in this environment."}
+        try:
+            res = ProjectPasswordGate.enable_gate(root, password, encrypt_at_rest=encrypt_at_rest)
+            self._on_suite_status_message("Project Password Gate enabled")
+            return res if isinstance(res, dict) else {"ok": True, "result": res, "message": "Project password gate enabled."}
+        except Exception as exc:
+            log_suppressed(_logger, f"ProjectPasswordGate.enable_gate failed for {root!r}", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def lock_project_password(
+        self,
+        password: Optional[str] = None,
+        *,
+        project_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Re-lock an active ProjectPasswordGate (optionally re-encrypting at rest)."""
+        root = self._resolve_gate_project_dir(project_dir)
+        if not root:
+            return {"ok": False, "error": "No active project directory loaded."}
+        try:
+            from ..core.vault_privacy import ProjectPasswordGate
+        except ImportError as exc:
+            log_suppressed(_logger, "ProjectPasswordGate not available yet in vault_privacy", exc)
+            return {"ok": False, "error": "ProjectPasswordGate module is not installed in this environment."}
+        try:
+            res = ProjectPasswordGate.lock_gate(root, password=password)
+            self._on_suite_status_message("Project locked via CipherGate")
+            return res if isinstance(res, dict) else {"ok": bool(res), "locked": True, "message": "Project locked."}
+        except Exception as exc:
+            log_suppressed(_logger, f"ProjectPasswordGate.lock_gate failed for {root!r}", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def unlock_project_password(
+        self,
+        password: str,
+        *,
+        project_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Verify password and unlock a gated project via `ProjectPasswordGate`."""
+        root = self._resolve_gate_project_dir(project_dir)
+        if not root:
+            return {"ok": False, "error": "No active project directory loaded."}
+        try:
+            from ..core.vault_privacy import ProjectPasswordGate
+        except ImportError as exc:
+            log_suppressed(_logger, "ProjectPasswordGate not available yet in vault_privacy", exc)
+            return {"ok": False, "error": "ProjectPasswordGate module is not installed in this environment."}
+        try:
+            res = ProjectPasswordGate.verify_and_unlock(root, password)
+            ok = bool(res.get("ok", res.get("unlocked", True))) if isinstance(res, dict) else bool(res)
+            self._on_suite_status_message("Project unlocked" if ok else "Project password rejected")
+            if isinstance(res, dict):
+                return {"ok": ok, **res}
+            return {"ok": ok, "message": "Project unlocked." if ok else "Invalid project password."}
+        except Exception as exc:
+            log_suppressed(_logger, f"ProjectPasswordGate.verify_and_unlock failed for {root!r}", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def change_project_password(
+        self,
+        old_password: str,
+        new_password: str,
+        *,
+        project_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Rotate the project password via `ProjectPasswordGate.change_password`."""
+        root = self._resolve_gate_project_dir(project_dir)
+        if not root:
+            return {"ok": False, "error": "No active project directory loaded."}
+        try:
+            from ..core.vault_privacy import ProjectPasswordGate
+        except ImportError as exc:
+            log_suppressed(_logger, "ProjectPasswordGate not available yet in vault_privacy", exc)
+            return {"ok": False, "error": "ProjectPasswordGate module is not installed in this environment."}
+        try:
+            res = ProjectPasswordGate.change_password(root, old_password, new_password)
+            self._on_suite_status_message("Project password changed")
+            return res if isinstance(res, dict) else {"ok": bool(res), "message": "Project password updated."}
+        except Exception as exc:
+            log_suppressed(_logger, f"ProjectPasswordGate.change_password failed for {root!r}", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def remove_project_password(
+        self,
+        password: str,
+        *,
+        project_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Disable and remove the ProjectPasswordGate after password verification."""
+        root = self._resolve_gate_project_dir(project_dir)
+        if not root:
+            return {"ok": False, "error": "No active project directory loaded."}
+        try:
+            from ..core.vault_privacy import ProjectPasswordGate
+        except ImportError as exc:
+            log_suppressed(_logger, "ProjectPasswordGate not available yet in vault_privacy", exc)
+            return {"ok": False, "error": "ProjectPasswordGate module is not installed in this environment."}
+        try:
+            res = ProjectPasswordGate.disable_gate(root, password)
+            self._on_suite_status_message("Project Password Gate removed")
+            return res if isinstance(res, dict) else {"ok": bool(res), "message": "Project password gate removed."}
+        except Exception as exc:
+            log_suppressed(_logger, f"ProjectPasswordGate.disable_gate failed for {root!r}", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def open_project_password_gate_dialog(self, *, exec_dialog: bool = True) -> Any:
+        """Open the Project Password Gate (Set / Lock / Change / Remove) dialog."""
+        dlg = _ProjectPasswordGateDialog(self, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def run_system_doctor(
+        self,
+        *,
+        project_dir: Optional[str] = None,
+        repair: bool = False,
+        check_ollama: bool = False,
+    ) -> Dict[str, Any]:
+        """Run `MultiWriterDoctor` offline system/project diagnostics (lazy-imported)."""
+        root = self._resolve_gate_project_dir(project_dir)
+        try:
+            from ..core.doctor import MultiWriterDoctor
+        except ImportError as exc:
+            log_suppressed(_logger, "MultiWriterDoctor module not available yet", exc)
+            return {
+                "ok": False,
+                "status": "UNAVAILABLE",
+                "checks": [],
+                "repairs": [],
+                "error": "Multi-Writer Doctor module (multi_writer.core.doctor) is not installed in this environment.",
+            }
+
+        try:
+            doctor = MultiWriterDoctor(project_dir=root) if root else MultiWriterDoctor()
+        except TypeError:
+            doctor = MultiWriterDoctor()
+
+        report: Dict[str, Any] = {"ok": True, "status": "OK", "checks": [], "repairs": []}
+        for runner_name in ("run_environment_checks", "run_all_checks", "run_diagnostics", "diagnose", "check_all"):
+            fn = getattr(doctor, runner_name, None)
+            if callable(fn):
+                try:
+                    raw = fn(project_dir=root, check_ollama=check_ollama)
+                except TypeError:
+                    try:
+                        raw = fn(project_dir=root) if root else fn()
+                    except TypeError:
+                        raw = fn()
+                if isinstance(raw, dict):
+                    report.update(raw)
+                    if "overall_status" in raw and "status" not in raw:
+                        report["status"] = str(raw["overall_status"])
+                    if int(raw.get("fail_count", 0) or 0) > 0:
+                        report["ok"] = False
+                elif isinstance(raw, list):
+                    report["checks"] = raw
+                break
+
+        if root and callable(getattr(doctor, "inspect_project", None)):
+            try:
+                report["project_inspection"] = doctor.inspect_project(root)
+            except Exception as exc:
+                log_suppressed(_logger, f"MultiWriterDoctor.inspect_project failed for {root!r}", exc)
+
+        if repair:
+            for repair_name in ("repair_project", "safe_repair", "repair"):
+                rfn = getattr(doctor, repair_name, None)
+                if callable(rfn):
+                    try:
+                        rep = rfn(root) if root else rfn()
+                    except TypeError:
+                        rep = rfn()
+                    if isinstance(rep, dict):
+                        report["repairs"] = rep.get("repairs") or rep.get("actions") or [rep]
+                    elif isinstance(rep, list):
+                        report["repairs"] = rep
+                    break
+
+        self._on_suite_status_message(f"System Doctor: {report.get('status', 'OK')}")
+        return report
+
+    def open_doctor_dialog(
+        self,
+        *,
+        exec_dialog: bool = True,
+        project_dir: Optional[str] = None,
+    ) -> Any:
+        """Open the Multi-Writer System Doctor & Offline Troubleshooter dialog."""
+        dlg = _MultiWriterDoctorDialog(self, project_dir=project_dir, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def run_phishing_link_scan(
+        self,
+        *,
+        text: Optional[str] = None,
+        show_dialog: bool = True,
+    ) -> Dict[str, Any]:
+        """Scan active manuscript text for phishing/deceptive links via `security.py` (lazy-imported)."""
+        content = text if text is not None else self._get_suite_active_markdown()
+        scanner_fn = None
+        try:
+            from ..core.security import scan_phishing_and_scam_links as scanner_fn
+        except ImportError as exc:
+            log_suppressed(_logger, "scan_phishing_and_scam_links unavailable in core.security", exc)
+            try:
+                from ..core.vault_privacy import scan_phishing_and_scam_links as scanner_fn
+            except ImportError as exc2:
+                log_suppressed(_logger, "scan_phishing_and_scam_links unavailable in vault_privacy", exc2)
+
+        if not callable(scanner_fn):
+            msg = "Anti-Scammer Phishing Scanner function is not available in this environment."
+            self._on_suite_status_message(msg)
+            return {"ok": False, "status": "UNAVAILABLE", "finding_count": 0, "findings": [], "error": msg}
+
+        findings = list(scanner_fn(content) or [])
+        status = "CLEAN" if not findings else "WARN"
+        summary = f"Phishing & Scam Link Scan: {status} ({len(findings)} suspicious link(s))"
+        self._on_suite_status_message(summary)
+        if show_dialog:
+            if findings:
+                lines = [summary, ""]
+                for f in findings[:20]:
+                    if isinstance(f, dict):
+                        lines.append(
+                            f"  - [{f.get('severity', 'HIGH')}] {f.get('category', 'link')}: "
+                            f"{f.get('reason') or f.get('message') or f.get('url', '')}"
+                        )
+                    else:
+                        lines.append(f"  - {f}")
+                QMessageBox.warning(self, "Anti-Scammer Phishing Link Scanner", "\n".join(lines))
+            else:
+                QMessageBox.information(
+                    self,
+                    "Anti-Scammer Phishing Link Scanner",
+                    "No deceptive, homograph, credential-stuffed, IP-literal, or dangerous links detected.",
+                )
+        return {
+            "ok": True,
+            "status": status,
+            "finding_count": len(findings),
+            "findings": findings,
+        }
+
+    def open_universal_document(
+        self,
+        file_path: Optional[str] = None,
+        *,
+        interactive: Optional[bool] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Open and route any of 15 supported document formats via `universal_import.import_any_input`."""
+        is_interactive = (file_path is None) if interactive is None else bool(interactive)
+        chosen = file_path
+        if not chosen:
+            chosen, _ = QFileDialog.getOpenFileName(
+                self,
+                "Open / Import Any Document (15 Formats)",
+                "",
+                "All Supported (*.md *.markdown *.txt *.tex *.ltx *.zip *.docx *.dotx *.dot "
+                "*.odt *.ott *.pptx *.potx *.xlsx *.csv *.tsv *.epub *.html *.htm *.rtf *.ipynb *.bib *.ris);;"
+                "All Files (*)",
+            )
+        if not chosen:
+            return None
+
+        try:
+            from ..core.universal_import import import_any_input
+        except ImportError as exc:
+            log_suppressed(_logger, "universal_import.import_any_input not available yet", exc)
+            msg = "Universal 15-Format Importer (multi_writer.core.universal_import) is not installed."
+            self._on_suite_status_message(msg)
+            if is_interactive:
+                QMessageBox.warning(self, "Universal Import Unavailable", msg)
+            return {"ok": False, "path": str(chosen), "error": msg}
+
+        try:
+            doc = import_any_input(chosen)
+        except Exception as exc:
+            log_suppressed(_logger, f"Universal import failed for {chosen!r}", exc)
+            if is_interactive:
+                QMessageBox.critical(self, "Universal Import Failed", str(exc))
+            return {"ok": False, "path": str(chosen), "error": str(exc)}
+
+        if isinstance(doc, dict):
+            fmt = str(doc.get("detected_format") or doc.get("format") or doc.get("source_format") or "markdown").lower()
+            text_out = str(doc.get("markdown") or doc.get("content") or doc.get("text") or "")
+            latex_out = str(doc.get("latex") or "")
+            title = str(doc.get("title") or os.path.basename(str(chosen)))
+        else:
+            fmt = str(
+                getattr(doc, "detected_format", None)
+                or getattr(doc, "format", None)
+                or getattr(doc, "source_format", "markdown")
+                or "markdown"
+            ).lower()
+            text_out = str(getattr(doc, "markdown", None) or getattr(doc, "content", None) or getattr(doc, "text", "") or "")
+            latex_out = str(getattr(doc, "latex", "") or "")
+            title = str(getattr(doc, "title", None) or os.path.basename(str(chosen)))
+
+        target = "editor_tab"
+        if fmt in ("tex", "latex", "overleaf_zip", "ltx") and getattr(self, "latex_editor_tab", None) is not None:
+            self._activate_suite_workspace_tab("write", self.latex_editor_tab)
+            self._set_editor_text_safely(self.latex_editor_tab, latex_out or text_out)
+            target = "latex_editor_tab"
+        elif fmt in ("docx", "dotx", "dot", "odt", "ott", "rtf") and getattr(self, "docx_tab", None) is not None:
+            self._activate_suite_workspace_tab("write", self.docx_tab)
+            self._set_editor_text_safely(self.docx_tab, text_out)
+            target = "docx_tab"
+        elif fmt in ("csv", "tsv", "xlsx") and getattr(self, "data_studio_tab", None) is not None:
+            self._activate_suite_workspace_tab("data", self.data_studio_tab)
+            if hasattr(self.data_studio_tab, "load_file") and os.path.isfile(str(chosen)):
+                try:
+                    self.data_studio_tab.load_file(str(chosen))
+                except Exception as exc:
+                    log_suppressed(_logger, f"Data Studio load_file failed for {chosen!r}", exc)
+            target = "data_studio_tab"
+        elif fmt in ("ipynb", "notebook") and getattr(self, "notebook_studio_tab", None) is not None:
+            nb = self.open_notebook_studio()
+            if nb is not None and hasattr(nb, "load_ipynb") and os.path.isfile(str(chosen)):
+                try:
+                    nb.load_ipynb(str(chosen))
+                except Exception as exc:
+                    log_suppressed(_logger, f"Notebook Studio load_ipynb failed for {chosen!r}", exc)
+            target = "notebook_studio_tab"
+        elif fmt in ("pptx", "potx", "slides") and getattr(self, "slide_studio_tab", None) is not None:
+            sl = self.open_slide_studio()
+            if sl is not None and hasattr(sl, "load_from_markdown") and text_out:
+                try:
+                    sl.load_from_markdown(text_out)
+                except Exception as exc:
+                    log_suppressed(_logger, f"Slide Studio load_from_markdown failed for {chosen!r}", exc)
+            target = "slide_studio_tab"
+        elif fmt in ("bib", "ris", "bibtex") and getattr(self, "ref_tab", None) is not None:
+            self._activate_suite_workspace_tab("cite", self.ref_tab)
+            target = "ref_tab"
+        elif getattr(self, "editor_tab", None) is not None:
+            self._activate_suite_workspace_tab("write", self.editor_tab)
+            self._set_editor_text_safely(self.editor_tab, text_out)
+            target = "editor_tab"
+
+        self._on_suite_status_message(f"Imported {title} ({fmt}) -> {target}")
+        return {
+            "ok": True,
+            "path": str(chosen),
+            "title": title,
+            "format": fmt,
+            "target": target,
+            "content": text_out or latex_out,
+        }
 
     # ------------------------------------------------------------------
     # Wave H Local Git, Encrypted LAN Sync, JSON i18n/RTL & Accessibility

@@ -24,9 +24,20 @@ Key Invariants & Design Notes:
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
+try:
+    from ..core.logging_utils import get_logger, log_suppressed
+except ImportError:
+    def get_logger(name: str = "ui.qt_compat") -> logging.Logger:
+        return logging.getLogger(name)
+
+    def log_suppressed(logger: logging.Logger, context: str, exc: BaseException, *, level: int = logging.DEBUG) -> None:
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+_logger = get_logger("ui.qt_compat")
 
 _OFFSCREEN_PLATFORMS = frozenset({"offscreen", "minimal", "minimalegl"})
 
@@ -135,8 +146,8 @@ def detect_qt_binding(import_fn: Callable[[str], Any] = importlib.import_module)
             "QT_BINDING": "PySide6",
             "QT_LICENSE": "LGPLv3",
         }
-    except ImportError:
-        pass
+    except ImportError as exc:
+        log_suppressed(_logger, "PySide6 binding unavailable; checking fallback Qt binding", exc)
 
     # 2. Fallback: Legacy developer PyQt6 (GPLv3)
     try:
@@ -163,8 +174,8 @@ def detect_qt_binding(import_fn: Callable[[str], Any] = importlib.import_module)
             "QT_BINDING": "PyQt6",
             "QT_LICENSE": "GPLv3",
         }
-    except ImportError:
-        pass
+    except ImportError as exc:
+        log_suppressed(_logger, "Fallback Qt binding unavailable; entering headless mode", exc)
 
     # 3. Clean Headless Mode (CLI / CI / non-GUI servers)
     return {

@@ -21,8 +21,22 @@ Key Invariants & Design Notes:
       schemes (`http`, `https`, `ftp`, `mailto`).
 """
 
+import hashlib
+import logging
+import math
 import re
+import weakref
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
+
+try:
+    from multi_writer.core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multiwriter.docx_engine.styles")
+except Exception:
+    _logger = logging.getLogger("multiwriter.docx_engine.styles")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
 
 from docx import Document
 from docx.shared import Pt, RGBColor, Inches
@@ -32,24 +46,75 @@ from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
-from multiwriter.parser.latex_ast import sanitize_bookmark_name
+from multiwriter.parser.latex_ast import _strip_xml_illegal_chars, sanitize_bookmark_name
 
 
 _SAFE_URL_SCHEME_RE = re.compile(r"^(?:https?|ftp|mailto):", re.IGNORECASE)
+_PART_BOOKMARK_STATES: "weakref.WeakKeyDictionary[Any, Dict[str, Any]]" = weakref.WeakKeyDictionary()
+
+
+def _safe_pt(val: Any, default: float = 11.0, lo: float = 4.0, hi: float = 144.0) -> float:
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(f):
+        return default
+    return max(lo, min(hi, f))
+
+
+def _resolve_normal_style(doc: Document):
+    try:
+        st = doc.styles["Normal"]
+        if st.type == WD_STYLE_TYPE.PARAGRAPH:
+            return st
+    except KeyError as exc:
+        log_suppressed(_logger, "Normal style missing; searching default paragraph style", exc)
+    for st in doc.styles:
+        if st.type == WD_STYLE_TYPE.PARAGRAPH and st._element.get(qn("w:default")) in ("1", "true"):
+            return st
+    return doc.styles.add_style("Normal", WD_STYLE_TYPE.PARAGRAPH)
 
 
 def _get_or_add_style(doc: Document, name: str, base_name: str = "Normal"):
     try:
-        return doc.styles[name]
+        st = doc.styles[name]
+        if st.type == WD_STYLE_TYPE.PARAGRAPH:
+            return st
+        # Existing style has incompatible type (e.g. CharacterStyle); create a distinct paragraph style
+        alt_name = f"{name}Para"
+        try:
+            alt_st = doc.styles[alt_name]
+            if alt_st.type == WD_STYLE_TYPE.PARAGRAPH:
+                return alt_st
+        except KeyError as exc:
+            log_suppressed(_logger, f"Creating alternate paragraph style {alt_name!r}", exc)
+        st = doc.styles.add_style(alt_name, WD_STYLE_TYPE.PARAGRAPH)
+        st.base_style = _resolve_normal_style(doc)
+        return st
     except KeyError:
         st = doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-        st.base_style = doc.styles[base_name]
+        try:
+            base_st = doc.styles[base_name]
+            st.base_style = base_st if base_st.type == WD_STYLE_TYPE.PARAGRAPH else _resolve_normal_style(doc)
+        except KeyError:
+            st.base_style = _resolve_normal_style(doc)
         return st
 
 
 def _get_or_add_char_style(doc: Document, name: str):
     try:
-        return doc.styles[name]
+        st = doc.styles[name]
+        if st.type == WD_STYLE_TYPE.CHARACTER:
+            return st
+        alt_name = f"{name}Char"
+        try:
+            alt_st = doc.styles[alt_name]
+            if alt_st.type == WD_STYLE_TYPE.CHARACTER:
+                return alt_st
+        except KeyError as exc:
+            log_suppressed(_logger, f"Creating alternate character style {alt_name!r}", exc)
+        return doc.styles.add_style(alt_name, WD_STYLE_TYPE.CHARACTER)
     except KeyError:
         return doc.styles.add_style(name, WD_STYLE_TYPE.CHARACTER)
 
@@ -86,7 +151,7 @@ def setup_document_styles(doc: Document) -> None:
     styles = doc.styles
 
     # Normal body style — strict single uniform body font family & size (Calibri 11pt)
-    normal = styles["Normal"]
+    normal = _resolve_normal_style(doc)
     normal.font.name = "Calibri"
     normal.font.size = Pt(11.0)
     normal.font.color.rgb = RGBColor(31, 41, 55)  # Slate 800
@@ -114,8 +179,11 @@ def setup_document_styles(doc: Document) -> None:
         h_style.paragraph_format.widow_control = True
 
         pPr = h_style._element.get_or_add_pPr()
-        if pPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}outlineLvl") is None:
+        existing_ol = pPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}outlineLvl")
+        if existing_ol is None:
             pPr.append(parse_xml(f'<w:outlineLvl {nsdecls("w")} w:val="{outline_lvl}"/>'))
+        else:
+            existing_ol.set(qn("w:val"), str(outline_lvl))
 
     # Title / Subtitle (for titlepage — semantic style separate from body prose)
     title_st = _get_or_add_style(doc, "Title")
@@ -213,17 +281,56 @@ def setup_document_styles(doc: Document) -> None:
     eq_style.paragraph_format.space_after = Pt(2)
 
 
+def _seed_bookmark_state_from_part(paragraph, state: Dict[str, Any]) -> None:
+    """Seed `next_id` and `seen` from any pre-existing `<w:bookmarkStart>` elements in the document part."""
+    if state.get("_seeded"):
+        return
+    max_id = int(state.get("next_id", 1)) - 1
+    seen = state.setdefault("seen", set())
+    try:
+        part_el = getattr(getattr(paragraph, "part", None), "element", None)
+        if part_el is not None:
+            for bm_el in part_el.iter(qn("w:bookmarkStart")):
+                raw_id = bm_el.get(qn("w:id"))
+                if raw_id is not None:
+                    try:
+                        max_id = max(max_id, int(raw_id))
+                    except ValueError as exc:
+                        log_suppressed(_logger, f"Ignored non-integer bookmark id {raw_id!r}", exc)
+                raw_nm = bm_el.get(qn("w:name"))
+                if raw_nm:
+                    seen.add(raw_nm)
+    except Exception as exc:
+        log_suppressed(_logger, "Failed scanning existing document bookmarks", exc)
+    state["next_id"] = max(int(state.get("next_id", 1)), max_id + 1)
+    state["_seeded"] = True
+
+
 def add_bookmarks_to_paragraph(
     paragraph,
     labels: Optional[List[str]],
     bookmark_state: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
-    """Wrap `paragraph` with native `<w:bookmarkStart>` / `<w:bookmarkEnd>` for each LaTeX label."""
+    """Wrap `paragraph` with native `<w:bookmarkStart>` / `<w:bookmarkEnd>` for each LaTeX label.
+
+    Guarantees globally unique `w:id` values across repeated calls and template documents, and
+    disambiguates distinct non-ASCII/punctuation labels so no bookmark target is silently dropped.
+    """
     if not labels:
         return []
     if bookmark_state is None:
-        bookmark_state = {"next_id": 1, "seen": set()}
+        part_obj = getattr(paragraph, "part", None)
+        if part_obj is not None:
+            bookmark_state = _PART_BOOKMARK_STATES.get(part_obj)
+            if bookmark_state is None:
+                bookmark_state = {"next_id": 1, "seen": set(), "raw_map": {}}
+                _PART_BOOKMARK_STATES[part_obj] = bookmark_state
+        else:
+            bookmark_state = {"next_id": 1, "seen": set(), "raw_map": {}}
+
+    _seed_bookmark_state_from_part(paragraph, bookmark_state)
     seen = bookmark_state.setdefault("seen", set())
+    raw_map = bookmark_state.setdefault("raw_map", {})
 
     added: List[str] = []
     p_el = paragraph._p
@@ -232,14 +339,24 @@ def add_bookmarks_to_paragraph(
     insert_idx = (list(p_el).index(pPr) + 1) if pPr is not None else 0
 
     for lbl in labels:
-        raw_lbl = (lbl or "").strip()
+        raw_lbl = _strip_xml_illegal_chars(lbl).strip()
         if not raw_lbl:
+            continue
+        if raw_lbl in raw_map:
             continue
         bm_name = sanitize_bookmark_name(raw_lbl)
         if bm_name in seen:
-            continue
+            # Collision from distinct raw label (e.g. preexisting template bookmark) -> deterministic suffix
+            digest = hashlib.sha1(raw_lbl.encode("utf-8", errors="replace")).hexdigest()[:8]
+            cand = f"{bm_name[:31].rstrip('_')}_{digest}"
+            ctr = 1
+            while cand in seen:
+                cand = f"{bm_name[:28].rstrip('_')}_{digest[:5]}_{ctr}"
+                ctr += 1
+            bm_name = cand
         seen.add(bm_name)
-        bm_id = str(bookmark_state.get("next_id", 1))
+        raw_map[raw_lbl] = bm_name
+        bm_id = str(int(bookmark_state.get("next_id", 1)))
         bookmark_state["next_id"] = int(bm_id) + 1
 
         bm_start = OxmlElement("w:bookmarkStart")
@@ -268,36 +385,27 @@ def _build_hyperlink_run_xml(
     inherit_heading: bool = False,
     force_bold: bool = False,
 ):
+    safe_text = _strip_xml_illegal_chars(text)
     r_el = OxmlElement("w:r")
     rPr = OxmlElement("w:rPr")
 
     is_mono = bool(cr.get("mono"))
     eff_font = "Consolas" if is_mono else font_name
-    eff_sz_pt = mono_size_pt if is_mono else font_size_pt
+    eff_sz_pt = _safe_pt(mono_size_pt, 10.0) if is_mono else _safe_pt(font_size_pt, 11.0)
 
+    # Strict ISO/IEC 29500 CT_RPr sequence: rFonts -> b -> i -> color -> sz -> szCs -> u -> vertAlign
     if not inherit_heading or is_mono:
         rFonts = OxmlElement("w:rFonts")
         rFonts.set(qn("w:ascii"), eff_font)
         rFonts.set(qn("w:hAnsi"), eff_font)
         rFonts.set(qn("w:cs"), eff_font)
+        rFonts.set(qn("w:eastAsia"), eff_font)
         rPr.append(rFonts)
 
     if force_bold or cr.get("bold"):
         rPr.append(OxmlElement("w:b"))
     if cr.get("italic"):
         rPr.append(OxmlElement("w:i"))
-    if underline_link or cr.get("underline"):
-        u = OxmlElement("w:u")
-        u.set(qn("w:val"), "single")
-        rPr.append(u)
-    if cr.get("sub"):
-        va = OxmlElement("w:vertAlign")
-        va.set(qn("w:val"), "subscript")
-        rPr.append(va)
-    elif cr.get("sup"):
-        va = OxmlElement("w:vertAlign")
-        va.set(qn("w:val"), "superscript")
-        rPr.append(va)
 
     if not inherit_heading:
         col = OxmlElement("w:color")
@@ -311,14 +419,46 @@ def _build_hyperlink_run_xml(
         szCs.set(qn("w:val"), sz_val)
         rPr.append(szCs)
 
+    if underline_link or cr.get("underline"):
+        u = OxmlElement("w:u")
+        u.set(qn("w:val"), "single")
+        rPr.append(u)
+    if cr.get("sub"):
+        va = OxmlElement("w:vertAlign")
+        va.set(qn("w:val"), "subscript")
+        rPr.append(va)
+    elif cr.get("sup"):
+        va = OxmlElement("w:vertAlign")
+        va.set(qn("w:val"), "superscript")
+        rPr.append(va)
+
     r_el.append(rPr)
     t_el = OxmlElement("w:t")
     # Preserve leading/trailing spaces in OOXML runs so adjacent styled tokens do not collapse
-    if text and (text[0].isspace() or text[-1].isspace()):
+    if safe_text and (safe_text[0].isspace() or safe_text[-1].isspace()):
         t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-    t_el.text = text
+    t_el.text = safe_text
     r_el.append(t_el)
     return r_el
+
+
+def _is_safe_hyperlink_url(raw_url: Any) -> Optional[str]:
+    if not raw_url:
+        return None
+    s = _strip_xml_illegal_chars(raw_url).strip()
+    if not s or any(ch in s for ch in ("\r", "\n", "\t")):
+        return None
+    if not _SAFE_URL_SCHEME_RE.match(s):
+        return None
+    try:
+        parsed = urlsplit(s)
+        if parsed.scheme.lower() in ("http", "https", "ftp") and not parsed.netloc:
+            return None
+        if parsed.scheme.lower() == "mailto" and not parsed.path:
+            return None
+    except ValueError:
+        return None
+    return s
 
 
 def append_styled_run_or_hyperlink(
@@ -332,12 +472,18 @@ def append_styled_run_or_hyperlink(
     force_bold: bool = False,
 ) -> None:
     """Append a native Word run, internal `<w:hyperlink w:anchor>`, or external `<w:hyperlink r:id>`."""
-    t = cr.get("text", "")
+    t = _strip_xml_illegal_chars(cr.get("text", ""))
     if not t:
         return
 
-    anchor = cr.get("anchor")
-    url = cr.get("url")
+    safe_font_pt = _safe_pt(font_size_pt, 11.0)
+    safe_mono_pt = _safe_pt(mono_size_pt, 10.0)
+
+    raw_anchor = cr.get("anchor")
+    anchor = _strip_xml_illegal_chars(raw_anchor).strip() if raw_anchor else None
+    if anchor:
+        anchor = re.sub(r"[\r\n\t\s]+", "_", anchor)
+    safe_url = _is_safe_hyperlink_url(cr.get("url"))
 
     if anchor:
         hl = OxmlElement("w:hyperlink")
@@ -351,8 +497,8 @@ def append_styled_run_or_hyperlink(
                 t,
                 cr,
                 font_name=font_name,
-                font_size_pt=font_size_pt,
-                mono_size_pt=mono_size_pt,
+                font_size_pt=safe_font_pt,
+                mono_size_pt=safe_mono_pt,
                 link_color_hex=link_hex,
                 underline_link=False,
                 inherit_heading=inherit_heading,
@@ -362,8 +508,8 @@ def append_styled_run_or_hyperlink(
         paragraph._p.append(hl)
         return
 
-    if url and _SAFE_URL_SCHEME_RE.match(url.strip()):
-        r_id = paragraph.part.relate_to(url.strip(), RT.HYPERLINK, is_external=True)
+    if safe_url:
+        r_id = paragraph.part.relate_to(safe_url, RT.HYPERLINK, is_external=True)
         hl = OxmlElement("w:hyperlink")
         hl.set(qn("r:id"), r_id)
         hl.set(qn("w:history"), "1")
@@ -373,8 +519,8 @@ def append_styled_run_or_hyperlink(
                 t,
                 cr,
                 font_name=font_name,
-                font_size_pt=font_size_pt,
-                mono_size_pt=mono_size_pt,
+                font_size_pt=safe_font_pt,
+                mono_size_pt=safe_mono_pt,
                 link_color_hex=link_hex,
                 underline_link=True,
                 inherit_heading=inherit_heading,
@@ -398,9 +544,9 @@ def append_styled_run_or_hyperlink(
     if cr.get("mono"):
         r.font.name = "Consolas"
         if not inherit_heading:
-            r.font.size = Pt(mono_size_pt)
+            r.font.size = Pt(safe_mono_pt)
             r.font.color.rgb = RGBColor(255, 255, 255) if color_rgb == (255, 255, 255) else RGBColor(15, 47, 87)
     elif not inherit_heading:
         r.font.name = font_name
-        r.font.size = Pt(font_size_pt)
+        r.font.size = Pt(safe_font_pt)
         r.font.color.rgb = RGBColor(*color_rgb)

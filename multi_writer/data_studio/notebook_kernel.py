@@ -46,12 +46,14 @@ import html as html_lib
 import io
 import json
 import logging
+import math
 import os
 import pathlib
 import platform
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -343,11 +345,15 @@ class NotebookCell:
 
         ec = raw.get("execution_count") if ctype == "code" else None
         if ec is not None:
-            try:
-                ec = int(ec)
-            except (TypeError, ValueError) as exc:
-                log_suppressed(_logger, "Invalid cell execution_count coerced to None", exc)
+            if isinstance(ec, bool):
                 ec = None
+            else:
+                try:
+                    fv = float(ec)
+                    ec = int(fv) if math.isfinite(fv) else None
+                except (TypeError, ValueError, OverflowError) as exc:
+                    log_suppressed(_logger, "Invalid cell execution_count coerced to None", exc)
+                    ec = None
 
         return cls(
             cell_id=_sanitize_cell_id(raw.get("id") or _new_cell_id()),
@@ -360,6 +366,48 @@ class NotebookCell:
         )
 
 
+def _safe_nb_int(val: Any, default: int) -> int:
+    """Safely coerces nbformat integer metadata fields without crashing on None/str/Inf/NaN."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        fv = float(val)
+        if not math.isfinite(fv):
+            return default
+        return int(fv)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _require_finite_float(val: Any, label: str = "value") -> float:
+    """Validates a finite numeric float, rejecting bool, NaN, Inf, and int->float overflow."""
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{label} must be a finite number, got {val!r}")
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{label} must be finite, got {val!r}")
+    return fv
+
+
+def _make_md_fence(text: str, lang: str = "text") -> str:
+    """Wraps text in a Markdown backtick fence longer than any internal backtick run."""
+    runs = re.findall(r"`+", text)
+    fence = "`" * max(3, max((len(r) for r in runs), default=0) + 1)
+    return f"{fence}{lang}\n{text}\n{fence}"
+
+
+def _sanitize_inline_svg(svg_str: str) -> str:
+    """Strips script/foreignObject/event handlers/javascript URIs from inline SVG."""
+    cleaned = re.sub(r"<!(?:DOCTYPE|ENTITY)[^>]*>", "", svg_str, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*/\s*(?:script|foreignObject|iframe|object|embed)\s*>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+on[a-zA-Z0-9_-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:href|xlink:href)\s*=\s*(['\"])\s*(?:javascript|vbscript|data\s*:\s*text/html|data\s*:\s*image/svg\+xml)[^'\"]*\1", 'href="#"', cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
 def _format_cell_outputs_as_markdown(outputs: List[Dict[str, Any]]) -> str:
     """Render captured cell outputs into clean Markdown fragments for manuscript export."""
     parts: List[str] = []
@@ -368,15 +416,16 @@ def _format_cell_outputs_as_markdown(outputs: List[Dict[str, Any]]) -> str:
         if otype == "stream":
             txt = _from_nb_lines(out.get("text", "")).rstrip("\n")
             if txt:
-                parts.append(f"```text\n{txt}\n```")
+                parts.append(_make_md_fence(txt, "text"))
         elif otype in ("execute_result", "display_data"):
             data = out.get("data") or {}
             if isinstance(data, dict):
                 if "image/svg+xml" in data and str(data["image/svg+xml"]).strip():
-                    parts.append(str(data["image/svg+xml"]).strip())
+                    parts.append(_sanitize_inline_svg(str(data["image/svg+xml"]).strip()))
                 elif "image/png" in data and str(data["image/png"]).strip():
-                    b64 = str(data["image/png"]).strip().replace("\n", "")
-                    parts.append(f"![Notebook Figure](data:image/png;base64,{b64})")
+                    b64 = re.sub(r"\s+", "", str(data["image/png"]))
+                    if re.fullmatch(r"[A-Za-z0-9+/=]+", b64):
+                        parts.append(f"![Notebook Figure](data:image/png;base64,{b64})")
                 elif "application/json" in data and isinstance(data["application/json"], dict):
                     jdata = data["application/json"]
                     cols = jdata.get("columns")
@@ -398,15 +447,15 @@ def _format_cell_outputs_as_markdown(outputs: List[Dict[str, Any]]) -> str:
                     elif "text/plain" in data:
                         plain = _from_nb_lines(data["text/plain"]).rstrip("\n")
                         if plain:
-                            parts.append(f"```text\n{plain}\n```")
+                            parts.append(_make_md_fence(plain, "text"))
                 elif "text/plain" in data:
                     plain = _from_nb_lines(data["text/plain"]).rstrip("\n")
                     if plain:
-                        parts.append(f"```text\n{plain}\n```")
+                        parts.append(_make_md_fence(plain, "text"))
         elif otype == "error":
             ename = out.get("ename", "Error")
             evalue = out.get("evalue", "")
-            parts.append(f"```text\n{ename}: {evalue}\n```")
+            parts.append(_make_md_fence(f"{ename}: {evalue}", "text"))
     return "\n\n".join(parts)
 
 
@@ -424,8 +473,8 @@ class NotebookDocument:
             self.cells = list(self.cells or [])
         if not isinstance(self.metadata, dict):
             self.metadata = _default_notebook_metadata()
-        self.nbformat = int(self.nbformat or 4)
-        self.nbformat_minor = int(self.nbformat_minor if self.nbformat_minor is not None else 5)
+        self.nbformat = _safe_nb_int(self.nbformat, 4)
+        self.nbformat_minor = _safe_nb_int(self.nbformat_minor, 5)
 
     def to_nbformat_dict(self) -> Dict[str, Any]:
         """Serialize entire notebook to JupyterLab / VS Code / Quarto nbformat 4.5 JSON dict."""
@@ -474,8 +523,8 @@ class NotebookDocument:
             if isinstance(item, dict):
                 cells.append(NotebookCell.from_nbformat_dict(item, default_language=default_lang))
 
-        nbformat = int(raw.get("nbformat", 4))
-        nbformat_minor = int(raw.get("nbformat_minor", 5))
+        nbformat = _safe_nb_int(raw.get("nbformat"), 4)
+        nbformat_minor = _safe_nb_int(raw.get("nbformat_minor"), 5)
         return cls(
             cells=cells,
             metadata=meta if meta else _default_notebook_metadata(),
@@ -598,6 +647,7 @@ import base64
 import html as _html
 import io
 import json
+import math
 import os
 import pathlib
 import re
@@ -609,31 +659,97 @@ import traceback
 import types
 
 _PROTO_PREFIX = "__MW_NB_RESP__:"
-_PROTO_OUT = sys.stdout
-_PROTO_IN = sys.stdin
+# Isolate JSON-RPC protocol pipes onto dedicated duplicated OS file descriptors and
+# redirect raw OS fd 0/1 to os.devnull so user code invoking os.write(1, ...) or
+# input() can NEVER spoof protocol responses or deadlock stdin.
+try:
+    _PROTO_OUT_FD = os.dup(1)
+    _PROTO_IN_FD = os.dup(0)
+    _PROTO_OUT = os.fdopen(_PROTO_OUT_FD, "w", encoding="utf-8", buffering=1)
+    _PROTO_IN = os.fdopen(_PROTO_IN_FD, "r", encoding="utf-8")
+    _dn_r = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(_dn_r, 0)
+    os.close(_dn_r)
+    _dn_w = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(_dn_w, 1)
+    os.close(_dn_w)
+except OSError:
+    _PROTO_OUT = sys.stdout
+    _PROTO_IN = sys.stdin
 
-_NAMESPACE = {"__name__": "__main__", "__builtins__": __builtins__}
+
+def _blocked_input(prompt=""):
+    raise EOFError("Interactive input() is not supported in non-interactive notebook cells.")
+
+
+_NAMESPACE = {"__name__": "__main__", "__builtins__": __builtins__, "input": _blocked_input}
 _EXEC_COUNT = 0
 _MEM_SQL_CONN = None
 _WIDGET_SPECS = {}
 _WIDGET_VALUES = {}
 _CURRENT_WIDGETS_USED = set()
+_MAX_STREAM_CHARS = 262144
+
+
+class _CappedStringIO:
+    def __init__(self, limit=_MAX_STREAM_CHARS):
+        self._limit = limit
+        self._chunks = []
+        self._size = 0
+        self._truncated = False
+
+    def write(self, s):
+        s = str(s)
+        if not s:
+            return 0
+        if self._size < self._limit:
+            remain = self._limit - self._size
+            if len(s) <= remain:
+                self._chunks.append(s)
+                self._size += len(s)
+            else:
+                self._chunks.append(s[:remain])
+                self._size += remain
+                self._truncated = True
+        else:
+            self._truncated = True
+        return len(s)
+
+    def flush(self):
+        pass
+
+    def getvalue(self):
+        out = "".join(self._chunks)
+        if self._truncated:
+            out += "\n... [output truncated at 256 KiB]\n"
+        return out
+
+
+def _req_finite(v, label):
+    if isinstance(v, bool) or v is None:
+        raise ValueError(f"{label} must be finite numeric, got {v!r}")
+    fv = float(v)
+    if not math.isfinite(fv):
+        raise ValueError(f"{label} must be finite, got {v!r}")
+    return fv
 
 
 def _mw_slider(name, min_val=0, max_val=100, value=0, step=1):
     wname = str(name)
     _CURRENT_WIDGETS_USED.add(wname)
-    lo = float(min_val)
-    hi = float(max_val)
+    lo = _req_finite(min_val, "min_val")
+    hi = _req_finite(max_val, "max_val")
     if hi < lo:
         lo, hi = hi, lo
-    st = abs(float(step)) if step else 1.0
-    is_int = isinstance(min_val, int) and isinstance(max_val, int) and isinstance(value, int) and isinstance(step, int)
+    st = abs(_req_finite(step, "step")) if step else 1.0
+    is_int = (
+        isinstance(min_val, int) and not isinstance(min_val, bool)
+        and isinstance(max_val, int) and not isinstance(max_val, bool)
+        and isinstance(value, int) and not isinstance(value, bool)
+        and isinstance(step, int) and not isinstance(step, bool)
+    )
     raw_val = _WIDGET_VALUES.get(wname, value)
-    try:
-        num_val = float(raw_val)
-    except (TypeError, ValueError):
-        num_val = float(value)
+    num_val = _req_finite(raw_val, "value")
     num_val = max(lo, min(hi, num_val))
     final_val = int(round(num_val)) if is_int else num_val
     _WIDGET_VALUES[wname] = final_val
@@ -926,19 +1042,94 @@ def _flush_matplotlib_figures():
 
 
 def _split_sql_statements(sql_text):
+    """Quote- and comment-aware SQL statement splitter handling multiple statements per line."""
     stmts = []
-    buf = []
-    for line in sql_text.splitlines():
-        buf.append(line)
-        candidate = "\n".join(buf)
-        if sqlite3.complete_statement(candidate):
-            if candidate.strip():
-                stmts.append(candidate.strip())
-            buf = []
-    tail = "\n".join(buf).strip()
+    cur = []
+    i = 0
+    n = len(sql_text)
+    in_quote = None
+    while i < n:
+        ch = sql_text[i]
+        if in_quote is not None:
+            cur.append(ch)
+            if ch == in_quote:
+                if i + 1 < n and sql_text[i + 1] == in_quote:
+                    cur.append(sql_text[i + 1])
+                    i += 2
+                    continue
+                in_quote = None
+            i += 1
+            continue
+        if ch == "-" and i + 1 < n and sql_text[i + 1] == "-":
+            while i < n and sql_text[i] != "\n":
+                cur.append(sql_text[i])
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and sql_text[i + 1] == "*":
+            cur.append("/*")
+            i += 2
+            while i + 1 < n and not (sql_text[i] == "*" and sql_text[i + 1] == "/"):
+                cur.append(sql_text[i])
+                i += 1
+            if i + 1 < n:
+                cur.append("*/")
+                i += 2
+            continue
+        if ch in ("'", '"'):
+            in_quote = ch
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == ";":
+            s = "".join(cur).strip()
+            if s:
+                stmts.append(s)
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    tail = "".join(cur).strip()
     if tail:
         stmts.append(tail)
     return stmts
+
+
+_SQL_RO_PRAGMAS = frozenset({
+    "table_info", "table_xinfo", "table_list", "database_list",
+    "index_list", "index_info", "index_xinfo", "foreign_key_list",
+    "compile_options", "collation_list", "function_list", "pragma_list",
+    "query_only",
+})
+_SQL_RO_ACTIONS = frozenset({
+    sqlite3.SQLITE_SELECT,
+    sqlite3.SQLITE_READ,
+    sqlite3.SQLITE_FUNCTION,
+    getattr(sqlite3, "SQLITE_RECURSIVE", 33),
+})
+
+
+def _make_sql_authorizer(read_only):
+    def _auth(action, arg1, arg2, dbname, source):
+        if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_FUNCTION and str(arg2 or "").strip().lower() == "load_extension":
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_PRAGMA:
+            pname = str(arg1 or "").strip().lower()
+            if read_only:
+                if pname in _SQL_RO_PRAGMAS and (pname != "query_only" or arg2 is None):
+                    return sqlite3.SQLITE_OK
+                return sqlite3.SQLITE_DENY
+            if pname in ("writable_schema", "query_only"):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        # When read_only=True, PRAGMA query_only=ON is irreversibly locked by the
+        # PRAGMA deny above, so DML/DDL writes fail cleanly with OperationalError
+        # ("attempt to write a readonly database") while ATTACH/DETACH/PRAGMA bypasses
+        # are immediately blocked with DatabaseError ("not authorized").
+        return sqlite3.SQLITE_OK
+    return _auth
 
 
 def _execute_sql_magic(code, timeout_sec):
@@ -975,12 +1166,14 @@ def _execute_sql_magic(code, timeout_sec):
         uri = pathlib.Path(abs_db).resolve().as_uri() + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True)
         conn.execute("PRAGMA query_only = ON")
+        conn.set_authorizer(_make_sql_authorizer(True))
         is_ro = True
         db_label = os.path.basename(abs_db)
         close_after = True
     else:
         if _MEM_SQL_CONN is None:
             _MEM_SQL_CONN = sqlite3.connect(":memory:")
+            _MEM_SQL_CONN.set_authorizer(_make_sql_authorizer(False))
         conn = _MEM_SQL_CONN
 
     deadline = time.monotonic() + max(0.5, float(timeout_sec))
@@ -1088,8 +1281,8 @@ def _execute_python_cell(code, timeout_sec):
             "elapsed_ms": elapsed_ms,
         }
 
-    stdout_buf = io.StringIO()
-    stderr_buf = io.StringIO()
+    stdout_buf = _CappedStringIO()
+    stderr_buf = _CappedStringIO()
     outputs = []
     ok = True
     err_str = None
@@ -1210,12 +1403,14 @@ def _main():
                     wval = bool(wval)
                 elif spec is not None and spec.get("kind") == "slider":
                     try:
-                        lo = float(spec.get("min_val", wval))
-                        hi = float(spec.get("max_val", wval))
-                        clamped = max(lo, min(hi, float(wval)))
+                        lo = _req_finite(spec.get("min_val", wval), "min_val")
+                        hi = _req_finite(spec.get("max_val", wval), "max_val")
+                        fv = _req_finite(wval, "value")
+                        clamped = max(lo, min(hi, fv))
                         wval = int(round(clamped)) if isinstance(spec.get("min_val"), int) and isinstance(spec.get("max_val"), int) and isinstance(spec.get("step"), int) else clamped
-                    except (TypeError, ValueError):
-                        pass
+                    except (TypeError, ValueError, OverflowError):
+                        _emit({"ok": False, "error": f"Slider value must be finite numeric, got {wval!r}", "widgets": dict(_WIDGET_SPECS)})
+                        continue
                 _WIDGET_VALUES[wname] = wval
                 if spec is not None:
                     spec["value"] = wval
@@ -1246,6 +1441,8 @@ class PersistentPythonKernel:
         self._lock = threading.RLock()
         self._proc: Optional[subprocess.Popen] = None
         self._reader_thread: Optional[threading.Thread] = None
+        self._stderr_thread: Optional[threading.Thread] = None
+        self._stderr_lines: List[str] = []
         self._resp_queue: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
         self._temp_dir: Optional[str] = None
         self._execution_count: int = 0
@@ -1305,6 +1502,19 @@ class PersistentPythonKernel:
         finally:
             target_queue.put(None)
 
+    def _stderr_reader_loop(self, stream: Any) -> None:
+        """Continuously drains child stderr into a bounded buffer to prevent 64 KiB pipe deadlocks."""
+        total_chars = 0
+        max_chars = 65536
+        try:
+            for raw_line in stream:
+                if total_chars < max_chars:
+                    take = raw_line[: max_chars - total_chars]
+                    self._stderr_lines.append(take)
+                    total_chars += len(take)
+        except (OSError, ValueError) as exc:
+            log_suppressed(_logger, "Python kernel stderr reader exited", exc)
+
     def start(self) -> None:
         """Spawn the persistent Python worker subprocess if not already alive."""
         with self._lock:
@@ -1323,16 +1533,22 @@ class PersistentPythonKernel:
             env.setdefault("QT_QPA_PLATFORM", "offscreen")
 
             self._resp_queue = queue.Queue()
+            self._stderr_lines = []
+            popen_kwargs: Dict[str, Any] = {
+                "stdin": subprocess.PIPE,
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "bufsize": 1,
+                "env": env,
+            }
+            if os.name == "posix":
+                popen_kwargs["start_new_session"] = True
             self._proc = subprocess.Popen(
                 [self._python_exe, "-u", "-c", _PYTHON_WORKER_SCRIPT],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                env=env,
+                **popen_kwargs,
             )
             self._worker_pid = self._proc.pid
             self._reader_thread = threading.Thread(
@@ -1342,6 +1558,13 @@ class PersistentPythonKernel:
                 daemon=True,
             )
             self._reader_thread.start()
+            self._stderr_thread = threading.Thread(
+                target=self._stderr_reader_loop,
+                args=(self._proc.stderr,),
+                name=f"mw-py-kernel-stderr-{self._proc.pid}",
+                daemon=True,
+            )
+            self._stderr_thread.start()
 
             try:
                 ready = self._resp_queue.get(timeout=15.0)
@@ -1357,6 +1580,8 @@ class PersistentPythonKernel:
                 )
 
     def _drain_stderr_best_effort(self) -> str:
+        if self._stderr_lines:
+            return "".join(self._stderr_lines).strip()
         proc = self._proc
         if proc is None or proc.stderr is None:
             return ""
@@ -1384,12 +1609,18 @@ class PersistentPythonKernel:
                 except subprocess.TimeoutExpired as exc:
                     log_suppressed(_logger, "Kernel graceful shutdown timed out; terminating", exc)
                     try:
-                        proc.terminate()
+                        if os.name == "posix":
+                            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                        else:
+                            proc.terminate()
                         proc.wait(timeout=1.0)
                     except (OSError, subprocess.TimeoutExpired) as exc2:
                         log_suppressed(_logger, "Kernel terminate timed out; killing", exc2)
                         try:
-                            proc.kill()
+                            if os.name == "posix":
+                                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                            else:
+                                proc.kill()
                             proc.wait(timeout=2.0)
                         except (OSError, subprocess.TimeoutExpired) as exc3:
                             log_suppressed(_logger, "Kernel kill/wait warning", exc3)
@@ -1561,6 +1792,15 @@ class PersistentPythonKernel:
                 spec = self._widgets.setdefault(wname, {"kind": "custom", "name": wname, "value": value})
                 spec["value"] = value
             return dict(self._widgets.get(wname, {"name": wname, "value": value}))
+
+    def unregister_cell(self, cell_id: str) -> None:
+        """Removes a deleted cell from reactive widget dependency tracking."""
+        cid = str(cell_id)
+        with self._lock:
+            self._cell_sources.pop(cid, None)
+            self._cell_widget_deps.pop(cid, None)
+            if cid in self._cell_order:
+                self._cell_order.remove(cid)
 
     def register_cell_source(self, cell_id: str, code: str) -> None:
         """Record or update a cell's source for reactive widget dependency re-execution."""
@@ -2017,13 +2257,14 @@ def render_outputs_to_html(
                 continue
             rendered_rich = False
             if "image/png" in data and str(data["image/png"]).strip():
-                b64 = str(data["image/png"]).strip().replace("\n", "")
-                chunks.append(
-                    f"<div class='mw-img-wrap'><img alt='Plot Output' src='data:image/png;base64,{b64}'/></div>"
-                )
-                rendered_rich = True
+                b64 = re.sub(r"\s+", "", str(data["image/png"]))
+                if re.fullmatch(r"[A-Za-z0-9+/=]+", b64):
+                    chunks.append(
+                        f"<div class='mw-img-wrap'><img alt='Plot Output' src='data:image/png;base64,{b64}'/></div>"
+                    )
+                    rendered_rich = True
             elif "image/svg+xml" in data and str(data["image/svg+xml"]).strip():
-                svg_str = str(data["image/svg+xml"]).strip()
+                svg_str = _sanitize_inline_svg(str(data["image/svg+xml"]).strip())
                 svg_b64 = base64.b64encode(svg_str.encode("utf-8")).decode("ascii")
                 chunks.append(
                     f"<div class='mw-img-wrap' data-svg='true'>"
@@ -2032,7 +2273,8 @@ def render_outputs_to_html(
                 )
                 rendered_rich = True
             if "text/html" in data and str(data["text/html"]).strip():
-                chunks.append(f"<div class='mw-html-out'>{data['text/html']}</div>")
+                safe_html = _sanitize_notebook_html(str(data["text/html"]))
+                chunks.append(f"<div class='mw-html-out'>{safe_html}</div>")
                 rendered_rich = True
             if not rendered_rich and "text/plain" in data:
                 plain = _from_nb_lines(data["text/plain"])
@@ -2045,6 +2287,86 @@ def render_outputs_to_html(
                 text = f"{out.get('ename', 'Error')}: {out.get('evalue', '')}"
             chunks.append(f"<pre class='mw-error'>{html_lib.escape(text)}</pre>")
     return "".join(chunks)
+
+
+_NB_HTML_ALLOWED_TAGS = frozenset({
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col",
+    "p", "div", "span", "b", "strong", "i", "em", "u", "sub", "sup", "code", "pre",
+    "ul", "ol", "li", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote",
+    "dl", "dt", "dd",
+})
+_NB_HTML_VOID_TAGS = frozenset({"br", "hr", "col"})
+_NB_HTML_DROP_CONTENT_TAGS = frozenset({
+    "script", "style", "iframe", "object", "embed", "applet", "svg", "math",
+    "form", "input", "button", "textarea", "select", "link", "meta", "base",
+})
+_NB_HTML_ALLOWED_ATTRS = frozenset({"class", "colspan", "rowspan", "align", "title"})
+
+
+def _sanitize_notebook_html(raw_html: str) -> str:
+    """Strict allowlist HTML sanitizer blocking XSS, script/style/iframe, event handlers, and external URLs."""
+    from html.parser import HTMLParser
+
+    class _SafeHtmlBuilder(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=False)
+            self.parts: List[str] = []
+            self._drop_depth: int = 0
+            self._open_stack: List[str] = []
+
+        def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+            t = tag.lower()
+            if t in _NB_HTML_DROP_CONTENT_TAGS:
+                self._drop_depth += 1
+                return
+            if self._drop_depth > 0 or t not in _NB_HTML_ALLOWED_TAGS:
+                return
+            attr_strs: List[str] = []
+            for k, v in attrs:
+                kl = str(k or "").lower()
+                if kl not in _NB_HTML_ALLOWED_ATTRS:
+                    continue
+                val_s = "" if v is None else str(v)
+                attr_strs.append(f" {kl}='{html_lib.escape(val_s, quote=True)}'")
+            self.parts.append(f"<{t}{''.join(attr_strs)}>")
+            if t not in _NB_HTML_VOID_TAGS:
+                self._open_stack.append(t)
+
+        def handle_endtag(self, tag: str) -> None:
+            t = tag.lower()
+            if t in _NB_HTML_DROP_CONTENT_TAGS:
+                self._drop_depth = max(0, self._drop_depth - 1)
+                return
+            if self._drop_depth > 0 or t not in _NB_HTML_ALLOWED_TAGS or t in _NB_HTML_VOID_TAGS:
+                return
+            if t in self._open_stack:
+                while self._open_stack:
+                    top = self._open_stack.pop()
+                    self.parts.append(f"</{top}>")
+                    if top == t:
+                        break
+
+        def handle_data(self, data: str) -> None:
+            if self._drop_depth == 0:
+                self.parts.append(html_lib.escape(data, quote=False))
+
+        def handle_entityref(self, name: str) -> None:
+            if self._drop_depth == 0 and re.fullmatch(r"[A-Za-z0-9]+", name):
+                self.parts.append(f"&{name};")
+
+        def handle_charref(self, name: str) -> None:
+            if self._drop_depth == 0 and re.fullmatch(r"(?:[0-9]+|[xX][0-9A-Fa-f]+)", name):
+                self.parts.append(f"&#{name};")
+
+        def close_remaining(self) -> str:
+            while self._open_stack:
+                self.parts.append(f"</{self._open_stack.pop()}>")
+            return "".join(self.parts)
+
+    parser = _SafeHtmlBuilder()
+    parser.feed(str(raw_html or ""))
+    parser.close()
+    return parser.close_remaining()
 
 
 # ==============================================================================
@@ -2083,10 +2405,12 @@ class ReactiveWidgetRegistry:
         step: float = 1,
     ) -> Any:
         wname = str(name)
-        lo, hi = float(min_val), float(max_val)
+        lo = _require_finite_float(min_val, "min_val")
+        hi = _require_finite_float(max_val, "max_val")
         if hi < lo:
             lo, hi = hi, lo
-        st = abs(float(step)) if step else 1.0
+        st = abs(_require_finite_float(step, "step")) if step else 1.0
+        _require_finite_float(value, "value")
         is_int = (
             isinstance(min_val, int)
             and isinstance(max_val, int)
@@ -2100,10 +2424,7 @@ class ReactiveWidgetRegistry:
         with self._lock:
             existing = self._widgets.get(wname)
             raw_v = existing["value"] if existing is not None else value
-            try:
-                num_v = float(raw_v)
-            except (TypeError, ValueError):
-                num_v = float(value)
+            num_v = _require_finite_float(raw_v, "value")
             num_v = max(lo, min(hi, num_v))
             final_v: Any = int(round(num_v)) if is_int else num_v
             self._widgets[wname] = {
@@ -2160,8 +2481,10 @@ class ReactiveWidgetRegistry:
             elif spec["kind"] == "checkbox":
                 spec["value"] = bool(value)
             elif spec["kind"] == "slider":
-                lo, hi = float(spec["min_val"]), float(spec["max_val"])
-                clamped = max(lo, min(hi, float(value)))
+                lo = _require_finite_float(spec["min_val"], "min_val")
+                hi = _require_finite_float(spec["max_val"], "max_val")
+                fv = _require_finite_float(value, "value")
+                clamped = max(lo, min(hi, fv))
                 is_int = isinstance(spec["min_val"], int) and isinstance(spec["max_val"], int) and isinstance(spec["step"], int)
                 spec["value"] = int(round(clamped)) if is_int else clamped
             elif spec["kind"] == "dropdown":

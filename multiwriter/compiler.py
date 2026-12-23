@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
@@ -46,6 +47,7 @@ from multiwriter.parser.overleaf_project import (
 )
 from multiwriter.parser.latex_ast import (
     TikzBlock,
+    _strip_xml_illegal_chars,
     clean_plain_text,
     expand_user_macros,
     extract_document_layout,
@@ -347,7 +349,7 @@ def _stage_project_directory(
     return dest_dir
 
 
-_UNSAFE_TEX_FILENAME_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00/\\]")
+_UNSAFE_TEX_FILENAME_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00/\\ \t*?\[\]%#~]")
 
 _FILE_LINE_ERROR_RE = re.compile(
     r"^(?!(?:https?|ftp|mailto):)(?!\s)(?!\d{1,4}[-/:]\d{1,2})"
@@ -361,8 +363,8 @@ _NON_ERROR_MSG_RE = re.compile(
 
 
 def _validate_safe_tex_filename(tex_name: str) -> None:
-    """Reject TeX entry filenames with shell metacharacters or path separators."""
-    if not tex_name or _UNSAFE_TEX_FILENAME_RE.search(tex_name):
+    """Reject TeX entry filenames with shell/glob metacharacters, leading dashes, or path separators."""
+    if not tex_name or tex_name.startswith("-") or _UNSAFE_TEX_FILENAME_RE.search(tex_name):
         raise ValueError(f"Unsafe TeX filename blocked: {tex_name!r}")
 
 
@@ -394,11 +396,11 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
     raw_path = os.environ.get("PATH", "") if search_path is None else search_path
     path_parts = [p for p in raw_path.split(os.pathsep) if p] if raw_path else []
 
-    # Append ~/.local/bin only when PATH is non-empty (standard user-space binaries)
+    # Append ~/.local/bin only when PATH is non-empty (after system dirs to prevent shadowing)
     if path_parts:
         local_bin = os.path.expanduser("~/.local/bin")
         if os.path.isdir(local_bin) and local_bin not in path_parts:
-            path_parts.insert(0, local_bin)
+            path_parts.append(local_bin)
 
     # Standard Windows MiKTeX / TeX Live / LibreOffice and macOS TeXbin search dirs
     extra_dirs: List[str] = []
@@ -472,15 +474,18 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
         typst_candidates.append(os.path.join(user_share_bundle, "typst"))
         typst_candidates.append(os.path.join(user_share_bundle, "typst.exe"))
 
+    def _is_exec_file(cand_path: str) -> bool:
+        return bool(cand_path and os.path.isfile(cand_path))
+
     bundled_tectonic: Optional[str] = None
     for cand in tectonic_candidates:
-        if cand and os.path.isfile(cand):
+        if _is_exec_file(cand):
             bundled_tectonic = os.path.abspath(cand)
             break
 
     bundled_typst: Optional[str] = None
     for cand in typst_candidates:
-        if cand and os.path.isfile(cand):
+        if _is_exec_file(cand):
             bundled_typst = os.path.abspath(cand)
             break
 
@@ -699,9 +704,38 @@ def render_docx_to_builtin_pdf(
             log_suppressed(_logger, "Failed preparing raster image for built-in PDF XObject", exc)
             return None
 
-    with zipfile.ZipFile(docx_path, "r") as zf:
+    def _builtin_fail(msg: str) -> Dict[str, Any]:
+        return {
+            "passed": False,
+            "pdf_path": os.path.abspath(output_pdf),
+            "engine": "builtin",
+            "pdf_engine_used": "builtin",
+            "parity_tier": "text_only_fallback",
+            "degraded_features": [],
+            "pages": 0,
+            "returncode": 1,
+            "latex_errors": 0,
+            "undefined_refs": 0,
+            "undefined_cites": 0,
+            "error": msg,
+        }
+
+    try:
+        zf_ctx = zipfile.ZipFile(docx_path, "r")
+    except (zipfile.BadZipFile, OSError) as exc:
+        return _builtin_fail(f"Corrupt or unreadable DOCX archive: {exc}")
+
+    with zf_ctx as zf:
         namelist = set(zf.namelist())
-        root = ET.fromstring(zf.read("word/document.xml"))
+        if "word/document.xml" not in namelist:
+            return _builtin_fail("Invalid DOCX archive: missing word/document.xml")
+        doc_info = zf.getinfo("word/document.xml")
+        if doc_info.file_size > 50 * 1024 * 1024:
+            return _builtin_fail("DOCX word/document.xml exceeds safe 50 MB limit")
+        try:
+            root = ET.fromstring(zf.read("word/document.xml"))
+        except (ET.ParseError, zipfile.BadZipFile, OSError) as exc:
+            return _builtin_fail(f"Malformed word/document.xml in DOCX: {exc}")
         flattened_omml_count = len(root.findall(f".//{M}oMath"))
 
         # Map relationship IDs -> word/media/* zip paths for embedded drawing extraction
@@ -1146,7 +1180,7 @@ def _strip_untrusted_latexmkrc(root_dir: str) -> List[str]:
     return stripped
 
 
-_UNSAFE_TEX_DRIVER_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00]")
+_UNSAFE_TEX_DRIVER_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00\\%]")
 
 
 def _format_latexmk_driver(drv: str, driver_bin: Optional[str]) -> str:
@@ -1502,98 +1536,113 @@ def compile_overleaf_pdf(
             elif lualatex_bin:
                 preferred_latex_driver = "lualatex"
 
-        # Select native TeX driver according to requested mode
-        if req_engine == "tectonic" or (req_engine == "auto" and not has_latex_backend and tectonic_bin):
-            if not tectonic_bin:
-                result["error"] = "Tectonic engine was requested but is not installed (checked bundled tex_bundle and PATH)."
-                return result
-            result["engine"] = "tectonic"
-            result["pdf_engine_used"] = "tectonic"
-            cmd = [tectonic_bin]
-            if eff_air_gapped:
-                cmd.append("--only-cached")
-            cmd.extend(["--keep-logs", "--outdir", tex_dir, os.path.join(tex_dir, tex_name)])
-            result["command"] = cmd
-            proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-            result["returncode"] = proc.returncode
-        elif latexmk_bin and has_latex_backend:
-            result["engine"] = "latexmk"
-            result["pdf_engine_used"] = "latexmk"
-            resolved_driver_bin = {
-                "pdflatex": pdflatex_bin,
-                "xelatex": xelatex_bin,
-                "lualatex": lualatex_bin,
-            }.get(preferred_latex_driver)
-            cmd = _build_latexmk_cmd(
-                latexmk_bin,
-                tex_name,
-                allow_trusted_rc=allow_trusted_rc,
-                tex_driver=preferred_latex_driver,
-                driver_bin=resolved_driver_bin,
-            )
-            result["command"] = cmd
-            proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+        # Select native TeX driver according to requested mode, sharing one monotonic deadline
+        deadline = time.monotonic() + max(1.0, float(timeout_sec))
 
-            # Automatic nomencl.ist fallback when .latexmkrc is disabled/absent
-            nlo_path = os.path.join(tex_dir, f"{stem}.nlo")
-            nls_path = os.path.join(tex_dir, f"{stem}.nls")
-            needs_nomencl = os.path.isfile(nlo_path) and (
-                not os.path.isfile(nls_path) or os.path.getmtime(nlo_path) > os.path.getmtime(nls_path)
-            )
-            if needs_nomencl and _run_nomencl_makeindex(makeindex_bin, tex_dir, stem, env, timeout_sec):
-                # Force latexmk rerun (-g) because newly generated .nls was absent from pass-1 .fls
-                rerun_cmd = cmd[:-1] + ["-g", cmd[-1]]
-                proc = subprocess.run(rerun_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
+        def _rem_timeout() -> float:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise subprocess.TimeoutExpired(cmd=result.get("command") or [req_engine], timeout=timeout_sec)
+            return rem
 
-            result["returncode"] = proc.returncode
-        elif has_latex_backend:
-            if preferred_latex_driver == "xelatex" and xelatex_bin:
-                driver_name, driver_bin = ("xelatex", xelatex_bin)
-            elif preferred_latex_driver == "lualatex" and lualatex_bin:
-                driver_name, driver_bin = ("lualatex", lualatex_bin)
-            else:
-                driver_name, driver_bin = (
-                    ("pdflatex", pdflatex_bin)
-                    if pdflatex_bin
-                    else (("xelatex", xelatex_bin) if xelatex_bin else ("lualatex", lualatex_bin))
+        try:
+            if req_engine == "tectonic" or (req_engine == "auto" and not has_latex_backend and tectonic_bin):
+                if not tectonic_bin:
+                    result["error"] = "Tectonic engine was requested but is not installed (checked bundled tex_bundle and PATH)."
+                    return result
+                result["engine"] = "tectonic"
+                result["pdf_engine_used"] = "tectonic"
+                cmd = [tectonic_bin]
+                if eff_air_gapped:
+                    cmd.append("--only-cached")
+                cmd.extend(["--keep-logs", "--outdir", tex_dir, os.path.join(tex_dir, tex_name)])
+                result["command"] = cmd
+                proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+                result["returncode"] = proc.returncode
+            elif latexmk_bin and has_latex_backend:
+                result["engine"] = "latexmk"
+                result["pdf_engine_used"] = "latexmk"
+                resolved_driver_bin = {
+                    "pdflatex": pdflatex_bin,
+                    "xelatex": xelatex_bin,
+                    "lualatex": lualatex_bin,
+                }.get(preferred_latex_driver)
+                cmd = _build_latexmk_cmd(
+                    latexmk_bin,
+                    tex_name,
+                    allow_trusted_rc=allow_trusted_rc,
+                    tex_driver=preferred_latex_driver,
+                    driver_bin=resolved_driver_bin,
                 )
-            result["engine"] = driver_name
-            result["pdf_engine_used"] = driver_name
-            base_cmd = _build_pdflatex_cmd(driver_bin, tex_name)
-            result["command"] = base_cmd
-            proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-            bcf_path = os.path.join(tex_dir, f"{stem}.bcf")
-            aux_file = os.path.join(tex_dir, f"{stem}.aux")
-            if biber_bin and os.path.isfile(bcf_path):
-                subprocess.run([biber_bin, "--", stem], cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-            elif bibtex_bin and os.path.isfile(aux_file):
-                try:
-                    with open(aux_file, "r", encoding="utf-8", errors="ignore") as afh:
-                        aux_txt = afh.read()
-                    if r"\citation{" in aux_txt or r"\bibdata{" in aux_txt:
-                        subprocess.run([bibtex_bin, stem], cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-                except OSError as exc:
-                    log_suppressed(_logger, f"Failed reading {aux_file!r} for bibtex check", exc)
-            _run_nomencl_makeindex(makeindex_bin, tex_dir, stem, env, timeout_sec)
-            subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-            proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
-            result["returncode"] = proc.returncode
-        elif req_engine == "auto":
-            fb_mode = "docx-exact" if engines.get("has_libreoffice") else "builtin"
-            fb = _render_via_docx_fallback(
-                source_path,
-                output_pdf,
-                build_root,
-                mode=fb_mode,
-                engines=engines,
-                docx_path=docx_path,
-                layout=layout,
-                timeout_sec=timeout_sec,
-            )
-            fb["pdf_engine_requested"] = req_engine
-            return fb
-        else:
-            result["error"] = "No native LaTeX engine (latexmk/pdflatex/xelatex/lualatex) is installed on PATH."
+                result["command"] = cmd
+                proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+
+                # Automatic nomencl.ist fallback when .latexmkrc is disabled/absent
+                nlo_path = os.path.join(tex_dir, f"{stem}.nlo")
+                nls_path = os.path.join(tex_dir, f"{stem}.nls")
+                needs_nomencl = os.path.isfile(nlo_path) and (
+                    not os.path.isfile(nls_path) or os.path.getmtime(nlo_path) > os.path.getmtime(nls_path)
+                )
+                if needs_nomencl and _run_nomencl_makeindex(makeindex_bin, tex_dir, stem, env, int(max(1, _rem_timeout()))):
+                    # Force latexmk rerun (-g) because newly generated .nls was absent from pass-1 .fls
+                    rerun_cmd = cmd[:-1] + ["-g", cmd[-1]]
+                    proc = subprocess.run(rerun_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+
+                result["returncode"] = proc.returncode
+            elif has_latex_backend:
+                if preferred_latex_driver == "xelatex" and xelatex_bin:
+                    driver_name, driver_bin = ("xelatex", xelatex_bin)
+                elif preferred_latex_driver == "lualatex" and lualatex_bin:
+                    driver_name, driver_bin = ("lualatex", lualatex_bin)
+                else:
+                    driver_name, driver_bin = (
+                        ("pdflatex", pdflatex_bin)
+                        if pdflatex_bin
+                        else (("xelatex", xelatex_bin) if xelatex_bin else ("lualatex", lualatex_bin))
+                    )
+                result["engine"] = driver_name
+                result["pdf_engine_used"] = driver_name
+                base_cmd = _build_pdflatex_cmd(driver_bin, tex_name)
+                result["command"] = base_cmd
+                proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+                bcf_path = os.path.join(tex_dir, f"{stem}.bcf")
+                aux_file = os.path.join(tex_dir, f"{stem}.aux")
+                if biber_bin and os.path.isfile(bcf_path):
+                    subprocess.run([biber_bin, "--", stem], cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+                elif bibtex_bin and os.path.isfile(aux_file):
+                    try:
+                        with open(aux_file, "r", encoding="utf-8", errors="ignore") as afh:
+                            aux_txt = afh.read()
+                        if r"\citation{" in aux_txt or r"\bibdata{" in aux_txt:
+                            subprocess.run([bibtex_bin, "--", stem], cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+                    except OSError as exc:
+                        log_suppressed(_logger, f"Failed reading {aux_file!r} for bibtex check", exc)
+                _run_nomencl_makeindex(makeindex_bin, tex_dir, stem, env, int(max(1, _rem_timeout())))
+                subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+                proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=_rem_timeout())
+                result["returncode"] = proc.returncode
+            elif req_engine == "auto":
+                fb_mode = "docx-exact" if engines.get("has_libreoffice") else "builtin"
+                fb = _render_via_docx_fallback(
+                    source_path,
+                    output_pdf,
+                    build_root,
+                    mode=fb_mode,
+                    engines=engines,
+                    docx_path=docx_path,
+                    layout=layout,
+                    timeout_sec=timeout_sec,
+                )
+                fb["pdf_engine_requested"] = req_engine
+                return fb
+            else:
+                result["error"] = "No native LaTeX engine (latexmk/pdflatex/xelatex/lualatex) is installed on PATH."
+                return result
+        except subprocess.TimeoutExpired:
+            result["error"] = f"TeX compilation timed out after {timeout_sec}s"
+            return result
+        except OSError as os_exc:
+            result["error"] = f"Failed executing TeX engine: {os_exc}"
             return result
 
         built_pdf = os.path.join(tex_dir, f"{stem}.pdf")
@@ -1688,23 +1737,28 @@ def compile_overleaf_docx(
         extra_bib=extra_bib,
     )
 
-    expanded_preamble = expand_tex_inputs(
-        project.preamble,
-        os.path.dirname(project.main_tex),
-        project.root_dir,
+    expanded_preamble = _strip_xml_illegal_chars(
+        expand_tex_inputs(
+            project.preamble,
+            os.path.dirname(project.main_tex),
+            project.root_dir,
+        )
     )
-    full_for_layout = f"{expanded_preamble}\n\\begin{{document}}\n{project.expanded_body}\n\\end{{document}}"
+    sanitized_proj_body = _strip_xml_illegal_chars(project.expanded_body)
+    full_for_layout = f"{expanded_preamble}\n\\begin{{document}}\n{sanitized_proj_body}\n\\end{{document}}"
     layout_geometry = extract_document_layout(full_for_layout)
-    user_macros = extract_user_macros(expanded_preamble + "\n" + project.expanded_body)
-    expanded_body = (
-        expand_user_macros(project.expanded_body, max_depth=8, macros=user_macros)
+    user_macros = extract_user_macros(expanded_preamble + "\n" + sanitized_proj_body)
+    expanded_body = _strip_xml_illegal_chars(
+        expand_user_macros(sanitized_proj_body, max_depth=8, macros=user_macros)
         if user_macros
-        else project.expanded_body
+        else sanitized_proj_body
     )
     tikz_preamble_extras = extract_tikz_preamble_extras(expanded_preamble)
+    safe_title = _strip_xml_illegal_chars(title_override or project.title)
+    safe_author = _strip_xml_illegal_chars(project.author)
 
     builder = DocxBuilder(
-        title=title_override or project.title,
+        title=safe_title,
         project_root=project.root_dir,
         graphics_extensions=project.graphics_extensions,
         graphics_paths=project.graphics_paths,
@@ -1718,11 +1772,12 @@ def compile_overleaf_docx(
         chapter_based = is_chapter_based_documentclass(project.documentclass, expanded_body)
 
         bib_db = project.bib_db
-        label_map = dict(project.label_map)
-        nameref_map = dict(project.nameref_map)
+        label_map = {k: _strip_xml_illegal_chars(v) for k, v in project.label_map.items()}
+        nameref_map = {k: _strip_xml_illegal_chars(v) for k, v in project.nameref_map.items()}
         if user_macros:
             nameref_map = {
-                k: expand_user_macros(v, max_depth=8, macros=user_macros) for k, v in nameref_map.items()
+                k: _strip_xml_illegal_chars(expand_user_macros(v, max_depth=8, macros=user_macros))
+                for k, v in nameref_map.items()
             }
 
         all_cited_keys: List[str] = []
@@ -1917,9 +1972,18 @@ def compile_overleaf_docx(
         tab_idx = 0
         eq_idx = 0
 
+        def _alpha_upper(idx_1based: int) -> str:
+            n_val = max(1, int(idx_1based))
+            chars: List[str] = []
+            while n_val > 0:
+                n_val -= 1
+                chars.append(chr(ord("A") + (n_val % 26)))
+                n_val //= 26
+            return "".join(reversed(chars))
+
         def _cur_ch_str() -> str:
             if is_appendix and chapter_based:
-                return chr(ord("A") + max(0, app_idx - 1))
+                return _alpha_upper(max(1, app_idx))
             return str(ch_idx) if ch_idx > 0 else ""
 
         def _record_and_get_keys() -> List[str]:
@@ -1960,18 +2024,18 @@ def compile_overleaf_docx(
                 _merge_cited(step_keys)
 
             elif t == "maketitle":
-                if project.title:
+                if safe_title:
                     builder.add_paragraph(
-                        project.title,
+                        safe_title,
                         style="Title",
                         bib_db=bib_db,
                         cited_keys=step_keys,
                         label_map=label_map,
                         nameref_map=nameref_map,
                     )
-                if project.author:
+                if safe_author:
                     builder.add_paragraph(
-                        project.author,
+                        safe_author,
                         style="Subtitle",
                         bib_db=bib_db,
                         cited_keys=step_keys,
@@ -2009,7 +2073,7 @@ def compile_overleaf_docx(
 
             elif t == "setcounter":
                 cnt = el.get("counter")
-                val = int(el.get("value", 0))
+                val = max(0, int(el.get("value", 0)))
                 if cnt == "figure":
                     fig_idx = val
                 elif cnt == "table":
@@ -2083,7 +2147,7 @@ def compile_overleaf_docx(
                         ssec_idx = sssec_idx = 0
                         ch_s = _cur_ch_str()
                         if not chapter_based and is_appendix:
-                            sec_lbl = chr(ord("A") + max(0, sec_idx - 1))
+                            sec_lbl = _alpha_upper(max(1, sec_idx))
                             prefix = f"{sec_lbl}   "
                         else:
                             prefix = f"{ch_s}.{sec_idx}   " if ch_s else f"{sec_idx}   "
@@ -2093,14 +2157,14 @@ def compile_overleaf_docx(
                         ssec_idx += 1
                         sssec_idx = 0
                         ch_s = _cur_ch_str()
-                        sec_pfx = chr(ord("A") + max(0, sec_idx - 1)) if (not chapter_based and is_appendix) else str(sec_idx)
+                        sec_pfx = _alpha_upper(max(1, sec_idx)) if (not chapter_based and is_appendix) else str(sec_idx)
                         prefix = f"{ch_s}.{sec_idx}.{ssec_idx}   " if ch_s else f"{sec_pfx}.{ssec_idx}   "
                 elif cmd == "subsubsection":
                     lvl = 4 if chapter_based else 3
                     if not starred:
                         sssec_idx += 1
                         ch_s = _cur_ch_str()
-                        sec_pfx = chr(ord("A") + max(0, sec_idx - 1)) if (not chapter_based and is_appendix) else str(sec_idx)
+                        sec_pfx = _alpha_upper(max(1, sec_idx)) if (not chapter_based and is_appendix) else str(sec_idx)
                         prefix = (
                             f"{ch_s}.{sec_idx}.{ssec_idx}.{sssec_idx}   "
                             if ch_s
@@ -2325,7 +2389,14 @@ def compile_overleaf_docx(
                     stats["figures"] += 1
 
             elif t == "text":
-                cleaned_chunk = re.sub(r"\\(?:begin|end)\{(?:center|flushright|flushleft|minipage)\}(?:\[[^\]]*\])?(?:\{[^}]*\})?", "", c)
+                # Strip \begin{minipage}[pos]{width} separately from zero-arg \end{...} so trailing {prose} is preserved
+                cleaned_chunk = re.sub(
+                    r"\\begin\{minipage\}(?:\[[^\]]*\])?(?:\{[^}]*\})?|"
+                    r"\\(?:begin|end)\{(?:center|flushright|flushleft)\}|"
+                    r"\\end\{minipage\}",
+                    "",
+                    c,
+                )
                 inc_pat = re.compile(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}")
                 for para in re.split(r"\n\s*\n", cleaned_chunk):
                     para = para.strip()
@@ -2407,10 +2478,32 @@ def dual_compile_and_certify(
         raise ValueError(f"Unsupported pdf_engine {pdf_engine!r}. Choose from {_VALID_PDF_ENGINES}.")
 
     os.makedirs(output_dir, exist_ok=True)
-    out_stem = stem or os.path.splitext(os.path.basename(source_path))[0]
+    abs_output_dir = os.path.realpath(os.path.abspath(output_dir))
+    if stem is not None:
+        raw_stem = str(stem)
+        if (
+            "\x00" in raw_stem
+            or "/" in raw_stem
+            or "\\" in raw_stem
+            or ".." in raw_stem
+            or raw_stem.startswith(".")
+            or os.path.isabs(raw_stem)
+        ):
+            raise ValueError(f"Unsafe output stem blocked (path traversal): {stem!r}")
+        out_stem = re.sub(r"[^A-Za-z0-9._-]", "_", raw_stem).lstrip(".")
+        if not out_stem:
+            raise ValueError(f"Invalid empty/dot-only output stem: {stem!r}")
+    else:
+        norm_src = os.path.normpath(os.path.abspath(source_path))
+        base_stem = os.path.splitext(os.path.basename(norm_src))[0]
+        out_stem = re.sub(r"[^A-Za-z0-9._-]", "_", base_stem).lstrip(".") or "document"
+
     pdf_out = os.path.join(output_dir, f"{out_stem}.pdf")
     docx_out = os.path.join(output_dir, f"{out_stem}.docx")
     report_json = os.path.join(output_dir, f"{out_stem}_parity_report.json")
+    for out_p in (pdf_out, docx_out, report_json):
+        if not _is_within_root(out_p, abs_output_dir):
+            raise ValueError(f"Output path escaped output_dir: {out_p!r}")
 
     engines = discover_tex_engines()
     # Build DOCX first when rendering PDF from DOCX (LibreOffice/builtin); otherwise run TeX first

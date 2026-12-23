@@ -27,8 +27,11 @@ import re
 import html
 import shutil
 import tempfile
+import zipfile
 from html.parser import HTMLParser
 from typing import Optional, Dict, Any, List, Tuple, Union
+
+from ..core.recovery import _fsync_directory
 
 from ..export.docx_export import (
     DocxEngine,
@@ -3803,8 +3806,107 @@ class DocxEditorTab(QWidget):
         """Insert a mid-document Portrait section break synced to `<!-- section:portrait -->`."""
         return self.insert_section_break("portrait")
 
+    _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+    _XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+    @classmethod
+    def _validate_archive_safe_before_open(
+        cls,
+        path: str,
+        *,
+        required_member: str = "word/document.xml",
+        max_files: int = 2000,
+        max_member_bytes: int = 50 * 1024 * 1024,
+        max_total_bytes: int = 150 * 1024 * 1024,
+    ) -> None:
+        """
+        Pre-flight Zip-Bomb, Zip-Slip, OLE2-magic, and Billion-Laughs XML Entity Expansion
+        guard run BEFORE `python-docx` / `lxml` / `ET` ever parse an untrusted archive.
+        """
+        abs_path = os.path.abspath(path)
+        if not os.path.isfile(abs_path):
+            raise FileNotFoundError(f"Document file not found: {path}")
+        fsize = os.path.getsize(abs_path)
+        if fsize == 0:
+            raise ValueError(f"Document file is empty (0 bytes): {path}")
+
+        with open(abs_path, "rb") as fh:
+            head = fh.read(8192)
+
+        if head.startswith(cls._OLE2_MAGIC):
+            if b"E\x00n\x00c\x00r\x00y\x00p\x00t\x00e\x00d\x00P\x00a\x00c\x00k\x00a\x00g\x00e" in head or b"EncryptedPackage" in head:
+                raise ValueError(
+                    "Password-protected/encrypted Word document detected (OLE2 EncryptedPackage); "
+                    "decrypt in Word before importing."
+                )
+            raise ValueError(
+                "Legacy binary Word document (OLE2 .doc/.dot) detected; use Universal Import "
+                "or convert to .docx."
+            )
+
+        if not zipfile.is_zipfile(abs_path):
+            raise ValueError(f"Invalid or corrupted OOXML/ODF archive (not a valid ZIP): {path}")
+
+        with zipfile.ZipFile(abs_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > max_files:
+                raise ValueError(
+                    f"Zip-Bomb protection: archive contains {len(infos)} entries (limit: {max_files})."
+                )
+            names = {info.filename.replace("\\", "/") for info in infos}
+            if required_member and required_member not in names:
+                raise ValueError(
+                    f"Malformed archive: required entry {required_member!r} missing from {os.path.basename(abs_path)!r}."
+                )
+
+            total_streamed = 0
+            for info in infos:
+                norm_name = info.filename.replace("\\", "/")
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise ValueError(f"Zip-Slip protection: symlink entry {info.filename!r} rejected.")
+                if (
+                    "\x00" in norm_name
+                    or norm_name.startswith("/")
+                    or (len(norm_name) >= 2 and norm_name[1] == ":")
+                    or any(p == ".." for p in norm_name.split("/"))
+                ):
+                    raise ValueError(f"Zip-Slip protection: unsafe member path {info.filename!r} rejected.")
+                if info.file_size > max_member_bytes:
+                    raise ValueError(
+                        f"Zip-Bomb protection: archive member {info.filename!r} exceeds {max_member_bytes} bytes."
+                    )
+
+                is_xml_member = norm_name.lower().endswith((".xml", ".rels"))
+                member_bytes = 0
+                xml_chunks: List[bytes] = []
+                with zf.open(info, "r") as src:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        member_bytes += len(chunk)
+                        total_streamed += len(chunk)
+                        if member_bytes > max_member_bytes:
+                            raise ValueError(
+                                f"Zip-Bomb protection: streamed member {info.filename!r} exceeded {max_member_bytes} bytes."
+                            )
+                        if total_streamed > max_total_bytes:
+                            raise ValueError(
+                                f"Zip-Bomb protection: total uncompressed archive size exceeded {max_total_bytes} bytes."
+                            )
+                        if is_xml_member:
+                            xml_chunks.append(chunk)
+                if is_xml_member and xml_chunks:
+                    xml_raw = b"".join(xml_chunks)
+                    if cls._XML_XXE_RE.search(xml_raw):
+                        raise ValueError(
+                            f"XML Entity Expansion / XXE protection: forbidden DOCTYPE/ENTITY declaration in {info.filename!r}."
+                        )
+
     def import_docx(self, path: str, *, preserve_redlines: bool = True) -> str:
-        """Import a `.docx` file preserving Track Changes, margin comments (`word/comments.xml`), and section breaks."""
+        """Import a `.docx` file after strict Zip-Bomb / Billion-Laughs validation."""
+        self._validate_archive_safe_before_open(path, required_member="word/document.xml")
         content = DocxEngine.import_docx(path, preserve_redlines=preserve_redlines)
         meta = DocxEngine.extract_docx_comments_and_revisions(path)
         self._loading_document = True
@@ -3914,28 +4016,57 @@ class DocxEditorTab(QWidget):
         title: Optional[str] = None,
         author: str = "Author",
     ) -> str:
-        """Export current document with Track Changes & margin comments (`word/comments.xml`) to `.docx`."""
+        """
+        Crash-safe atomic `.docx` export: writes into a same-directory temp file,
+        fsyncs and verifies ZIP integrity (`word/document.xml`), then atomically
+        replaces `target_path` + fsyncs parent directory so mid-write failures
+        NEVER truncate or corrupt an existing `.docx`.
+        """
         text = self.get_text()
-        doc_title = title or os.path.splitext(os.path.basename(target_path))[0]
+        abs_target = os.path.abspath(target_path)
+        target_dir = os.path.dirname(abs_target)
+        os.makedirs(target_dir, exist_ok=True)
+        doc_title = title or os.path.splitext(os.path.basename(abs_target))[0]
         extra_comments = self._collect_export_comments(text)
-        saved = DocxEngine.export_docx(
-            text,
-            target_path,
-            title=doc_title,
-            author=author,
-            comments=extra_comments,
-            page_margins_in=self.get_page_margins(),
-            header_text=self.get_header_text() or None,
-            footer_text=self.get_footer_text() or None,
-        )
-        self.current_filepath = saved
+
+        fd, tmp_path = tempfile.mkstemp(prefix=".mw_docx_", suffix=".tmp.docx", dir=target_dir)
+        os.close(fd)
+        try:
+            DocxEngine.export_docx(
+                text,
+                tmp_path,
+                title=doc_title,
+                author=author,
+                comments=extra_comments,
+                page_margins_in=self.get_page_margins(),
+                header_text=self.get_header_text() or None,
+                footer_text=self.get_footer_text() or None,
+            )
+            # Verify temp .docx integrity & fsync before atomically replacing target_path
+            with zipfile.ZipFile(tmp_path, "r") as zchk:
+                if zchk.testzip() is not None or "word/document.xml" not in zchk.namelist():
+                    raise IOError("Staged .docx archive failed integrity verification before commit.")
+            with open(tmp_path, "rb+") as fh:
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, abs_target)
+            _fsync_directory(target_dir)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError as rm_exc:
+                    log_suppressed(_logger, f"Failed removing staged temp docx {tmp_path!r}", rm_exc)
+            raise
+
+        self.current_filepath = abs_target
         # Detach from any previously bound Binder chapter so edits to this external standalone .docx
         # never emit document_edited back into the Binder.
         self._bound_binder_item_id = None
-        self.current_filename = os.path.basename(saved)
+        self.current_filename = os.path.basename(abs_target)
         self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
         self._is_dirty = False
-        return saved
+        return abs_target
 
     def _write_docx(self, target_path: str):
         try:
@@ -4205,7 +4336,8 @@ class DocxEditorTab(QWidget):
         )
 
     def import_odt(self, odt_path: str) -> str:
-        """Import an OASIS ODF 1.2 `.odt` file into the Word editor safely."""
+        """Import an OASIS ODF 1.2 `.odt` file after strict Zip-Bomb / Billion-Laughs validation."""
+        self._validate_archive_safe_before_open(odt_path, required_member="content.xml")
         content = OdtExporter.import_odt(odt_path)
         self._loading_document = True
         try:

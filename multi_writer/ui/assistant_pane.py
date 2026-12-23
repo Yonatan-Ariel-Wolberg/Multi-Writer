@@ -22,7 +22,9 @@ Key Invariants & Design Notes:
       + `threading.Event` and tracks retired workers until completion.
 """
 
+import html as _html
 import os
+import re as _re
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -44,6 +46,26 @@ from multi_writer.ui.qt_compat import (
 )
 
 _logger = get_logger("ui.assistant_pane")
+
+_DANGEROUS_MD_LINK_RE = _re.compile(
+    r"(\[[^\]]*\]\(\s*)(?:javascript|vbscript|data)\s*:[^)]*(\))",
+    _re.IGNORECASE,
+)
+
+
+def escape_assistant_html(text: str) -> str:
+    """Escape raw HTML characters so untrusted user/model text cannot inject HTML into QTextBrowser."""
+    return _html.escape(str(text or ""), quote=True)
+
+
+def sanitize_assistant_markdown(markdown_text: str) -> str:
+    """Escape raw HTML tags and neutralize dangerous link schemes before QTextBrowser.setMarkdown()."""
+    raw = str(markdown_text or "")
+    # Escape all angle brackets so raw HTML tags (<script>, <img src=...>, <a href=...>) never render as DOM nodes
+    escaped = raw.replace("<", "&lt;").replace(">", "&gt;")
+    # Also block dangerous Markdown link schemes (javascript:, vbscript:, data:)
+    escaped = _DANGEROUS_MD_LINK_RE.sub(r"\1#blocked\2", escaped)
+    return escaped
 
 if QT_AVAILABLE:
     QDockWidget = QtWidgets.QDockWidget
@@ -840,6 +862,16 @@ class LocalContextDock(QDockWidget):
             except Exception as exc:
                 log_suppressed(_logger, "Failed waiting on EntityAnalysisWorker during shutdown", exc)
         self._retired_workers = still_running
+
+    def closeEvent(self, event: Any) -> None:
+        """Stop any running entity-analysis worker threads cleanly when the dock closes."""
+        try:
+            self.shutdown(timeout_ms=1500)
+        except Exception as exc:
+            log_suppressed(_logger, "LocalContextDock.shutdown failed in closeEvent", exc)
+        super_close = getattr(super(), "closeEvent", None)
+        if callable(super_close) and event is not None:
+            super_close(event)
 
     def _update_ui(self, generation: int, entities: dict):
         if generation != self._generation:
@@ -1726,6 +1758,10 @@ class AntigravityDock(QDockWidget):
         layout.addWidget(self.lbl_hallucination_warning)
 
         self.chat_display = QTextBrowser()
+        if hasattr(self.chat_display, "setOpenExternalLinks"):
+            self.chat_display.setOpenExternalLinks(False)
+        if hasattr(self.chat_display, "setOpenLinks"):
+            self.chat_display.setOpenLinks(False)
         self.chat_display.setMinimumHeight(180)
         self.chat_display.setPlaceholderText(
             "Offline AI whole-project reviews, continuity audits, and editorial feedback appear here..."
@@ -2185,7 +2221,7 @@ class AntigravityDock(QDockWidget):
         )
         if confirm == QMessageBox.StandardButton.Yes:
             if self.remove_custom_skill(sid):
-                self.chat_display.setMarkdown(f"**🗑 Deleted Custom Skill:** `{sid}`")
+                self._set_chat_markdown(f"**🗑 Deleted Custom Skill:** `{sid}`")
 
     def _format_skill_result_markdown(self, res: Any) -> str:
         if res is None:
@@ -2221,7 +2257,7 @@ class AntigravityDock(QDockWidget):
             self.btn_apply_tracked_change.setEnabled(bool(clean_body))
         if self._last_source_text:
             self.audit_response_numbers(clean_body, self._last_source_text)
-        self.chat_display.setMarkdown(rendered_md)
+        self._set_chat_markdown(rendered_md)
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
             self.btn_run_skill.setEnabled(True)
@@ -2233,7 +2269,7 @@ class AntigravityDock(QDockWidget):
         self._stop_stream_timer()
         self._stream_buffer.clear()
         self._stream_dirty = False
-        self.chat_display.setText(f"Offline Skill Error: {err}")
+        self._set_chat_plain(f"Offline Skill Error: {err}")
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
             self.btn_run_skill.setEnabled(True)
@@ -2272,7 +2308,7 @@ class AntigravityDock(QDockWidget):
 
         if eff_project is None:
             msg = "No active project loaded. Open a project to run Offline AI Skills."
-            self.chat_display.setMarkdown(msg)
+            self._set_chat_markdown(msg)
             return None
 
         question = (
@@ -2308,7 +2344,7 @@ class AntigravityDock(QDockWidget):
                 runtime=self.ollama_runtime,
                 auto_start_bundled=True,
             )
-            worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
+            worker.status_update.connect(lambda msg: self._set_chat_markdown(f"*{msg}*"))
             worker.token_received.connect(self._on_stream_token)
             worker.finished.connect(lambda res, _w=worker: self._handle_skill_finished(_w, res))
             worker.error.connect(lambda err, _w=worker: self._handle_skill_error(_w, err))
@@ -2415,7 +2451,7 @@ class AntigravityDock(QDockWidget):
         clean_obj = str(objective or "").strip() or self.resolve_prompt()
         if target_docs is None:
             msg = "No project or chapters loaded for Whole-Manuscript Map-Reduce Analysis."
-            self.chat_display.setMarkdown(msg)
+            self._set_chat_markdown(msg)
             return {"success": False, "cancelled": False, "report": msg, "total_chapters": 0, "chapters_processed": 0}
 
         config = self.build_config()
@@ -2429,7 +2465,7 @@ class AntigravityDock(QDockWidget):
         self.last_mapreduce_result = res
         report_md = str(res.get("report", "") or "")
         self.last_assistant_response = report_md
-        self.chat_display.setMarkdown(report_md)
+        self._set_chat_markdown(report_md)
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(bool(report_md))
         if hasattr(self, "btn_apply_tracked_change"):
@@ -2501,7 +2537,7 @@ class AntigravityDock(QDockWidget):
             return {"diagnostics": diag, "skill_result": res}
 
         self.last_assistant_response = diag["prompt"]
-        self.chat_display.setMarkdown(diag["prompt"])
+        self._set_chat_markdown(diag["prompt"])
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(bool(diag["prompt"]))
         if hasattr(self, "btn_apply_tracked_change"):
@@ -2740,7 +2776,7 @@ class AntigravityDock(QDockWidget):
             return
         self.btn_start_ai.setEnabled(False)
         self.btn_start_ai.setText("⏳ Starting...")
-        self.chat_display.setMarkdown(
+        self._set_chat_markdown(
             f"Starting air-gapped local Ollama on `127.0.0.1:11434` (`{self.selected_model()}`)..."
         )
         worker = OllamaActionWorker(self.ollama_runtime, action="start", model_name=self.selected_model())
@@ -2768,7 +2804,7 @@ class AntigravityDock(QDockWidget):
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
         self.refresh_status()
-        self.chat_display.setMarkdown(
+        self._set_chat_markdown(
             f"**🧊 Cooled Down:** Unloaded `{model_name}` from memory and stopped managed local Ollama "
             "(0% idle RAM & CPU)."
         )
@@ -2802,9 +2838,9 @@ class AntigravityDock(QDockWidget):
             return
         self.btn_setup_model.setEnabled(False)
         self.btn_setup_model.setText("⏳ Downloading Once...")
-        self.chat_display.setMarkdown(f"Downloading `{model_name}` once into user-space offline storage...")
+        self._set_chat_markdown(f"Downloading `{model_name}` once into user-space offline storage...")
         worker = OllamaActionWorker(self.ollama_runtime, action="pull", model_name=model_name)
-        worker.progress.connect(lambda line: self.chat_display.setText(f"One-Time Setup ({model_name}):\n{line}"))
+        worker.progress.connect(lambda line: self._set_chat_plain(f"One-Time Setup ({model_name}):\n{line}"))
         worker.finished.connect(self._on_action_finished)
         self._action_worker = worker
         worker.start()
@@ -2816,7 +2852,7 @@ class AntigravityDock(QDockWidget):
         self.btn_setup_model.setEnabled(True)
         self.refresh_status()
         prefix = "**✅ Offline AI Ready:** " if ok else "**ℹ️ Offline AI Notice:** "
-        self.chat_display.setMarkdown(prefix + str(message))
+        self._set_chat_markdown(prefix + str(message))
 
     # ------------------------------------------------------------------
     # Optional Cloud Gemini Keyring Helpers (Phase-0 Security Parity)
@@ -2986,7 +3022,7 @@ class AntigravityDock(QDockWidget):
         self._last_source_text = text if (text or "").strip() else self._collect_source_text_from_snapshot(project_snapshot)
 
         if not (text or "").strip() and not (has_project and scope == "entire_project"):
-            self.chat_display.setMarkdown(
+            self._set_chat_markdown(
                 "No draft text to review yet. Write a paragraph or open a project chapter, then click **Review Active Draft (Offline)**."
             )
             return
@@ -3045,13 +3081,25 @@ class AntigravityDock(QDockWidget):
             scope=scope,
             chat_history=list(self.conversation_history),
         )
-        worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
+        worker.status_update.connect(lambda msg: self._set_chat_markdown(f"*{msg}*"))
         worker.token_received.connect(self._on_stream_token)
         worker.finished.connect(lambda res, _w=worker: self._handle_worker_finished(_w, res))
         worker.error.connect(lambda err, _w=worker: self._handle_worker_error(_w, err))
         worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
         self.worker = worker
         worker.start()
+
+    def _set_chat_markdown(self, markdown_text: str) -> None:
+        """Render Markdown in chat_display after escaping raw user/model HTML tags."""
+        self.chat_display.setMarkdown(sanitize_assistant_markdown(markdown_text))
+
+    def _set_chat_plain(self, text: str) -> None:
+        """Render untrusted status/error text strictly as escaped plain text (never rich HTML)."""
+        safe = str(text or "")
+        if hasattr(self.chat_display, "setPlainText"):
+            self.chat_display.setPlainText(safe)
+        else:
+            self.chat_display.setText(escape_assistant_html(safe))
 
     def _stop_stream_timer(self) -> None:
         tmr = getattr(self, "_stream_flush_timer", None)
@@ -3066,7 +3114,7 @@ class AntigravityDock(QDockWidget):
         self._stream_dirty = False
         self._last_stream_flush_ts = time.monotonic()
         if self._stream_buffer:
-            self.chat_display.setMarkdown(self._stream_header + "".join(self._stream_buffer))
+            self._set_chat_markdown(self._stream_header + "".join(self._stream_buffer))
 
     def _on_stream_token(self, delta: str) -> None:
         """
@@ -3093,9 +3141,9 @@ class AntigravityDock(QDockWidget):
         self._cancel_active_workers()
         partial = "".join(self._stream_buffer).strip()
         if partial:
-            self.chat_display.setMarkdown(self._stream_header + partial + "\n\n*(Generation stopped by author.)*")
+            self._set_chat_markdown(self._stream_header + partial + "\n\n*(Generation stopped by author.)*")
         else:
-            self.chat_display.setMarkdown("*(Offline AI generation stopped by author.)*")
+            self._set_chat_markdown("*(Offline AI generation stopped by author.)*")
         self._stream_buffer.clear()
         self._stream_dirty = False
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
@@ -3135,7 +3183,7 @@ class AntigravityDock(QDockWidget):
         self._pending_user_prompt = ""
         self._stream_buffer.clear()
         self._stream_dirty = False
-        self.chat_display.setMarkdown("")
+        self._set_chat_markdown("")
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(False)
         if hasattr(self, "btn_apply_tracked_change"):
@@ -3163,7 +3211,7 @@ class AntigravityDock(QDockWidget):
             self.btn_apply_tracked_change.setEnabled(bool(clean_body))
         if self._last_source_text and clean_body:
             self.audit_response_numbers(clean_body, self._last_source_text)
-        self.chat_display.setMarkdown(result)
+        self._set_chat_markdown(result)
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
         if hasattr(self, "btn_stop_ai"):
@@ -3174,7 +3222,7 @@ class AntigravityDock(QDockWidget):
         self._stop_stream_timer()
         self._stream_buffer.clear()
         self._stream_dirty = False
-        self.chat_display.setText(f"AI Assistant Error: {err}")
+        self._set_chat_plain(f"AI Assistant Error: {err}")
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
         if hasattr(self, "btn_stop_ai"):
@@ -3207,6 +3255,16 @@ class AntigravityDock(QDockWidget):
     def shutdown_runtime(self) -> None:
         """Backward-compatible alias delegating to `shutdown()`."""
         self.shutdown(timeout_ms=2000)
+
+    def closeEvent(self, event: Any) -> None:
+        """Stop active/retired AI worker QThreads and managed daemon cleanly when the dock closes."""
+        try:
+            self.shutdown(timeout_ms=1500)
+        except Exception as exc:
+            log_suppressed(_logger, "AntigravityDock.shutdown failed in closeEvent", exc)
+        super_close = getattr(super(), "closeEvent", None)
+        if callable(super_close) and event is not None:
+            super_close(event)
 
 
 # Public alias for Wave H consumers expecting AssistantPane

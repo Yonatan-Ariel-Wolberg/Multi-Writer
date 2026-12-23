@@ -31,8 +31,26 @@ Key Invariants & Design Notes:
 import hashlib
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+
+_XML_ILLEGAL_CHARS_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
+
+
+def _strip_xml_illegal_chars(text: Any) -> str:
+    """Strip XML 1.0 illegal control chars, C1 controls, non-characters, and lone UTF-16 surrogates."""
+    if text is None:
+        return ""
+    s = text if isinstance(text, str) else str(text)
+    if not s:
+        return ""
+    return _XML_ILLEGAL_CHARS_RE.sub("", s)
+
+
+sanitize_xml_text = _strip_xml_illegal_chars
 
 try:
     from multi_writer.core.logging_utils import get_logger, log_suppressed
@@ -136,7 +154,7 @@ _PROTECTED_BUILTIN_COMMANDS = frozenset({
 })
 
 
-def _parse_latex_length_to_mm(raw_val: str) -> Optional[float]:
+def _parse_latex_length_to_mm(raw_val: str, *, allow_zero: bool = False) -> Optional[float]:
     """Parse a LaTeX length specification (`cm`, `mm`, `in`, `pt`, `bp`, `pc`) into millimetres."""
     if not raw_val:
         return None
@@ -146,7 +164,10 @@ def _parse_latex_length_to_mm(raw_val: str) -> Optional[float]:
         return None
     val = float(m.group(1))
     unit = m.group(2).lower()
-    if val <= 0:
+    if allow_zero:
+        if val < 0:
+            return None
+    elif val <= 0:
         return None
     if unit == "mm":
         return val
@@ -229,7 +250,7 @@ def _apply_geometry_option_list(opt_str: str, state: Dict[str, Any]) -> None:
             state["has_explicit_geometry"] = True
 
     for _, v in broad:
-        mm_v = _parse_latex_length_to_mm(v)
+        mm_v = _parse_latex_length_to_mm(v, allow_zero=True)
         if mm_v is not None:
             for side in ("top", "bottom", "left", "right"):
                 _set_side(side, mm_v)
@@ -242,30 +263,30 @@ def _apply_geometry_option_list(opt_str: str, state: Dict[str, Any]) -> None:
             sub_vals = [inner_v]
         if k == "hmargin":
             if len(sub_vals) >= 2:
-                _set_side("left", _parse_latex_length_to_mm(sub_vals[0]))
-                _set_side("right", _parse_latex_length_to_mm(sub_vals[1]))
+                _set_side("left", _parse_latex_length_to_mm(sub_vals[0], allow_zero=True))
+                _set_side("right", _parse_latex_length_to_mm(sub_vals[1], allow_zero=True))
             elif len(sub_vals) == 1:
-                mm_v = _parse_latex_length_to_mm(sub_vals[0])
+                mm_v = _parse_latex_length_to_mm(sub_vals[0], allow_zero=True)
                 _set_side("left", mm_v)
                 _set_side("right", mm_v)
         elif k == "vmargin":
             if len(sub_vals) >= 2:
-                _set_side("top", _parse_latex_length_to_mm(sub_vals[0]))
-                _set_side("bottom", _parse_latex_length_to_mm(sub_vals[1]))
+                _set_side("top", _parse_latex_length_to_mm(sub_vals[0], allow_zero=True))
+                _set_side("bottom", _parse_latex_length_to_mm(sub_vals[1], allow_zero=True))
             elif len(sub_vals) == 1:
-                mm_v = _parse_latex_length_to_mm(sub_vals[0])
+                mm_v = _parse_latex_length_to_mm(sub_vals[0], allow_zero=True)
                 _set_side("top", mm_v)
                 _set_side("bottom", mm_v)
 
     for k, v in specific:
         if k in ("top", "tmargin"):
-            _set_side("top", _parse_latex_length_to_mm(v))
+            _set_side("top", _parse_latex_length_to_mm(v, allow_zero=True))
         elif k in ("bottom", "bmargin"):
-            _set_side("bottom", _parse_latex_length_to_mm(v))
+            _set_side("bottom", _parse_latex_length_to_mm(v, allow_zero=True))
         elif k in ("left", "lmargin", "inner"):
-            _set_side("left", _parse_latex_length_to_mm(v))
+            _set_side("left", _parse_latex_length_to_mm(v, allow_zero=True))
         elif k in ("right", "rmargin", "outer"):
-            _set_side("right", _parse_latex_length_to_mm(v))
+            _set_side("right", _parse_latex_length_to_mm(v, allow_zero=True))
         elif k == "paper":
             p_low = v.strip().lower()
             if p_low in _PAPER_DIMENSIONS_MM:
@@ -567,89 +588,145 @@ def extract_user_macros(tex_source: str) -> Dict[str, Dict[str, Any]]:
     return macros
 
 
+_MACRO_PROTECT_PAT = re.compile(
+    r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?(?![a-zA-Z])|"
+    r"\\begin\{(verbatim\*?|lstlisting\*?|minted\*?)\}|"
+    r"\\verb\*?(.)"
+)
+_XSPACE_RE = re.compile(r"\\xspace(?![a-zA-Z])")
+_PARAM_SLOT_RE = re.compile(r"#([1-9])")
+
+
 def _expand_macros_single_pass(
     text: str,
     macros: Dict[str, Dict[str, Any]],
     macro_re: re.Pattern,
     max_output_chars: int,
-) -> Tuple[str, bool]:
-    """Run one bounded macro-expansion pass, protecting definitions and verbatim/listing blocks."""
+    *,
+    max_expansions: int = 25_000,
+    deadline: Optional[float] = None,
+) -> Tuple[str, bool, bool]:
+    """Run one O(N) bounded macro-expansion pass, protecting definitions, verbatim blocks, and \\verb.
+
+    Returns `(result_text, changed, limit_hit)`. When `max_output_chars`, `max_expansions`, or
+    `deadline` would be exceeded, aborts immediately in O(1) without allocating oversized output.
+    """
     out: List[str] = []
     out_len = 0
     changed = False
+    expansions = 0
     pos = 0
     n = len(text)
 
-    # Protected regions: never expand macros inside macro definitions or raw verbatim/lstlisting/minted blocks
-    protect_pat = re.compile(
-        r"\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?(?![a-zA-Z])|"
-        r"\\begin\{(verbatim|lstlisting\*?|minted\*?)\}"
-    )
+    # Pre-clean macro bodies and parameter slot counts once per pass for O(1) pre-allocation size guards
+    clean_specs: Dict[str, Tuple[int, Optional[str], str, int, Dict[int, int]]] = {}
+    for m_name, m_spec in macros.items():
+        b_clean = _XSPACE_RE.sub("", str(m_spec.get("body", "")))
+        nargs = int(m_spec.get("nargs", 0))
+        slot_counts: Dict[int, int] = {}
+        static_len = len(b_clean)
+        if nargs > 0 and "#" in b_clean:
+            for pm in _PARAM_SLOT_RE.finditer(b_clean):
+                idx_k = int(pm.group(1))
+                if idx_k <= nargs:
+                    slot_counts[idx_k] = slot_counts.get(idx_k, 0) + 1
+                    static_len -= 2
+        clean_specs[m_name] = (nargs, m_spec.get("default"), b_clean, static_len, slot_counts)
 
-    def _emit_str(chunk: str) -> None:
+    # Cache regex cursors so non-matching patterns never rescan to EOF (eliminates O(N^2) blowup)
+    m_prot = _MACRO_PROTECT_PAT.search(text, 0)
+    m_mac = macro_re.search(text, 0)
+
+    def _emit_str(chunk: str) -> bool:
         nonlocal out_len
+        clen = len(chunk)
+        if out_len + clen > max_output_chars:
+            return False
         out.append(chunk)
-        out_len += len(chunk)
+        out_len += clen
+        return True
 
     while pos < n:
         if out_len > max_output_chars:
-            _emit_str(text[pos:])
-            return "".join(out), False
+            return text, False, True
+        if expansions >= max_expansions:
+            return text, False, True
+        if deadline is not None and (expansions & 0xFF) == 0 and time.monotonic() > deadline:
+            return text, False, True
 
-        m_prot = protect_pat.search(text, pos)
-        m_mac = macro_re.search(text, pos)
+        if m_prot is not None and m_prot.start() < pos:
+            m_prot = _MACRO_PROTECT_PAT.search(text, pos)
+        if m_mac is not None and m_mac.start() < pos:
+            m_mac = macro_re.search(text, pos)
 
         # Pick earliest match between protected region and macro call
         if m_prot is not None and (m_mac is None or m_prot.start() <= m_mac.start()):
             if m_prot.start() > pos:
-                _emit_str(text[pos : m_prot.start()])
+                if not _emit_str(text[pos : m_prot.start()]):
+                    return text, False, True
             if m_prot.group(1):
                 env_name = m_prot.group(1)
                 end_env = _find_matching_env_end(text, env_name, m_prot.end())
                 if end_env == -1:
-                    _emit_str(text[m_prot.start() :])
-                    return "".join(out), changed
-                _emit_str(text[m_prot.start() : end_env])
+                    if not _emit_str(text[m_prot.start() :]):
+                        return text, False, True
+                    return "".join(out), changed, False
+                if not _emit_str(text[m_prot.start() : end_env]):
+                    return text, False, True
                 pos = end_env
+            elif m_prot.group(2):
+                delim = m_prot.group(2)
+                end_d = text.find(delim, m_prot.end())
+                if end_d == -1:
+                    if not _emit_str(text[m_prot.start() : m_prot.end()]):
+                        return text, False, True
+                    pos = m_prot.end()
+                else:
+                    if not _emit_str(text[m_prot.start() : end_d + 1]):
+                        return text, False, True
+                    pos = end_d + 1
             else:
                 parsed = _parse_macro_definition_at(text, m_prot.start())
                 if parsed is not None:
                     _, end_def = parsed
-                    _emit_str(text[m_prot.start() : end_def])
+                    if not _emit_str(text[m_prot.start() : end_def]):
+                        return text, False, True
                     pos = end_def
                 else:
-                    _emit_str(text[m_prot.start() : m_prot.end()])
+                    if not _emit_str(text[m_prot.start() : m_prot.end()]):
+                        return text, False, True
                     pos = m_prot.end()
             continue
 
         if m_mac is None:
-            _emit_str(text[pos:])
+            if not _emit_str(text[pos:]):
+                return text, False, True
             break
 
         if m_mac.start() > pos:
-            _emit_str(text[pos : m_mac.start()])
+            if not _emit_str(text[pos : m_mac.start()]):
+                return text, False, True
 
         name = m_mac.group(1)
-        spec = macros.get(name)
-        if spec is None:
-            _emit_str(m_mac.group(0))
+        spec_tuple = clean_specs.get(name)
+        if spec_tuple is None:
+            if not _emit_str(m_mac.group(0)):
+                return text, False, True
             pos = m_mac.end()
             continue
 
         cur = m_mac.end()
-        nargs = int(spec.get("nargs", 0))
-        default_arg = spec.get("default")
-        body = spec.get("body", "")
-        # Strip \xspace helper inside macro body
-        body_clean = re.sub(r"\\xspace(?![a-zA-Z])", "", body)
+        nargs, default_arg, body_clean, static_len, slot_counts = spec_tuple
 
         if nargs == 0:
             # Consume empty trailing {} commonly written after 0-arg macros (e.g. \cohort{})
             if cur + 1 < n and text[cur] == "{" and text[cur + 1] == "}":
                 cur += 2
-            _emit_str(body_clean)
+            if not _emit_str(body_clean):
+                return text, False, True
             pos = cur
             changed = True
+            expansions += 1
             continue
 
         # Collect parameterized arguments (#1 .. #nargs)
@@ -690,32 +767,42 @@ def _expand_macros_single_pass(
                 break
 
         if not ok or len(args_vals) != nargs:
-            _emit_str(m_mac.group(0))
+            if not _emit_str(m_mac.group(0)):
+                return text, False, True
             pos = m_mac.end()
             continue
 
+        # Pre-calculate expanded substitution size BEFORE calling re.sub to defeat OOM amplification
+        est_len = static_len
+        for idx_k, cnt_k in slot_counts.items():
+            est_len += cnt_k * len(args_vals[idx_k - 1])
+        if out_len + est_len > max_output_chars:
+            return text, False, True
+
         # Single-pass substitution of #1..#9 so args containing #k are never double-substituted
-        expanded_call = re.sub(
-            r"#([1-9])",
+        expanded_call = _PARAM_SLOT_RE.sub(
             lambda pm: args_vals[int(pm.group(1)) - 1] if int(pm.group(1)) <= len(args_vals) else pm.group(0),
             body_clean,
         )
-        _emit_str(expanded_call)
+        if not _emit_str(expanded_call):
+            return text, False, True
         pos = cur
         changed = True
+        expansions += 1
 
-    return "".join(out), changed
+    return "".join(out), changed, False
 
 
 def expand_user_macros(
     tex_source: str,
     max_depth: int = 8,
     macros: Optional[Dict[str, Dict[str, Any]]] = None,
+    max_output_chars: Optional[int] = None,
 ) -> str:
-    """Expand user-defined LaTeX macros safely with bounded recursion depth against macro bombs.
+    """Expand user-defined LaTeX macros safely with bounded O(N) expansion against macro bombs.
 
     If `macros` is omitted, extracts definitions automatically from `tex_source` via
-    `extract_user_macros(tex_source)`. Protects macro definitions themselves and verbatim/listing blocks.
+    `extract_user_macros(tex_source)`. Protects macro definitions themselves and verbatim/listing/\\verb blocks.
     """
     if not tex_source:
         return ""
@@ -724,19 +811,38 @@ def expand_user_macros(
     if not active_macros:
         return tex_source
 
-    # Anti-macro-bomb circuit breakers: cap both iteration depth and total expanded character count
+    # Anti-macro-bomb circuit breakers: cap depth, output bytes, expansions, and wall time
     depth_cap = max(1, min(int(max_depth), 32))
-    max_output_chars = max(len(tex_source) * 16, 2_000_000)
+    if max_output_chars is None:
+        eff_max_chars = max(len(tex_source) * 16, 200_000)
+        eff_max_chars = min(eff_max_chars, max(len(tex_source) * 4, 2_000_000))
+    else:
+        eff_max_chars = max(len(tex_source), int(max_output_chars))
 
     # Longest-first alternation with negative alphabetic lookahead prevents prefix hijacking (\foo vs \foobar)
     names_sorted = sorted(active_macros.keys(), key=len, reverse=True)
     macro_re = re.compile(r"\\(" + "|".join(re.escape(nm) for nm in names_sorted) + r")(?![a-zA-Z])")
 
     cur_text = tex_source
+    deadline = time.monotonic() + 2.0
     for _ in range(depth_cap):
-        next_text, changed = _expand_macros_single_pass(cur_text, active_macros, macro_re, max_output_chars)
+        next_text, changed, limit_hit = _expand_macros_single_pass(
+            cur_text,
+            active_macros,
+            macro_re,
+            eff_max_chars,
+            max_expansions=25_000,
+            deadline=deadline,
+        )
+        if limit_hit:
+            _logger.warning(
+                "Macro expansion aborted safely at circuit breaker (len=%d, limit=%d)",
+                len(cur_text),
+                eff_max_chars,
+            )
+            break
         cur_text = next_text
-        if not changed or len(cur_text) > max_output_chars:
+        if not changed or len(cur_text) > eff_max_chars:
             break
     return cur_text
 
@@ -747,10 +853,12 @@ def sanitize_bookmark_name(label: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_]", "_", raw)
     cleaned = re.sub(r"_+", "_", cleaned).strip("_")
     name = f"ref_{cleaned}" if cleaned else "ref_target"
-    # ISO/IEC 29500 restricts Word bookmark names to <=40 ASCII identifier characters; append SHA-1 on truncation
-    if len(name) > 40:
-        digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
-        name = f"{name[:31]}_{digest}"
+    # Append deterministic SHA-1 suffix whenever sanitization altered/collapsed chars or exceeded 40 chars
+    # so non-ASCII labels (e.g. CJK/Hebrew) and punctuation-distinct labels (fig:1.2 vs fig:1-2) never collide.
+    if len(name) > 40 or (bool(raw) and cleaned != raw):
+        digest = hashlib.sha1(raw.encode("utf-8", errors="replace")).hexdigest()[:8]
+        prefix = name[:31].rstrip("_") or "ref"
+        name = f"{prefix}_{digest}"
     return name
 
 
@@ -792,18 +900,56 @@ def _is_safe_latex_url(url: str) -> bool:
     return bool(_SAFE_LATEX_URL_SCHEME_RE.match(raw)) and bool(_SAFE_LATEX_URL_SCHEME_RE.match(compact))
 
 
+_VERBATIM_BEGIN_RE = re.compile(r"\\begin\{(verbatim\*?|lstlisting\*?|minted\*?)\}")
+_INLINE_VERB_RE = re.compile(r"\\verb\*?(.)")
+_URL_CMD_RE = re.compile(r"\\(?:url|href|nolinkurl)(?![a-zA-Z])\s*")
+
+
 def _strip_line_comments(text: str) -> str:
-    out_lines = []
+    """Strip `%` line comments while preserving `\\%`, verbatim/code environments, `\\verb`, and `\\url`/`\\href`."""
+    out_lines: List[str] = []
+    active_verbatim_env: Optional[str] = None
     for line in text.splitlines():
+        if active_verbatim_env is not None:
+            out_lines.append(line)
+            end_tag = f"\\end{{{active_verbatim_env}}}"
+            if end_tag in line:
+                active_verbatim_env = None
+            continue
+
         i = 0
         n = len(line)
         cut = n
-        # Step over escaped sequences (e.g. \%, \\) in pairs so literal percents never trigger comment truncation
         while i < n:
-            if line[i] == "\\":
+            ch = line[i]
+            if ch == "\\":
+                # Check for start of verbatim/lstlisting/minted environment
+                m_vb = _VERBATIM_BEGIN_RE.match(line, i)
+                if m_vb:
+                    env_name = m_vb.group(1)
+                    end_tag = f"\\end{{{env_name}}}"
+                    end_idx = line.find(end_tag, m_vb.end())
+                    if end_idx != -1:
+                        i = end_idx + len(end_tag)
+                        continue
+                    active_verbatim_env = env_name
+                    break
+                # Protect inline \verb<delim>...<delim>
+                m_iv = _INLINE_VERB_RE.match(line, i)
+                if m_iv:
+                    delim = m_iv.group(1)
+                    end_d = line.find(delim, m_iv.end())
+                    i = (end_d + 1) if end_d != -1 else n
+                    continue
+                # Protect first argument of \url{...} / \href{...} / \nolinkurl{...} containing percent-encoding
+                m_u = _URL_CMD_RE.match(line, i)
+                if m_u and m_u.end() < n and line[m_u.end()] == "{":
+                    _, end_u = extract_balanced_arg(line, m_u.end())
+                    i = end_u if end_u > m_u.end() else (m_u.end() + 1)
+                    continue
                 i += 2
                 continue
-            if line[i] == "%":
+            if ch == "%":
                 cut = i
                 break
             i += 1
@@ -1224,6 +1370,7 @@ def parse_latex_to_runs(
         anchor: Optional[str] = None,
         url: Optional[str] = None,
     ) -> None:
+        chunk = _strip_xml_illegal_chars(chunk)
         if not chunk:
             return
         if uppercase:
@@ -1258,7 +1405,56 @@ def parse_latex_to_runs(
             entry["url"] = url
         runs.append(entry)
 
+    _rec_depth = 0
+    _MAX_INLINE_DEPTH = 64
+
     def _parse(
+        s: str,
+        bold: bool = False,
+        italic: bool = False,
+        mono: bool = False,
+        sub: bool = False,
+        sup: bool = False,
+        underline: bool = False,
+        uppercase: bool = False,
+        anchor: Optional[str] = None,
+        url: Optional[str] = None,
+    ) -> None:
+        nonlocal _rec_depth
+        if _rec_depth >= _MAX_INLINE_DEPTH:
+            txt = _clean_plain_chunk(s)
+            if txt:
+                _emit(
+                    txt,
+                    bold=bold,
+                    italic=italic,
+                    mono=mono,
+                    sub=sub,
+                    sup=sup,
+                    underline=underline,
+                    uppercase=uppercase,
+                    anchor=anchor,
+                    url=url,
+                )
+            return
+        _rec_depth += 1
+        try:
+            _parse_impl(
+                s,
+                bold=bold,
+                italic=italic,
+                mono=mono,
+                sub=sub,
+                sup=sup,
+                underline=underline,
+                uppercase=uppercase,
+                anchor=anchor,
+                url=url,
+            )
+        finally:
+            _rec_depth -= 1
+
+    def _parse_impl(
         s: str,
         bold: bool = False,
         italic: bool = False,
@@ -2591,7 +2787,12 @@ def _extract_multirow(text: str) -> Tuple[int, str]:
         _, pos = extract_balanced_arg(text, pos, "[", "]")
         while pos < len(text) and text[pos].isspace():
             pos += 1
-    _, pos = extract_balanced_arg(text, pos)  # width arg
+    if pos < len(text) and text[pos] == "{":
+        _, pos = extract_balanced_arg(text, pos)  # braced width arg
+    elif pos < len(text) and text[pos] in ("*", "="):
+        pos += 1  # unbraced single-token width (* or =)
+    else:
+        return 1, text
     while pos < len(text) and text[pos].isspace():
         pos += 1
     if pos < len(text) and text[pos] == "[":
@@ -2702,12 +2903,8 @@ def parse_latex_table_block_rich(
     labels = [m.group(1).strip() for m in re.finditer(r"\\label\{([^}]+)\}", parent_block)]
     is_landscape = ("sidewaystable" in block) or (r"\begin{landscape}" in block)
 
-    tab_m = re.search(
-        r"\\begin\{(tabularx|tabular|xltabular|longtable)\*?\}(.*?)\\end\{\1\*?\}",
-        block,
-        re.DOTALL,
-    )
-    if not tab_m:
+    open_m = re.search(r"\\begin\{(tabularx|tabular|xltabular|longtable)(\*?)\}", block)
+    if not open_m:
         return TableBlock(
             caption=caption,
             raw_caption=raw_caption,
@@ -2719,9 +2916,16 @@ def parse_latex_table_block_rich(
             is_landscape=is_landscape,
         )
 
-    env = tab_m.group(1)
-    tab_inner = tab_m.group(2).strip()
-    post_tab_tail = block[tab_m.end() :]
+    env = open_m.group(1)
+    full_env = f"{env}{open_m.group(2)}"
+    end_tab_pos = _find_matching_env_end(block, full_env, open_m.end())
+    if end_tab_pos == -1:
+        tab_inner = block[open_m.end() :].strip()
+        post_tab_tail = ""
+    else:
+        end_tag_len = len(f"\\end{{{full_env}}}")
+        tab_inner = block[open_m.end() : end_tab_pos - end_tag_len].strip()
+        post_tab_tail = block[end_tab_pos:]
 
     idx = 0
     col_spec_blocks = []
@@ -2730,12 +2934,17 @@ def parse_latex_table_block_rich(
             idx += 1
             continue
         if tab_inner[idx] == "[" and not col_spec_blocks:
-            _, idx = extract_balanced_arg(tab_inner, idx, "[", "]")
+            opt_val, next_idx = extract_balanced_arg(tab_inner, idx, "[", "]")
+            if opt_val is None or next_idx <= idx:
+                idx += 1
+            else:
+                idx = next_idx
             continue
         if tab_inner[idx] == "{":
-            blk, idx = extract_balanced_arg(tab_inner, idx)
-            if blk is None:
+            blk, next_idx = extract_balanced_arg(tab_inner, idx)
+            if blk is None or next_idx <= idx:
                 break
+            idx = next_idx
             col_spec_blocks.append(blk)
             if env in ("tabularx", "xltabular") and len(col_spec_blocks) == 2:
                 break
@@ -2748,7 +2957,7 @@ def parse_latex_table_block_rich(
     footnotes: List[str] = []
 
     # longtable/xltabular repeat headers/footers across page breaks; keep only the first header
-    # and harvest \endlastfoot rows as table footnotes so duplicated header rows are not emitted.
+    # and harvest \endlastfoot / \endfoot rows as table footnotes so duplicated rows are not emitted.
     if r"\endlastfoot" in raw_table_body:
         idx_lastfoot = raw_table_body.find(r"\endlastfoot")
         # Slice strictly after the latest preceding marker (\endfoot, \endhead, or \endfirsthead)
@@ -2789,6 +2998,15 @@ def parse_latex_table_block_rich(
             header_part = raw_table_body[: raw_table_body.find(r"\endhead")].strip()
         body_part = raw_table_body[idx_lastfoot + len(r"\endlastfoot") :].strip()
         table_body = (header_part + "\n" + body_part).strip() if header_part else body_part
+    elif r"\endfoot" in raw_table_body:
+        idx_ef = raw_table_body.find(r"\endfoot")
+        header_part = ""
+        if r"\endfirsthead" in raw_table_body:
+            header_part = raw_table_body[: raw_table_body.find(r"\endfirsthead")].strip()
+        elif r"\endhead" in raw_table_body:
+            header_part = raw_table_body[: raw_table_body.find(r"\endhead")].strip()
+        body_part = raw_table_body[idx_ef + len(r"\endfoot") :].strip()
+        table_body = (header_part + "\n" + body_part).strip() if header_part else body_part
     elif r"\endfirsthead" in raw_table_body:
         idx_fh = raw_table_body.find(r"\endfirsthead")
         idx_eh = raw_table_body.find(r"\endhead")
@@ -2806,15 +3024,31 @@ def parse_latex_table_block_rich(
     for marker in (r"\endhead", r"\endfoot", r"\endlastfoot"):
         table_body = table_body.replace(marker, "")
 
-    # Split table rows (\\) and cells (&) only at brace depth 0 so nested macros and escaped \& stay intact
+    # Split table rows (\\) and cells (&) only at brace & nested-env depth 0 so nested tabulars stay intact
     rows_raw: List[List[str]] = []
     cur_row: List[str] = []
     cur_cell: List[str] = []
     depth = 0
+    env_depth = 0
     i = 0
     tlen = len(table_body)
+    _nested_tab_open_re = re.compile(r"\\begin\{(?:tabularx|tabular|xltabular|longtable|array)\*?\}")
+    _nested_tab_close_re = re.compile(r"\\end\{(?:tabularx|tabular|xltabular|longtable|array)\*?\}")
     while i < tlen:
         c = table_body[i]
+        if c == "\\":
+            m_no = _nested_tab_open_re.match(table_body, i)
+            if m_no:
+                env_depth += 1
+                cur_cell.append(m_no.group(0))
+                i = m_no.end()
+                continue
+            m_nc = _nested_tab_close_re.match(table_body, i)
+            if m_nc:
+                env_depth = max(0, env_depth - 1)
+                cur_cell.append(m_nc.group(0))
+                i = m_nc.end()
+                continue
         if c == "\\" and i + 1 < tlen and table_body[i + 1] in ("{", "}"):
             cur_cell.append(table_body[i : i + 2])
             i += 2
@@ -2826,7 +3060,7 @@ def parse_latex_table_block_rich(
             depth = max(0, depth - 1)
             cur_cell.append(c)
             i += 1
-        elif c == "\\" and i + 1 < tlen and table_body[i + 1] == "\\" and depth == 0:
+        elif c == "\\" and i + 1 < tlen and table_body[i + 1] == "\\" and depth == 0 and env_depth == 0:
             cur_row.append("".join(cur_cell).strip())
             rows_raw.append(cur_row)
             cur_row = []
@@ -2835,11 +3069,13 @@ def parse_latex_table_block_rich(
             while i < tlen and table_body[i].isspace():
                 i += 1
             if i < tlen and table_body[i] == "[":
-                _, i = extract_balanced_arg(table_body, i, "[", "]")
+                opt_v, next_i = extract_balanced_arg(table_body, i, "[", "]")
+                if opt_v is not None and next_i > i:
+                    i = next_i
         elif c == "\\" and i + 1 < tlen and table_body[i + 1] == "&":
             cur_cell.append(r"\&")
             i += 2
-        elif c == "&" and depth == 0:
+        elif c == "&" and depth == 0 and env_depth == 0:
             cur_row.append("".join(cur_cell).strip())
             cur_cell = []
             i += 1
@@ -2900,7 +3136,7 @@ def parse_latex_table_block_rich(
                 else:
                     midrule_header_rows = 2 if has_leading_panel else 1
 
-        is_highlighted = any(r"\rowcolor{" in cell for cell in r)
+        is_highlighted = any(re.search(r"\\rowcolor(?:\[[^\]]*\])?\{", cell) for cell in r)
         cleaned_r: List[Tuple[Any, ...]] = []
         row_diag_entries: List[Tuple[int, Dict[str, str]]] = []
         is_panel = False
@@ -2910,7 +3146,7 @@ def parse_latex_table_block_rich(
 
         for cell in r:
             c_clean = rule_pat.sub("", cell).strip()
-            c_clean = re.sub(r"\\(?:rowcolor|cellcolor)\{[^}]*\}", "", c_clean).strip()
+            c_clean = re.sub(r"\\(?:rowcolor|cellcolor)(?:\[[^\]]*\])?\{[^}]*\}", "", c_clean).strip()
             vspan, c_clean = _extract_multirow(c_clean)
             c_clean = _unwrap_shortstack(c_clean)
             span, content = _parse_multicolumn(c_clean)
@@ -2919,7 +3155,7 @@ def parse_latex_table_block_rich(
                 vspan = max(vspan, mc_vspan)
                 c_txt = _unwrap_shortstack(mc_unwrapped)
                 diag_meta, c_txt = _extract_diagbox_cell(c_txt)
-                if len(r) == 1 and (
+                if len(r) == 1 and span >= 2 and (
                     c_txt.startswith((
                         r"\tiny", r"\scriptsize", r"\footnotesize",
                         "$^{\\dagger", "$^{\\ddagger", "$^{*", "$^{\\ast", "$^{\\mathsection", "$^{\\S",
@@ -3291,9 +3527,20 @@ def _parse_twocolumn_frontmatter(inner: str) -> List[Dict[str, Any]]:
     return elements
 
 
-def parse_latex_document(content: str) -> List[Dict[str, Any]]:
+_MAX_DOC_AST_DEPTH = 64
+
+
+def parse_latex_document(
+    content: str,
+    *,
+    _depth: int = 0,
+    _already_stripped: bool = False,
+) -> List[Dict[str, Any]]:
     """Parse a complete LaTeX document body into ordered structural AST elements."""
-    cleaned = _strip_line_comments(content)
+    cleaned = content if _already_stripped else _strip_line_comments(content)
+    if _depth >= _MAX_DOC_AST_DEPTH:
+        tail = cleaned.strip()
+        return [{"type": "text", "content": tail}] if tail else []
     elements: List[Dict[str, Any]] = []
 
     top_pat = re.compile(
@@ -3415,7 +3662,9 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                     mp_i += 1
                 if mp_i < len(inner) and inner[mp_i] == "{":
                     _, mp_i = extract_balanced_arg(inner, mp_i)
-                elements.extend(parse_latex_document(inner[mp_i:]))
+                elements.extend(
+                    parse_latex_document(inner[mp_i:], _depth=_depth + 1, _already_stripped=True)
+                )
             elif base_env in ("singlespace", "onehalfspace", "doublespace", "spacing"):
                 inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")]
                 if base_env == "spacing":
@@ -3425,7 +3674,9 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                     if sp_i < len(inner) and inner[sp_i] == "{":
                         _, sp_i = extract_balanced_arg(inner, sp_i)
                     inner = inner[sp_i:]
-                elements.extend(parse_latex_document(inner))
+                elements.extend(
+                    parse_latex_document(inner, _depth=_depth + 1, _already_stripped=True)
+                )
             elif base_env == "abstract":
                 inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")].strip()
                 elements.append({"type": "abstract", "content": inner})

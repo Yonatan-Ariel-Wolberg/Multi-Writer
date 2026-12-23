@@ -599,7 +599,7 @@
                 .replace(/<!ENTITY[\s\S]*?>/gi, "")
                 .replace(/<!--[\s\S]*?-->/g, "");
 
-            // Iteratively strip dangerous paired blocks (incl. whitespace before > like </script >)
+            // Iteratively strip dangerous paired blocks (incl. closing tags with trailing whitespace before >)
             for (let pass = 0; pass < 8; pass++) {
                 const next = xml.replace(M2_STRIP_BLOCK_TAGS_RE, "");
                 if (next === xml) break;

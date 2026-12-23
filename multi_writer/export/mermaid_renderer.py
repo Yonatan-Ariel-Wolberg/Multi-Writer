@@ -42,10 +42,12 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -53,6 +55,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
+from ..core.recovery import atomic_write, atomic_write_bytes
 
 _logger = get_logger("export.mermaid_renderer")
 
@@ -188,7 +191,11 @@ THEMES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_XML_CTRL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
+_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
 _BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _SAFE_COLOR_RE = re.compile(
     r"^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{2,24}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|none|transparent)$"
@@ -210,6 +217,53 @@ def _xml_safe(text: Any) -> str:
     """Strip illegal XML 1.0 control characters and HTML-escape text for SVG XML."""
     cleaned = _XML_CTRL_RE.sub("", str(text if text is not None else ""))
     return html.escape(cleaned, quote=True)
+
+
+def _sanitize_svg_markup(svg_text: str) -> str:
+    """Sanitize externally rendered SVG (e.g., from mmdc): strip DTD, script, foreignObject, on*, external href/url()."""
+    cleaned = _XML_CTRL_RE.sub("", str(svg_text or ""))
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", cleaned, re.IGNORECASE):
+        cleaned = _SVG_DOCTYPE_RE.sub("", cleaned)
+    root = ET.fromstring(cleaned)
+
+    def _local(tag: str) -> str:
+        return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+
+    if _local(root.tag) != "svg":
+        raise ValueError("Sanitized SVG root is not <svg>")
+
+    blocked_tags = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+
+    def _walk(elem: ET.Element) -> None:
+        for child in list(elem):
+            if _local(child.tag) in blocked_tags:
+                elem.remove(child)
+            else:
+                _walk(child)
+        for attr in list(elem.attrib):
+            lname = _local(attr)
+            val = _XML_CTRL_RE.sub("", elem.attrib[attr])
+            if lname.startswith("on"):
+                del elem.attrib[attr]
+                continue
+            if lname in ("href", "src"):
+                compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
+                if compact.startswith("#"):
+                    elem.attrib[attr] = val
+                elif re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
+                    elem.attrib[attr] = val
+                else:
+                    del elem.attrib[attr]
+                continue
+            if lname == "style" and _SVG_STYLE_EXT_URL_RE.search(val):
+                elem.attrib[attr] = _SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
+                continue
+            elem.attrib[attr] = val
+
+    _walk(root)
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    return ET.tostring(root, encoding="unicode")
 
 
 def _palette_for(theme: str) -> Dict[str, Any]:
@@ -408,24 +462,33 @@ def _sugiyama_layout(
             if v not in adj[u]:
                 adj[u].append(v)
 
-    # 1. Cycle breaking via DFS (back-edges ignored during rank assignment)
+    # 1. Cycle breaking via iterative DFS (back-edges ignored; safe for >1000-node chains)
     WHITE, GRAY, BLACK = 0, 1, 2
     color: Dict[str, int] = {it.id: WHITE for it in items}
     dag_adj: Dict[str, List[str]] = {it.id: [] for it in items}
     dag_rev: Dict[str, List[str]] = {it.id: [] for it in items}
 
-    def _dfs(u: str) -> None:
-        color[u] = GRAY
-        for v in adj[u]:
-            if color[v] == WHITE:
-                dag_adj[u].append(v)
-                dag_rev[v].append(u)
-                _dfs(v)
-            elif color[v] == BLACK:
-                dag_adj[u].append(v)
-                dag_rev[v].append(u)
-            # GRAY => back-edge; omit from DAG ranking to guarantee acyclicity
-        color[u] = BLACK
+    def _dfs_iterative(start: str) -> None:
+        stack: List[Tuple[str, int]] = [(start, 0)]
+        color[start] = GRAY
+        while stack:
+            u, idx_nbr = stack[-1]
+            nbrs = adj[u]
+            if idx_nbr < len(nbrs):
+                stack[-1] = (u, idx_nbr + 1)
+                v = nbrs[idx_nbr]
+                if color[v] == WHITE:
+                    dag_adj[u].append(v)
+                    dag_rev[v].append(u)
+                    color[v] = GRAY
+                    stack.append((v, 0))
+                elif color[v] == BLACK:
+                    dag_adj[u].append(v)
+                    dag_rev[v].append(u)
+                # GRAY => back-edge; omit from DAG ranking to guarantee acyclicity
+            else:
+                color[u] = BLACK
+                stack.pop()
 
     # Prefer nodes with zero incoming raw edges as DFS roots
     raw_in: Dict[str, int] = {it.id: 0 for it in items}
@@ -435,7 +498,7 @@ def _sugiyama_layout(
     roots = [it.id for it in items if raw_in[it.id] == 0]
     for r in roots + [it.id for it in items]:
         if color[r] == WHITE:
-            _dfs(r)
+            _dfs_iterative(r)
 
     # 2. Longest-path topological rank assignment (Kahn's algorithm)
     in_deg: Dict[str, int] = {u: len(dag_rev[u]) for u in by_id}
@@ -2965,26 +3028,33 @@ def _parse_pie(code: str) -> Tuple[str, bool, List[Tuple[str, float]]]:
         if m_title:
             title = _unquote_label(m_title.group(1).strip())
             continue
-        m_slice = re.match(r'^"([^"]+)"\s*:\s*([+-]?\d+(?:\.\d+)?)$', s)
+        m_slice = re.match(r'^"([^"]+)"\s*:\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$', s)
         if m_slice:
             lbl = m_slice.group(1).strip()
             try:
                 val = float(m_slice.group(2))
             except ValueError:
                 continue
-            if val > 0:
+            if math.isfinite(val) and val > 0.0:
                 slices.append((lbl, val))
     return title, show_data, slices
 
 
 def _render_pie_svg(title: str, show_data: bool, slices: List[Tuple[str, float]], theme: str) -> str:
     pal = _palette_for(theme)
-    if not slices:
+    valid_slices = [(lbl, v) for lbl, v in slices if math.isfinite(v) and v > 0.0]
+    if not valid_slices:
         return _render_placeholder_svg("Empty pie chart", theme)
 
-    total = sum(v for _, v in slices)
-    if total <= 0:
+    # Normalize by max_val before summing to prevent float overflow (e.g., 1e308 + 1e308 -> inf)
+    max_val = max(v for _, v in valid_slices)
+    if not math.isfinite(max_val) or max_val <= 0.0:
         return _render_placeholder_svg("Empty pie chart", theme)
+    norm_vals = [v / max_val for _, v in valid_slices]
+    norm_total = sum(norm_vals)
+    if not math.isfinite(norm_total) or norm_total <= 0.0:
+        return _render_placeholder_svg("Empty pie chart", theme)
+    slices = valid_slices
 
     colors = pal["pie_colors"]
     r = 120.0
@@ -2994,8 +3064,8 @@ def _render_pie_svg(title: str, show_data: bool, slices: List[Tuple[str, float]]
 
     # Measure legend column width
     legend_entries: List[str] = []
-    for lbl, val in slices:
-        pct = (val / total) * 100.0
+    for (lbl, val), nv in zip(slices, norm_vals):
+        pct = (nv / norm_total) * 100.0
         if show_data:
             val_str = f"{val:g}"
             legend_entries.append(f"{lbl} ({val_str}, {pct:.1f}%)")
@@ -3024,8 +3094,8 @@ def _render_pie_svg(title: str, show_data: bool, slices: List[Tuple[str, float]]
         )
 
     angle = -math.pi / 2.0  # Start at 12 o'clock
-    for idx, (lbl, val) in enumerate(slices):
-        frac = val / total
+    for idx, ((lbl, val), nv) in enumerate(zip(slices, norm_vals)):
+        frac = nv / norm_total
         pct = frac * 100.0
         col = colors[idx % len(colors)]
         sweep = frac * 2.0 * math.pi
@@ -3224,15 +3294,30 @@ def _rasterize_svg_with_pillow(svg_xml: str, png_path: str, dpi: int = 600) -> O
         return None
 
     try:
-        root = ET.fromstring(svg_xml)
-        vb = (root.attrib.get("viewBox") or "0 0 600 400").split()
-        vb_w = max(10.0, float(vb[2])) if len(vb) == 4 else 600.0
-        vb_h = max(10.0, float(vb[3])) if len(vb) == 4 else 400.0
+        try:
+            dpi_f = float(dpi)
+            safe_dpi = max(36, min(1200, int(round(dpi_f)))) if math.isfinite(dpi_f) else 600
+        except (TypeError, ValueError):
+            safe_dpi = 600
+
+        def _f(val: Any, default: float = 0.0) -> float:
+            try:
+                out = float(val)
+                return out if math.isfinite(out) else default
+            except (TypeError, ValueError):
+                return default
+
+        root = ET.fromstring(_XML_CTRL_RE.sub("", svg_xml))
+        vb = (root.attrib.get("viewBox") or "0 0 600 400").replace(",", " ").split()
+        raw_vb_w = _f(vb[2], 600.0) if len(vb) == 4 else 600.0
+        raw_vb_h = _f(vb[3], 400.0) if len(vb) == 4 else 400.0
+        vb_w = max(10.0, min(20000.0, raw_vb_w))
+        vb_h = max(10.0, min(20000.0, raw_vb_h))
 
         # Scale cleanly (up to 3200px max side) while stamping true 600-DPI PNG metadata
         scale = min(2.5, 3200.0 / max(vb_w, vb_h))
-        px_w = max(32, int(round(vb_w * scale)))
-        px_h = max(32, int(round(vb_h * scale)))
+        px_w = max(32, min(4096, int(round(vb_w * scale))))
+        px_h = max(32, min(4096, int(round(vb_h * scale))))
 
         img = Image.new("RGBA", (px_w, px_h), (255, 255, 255, 255))
         draw = ImageDraw.Draw(img, "RGBA")
@@ -3342,8 +3427,12 @@ def _rasterize_svg_with_pillow(svg_xml: str, png_path: str, dpi: int = 600) -> O
                 _walk(child)
 
         _walk(root)
-        os.makedirs(os.path.dirname(os.path.abspath(png_path)), exist_ok=True)
-        img.convert("RGB").save(png_path, format="PNG", dpi=(dpi, dpi))
+        abs_png = os.path.abspath(png_path)
+        os.makedirs(os.path.dirname(abs_png), exist_ok=True)
+        import io as _io
+        png_buf = _io.BytesIO()
+        img.convert("RGB").save(png_buf, format="PNG", dpi=(safe_dpi, safe_dpi))
+        atomic_write_bytes(abs_png, png_buf.getvalue())
         return png_path
     except Exception as exc:
         log_suppressed(_logger, f"Pillow SVG-to-PNG fallback failed for {png_path}", exc)
@@ -3392,22 +3481,34 @@ class MermaidRenderer:
             with tempfile.TemporaryDirectory(prefix="mw_mmdc_") as td:
                 in_mmd = os.path.join(td, "diagram.mmd")
                 out_svg = os.path.join(td, "diagram.svg")
+                cfg_json = os.path.join(td, "mermaid_config.json")
                 with open(in_mmd, "w", encoding="utf-8") as fh:
                     fh.write(code)
-                proc = subprocess.run(
-                    [mmdc_bin, "-i", in_mmd, "-o", out_svg, "-t", mmdc_theme],
+                with open(cfg_json, "w", encoding="utf-8") as fh:
+                    json.dump({"securityLevel": "strict", "htmlLabels": False}, fh)
+                proc = subprocess.Popen(
+                    [mmdc_bin, "-i", in_mmd, "-o", out_svg, "-t", mmdc_theme, "-c", cfg_json],
                     env=airgap_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    timeout=15,
-                    check=False,
+                    start_new_session=True,
                 )
+                try:
+                    proc.communicate(timeout=15)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError as k_exc:
+                        log_suppressed(_logger, "Failed killing timed-out mmdc process group", k_exc)
+                    proc.communicate()
+                    return None
                 if proc.returncode == 0 and os.path.isfile(out_svg):
                     with open(out_svg, "r", encoding="utf-8", errors="replace") as fh:
                         svg_text = fh.read().strip()
                     if "<svg" in svg_text:
-                        ET.fromstring(svg_text)
-                        return svg_text
+                        sanitized = _sanitize_svg_markup(svg_text)
+                        ET.fromstring(sanitized)
+                        return sanitized
         except Exception as exc:
             log_suppressed(_logger, "Local mmdc delegation failed; using pure-Python renderer", exc)
         return None
@@ -3530,21 +3631,7 @@ class MermaidRenderer:
         """Render Mermaid source to a UTF-8 `.svg` file on disk atomically and return its path."""
         svg_str = cls.render_svg(code, theme=theme, prefer_mmdc=prefer_mmdc)
         abs_path = os.path.abspath(svg_path)
-        parent = os.path.dirname(abs_path)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        tmp_path = f"{abs_path}.tmp_{os.getpid()}"
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as fh:
-                fh.write(svg_str)
-            os.replace(tmp_path, abs_path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError as rm_exc:
-                    log_suppressed(_logger, f"Failed cleaning temp SVG {tmp_path}", rm_exc)
-            raise
+        atomic_write(abs_path, svg_str)
         return svg_path
 
     @classmethod
@@ -3554,53 +3641,112 @@ class MermaidRenderer:
         (`rsvg-convert` -> `inkscape` -> `cairosvg` -> Pillow SVG rasterizer).
         Returns `png_path` on success, or None cleanly if no rasterizer is available.
         """
+        try:
+            dpi_f = float(dpi)
+            safe_dpi = max(36, min(1200, int(round(dpi_f)))) if math.isfinite(dpi_f) else 600
+        except (TypeError, ValueError):
+            safe_dpi = 600
+
+        abs_svg = os.path.abspath(svg_path)
+        abs_png = os.path.abspath(png_path)
+        if not os.path.isfile(abs_svg):
+            return None
+        png_dir = os.path.dirname(abs_png)
+        if png_dir:
+            os.makedirs(png_dir, exist_ok=True)
+
+        def _commit_tmp_png(tmp_png: str) -> bool:
+            if not os.path.isfile(tmp_png):
+                return False
+            with open(tmp_png, "rb") as fh:
+                head = fh.read(8)
+            if head != b"\x89PNG\r\n\x1a\n":
+                return False
+            os.replace(tmp_png, abs_png)
+            return True
+
+        try:
+            with open(abs_svg, "r", encoding="utf-8", errors="replace") as fh:
+                raw_svg_xml = fh.read()
+            sanitized_svg_xml = _sanitize_svg_markup(raw_svg_xml)
+        except Exception as exc:
+            log_suppressed(_logger, f"Could not sanitize SVG {abs_svg} for PNG rasterization", exc)
+            return None
+
         rsvg_bin = shutil.which("rsvg-convert")
         if rsvg_bin:
+            fd, tmp_png = tempfile.mkstemp(prefix=".mw_mmd_png_", suffix=".png", dir=png_dir or None)
+            os.close(fd)
+            tmp_svg_fd, tmp_svg = tempfile.mkstemp(prefix=".mw_mmd_svg_", suffix=".svg", dir=png_dir or None)
+            os.close(tmp_svg_fd)
             try:
+                with open(tmp_svg, "w", encoding="utf-8") as fh:
+                    fh.write(sanitized_svg_xml)
                 proc = subprocess.run(
-                    [rsvg_bin, "-d", str(dpi), "-p", str(dpi), "-o", png_path, svg_path],
+                    [rsvg_bin, "-d", str(safe_dpi), "-p", str(safe_dpi), "-o", tmp_png, "--", tmp_svg],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     timeout=20,
                     check=False,
                 )
-                if proc.returncode == 0 and os.path.isfile(png_path):
+                if proc.returncode == 0 and _commit_tmp_png(tmp_png):
                     return png_path
             except Exception as exc:
                 log_suppressed(_logger, "rsvg-convert PNG rasterization failed", exc)
+            finally:
+                for p in (tmp_png, tmp_svg):
+                    if os.path.exists(p):
+                        try:
+                            os.unlink(p)
+                        except OSError as rm_exc:
+                            log_suppressed(_logger, f"Failed removing temp raster file {p}", rm_exc)
 
         ink_bin = shutil.which("inkscape")
         if ink_bin:
+            fd, tmp_png = tempfile.mkstemp(prefix=".mw_mmd_png_", suffix=".png", dir=png_dir or None)
+            os.close(fd)
+            tmp_svg_fd, tmp_svg = tempfile.mkstemp(prefix=".mw_mmd_svg_", suffix=".svg", dir=png_dir or None)
+            os.close(tmp_svg_fd)
             try:
+                with open(tmp_svg, "w", encoding="utf-8") as fh:
+                    fh.write(sanitized_svg_xml)
                 proc = subprocess.run(
-                    [ink_bin, svg_path, f"--export-dpi={dpi}", f"--export-filename={png_path}"],
+                    [ink_bin, tmp_svg, f"--export-dpi={safe_dpi}", f"--export-filename={tmp_png}"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     timeout=25,
                     check=False,
                 )
-                if proc.returncode == 0 and os.path.isfile(png_path):
+                if proc.returncode == 0 and _commit_tmp_png(tmp_png):
                     return png_path
             except Exception as exc:
                 log_suppressed(_logger, "inkscape PNG rasterization failed", exc)
+            finally:
+                for p in (tmp_png, tmp_svg):
+                    if os.path.exists(p):
+                        try:
+                            os.unlink(p)
+                        except OSError as rm_exc:
+                            log_suppressed(_logger, f"Failed removing temp inkscape file {p}", rm_exc)
 
         try:
             import cairosvg  # type: ignore
-            cairosvg.svg2png(url=svg_path, write_to=png_path, dpi=dpi)
-            if os.path.isfile(png_path):
+            def _deny_url_fetcher(url: str, resource_type: str = "") -> bytes:
+                raise ValueError(f"Blocked external SVG resource fetch: {url!r}")
+            png_bytes = cairosvg.svg2png(
+                bytestring=sanitized_svg_xml.encode("utf-8"),
+                dpi=safe_dpi,
+                url_fetcher=_deny_url_fetcher,
+            )
+            if png_bytes and png_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+                atomic_write_bytes(abs_png, png_bytes)
                 return png_path
         except ImportError as exc:
             log_suppressed(_logger, "cairosvg unavailable; falling back to Pillow rasterizer", exc)
         except Exception as exc:
             log_suppressed(_logger, "cairosvg PNG rasterization failed", exc)
 
-        try:
-            with open(svg_path, "r", encoding="utf-8") as fh:
-                svg_xml = fh.read()
-        except OSError as exc:
-            log_suppressed(_logger, f"Could not read SVG {svg_path} for PNG rasterization", exc)
-            return None
-        return _rasterize_svg_with_pillow(svg_xml, png_path, dpi=dpi)
+        return _rasterize_svg_with_pillow(sanitized_svg_xml, png_path, dpi=safe_dpi)
 
     @classmethod
     def extract_and_replace_mermaid_blocks(
@@ -3629,22 +3775,41 @@ class MermaidRenderer:
         if "```mermaid" not in src:
             return src, []
 
-        os.makedirs(asset_dir, exist_ok=True)
+        safe_prefix = re.sub(r"[^A-Za-z0-9_-]+", "_", str(prefix or "mermaid_fig")).strip("._-") or "mermaid_fig"
+        real_asset_dir = os.path.realpath(os.path.abspath(asset_dir))
+        os.makedirs(real_asset_dir, exist_ok=True)
         generated_assets: List[str] = []
         counter = [0]
         fmt_low = str(fmt or "markdown").strip().lower()
         want_png = bool(emit_png_companion or fmt_low == "latex")
 
+        def _safe_rel_dir(raw_rel: str) -> str:
+            cleaned = re.sub(r"[\r\n\x00-\x1f{}\\%&#$^~]+", "", str(raw_rel or "")).strip()
+            parts = [p for p in cleaned.replace("\\", "/").split("/") if p and p not in (".", "..")]
+            return "/".join(parts)
+
+        clean_rel_dir = _safe_rel_dir(rel_dir)
+
         def _join_rel(fname: str) -> str:
-            if not rel_dir or rel_dir == ".":
+            if not clean_rel_dir:
                 return fname
-            return f"{rel_dir.rstrip('/')}/{fname}"
+            return f"{clean_rel_dir}/{fname}"
 
         def _escape_tex_caption(txt: str) -> str:
-            out = txt.replace("\\", r"\textbackslash{}")
-            for ch in ("%", "&", "#", "_"):
-                out = out.replace(ch, f"\\{ch}")
-            return out
+            cleaned = re.sub(r"[\r\n\x00-\x1f]+", " ", str(txt or ""))
+            repl = {
+                "\\": r"\textbackslash{}",
+                "{": r"\{",
+                "}": r"\}",
+                "$": r"\$",
+                "&": r"\&",
+                "#": r"\#",
+                "_": r"\_",
+                "%": r"\%",
+                "~": r"\textasciitilde{}",
+                "^": r"\textasciicircum{}",
+            }
+            return "".join(repl.get(ch, ch) for ch in cleaned)
 
         def _infer_caption(code: str, idx: int) -> str:
             dtype = _detect_diagram_type(code)
@@ -3662,19 +3827,22 @@ class MermaidRenderer:
             }.get(dtype, "Mermaid Diagram")
             return f"{friendly} {idx}"
 
-        def _repl(match: re.Match) -> str:
+        def _render_block(code: str) -> str:
             counter[0] += 1
             idx = counter[0]
-            code = match.group(1).strip()
-            stem = f"{prefix}_{idx:02d}"
+            stem = f"{safe_prefix}_{idx:02d}"
             svg_fname = f"{stem}.svg"
-            svg_abs = os.path.join(asset_dir, svg_fname)
+            svg_abs = os.path.join(real_asset_dir, svg_fname)
+            if os.path.commonpath([real_asset_dir, os.path.realpath(svg_abs)]) != real_asset_dir:
+                raise ValueError(f"Unsafe mermaid asset output path: {svg_abs!r}")
             cls.render_to_file(code, svg_abs, theme=theme, prefer_mmdc=prefer_mmdc)
             generated_assets.append(svg_abs)
 
             png_fname: Optional[str] = None
             if want_png:
-                png_cand = os.path.join(asset_dir, f"{stem}.png")
+                png_cand = os.path.join(real_asset_dir, f"{stem}.png")
+                if os.path.commonpath([real_asset_dir, os.path.realpath(png_cand)]) != real_asset_dir:
+                    raise ValueError(f"Unsafe mermaid PNG output path: {png_cand!r}")
                 rendered_png = cls.svg_to_png(svg_abs, png_cand, dpi=600)
                 if rendered_png and os.path.isfile(rendered_png):
                     png_fname = f"{stem}.png"
@@ -3697,5 +3865,56 @@ class MermaidRenderer:
             else:
                 return f"\n![{caption}]({_join_rel(svg_fname)})\n"
 
-        replaced = _MERMAID_FENCE_RE.sub(_repl, src)
-        return replaced, generated_assets
+        # Fence-nesting-aware scanner: ignores ```mermaid nested inside 4-backtick or ~~~ outer fences
+        lines = src.splitlines(keepends=True)
+        out_parts: List[str] = []
+        i = 0
+        n = len(lines)
+        outer_fence_char = ""
+        outer_fence_len = 0
+
+        while i < n:
+            ln = lines[i]
+            stripped = ln.strip()
+            m_fence = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+
+            if outer_fence_char:
+                out_parts.append(ln)
+                if (
+                    m_fence
+                    and m_fence.group(1)[0] == outer_fence_char
+                    and len(m_fence.group(1)) >= outer_fence_len
+                    and not m_fence.group(2).strip()
+                ):
+                    outer_fence_char = ""
+                    outer_fence_len = 0
+                i += 1
+                continue
+
+            if m_fence:
+                fence_tok = m_fence.group(1)
+                fence_info = m_fence.group(2).strip()
+                if fence_tok == "```" and fence_info == "mermaid":
+                    j = i + 1
+                    body_lines: List[str] = []
+                    closed = False
+                    while j < n:
+                        if re.fullmatch(r"[ \t]*```[ \t]*", lines[j].rstrip("\r\n")):
+                            closed = True
+                            break
+                        body_lines.append(lines[j])
+                        j += 1
+                    if closed:
+                        out_parts.append(_render_block("".join(body_lines).strip()))
+                        i = j + 1
+                        continue
+                outer_fence_char = fence_tok[0]
+                outer_fence_len = len(fence_tok)
+                out_parts.append(ln)
+                i += 1
+                continue
+
+            out_parts.append(ln)
+            i += 1
+
+        return "".join(out_parts), generated_assets

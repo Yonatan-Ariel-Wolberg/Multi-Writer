@@ -120,8 +120,22 @@ _DASHARRAY_RE = re.compile(r"^[0-9.,\s]+$")
 _FONT_WEIGHT_RE = re.compile(r"^(?:normal|bold|bolder|lighter|[1-9]00)$")
 _TEXT_ANCHOR_ALLOWED = frozenset({"start", "middle", "end"})
 _DIM_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(px|pt|in|mm|cm)?\s*$", re.IGNORECASE)
-_UNSAFE_SVG_TAGS = frozenset({"script", "iframe", "object", "embed", "foreignobject"})
-_UNSAFE_HREF_RE = re.compile(r"^\s*(?:javascript|vbscript|data:text/html)", re.IGNORECASE)
+_UNSAFE_SVG_TAGS = frozenset({
+    "script", "style", "iframe", "object", "embed", "applet", "foreignobject",
+    "animate", "set", "animatetransform", "animatemotion", "animatecolor",
+    "mpath", "handler", "listener", "meta", "link", "base",
+})
+_UNSAFE_HREF_RE = re.compile(
+    r"^(?:javascript|vbscript|file|http|https|ftp|data:text/html|data:image/svg\+xml|data:application)",
+    re.IGNORECASE,
+)
+_SAFE_RASTER_DATA_URI_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+_DTD_OR_ENTITY_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_UNSAFE_CSS_STYLE_RE = re.compile(r"(?:url\s*\(|@import|expression\s*\(|javascript\s*:)", re.IGNORECASE)
+_MAX_SVG_INPUT_BYTES = 25 * 1024 * 1024  # 25 MiB cap against DoS/Billion-Laughs
 
 
 def mm_to_px(mm: float) -> float:
@@ -506,8 +520,22 @@ def build_inkscape_handoff_cmd(svg_path: str, inkscape_bin: Optional[str] = None
 # Base SVG Sanitization & ViewBox Parsing
 # =============================================================================
 
+def _is_safe_svg_href(val: str) -> bool:
+    """Allows only local fragment refs ('#id') or safe raster base64 data URIs after stripping control chars."""
+    collapsed = re.sub(r"[\x00-\x20]+", "", str(val or ""))
+    if not collapsed:
+        return True
+    if collapsed.startswith("#"):
+        return True
+    if _SAFE_RASTER_DATA_URI_RE.match(collapsed):
+        return True
+    if _UNSAFE_HREF_RE.match(collapsed):
+        return False
+    return False
+
+
 def _scrub_svg_tree(elem: ET.Element) -> None:
-    """Recursively remove dangerous tags (<script>, <foreignObject>) and event handlers."""
+    """Recursively remove dangerous tags (<script>, <style>, <animate>, <set>, <foreignObject>), event handlers, and unsafe URIs."""
     for child in list(elem):
         local = _strip_ns(child.tag).lower()
         if local in _UNSAFE_SVG_TAGS:
@@ -516,9 +544,12 @@ def _scrub_svg_tree(elem: ET.Element) -> None:
         for attr_name in list(child.attrib.keys()):
             attr_local = _strip_ns(attr_name).lower()
             attr_val = child.attrib.get(attr_name, "")
-            if attr_local.startswith("on") or (
-                attr_local in ("href", "xlink:href") and _UNSAFE_HREF_RE.match(attr_val)
-            ):
+            if attr_local.startswith("on"):
+                del child.attrib[attr_name]
+            elif attr_local in ("href", "xlink:href", "src", "action", "formaction"):
+                if not _is_safe_svg_href(attr_val):
+                    del child.attrib[attr_name]
+            elif attr_local == "style" and _UNSAFE_CSS_STYLE_RE.search(attr_val):
                 del child.attrib[attr_name]
         _scrub_svg_tree(child)
 
@@ -528,18 +559,28 @@ def _parse_and_sanitize_base_svg(
 ) -> Tuple[str, Tuple[float, float, float, float], Optional[float], Optional[float]]:
     """
     Parse, validate, and sanitize a base SVG string.
+    Rejects XML DTD/ENTITY declarations (Billion Laughs / XXE) and oversized inputs.
     Returns ``(nested_svg_xml, (vb_x, vb_y, vb_w, vb_h), width_mm, height_mm)``.
     """
     cleaned = str(svg_text or "").strip()
     if not cleaned:
         raise ValueError("Base SVG content is empty.")
-    root = ET.fromstring(cleaned.encode("utf-8"))
+    raw_bytes = cleaned.encode("utf-8")
+    if len(raw_bytes) > _MAX_SVG_INPUT_BYTES:
+        raise ValueError(f"Base SVG exceeds maximum allowed size ({_MAX_SVG_INPUT_BYTES} bytes).")
+    if _DTD_OR_ENTITY_RE.search(cleaned):
+        raise ValueError("Base SVG containing <!DOCTYPE> or <!ENTITY> declarations is rejected for security.")
+    root = ET.fromstring(raw_bytes)
     if _strip_ns(root.tag).lower() != "svg":
         raise ValueError(f"Expected <svg> root element, got <{_strip_ns(root.tag)}>.")
 
     # Scrub root attributes & subtree
     for attr_name in list(root.attrib.keys()):
-        if _strip_ns(attr_name).lower().startswith("on"):
+        attr_local = _strip_ns(attr_name).lower()
+        attr_val = root.attrib.get(attr_name, "")
+        if attr_local.startswith("on") or (attr_local in ("href", "xlink:href") and not _is_safe_svg_href(attr_val)):
+            del root.attrib[attr_name]
+        elif attr_local == "style" and _UNSAFE_CSS_STYLE_RE.search(attr_val):
             del root.attrib[attr_name]
     _scrub_svg_tree(root)
 
@@ -551,16 +592,23 @@ def _parse_and_sanitize_base_svg(
 
     vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, 0.0, 0.0
     if vb_attr:
-        parts = [float(p) for p in vb_attr.replace(",", " ").split()[:4]]
-        if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
-            vb_x, vb_y, vb_w, vb_h = parts[0], parts[1], parts[2], parts[3]
+        try:
+            parts = [float(p) for p in vb_attr.replace(",", " ").split()[:4]]
+            if len(parts) == 4 and all(math.isfinite(p) for p in parts) and parts[2] > 0 and parts[3] > 0:
+                vb_x, vb_y, vb_w, vb_h = parts[0], parts[1], min(50000.0, parts[2]), min(50000.0, parts[3])
+        except (ValueError, OverflowError) as exc:
+            log_suppressed(_logger, "Malformed SVG viewBox in base SVG; falling back to defaults", exc)
 
     if vb_w <= 0 or vb_h <= 0:
         w_px = _dim_to_px(w_attr) or 640.0
         h_px = _dim_to_px(h_attr) or 420.0
-        vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, w_px, h_px
+        if not math.isfinite(w_px) or w_px <= 0:
+            w_px = 640.0
+        if not math.isfinite(h_px) or h_px <= 0:
+            h_px = 420.0
+        vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, min(50000.0, w_px), min(50000.0, h_px)
 
-    if w_mm is None or h_mm is None:
+    if w_mm is None or h_mm is None or not (math.isfinite(w_mm) and math.isfinite(h_mm) and w_mm > 0 and h_mm > 0):
         w_mm = px_to_mm(vb_w)
         h_mm = px_to_mm(vb_h)
 
@@ -746,12 +794,17 @@ class AnnotationLayer:
 
     def snap(self, step_px: float) -> None:
         """Snap all geometric coordinates of this layer to the nearest ``step_px`` grid multiple."""
+        if isinstance(step_px, bool) or step_px is None:
+            raise ValueError("step_px must be a finite strictly positive number.")
         step = float(step_px)
-        if step <= 0:
-            raise ValueError("step_px must be strictly positive.")
+        if not math.isfinite(step) or step <= 0:
+            raise ValueError("step_px must be finite and strictly positive.")
 
         def _q(v: float) -> float:
-            return round(v / step) * step
+            fv = float(v)
+            if not math.isfinite(fv):
+                return 0.0
+            return round(fv / step) * step
 
         self.x = _q(self.x)
         self.y = _q(self.y)
@@ -816,11 +869,51 @@ class AnnotationLayer:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "AnnotationLayer":
-        """Deserialize an ``AnnotationLayer`` from a dictionary."""
-        raw = dict(data)
-        raw["control_points"] = [tuple(pt) for pt in raw.get("control_points", [])]
-        raw["points"] = [tuple(pt) for pt in raw.get("points", [])]
-        raw["children"] = [cls.from_dict(c) for c in raw.get("children", [])]
+        """Deserialize an ``AnnotationLayer`` from a dictionary, ignoring unknown future keys and non-finite numbers."""
+        from dataclasses import fields as _dc_fields
+
+        allowed = {f.name for f in _dc_fields(cls)}
+        raw = {k: v for k, v in dict(data).items() if k in allowed}
+
+        def _clean_pt_list(pts_in: Any) -> List[Tuple[float, float]]:
+            out_pts: List[Tuple[float, float]] = []
+            if isinstance(pts_in, (list, tuple)):
+                for pt in pts_in:
+                    if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        try:
+                            px, py = float(pt[0]), float(pt[1])
+                            if math.isfinite(px) and math.isfinite(py):
+                                out_pts.append((px, py))
+                        except (TypeError, ValueError):
+                            log_suppressed(_logger, "Skipping non-numeric annotation point", ValueError(str(pt)))
+            return out_pts
+
+        raw["control_points"] = _clean_pt_list(raw.get("control_points", []))
+        raw["points"] = _clean_pt_list(raw.get("points", []))
+        raw["children"] = [cls.from_dict(c) for c in raw.get("children", []) if isinstance(c, dict)]
+
+        float_defaults = {
+            "x": 0.0, "y": 0.0, "width": 0.0, "height": 0.0,
+            "x2": 0.0, "y2": 0.0, "stroke_width": 2.0,
+            "fill_opacity": 1.0, "stroke_opacity": 1.0, "opacity": 1.0,
+            "rx": 0.0, "font_size": 12.0, "pill_padding": 4.0,
+            "arrowhead_size": 8.0, "rotation": 0.0,
+        }
+        for fname, fdef in float_defaults.items():
+            if fname in raw:
+                try:
+                    fv = float(raw[fname])
+                    raw[fname] = fv if math.isfinite(fv) else fdef
+                except (TypeError, ValueError):
+                    raw[fname] = fdef
+
+        for iname, idef in (("z_index", 0), ("tick_count", 5)):
+            if iname in raw:
+                try:
+                    zf = float(raw[iname])
+                    raw[iname] = int(zf) if math.isfinite(zf) else idef
+                except (TypeError, ValueError, OverflowError):
+                    raw[iname] = idef
         return cls(**raw)
 
 
@@ -916,8 +1009,12 @@ class SvgAnnotationCanvas:
             load_from_disk = (not raw.lstrip().startswith("<")) and os.path.isfile(raw)
 
         if load_from_disk:
+            if os.path.getsize(raw) > _MAX_SVG_INPUT_BYTES:
+                raise ValueError(
+                    f"Base SVG file exceeds maximum allowed size of {_MAX_SVG_INPUT_BYTES} bytes."
+                )
             with open(raw, "r", encoding="utf-8") as fh:
-                svg_markup = fh.read()
+                svg_markup = fh.read(_MAX_SVG_INPUT_BYTES + 1)
             if name == "Base Figure":
                 name = os.path.basename(raw)
         else:
@@ -1417,6 +1514,9 @@ class SvgAnnotationCanvas:
         if len(members) != len(unique_ids):
             missing = id_set - {m.layer_id for m in members}
             raise KeyError(f"Cannot group missing layer(s): {sorted(missing)}")
+        locked_members = [m.layer_id for m in members if m.locked]
+        if locked_members:
+            raise ValueError(f"Cannot group locked layer(s): {locked_members}")
 
         boxes = [m.bounding_box() for m in members]
         min_x = min(b[0] for b in boxes)
@@ -1622,7 +1722,14 @@ class SvgAnnotationCanvas:
     @staticmethod
     def _marker_id(color: str, size: float) -> str:
         safe_key = re.sub(r"[^a-zA-Z0-9]+", "_", color).strip("_") or "ink"
-        return f"mw-arrow-{safe_key}-{int(round(size * 10))}"
+        try:
+            sf = float(size)
+            if not math.isfinite(sf) or sf <= 0:
+                sf = 8.0
+        except (TypeError, ValueError, OverflowError):
+            sf = 8.0
+        sf = max(1.0, min(200.0, sf))
+        return f"mw-arrow-{safe_key}-{int(round(sf * 10))}"
 
     def _render_layer_svg(self, layer: AnnotationLayer) -> str:
         if not layer.visible:
@@ -1904,10 +2011,15 @@ class SvgAnnotationCanvas:
         """
         abs_out = os.path.abspath(output_path)
         svg_str = self.export_svg()
+        try:
+            dpi_f = float(dpi)
+            safe_dpi = max(72, min(1200, int(round(dpi_f)))) if math.isfinite(dpi_f) and dpi_f > 0 else 600
+        except (TypeError, ValueError, OverflowError):
+            safe_dpi = 600
         TableauPlotterEngine.export_png_600dpi(
             svg_str,
             abs_out,
-            dpi=max(72, int(dpi)),
+            dpi=safe_dpi,
             width_mm=self.width_mm,
             height_mm=self.height_mm,
         )
@@ -1967,27 +2079,57 @@ class SvgAnnotationCanvas:
 
     @classmethod
     def from_json(cls, json_str: str) -> "SvgAnnotationCanvas":
-        """Reconstruct a canvas from ``to_json()`` output."""
+        """Reconstruct a canvas from ``to_json()`` output, sanitizing any embedded base SVG."""
         data = json.loads(json_str)
+
+        def _fin_dim(raw_v: Any, default_v: float) -> float:
+            try:
+                fv = float(raw_v)
+                return fv if (math.isfinite(fv) and 1.0 <= fv <= 50000.0) else default_v
+            except (TypeError, ValueError, OverflowError):
+                return default_v
+
         canvas = cls(
-            width_mm=float(data.get("width_mm", 170.0)),
-            height_mm=float(data.get("height_mm", 110.0)),
+            width_mm=_fin_dim(data.get("width_mm", 170.0), 170.0),
+            height_mm=_fin_dim(data.get("height_mm", 110.0), 110.0),
             background=str(data.get("background", "#ffffff")),
             transparent_background=bool(data.get("transparent_background", False)),
         )
         canvas.preset = str(data.get("preset", "custom"))
-        canvas.width_px = float(data.get("width_px", canvas.width_px))
-        canvas.height_px = float(data.get("height_px", canvas.height_px))
+        canvas.width_px = _fin_dim(data.get("width_px", canvas.width_px), canvas.width_px)
+        canvas.height_px = _fin_dim(data.get("height_px", canvas.height_px), canvas.height_px)
         canvas.base_name = str(data.get("base_name", "Base Figure"))
         canvas.base_visible = bool(data.get("base_visible", True))
         canvas.base_locked = bool(data.get("base_locked", True))
-        canvas._base_svg_inner = data.get("base_svg_inner")
+        raw_inner = data.get("base_svg_inner")
+        if raw_inner:
+            wrapped = f'<svg xmlns="{SVG_NS}" xmlns:xlink="{XLINK_NS}">{raw_inner}</svg>'
+            sanitized_inner, _, _, _ = _parse_and_sanitize_base_svg(wrapped)
+            canvas._base_svg_inner = sanitized_inner
+        else:
+            canvas._base_svg_inner = None
         vb = data.get("base_svg_viewbox")
         if isinstance(vb, list) and len(vb) == 4:
-            canvas._base_svg_viewbox = (float(vb[0]), float(vb[1]), float(vb[2]), float(vb[3]))
-        raw_layers = sorted(data.get("layers", []), key=lambda item: int(item.get("z_index", 0)))
+            try:
+                vb_nums = [float(x) for x in vb]
+                if all(math.isfinite(x) for x in vb_nums) and vb_nums[2] > 0 and vb_nums[3] > 0:
+                    canvas._base_svg_viewbox = (vb_nums[0], vb_nums[1], vb_nums[2], vb_nums[3])
+            except (TypeError, ValueError, OverflowError) as exc:
+                log_suppressed(_logger, "Invalid base_svg_viewbox in from_json; using default", exc)
+
+        def _z_key(item: Any) -> int:
+            if not isinstance(item, dict):
+                return 0
+            try:
+                zv = float(item.get("z_index", 0))
+                return int(zv) if math.isfinite(zv) else 0
+            except (TypeError, ValueError, OverflowError):
+                return 0
+
+        raw_layers = sorted(data.get("layers", []), key=_z_key)
         for lyr_d in raw_layers:
-            canvas.add_layer(AnnotationLayer.from_dict(lyr_d))
+            if isinstance(lyr_d, dict):
+                canvas.add_layer(AnnotationLayer.from_dict(lyr_d))
         return canvas
 
 

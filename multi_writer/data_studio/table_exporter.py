@@ -60,40 +60,54 @@ _NUMERIC_CELL_RE = re.compile(
 )
 
 _SPREADSHEET_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_SAFE_LABEL_RE = re.compile(r"[^A-Za-z0-9:._-]+")
+_SAFE_LATEX_REF_RE = re.compile(
+    r"\\(?:cite[pt]?|parencite|textcite|footcite|autocite|ref|eqref|pageref|autoref|cref|Cref|nameref)"
+    r"(?:\[[^\[\]{}\\%\r\n]*\]){0,2}\{[A-Za-z0-9_:.,;/\-\s]+\}"
+)
+_DANGEROUS_TEX_COLSPEC_RE = re.compile(
+    r"\\(?:write18|immediate|input|include|openin|openout|read|closein|closeout|"
+    r"catcode|def|edef|gdef|xdef|let|csname|endcsname|usepackage|documentclass|special|directlua)\b",
+    re.IGNORECASE,
+)
+_ALLOWED_FONT_SIZES = frozenset({
+    "tiny", "scriptsize", "footnotesize", "small", "normalsize", "large",
+})
+
+
+def _strip_xml_ctrl(val: Any) -> str:
+    """Removes XML 1.0 illegal control characters while preserving tabs and newlines."""
+    if val is None:
+        return ""
+    return _XML_CTRL_RE.sub("", str(val))
+
+
+def _safe_finite_int(raw: Any) -> Optional[int]:
+    """Converts a finite non-boolean numeric value to int, returning None on NaN/Inf/invalid."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    try:
+        fv = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(fv):
+        return None
+    try:
+        return int(fv)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 @dataclass
 class TableFormatSpec:
     """
     Structured multi-tier formatting specification for publication tables across
-    LaTeX (``booktabs`` + ``threeparttable``), Word (``.docx``), HTML5,
-    Markdown, and Excel (``.xlsx``).
-
-    Attributes:
-        header_groups: 1-indexed inclusive ``(group_label, start_col, end_col)``
-            spans emitted as a top super-header row above column names.
-        panels: List of ``{"row_index": int, "title": str}`` dicts specifying
-            full-width panel banners inserted before 0-indexed data row
-            ``row_index``.
-        bold_best_cols: Mapping ``{column_name: "max" | "min"}`` automatically
-            bolding winning finite numeric cells (including ties) in each
-            named column while skipping NaN, empty, and non-numeric values.
-        bold_cells: Explicit set of 0-indexed ``(data_row_idx, col_idx)``
-            coordinates to bold.
-        highlight_rows: List of 0-indexed data row indices shaded with
-            ``\\rowcolor{rowhl}`` in LaTeX and ``#E8F5E9`` soft green in
-            HTML/DOCX/XLSX.
-        table_notes: List of table footnote strings rendered via
-            ``threeparttable`` in LaTeX, italic ``TableNote`` paragraphs in
-            DOCX, ``<footer>`` in HTML, footnote lines in Markdown, and italic
-            merged footer rows in XLSX.
-        caption: Optional table caption override.
-        label: Optional LaTeX ``\\label`` override.
-        landscape: When True (or when column count >= 9), DOCX uses landscape
-            page orientation with wider DXA table geometry.
-        panel_scope_bold_best: When True and ``panels`` are defined, evaluates
-            ``bold_best_cols`` independently inside each panel segment instead
-            of globally across all rows.
+    LaTeX (``booktabs`` / ``tabularx`` / ``longtable`` / ``xltabular`` /
+    ``landscape`` / ``threeparttable``), Word (``.docx``), HTML5, Markdown,
+    and Excel (``.xlsx``).
     """
 
     header_groups: List[Tuple[str, int, int]] = field(default_factory=list)
@@ -107,6 +121,20 @@ class TableFormatSpec:
     label: Optional[str] = None
     landscape: bool = False
     panel_scope_bold_best: bool = False
+    # Thesis-grade LaTeX / multi-page / wrapping / multirow options
+    table_env: str = "tabular"
+    use_tabularx: bool = False
+    use_longtable: bool = False
+    col_spec: str = ""
+    table_width: str = r"\textwidth"
+    row_spans: List[Any] = field(default_factory=list)
+    multirow_headers: bool = False
+    preserve_latex_refs: bool = False
+    font_size: str = ""
+    tabcolsep_pt: Optional[float] = None
+    arraystretch: Optional[float] = None
+    use_threeparttable: bool = True
+    fit_to_width: bool = False
 
 
 class TableExporter:
@@ -126,19 +154,147 @@ class TableExporter:
         "}": r"\}",
         "~": r"\textasciitilde{}",
         "^": r"\textasciicircum{}",
+        "\u2264": r"$\le$",          # ≤
+        "\u2265": r"$\ge$",          # ≥
+        "\u2020": r"\textdagger{}",  # †
+        "\u2021": r"\textdaggerdbl{}",  # ‡
+        "\u00a7": r"\S{}",           # §
+        "\u00b1": r"$\pm$",          # ±
+        "\u00d7": r"$\times$",       # ×
+        "\u2260": r"$\ne$",          # ≠
+        "\u2248": r"$\approx$",      # ≈
+        "\u0394": r"$\Delta$",       # Δ
+        "\u03c3": r"$\sigma$",       # σ
+        "\u03bc": r"$\mu$",          # μ
+        "\u2192": r"$\to$",          # →
+        "\u2229": r"$\cap$",         # ∩
     }
-    _LATEX_ESCAPE_RE = re.compile(r"[\\&%$#_{}~^]")
+    _LATEX_ESCAPE_RE = re.compile(
+        r"[\\&%$#_{}~^\u2264\u2265\u2020\u2021\u00a7\u00b1\u00d7\u2260\u2248\u0394\u03c3\u03bc\u2192\u2229]"
+    )
 
     @staticmethod
-    def escape_latex(text: str) -> str:
-        """Escapes LaTeX special characters in tabular cells in a single pass."""
+    def escape_latex(text: str, *, preserve_latex_refs: bool = False) -> str:
+        """
+        Escapes LaTeX special characters and publication math/typographic Unicode
+        symbols in a single pass. When ``preserve_latex_refs=True``, preserves
+        validated ``\\cite{...}`` / ``\\ref{...}`` cross-references verbatim while
+        escaping all surrounding text and blocking arbitrary TeX commands.
+        """
         if text is None or text == "":
             return ""
-        # Flatten line breaks first so multi-line cell values cannot split LaTeX tabular rows.
-        s = str(text).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
-        return TableExporter._LATEX_ESCAPE_RE.sub(
-            lambda m: TableExporter._LATEX_SPECIAL_MAP[m.group(0)], s
-        )
+        # Strip illegal control characters and flatten line breaks so cells cannot split tabular rows.
+        s = _strip_xml_ctrl(text).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+        if not preserve_latex_refs or "\\" not in s:
+            return TableExporter._LATEX_ESCAPE_RE.sub(
+                lambda m: TableExporter._LATEX_SPECIAL_MAP[m.group(0)], s
+            )
+
+        parts: List[str] = []
+        last = 0
+        for m in _SAFE_LATEX_REF_RE.finditer(s):
+            if m.start() > last:
+                seg = s[last : m.start()]
+                parts.append(
+                    TableExporter._LATEX_ESCAPE_RE.sub(
+                        lambda em: TableExporter._LATEX_SPECIAL_MAP[em.group(0)], seg
+                    )
+                )
+            parts.append(m.group(0))
+            last = m.end()
+        if last < len(s):
+            seg = s[last:]
+            parts.append(
+                TableExporter._LATEX_ESCAPE_RE.sub(
+                    lambda em: TableExporter._LATEX_SPECIAL_MAP[em.group(0)], seg
+                )
+            )
+        return "".join(parts)
+
+    @staticmethod
+    def _sanitize_latex_label(label: Optional[str], fallback: str = "tab:dataset") -> str:
+        """Restricts LaTeX \\label keys to safe identifier characters, blocking command injection."""
+        cleaned = _strip_xml_ctrl(label or "").replace("\r", "").replace("\n", "").strip()
+        sanitized = _SAFE_LABEL_RE.sub("_", cleaned).strip("_")
+        return sanitized or fallback
+
+    @staticmethod
+    def _sanitize_col_spec(col_spec: str) -> str:
+        """Validates an explicit LaTeX column specification against command injection."""
+        clean = _strip_xml_ctrl(col_spec or "").replace("\r", " ").replace("\n", " ").strip()
+        if not clean:
+            return ""
+        if _DANGEROUS_TEX_COLSPEC_RE.search(clean) or "%" in clean:
+            raise ValueError(f"Unsafe TeX command detected in col_spec: {col_spec!r}")
+        return clean
+
+    @staticmethod
+    def _guard_leading_bracket(cell_tex: str) -> str:
+        """Wraps a leading '[' in '{[}' so TeX never parses it as a \\\\[...] skip dimension."""
+        if cell_tex.startswith("["):
+            return "{[}" + cell_tex[1:]
+        return cell_tex
+
+    @staticmethod
+    def _sanitize_md_comment(text: str) -> str:
+        """Neutralizes HTML comment breakout payloads (e.g., '---><script>') inside <!-- ... -->."""
+        s = _strip_xml_ctrl(text).replace("\r", " ").replace("\n", " ")
+        s = s.replace("<", "&lt;").replace(">", "&gt;")
+        while "--" in s:
+            s = s.replace("--", "-")
+        return s.strip("-").strip()
+
+    @staticmethod
+    def _escape_md_html(text: str) -> str:
+        """Escapes raw HTML angle brackets inside Markdown cells/notes to prevent XSS."""
+        return _strip_xml_ctrl(text).replace("<", "&lt;").replace(">", "&gt;")
+
+    @staticmethod
+    def _normalize_row_spans(
+        row_spans: Sequence[Any],
+        num_rows: int,
+        num_cols: int,
+    ) -> Tuple[Dict[Tuple[int, int], int], Set[Tuple[int, int]]]:
+        """
+        Normalizes 0-indexed row-span specifications ``(row_idx, col_idx, span)`` or
+        ``{"row": r, "col": c, "span": n}`` into:
+          - ``start_map[(r, c)] = span`` (for ``span >= 2``)
+          - ``covered_set`` of cells ``(r + k, c)`` covered by an active span.
+        """
+        start_map: Dict[Tuple[int, int], int] = {}
+        covered: Set[Tuple[int, int]] = set()
+        if not row_spans or num_rows <= 1 or num_cols <= 0:
+            return start_map, covered
+
+        entries: List[Tuple[int, int, int]] = []
+        for item in row_spans:
+            if isinstance(item, dict):
+                r_raw = item.get("row", item.get("row_index"))
+                c_raw = item.get("col", item.get("col_index"))
+                s_raw = item.get("span", item.get("row_span", item.get("rows")))
+            elif isinstance(item, (tuple, list)) and len(item) == 3:
+                r_raw, c_raw, s_raw = item
+            else:
+                continue
+            r_i = _safe_finite_int(r_raw)
+            c_i = _safe_finite_int(c_raw)
+            s_i = _safe_finite_int(s_raw)
+            if r_i is None or c_i is None or s_i is None:
+                continue
+            if 0 <= r_i < num_rows and 0 <= c_i < num_cols and s_i >= 2:
+                eff_span = min(s_i, num_rows - r_i)
+                if eff_span >= 2:
+                    entries.append((r_i, c_i, eff_span))
+
+        entries.sort(key=lambda t: (t[1], t[0]))
+        for r_i, c_i, eff_span in entries:
+            coords = [(r_i + k, c_i) for k in range(eff_span)]
+            if any(pt in start_map or pt in covered for pt in coords):
+                continue
+            start_map[(r_i, c_i)] = eff_span
+            for pt in coords[1:]:
+                covered.add(pt)
+        return start_map, covered
 
     # ------------------------------------------------------------------
     # Shared Spec Normalization & Numeric Ranking Helpers
@@ -175,10 +331,9 @@ class TableExporter:
             if not isinstance(entry, (tuple, list)) or len(entry) != 3:
                 continue
             label_raw, start_raw, end_raw = entry
-            try:
-                start_col = int(start_raw)
-                end_col = int(end_raw)
-            except (TypeError, ValueError):
+            start_col = _safe_finite_int(start_raw)
+            end_col = _safe_finite_int(end_raw)
+            if start_col is None or end_col is None:
                 continue
             if start_col < 1 or end_col > num_cols or start_col > end_col:
                 continue
@@ -227,9 +382,8 @@ class TableExporter:
             title = str(entry.get("title", "")).strip()
             if not title:
                 continue
-            try:
-                r_idx = int(entry.get("row_index", 0))
-            except (TypeError, ValueError):
+            r_idx = _safe_finite_int(entry.get("row_index", 0))
+            if r_idx is None:
                 continue
             clamped = max(0, min(num_rows, r_idx))
             panel_map.setdefault(clamped, []).append(title)
@@ -239,11 +393,8 @@ class TableExporter:
     def _normalize_highlight_rows(highlight_rows: Sequence[int], num_rows: int) -> Set[int]:
         out: Set[int] = set()
         for r in highlight_rows or ():
-            try:
-                idx = int(r)
-            except (TypeError, ValueError):
-                continue
-            if 0 <= idx < num_rows:
+            idx = _safe_finite_int(r)
+            if idx is not None and 0 <= idx < num_rows:
                 out.add(idx)
         return out
 
@@ -266,11 +417,9 @@ class TableExporter:
 
         for coord in spec.bold_cells or ():
             if isinstance(coord, (tuple, list)) and len(coord) == 2:
-                try:
-                    r_i, c_i = int(coord[0]), int(coord[1])
-                except (TypeError, ValueError):
-                    continue
-                if 0 <= r_i < num_rows and 0 <= c_i < num_cols:
+                r_i = _safe_finite_int(coord[0])
+                c_i = _safe_finite_int(coord[1])
+                if r_i is not None and c_i is not None and 0 <= r_i < num_rows and 0 <= c_i < num_cols:
                     bold_coords.add((r_i, c_i))
 
         if not spec.bold_best_cols or num_rows == 0:
@@ -399,22 +548,28 @@ class TableExporter:
 
         prefix_lines: List[str] = []
         if eff_short:
-            safe_lot = eff_short.replace("--", "-")
-            prefix_lines.append(f"<!-- lot: {safe_lot} -->")
+            safe_lot = cls._sanitize_md_comment(eff_short)
+            if safe_lot:
+                prefix_lines.append(f"<!-- lot: {safe_lot} -->")
         if eff_caption:
-            prefix_lines.append(f"*Table: {eff_caption}*")
+            prefix_lines.append(f"*Table: {cls._escape_md_html(eff_caption).replace(chr(10), ' ')}*")
         if prefix_lines:
             prefix_lines.append("")
         if valid_groups:
             grp_desc = "; ".join(
-                f"**{lbl}** (cols {s}–{e})" if s != e else f"**{lbl}** (col {s})"
+                f"**{cls._escape_md_html(lbl)}** (cols {s}–{e})"
+                if s != e
+                else f"**{cls._escape_md_html(lbl)}** (col {s})"
                 for lbl, s, e in valid_groups
             )
             prefix_lines.append(f"*Column Groups: {grp_desc}*")
             prefix_lines.append("")
 
-        # Header row
-        headers = [c.replace("|", r"\|") for c in target_cols]
+        # Header row (flatten line breaks and escape pipes + raw HTML tags)
+        headers = [
+            cls._escape_md_html(c).replace("|", r"\|").replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+            for c in target_cols
+        ]
         header_line = "| " + " | ".join(headers) + " |"
 
         # Alignment delimiter row
@@ -433,13 +588,25 @@ class TableExporter:
         data_lines: List[str] = []
         for r_idx, r in enumerate(rows):
             for p_title in panel_map.get(r_idx, ()):
-                safe_title = p_title.replace("|", r"\|").replace("\n", " ")
+                safe_title = (
+                    cls._escape_md_html(p_title)
+                    .replace("|", r"\|")
+                    .replace("\r\n", " ")
+                    .replace("\n", " ")
+                    .replace("\r", " ")
+                )
                 panel_cells = [f"**{safe_title}**"] + [""] * (num_cols - 1)
                 data_lines.append("| " + " | ".join(panel_cells) + " |")
 
             formatted_cells = []
             for c_pos, ds_idx in enumerate(col_indices):
-                val_str = cls._cell_str(r, ds_idx).replace("|", r"\|").replace("\r\n", " ").replace("\n", " ")
+                val_str = (
+                    cls._escape_md_html(cls._cell_str(r, ds_idx))
+                    .replace("|", r"\|")
+                    .replace("\r\n", " ")
+                    .replace("\n", " ")
+                    .replace("\r", " ")
+                )
                 if (r_idx, c_pos) in bold_coords and val_str:
                     val_str = f"**{val_str}**"
                 elif r_idx in hl_rows and c_pos == 0 and val_str and spec is not None:
@@ -448,7 +615,13 @@ class TableExporter:
             data_lines.append("| " + " | ".join(formatted_cells) + " |")
 
         for p_title in panel_map.get(len(rows), ()):
-            safe_title = p_title.replace("|", r"\|").replace("\n", " ")
+            safe_title = (
+                cls._escape_md_html(p_title)
+                .replace("|", r"\|")
+                .replace("\r\n", " ")
+                .replace("\n", " ")
+                .replace("\r", " ")
+            )
             panel_cells = [f"**{safe_title}**"] + [""] * (num_cols - 1)
             data_lines.append("| " + " | ".join(panel_cells) + " |")
 
@@ -461,7 +634,8 @@ class TableExporter:
             if clean_notes:
                 out.append("")
                 for note in clean_notes:
-                    out.append(f"*{note}*")
+                    safe_note = cls._escape_md_html(note).replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+                    out.append(f"*{safe_note}*")
 
         return "\n".join(out)
 
@@ -499,6 +673,12 @@ class TableExporter:
         panel_map = cls._normalize_panels(spec.panels, len(rows)) if spec else {}
         bold_coords = cls._resolve_bold_cells(rows, target_cols, col_indices, spec, panel_map)
         hl_rows = cls._normalize_highlight_rows(spec.highlight_rows, len(rows)) if spec else set()
+        row_span_starts, row_span_covered = (
+            cls._normalize_row_spans(spec.row_spans, len(rows), num_cols)
+            if spec and spec.row_spans
+            else ({}, set())
+        )
+        preserve_refs = bool(spec.preserve_latex_refs) if spec else False
         clean_notes = (
             [str(n).strip() for n in spec.table_notes if str(n).strip()]
             if spec and spec.table_notes
@@ -513,24 +693,81 @@ class TableExporter:
             if short_caption is not None
             else (str(spec.short_caption).strip() if spec and spec.short_caption else "")
         )
-        eff_label = label
+        eff_label_raw = label
         if spec and spec.label and label == "tab:dataset":
-            eff_label = spec.label
+            eff_label_raw = spec.label
+        eff_label = cls._sanitize_latex_label(eff_label_raw, fallback="tab:dataset")
 
-        col_format = "".join(cls._col_alignment_code(dataset, c) for c in target_cols)
+        def _esc(val: str) -> str:
+            return cls.escape_latex(val, preserve_latex_refs=preserve_refs)
 
-        # Optional multi-tier super-header + \cmidrule(lr)
+        # Resolve LaTeX table environment (tabular / tabularx / longtable / xltabular)
+        req_env = str(spec.table_env or "tabular").strip().lower() if spec else "tabular"
+        custom_col_spec = cls._sanitize_col_spec(spec.col_spec) if (spec and spec.col_spec) else ""
+        wants_longtable = bool(spec and (spec.use_longtable or req_env in ("longtable", "xltabular")))
+        wants_tabularx = bool(
+            spec and (spec.use_tabularx or req_env in ("tabularx", "xltabular") or ("X" in custom_col_spec))
+        )
+        if wants_longtable and wants_tabularx:
+            env_name = "xltabular"
+        elif wants_longtable:
+            env_name = "longtable"
+        elif wants_tabularx:
+            env_name = "tabularx"
+        else:
+            env_name = "tabular"
+
+        use_landscape = bool(spec and spec.landscape)
+        use_tpt = bool(spec.use_threeparttable) if spec is not None else True
+        table_width = str(spec.table_width).strip() if (spec and spec.table_width) else r"\textwidth"
+        if _DANGEROUS_TEX_COLSPEC_RE.search(table_width) or "\n" in table_width or "\r" in table_width:
+            table_width = r"\textwidth"
+
+        # Resolve column specification
+        if custom_col_spec:
+            col_format = custom_col_spec
+        elif env_name in ("tabularx", "xltabular"):
+            col_specs: List[str] = []
+            assigned_x = False
+            for c_pos, c in enumerate(target_cols):
+                align = cls._col_alignment_code(dataset, c)
+                if align == "l":
+                    ds_idx = col_indices[c_pos]
+                    max_len = max([len(c)] + [len(cls._cell_str(r, ds_idx)) for r in rows])
+                    if max_len > 24:
+                        col_specs.append(r">{\raggedright\arraybackslash}X")
+                        assigned_x = True
+                    else:
+                        col_specs.append("l")
+                else:
+                    col_specs.append(align)
+            if not assigned_x and col_specs:
+                col_specs[0] = r">{\raggedright\arraybackslash}X"
+            col_format = " ".join(col_specs)
+        else:
+            col_format = "".join(cls._col_alignment_code(dataset, c) for c in target_cols)
+
+        # Optional multi-tier super-header + \cmidrule(lr) (and optional \multirow unspanned headers)
         super_header_lines: List[str] = []
+        multirow_hdr_cols: Set[int] = set()
+        use_mr_headers = bool(spec and spec.multirow_headers and valid_groups)
         if valid_groups:
             super_cells = cls._build_super_header_cells(valid_groups, num_cols)
             tex_super_cells: List[str] = []
+            col_cursor = 0
             for lbl_txt, span, is_grp in super_cells:
                 if is_grp:
                     tex_super_cells.append(
-                        f"\\multicolumn{{{span}}}{{c}}{{\\textbf{{{cls.escape_latex(lbl_txt)}}}}}"
+                        f"\\multicolumn{{{span}}}{{c}}{{\\textbf{{{_esc(lbl_txt)}}}}}"
+                    )
+                elif use_mr_headers and col_cursor < num_cols:
+                    multirow_hdr_cols.add(col_cursor)
+                    tex_super_cells.append(
+                        f"\\multirow{{2}}{{*}}{{\\textbf{{{_esc(target_cols[col_cursor])}}}}}"
                     )
                 else:
                     tex_super_cells.append("")
+                col_cursor += span
             super_header_lines.append("  " + " & ".join(tex_super_cells) + r" \\")
             if use_booktabs:
                 cmid = " ".join(f"\\cmidrule(lr){{{s}-{e}}}" for _, s, e in valid_groups)
@@ -540,10 +777,13 @@ class TableExporter:
                 super_header_lines.append(f"  {clines}")
 
         # Column header row
-        header_cells = [f"\\textbf{{{cls.escape_latex(c)}}}" for c in target_cols]
+        header_cells = [
+            "" if c_pos in multirow_hdr_cols else f"\\textbf{{{_esc(c)}}}"
+            for c_pos, c in enumerate(target_cols)
+        ]
         header_row = "  " + " & ".join(header_cells) + r" \\"
 
-        # Data & panel banner rows
+        # Data & panel banner rows (with \multirow support & leading '[' guard)
         body_rows: List[str] = []
         rule_sep = r"  \midrule" if use_booktabs else r"  \hline"
         for r_idx, r in enumerate(rows):
@@ -552,15 +792,23 @@ class TableExporter:
                     if body_rows and (r_idx > 0 or p_i > 0):
                         body_rows.append(rule_sep)
                     body_rows.append(
-                        f"  \\multicolumn{{{num_cols}}}{{l}}{{\\textbf{{{cls.escape_latex(p_title)}}}}} \\\\"
+                        f"  \\multicolumn{{{num_cols}}}{{l}}{{\\textbf{{{_esc(p_title)}}}}} \\\\"
                     )
                     body_rows.append(rule_sep)
 
             row_cells: List[str] = []
             for c_pos, ds_idx in enumerate(col_indices):
-                escaped = cls.escape_latex(cls._cell_str(r, ds_idx))
+                if (r_idx, c_pos) in row_span_covered:
+                    row_cells.append("")
+                    continue
+                escaped = _esc(cls._cell_str(r, ds_idx))
                 if (r_idx, c_pos) in bold_coords and escaped:
                     escaped = f"\\textbf{{{escaped}}}"
+                if (r_idx, c_pos) in row_span_starts:
+                    span_n = row_span_starts[(r_idx, c_pos)]
+                    escaped = f"\\multirow{{{span_n}}}{{*}}{{{escaped}}}"
+                if c_pos == 0:
+                    escaped = cls._guard_leading_bracket(escaped)
                 row_cells.append(escaped)
 
             row_prefix = r"  \rowcolor{rowhl} " if r_idx in hl_rows else "  "
@@ -571,66 +819,199 @@ class TableExporter:
                 if body_rows:
                     body_rows.append(rule_sep)
                 body_rows.append(
-                    f"  \\multicolumn{{{num_cols}}}{{l}}{{\\textbf{{{cls.escape_latex(p_title)}}}}} \\\\"
+                    f"  \\multicolumn{{{num_cols}}}{{l}}{{\\textbf{{{_esc(p_title)}}}}} \\\\"
                 )
+
+        # Optional body typography controls
+        font_cmd = ""
+        if spec and spec.font_size:
+            fs_norm = str(spec.font_size).strip().lstrip("\\").lower()
+            if fs_norm in _ALLOWED_FONT_SIZES:
+                font_cmd = f"\\{fs_norm}"
+        tabcolsep_cmd = ""
+        if spec and spec.tabcolsep_pt is not None and not isinstance(spec.tabcolsep_pt, bool):
+            try:
+                tcs = float(spec.tabcolsep_pt)
+                if math.isfinite(tcs) and 0.5 <= tcs <= 36.0:
+                    tabcolsep_cmd = f"\\setlength{{\\tabcolsep}}{{{tcs:g}pt}}"
+            except (TypeError, ValueError) as exc:
+                log_suppressed(_logger, "Invalid tabcolsep_pt in TableFormatSpec ignored", exc)
+        arraystretch_cmd = ""
+        if spec and spec.arraystretch is not None and not isinstance(spec.arraystretch, bool):
+            try:
+                arr_s = float(spec.arraystretch)
+                if math.isfinite(arr_s) and 0.5 <= arr_s <= 4.0:
+                    arraystretch_cmd = f"\\renewcommand{{\\arraystretch}}{{{arr_s:g}}}"
+            except (TypeError, ValueError) as exc:
+                log_suppressed(_logger, "Invalid arraystretch in TableFormatSpec ignored", exc)
 
         # Assemble LaTeX environment
         lines: List[str] = []
-        if spec is not None and (clean_notes or hl_rows or valid_groups or panel_map):
+        has_rich_pkg = bool(
+            spec is not None
+            and (
+                clean_notes
+                or hl_rows
+                or valid_groups
+                or panel_map
+                or row_span_starts
+                or multirow_hdr_cols
+                or use_landscape
+                or env_name != "tabular"
+                or (spec.fit_to_width)
+            )
+        )
+        if has_rich_pkg:
             req_pkgs = []
             if use_booktabs:
                 req_pkgs.append(r"\usepackage{booktabs}")
-            if clean_notes:
-                req_pkgs.append(r"\usepackage{threeparttable}")
+            if env_name == "tabularx":
+                req_pkgs.append(r"\usepackage{tabularx}")
+            elif env_name == "longtable":
+                req_pkgs.append(r"\usepackage{longtable}")
+            elif env_name == "xltabular":
+                req_pkgs.append(r"\usepackage{xltabular}")
+            if use_landscape:
+                req_pkgs.append(r"\usepackage{pdflscape}")
+            if row_span_starts or multirow_hdr_cols:
+                req_pkgs.append(r"\usepackage{multirow}")
+            if clean_notes and use_tpt:
+                req_pkgs.append(
+                    r"\usepackage{threeparttablex}" if wants_longtable else r"\usepackage{threeparttable}"
+                )
             if hl_rows:
                 req_pkgs.append(r"\usepackage[table]{xcolor} (\definecolor{rowhl}{HTML}{E8F5E9})")
+            if spec and spec.fit_to_width and not wants_longtable:
+                req_pkgs.append(r"\usepackage{graphicx}")
             if req_pkgs:
                 lines.append("% Required LaTeX packages: " + ", ".join(req_pkgs))
 
-        lines.append(r"\begin{table}[htbp]")
-        if center:
-            lines.append(r"  \centering")
-        if clean_notes:
-            lines.append(r"  \begin{threeparttable}")
         if eff_short:
-            escaped_short = cls.escape_latex(eff_short).replace("[", "{[}").replace("]", "{]}")
-            lines.append(f"  \\caption[{escaped_short}]{{{cls.escape_latex(eff_caption)}}}")
+            escaped_short = _esc(eff_short).replace("[", "{[}").replace("]", "{]}")
+            caption_cmd = f"\\caption[{escaped_short}]{{{_esc(eff_caption)}}}"
         else:
-            lines.append(f"  \\caption{{{cls.escape_latex(eff_caption)}}}")
-        # Keep label unescaped: LaTeX \label keys rely on raw underscores/colons.
-        lines.append(f"  \\label{{{eff_label}}}")
-        lines.append(f"  \\begin{{tabular}}{{{col_format}}}")
+            caption_cmd = f"\\caption{{{_esc(eff_caption)}}}"
 
-        if use_booktabs:
-            lines.append(r"  \toprule")
+        if use_landscape:
+            lines.append(r"\begin{landscape}")
+
+        if wants_longtable:
+            if font_cmd or tabcolsep_cmd or arraystretch_cmd:
+                lines.append("{")
+                if font_cmd:
+                    lines.append(f"  {font_cmd}")
+                if tabcolsep_cmd:
+                    lines.append(f"  {tabcolsep_cmd}")
+                if arraystretch_cmd:
+                    lines.append(f"  {arraystretch_cmd}")
+            if clean_notes and use_tpt:
+                lines.append(r"\begin{ThreePartTable}")
+                lines.append(r"  \begin{TableNotes}")
+                lines.append(r"    \footnotesize")
+                for note in clean_notes:
+                    lines.append(f"    \\item {_esc(note)}")
+                lines.append(r"  \end{TableNotes}")
+            if env_name == "xltabular":
+                lines.append(f"\\begin{{xltabular}}{{{table_width}}}{{{col_format}}}")
+            else:
+                lines.append(f"\\begin{{longtable}}{{{col_format}}}")
+            lines.append(f"  {caption_cmd}")
+            lines.append(f"  \\label{{{eff_label}}} \\\\")
+            top_r = r"  \toprule" if use_booktabs else r"  \hline"
+            mid_r = r"  \midrule" if use_booktabs else r"  \hline"
+            bot_r = r"  \bottomrule" if use_booktabs else r"  \hline"
+            lines.append(top_r)
             lines.extend(super_header_lines)
             lines.append(header_row)
-            lines.append(r"  \midrule")
-            lines.extend(body_rows)
-            lines.append(r"  \bottomrule")
-        else:
-            lines.append(r"  \hline")
+            lines.append(mid_r)
+            lines.append(r"  \endfirsthead")
+            lines.append(f"  \\multicolumn{{{num_cols}}}{{l}}{{\\textit{{(continued)}}}} \\\\")
+            lines.append(top_r)
             lines.extend(super_header_lines)
             lines.append(header_row)
-            lines.append(r"  \hline")
+            lines.append(mid_r)
+            lines.append(r"  \endhead")
+            lines.append(mid_r)
+            lines.append(f"  \\multicolumn{{{num_cols}}}{{r}}{{\\textit{{Continued on next page}}}} \\\\")
+            lines.append(r"  \endfoot")
+            lines.append(bot_r)
+            if clean_notes and use_tpt:
+                lines.append(r"  \insertTableNotes")
+            elif clean_notes:
+                joined_notes = " ".join(_esc(n) for n in clean_notes)
+                lines.append(f"  \\multicolumn{{{num_cols}}}{{l}}{{\\footnotesize {joined_notes}}} \\\\")
+            lines.append(r"  \endlastfoot")
             lines.extend(body_rows)
-            lines.append(r"  \hline")
+            lines.append(f"\\end{{{env_name}}}")
+            if clean_notes and use_tpt:
+                lines.append(r"\end{ThreePartTable}")
+            if font_cmd or tabcolsep_cmd or arraystretch_cmd:
+                lines.append("}")
+        else:
+            lines.append(r"\begin{table}[htbp]")
+            if center:
+                lines.append(r"  \centering")
+            if font_cmd:
+                lines.append(f"  {font_cmd}")
+            if tabcolsep_cmd:
+                lines.append(f"  {tabcolsep_cmd}")
+            if arraystretch_cmd:
+                lines.append(f"  {arraystretch_cmd}")
+            if clean_notes and use_tpt:
+                lines.append(r"  \begin{threeparttable}")
+            lines.append(f"  {caption_cmd}")
+            lines.append(f"  \\label{{{eff_label}}}")
+            use_fit = bool(spec and spec.fit_to_width)
+            if use_fit:
+                lines.append(r"  \resizebox{\linewidth}{!}{%")
+            if env_name == "tabularx":
+                lines.append(f"  \\begin{{tabularx}}{{{table_width}}}{{{col_format}}}")
+            else:
+                lines.append(f"  \\begin{{tabular}}{{{col_format}}}")
 
-        lines.append(r"  \end{tabular}")
+            if use_booktabs:
+                lines.append(r"  \toprule")
+                lines.extend(super_header_lines)
+                lines.append(header_row)
+                lines.append(r"  \midrule")
+                lines.extend(body_rows)
+                lines.append(r"  \bottomrule")
+            else:
+                lines.append(r"  \hline")
+                lines.extend(super_header_lines)
+                lines.append(header_row)
+                lines.append(r"  \hline")
+                lines.extend(body_rows)
+                lines.append(r"  \hline")
 
-        if clean_notes:
-            lines.append(r"  \begin{tablenotes}")
-            lines.append(r"    \footnotesize")
-            for note in clean_notes:
-                lines.append(f"    \\item {cls.escape_latex(note)}")
-            lines.append(r"  \end{tablenotes}")
-            lines.append(r"  \end{threeparttable}")
-        elif max_rows is not None and len(dataset.rows) > max_rows:
-            lines.append(
-                f"  \\\\[1ex] \\footnotesize{{Showing top {max_rows} of {len(dataset.rows):,} total rows.}}"
-            )
+            if env_name == "tabularx":
+                lines.append(r"  \end{tabularx}")
+            else:
+                lines.append(r"  \end{tabular}")
+            if use_fit:
+                lines.append(r"  }")
 
-        lines.append(r"\end{table}")
+            if clean_notes and use_tpt:
+                lines.append(r"  \begin{tablenotes}")
+                lines.append(r"    \footnotesize")
+                for note in clean_notes:
+                    lines.append(f"    \\item {_esc(note)}")
+                lines.append(r"  \end{tablenotes}")
+                lines.append(r"  \end{threeparttable}")
+            elif clean_notes:
+                lines.append(r"  \par\vspace{3pt}{\footnotesize")
+                for note in clean_notes:
+                    lines.append(f"    {_esc(note)}\\\\")
+                lines.append(r"  }")
+            elif max_rows is not None and len(dataset.rows) > max_rows:
+                lines.append(
+                    f"  \\\\[1ex] \\footnotesize{{Showing top {max_rows} of {len(dataset.rows):,} total rows.}}"
+                )
+
+            lines.append(r"\end{table}")
+
+        if use_landscape:
+            lines.append(r"\end{landscape}")
         return "\n".join(lines)
 
     @classmethod
@@ -685,6 +1066,11 @@ class TableExporter:
         panel_map = cls._normalize_panels(spec.panels, len(rows)) if spec else {}
         bold_coords = cls._resolve_bold_cells(rows, target_cols, col_indices, spec, panel_map)
         hl_rows = cls._normalize_highlight_rows(spec.highlight_rows, len(rows)) if spec else set()
+        row_span_starts, row_span_covered = (
+            cls._normalize_row_spans(spec.row_spans, len(rows), num_cols)
+            if spec and spec.row_spans
+            else ({}, set())
+        )
         clean_notes = (
             [str(n).strip() for n in spec.table_notes if str(n).strip()]
             if spec and spec.table_notes
@@ -751,11 +1137,18 @@ class TableExporter:
             row_cls = "mw-highlight-row" if is_hl else "mw-data-row"
             td_cells: List[str] = []
             for c_pos, ds_idx in enumerate(col_indices):
+                if (r_idx, c_pos) in row_span_covered:
+                    continue
                 val_esc = html.escape(cls._cell_str(r, ds_idx))
                 if (r_idx, c_pos) in bold_coords and val_esc:
                     val_esc = f"<strong>{val_esc}</strong>"
+                rs_attr = (
+                    f' rowspan="{row_span_starts[(r_idx, c_pos)]}"'
+                    if (r_idx, c_pos) in row_span_starts
+                    else ""
+                )
                 td_cells.append(
-                    f'<td style="text-align:{col_aligns[c_pos]};padding:5px 8px;'
+                    f'<td{rs_attr} style="text-align:{col_aligns[c_pos]};padding:5px 8px;'
                     f'border-bottom:1px solid #E2E8F0;background:{bg_hex};">{val_esc}</td>'
                 )
             parts.append(f'<tr class="{row_cls}" style="background:{bg_hex};">' + "".join(td_cells) + "</tr>")
@@ -850,13 +1243,20 @@ class TableExporter:
         panel_map = cls._normalize_panels(spec.panels, len(rows)) if spec else {}
         bold_coords = cls._resolve_bold_cells(rows, target_cols, col_indices, spec, panel_map)
         hl_rows = cls._normalize_highlight_rows(spec.highlight_rows, len(rows)) if spec else set()
+        row_span_starts, row_span_covered = (
+            cls._normalize_row_spans(spec.row_spans, len(rows), num_cols)
+            if spec and spec.row_spans
+            else ({}, set())
+        )
         clean_notes = (
-            [str(n).strip() for n in spec.table_notes if str(n).strip()]
+            [_strip_xml_ctrl(n).strip() for n in spec.table_notes if _strip_xml_ctrl(n).strip()]
             if spec and spec.table_notes
             else []
         )
-        eff_caption = caption if caption is not None else (spec.caption if spec and spec.caption else "")
-        eff_short = (
+        eff_caption = _strip_xml_ctrl(
+            caption if caption is not None else (spec.caption if spec and spec.caption else "")
+        )
+        eff_short = _strip_xml_ctrl(
             str(short_caption).strip()
             if short_caption is not None
             else (str(spec.short_caption).strip() if spec and spec.short_caption else "")
@@ -959,7 +1359,9 @@ class TableExporter:
 
         num_tbl_rows = len(logical_rows)
 
-        # Compute proportional column widths in DXA summing identically to avail_dxa
+        # Compute proportional positive column widths in DXA summing identically to avail_dxa.
+        # Dynamically lower per-column floor on ultra-wide tables (e.g. 40+ cols) so
+        # num_cols * floor <= avail_dxa and no column can ever receive a negative width.
         col_weights: List[int] = []
         for c_pos, col_name in enumerate(target_cols):
             max_len = max(4, min(40, len(col_name)))
@@ -968,13 +1370,35 @@ class TableExporter:
                 max_len = max(max_len, min(40, len(cls._cell_str(r, ds_idx))))
             col_weights.append(max_len)
 
-        min_col_dxa = 650 if num_cols >= 8 else 800
+        min_floor = max(1, min(400, avail_dxa // max(1, num_cols)))
+        pref_min = 650 if num_cols >= 8 else 800
+        min_col_dxa = min(pref_min, avail_dxa // max(1, num_cols))
+        min_col_dxa = max(min_floor, min_col_dxa) if min_floor * num_cols <= avail_dxa else min_floor
         total_weight = max(1, sum(col_weights))
         raw_dxa = [max(min_col_dxa, int(round((w / float(total_weight)) * avail_dxa))) for w in col_weights]
         scale = avail_dxa / float(max(1, sum(raw_dxa)))
-        col_dxa = [max(400, int(round(w * scale))) for w in raw_dxa]
-        # Exact sum reconciliation on last column so sum(gridCol) == tblW
-        col_dxa[-1] += avail_dxa - sum(col_dxa)
+        col_dxa = [max(min_floor, int(round(w * scale))) for w in raw_dxa]
+        diff = avail_dxa - sum(col_dxa)
+        if diff > 0:
+            col_dxa[-1] += diff
+        elif diff < 0:
+            rem = -diff
+            for idx in sorted(range(num_cols), key=lambda i: col_dxa[i], reverse=True):
+                if rem <= 0:
+                    break
+                slack = col_dxa[idx] - min_floor
+                if slack > 0:
+                    take = min(slack, rem)
+                    col_dxa[idx] -= take
+                    rem -= take
+            for idx in range(num_cols - 1, -1, -1):
+                if rem <= 0:
+                    break
+                slack = col_dxa[idx] - 1
+                if slack > 0:
+                    take = min(slack, rem)
+                    col_dxa[idx] -= take
+                    rem -= take
 
         tbl = doc.add_table(rows=num_tbl_rows, cols=num_cols)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -1076,7 +1500,7 @@ class TableExporter:
             p.paragraph_format.space_before = Pt(1)
             p.paragraph_format.space_after = Pt(1)
             p.paragraph_format.line_spacing = 1.1
-            run = p.add_run(text)
+            run = p.add_run(_strip_xml_ctrl(text))
             run.bold = bold
             run.font.name = "Calibri"
             run.font.size = Pt(size_pt)
@@ -1159,6 +1583,13 @@ class TableExporter:
                 for c_pos, cell_txt in enumerate(row_vals):
                     cell = row_obj.cells[c_pos]
                     _set_cell_props(cell, col_dxa[c_pos], fill_hex)
+                    if (r_idx, c_pos) in row_span_starts:
+                        cell._tc.get_or_add_tcPr().append(
+                            parse_xml(f'<w:vMerge {nsdecls("w")} w:val="restart"/>')
+                        )
+                    elif (r_idx, c_pos) in row_span_covered:
+                        cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:vMerge {nsdecls("w")}/>'))
+                        continue
                     _write_cell_text(
                         cell,
                         cell_txt,
@@ -1483,6 +1914,7 @@ class TableExporter:
                         "rows": sheet_rows,
                         "bold_cells": bold_sheet_cells,
                         "freeze_row": 1 if freeze_header else 0,
+                        "allow_inline_formulas": False,
                     }
                 },
                 output_path,
@@ -1562,6 +1994,7 @@ class TableExporter:
                     "rows": sheet_rows,
                     "bold_cells": bold_sheet_cells,
                     "freeze_row": col_header_excel_row if freeze_header else 0,
+                    "allow_inline_formulas": False,
                 }
             },
             output_path,
@@ -1650,9 +2083,10 @@ class TableExporter:
         exports them in one call to ``"latex"``, ``"html"``, ``"markdown"``,
         ``"docx"``, ``"xlsx"``, ``"csv"``, or ``"tsv"``.
         """
+        fmt_norm = str(fmt or "latex").strip().lower()
         combined_ds, panel_entries = cls.build_multi_panel_dataset(panels, cols=cols)
         if not combined_ds.columns:
-            return "" if fmt.lower() not in ("docx", "xlsx") else b""
+            return "" if fmt_norm not in ("docx", "xlsx") else b""
 
         base_spec = spec or TableFormatSpec()
         merged_spec = TableFormatSpec(
@@ -1667,9 +2101,21 @@ class TableExporter:
             label=base_spec.label or label,
             landscape=base_spec.landscape,
             panel_scope_bold_best=base_spec.panel_scope_bold_best,
+            table_env=base_spec.table_env,
+            use_tabularx=base_spec.use_tabularx,
+            use_longtable=base_spec.use_longtable,
+            col_spec=base_spec.col_spec,
+            table_width=base_spec.table_width,
+            row_spans=list(base_spec.row_spans),
+            multirow_headers=base_spec.multirow_headers,
+            preserve_latex_refs=base_spec.preserve_latex_refs,
+            font_size=base_spec.font_size,
+            tabcolsep_pt=base_spec.tabcolsep_pt,
+            arraystretch=base_spec.arraystretch,
+            use_threeparttable=base_spec.use_threeparttable,
+            fit_to_width=base_spec.fit_to_width,
         )
 
-        fmt_norm = str(fmt or "latex").strip().lower()
         if fmt_norm in ("latex", "tex", "booktabs"):
             out = cls.to_latex(
                 combined_ds,
@@ -1820,24 +2266,48 @@ class TableExporter:
     # 7. RFC-Compliant CSV & TSV Export
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _neutralize_csv_cell(val: Any) -> Any:
+        if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+            return "'" + val
+        return val
+
     @classmethod
-    def to_csv(cls, dataset: TabularDataset, cols: Optional[List[str]] = None) -> str:
+    def to_csv(
+        cls,
+        dataset: TabularDataset,
+        cols: Optional[List[str]] = None,
+        *,
+        sanitize_formulas: bool = False,
+    ) -> str:
         out = io.StringIO()
         target_cols = [c for c in (cols or dataset.columns) if c in dataset.columns]
         writer = csv.writer(out)
-        writer.writerow(target_cols)
+        writer.writerow([cls._neutralize_csv_cell(c) if sanitize_formulas else c for c in target_cols])
         indices = [dataset.columns.index(c) for c in target_cols]
         for r in dataset.rows:
-            writer.writerow([r[i] if i < len(r) else "" for i in indices])
+            row_out = [r[i] if i < len(r) else "" for i in indices]
+            if sanitize_formulas:
+                row_out = [cls._neutralize_csv_cell(v) for v in row_out]
+            writer.writerow(row_out)
         return out.getvalue()
 
     @classmethod
-    def to_tsv(cls, dataset: TabularDataset, cols: Optional[List[str]] = None) -> str:
+    def to_tsv(
+        cls,
+        dataset: TabularDataset,
+        cols: Optional[List[str]] = None,
+        *,
+        sanitize_formulas: bool = False,
+    ) -> str:
         out = io.StringIO()
         target_cols = [c for c in (cols or dataset.columns) if c in dataset.columns]
         writer = csv.writer(out, delimiter="\t")
-        writer.writerow(target_cols)
+        writer.writerow([cls._neutralize_csv_cell(c) if sanitize_formulas else c for c in target_cols])
         indices = [dataset.columns.index(c) for c in target_cols]
         for r in dataset.rows:
-            writer.writerow([r[i] if i < len(r) else "" for i in indices])
+            row_out = [r[i] if i < len(r) else "" for i in indices]
+            if sanitize_formulas:
+                row_out = [cls._neutralize_csv_cell(v) for v in row_out]
+            writer.writerow(row_out)
         return out.getvalue()

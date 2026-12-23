@@ -63,12 +63,55 @@ def _paragraph_text(p: ET.Element) -> str:
     return "".join(parts).strip()
 
 
+_MAX_DOCX_XML_BYTES = 50 * 1024 * 1024
+_UNICODE_WORD_RE = re.compile(
+    r"[^\W_]+(?:['-][^\W_]+)*|[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]",
+    re.UNICODE,
+)
+
+
+def _read_zip_member_bounded(zf: zipfile.ZipFile, name: str, max_bytes: int = _MAX_DOCX_XML_BYTES) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > max_bytes:
+        raise ValueError(f"DOCX member {name!r} exceeds safe size limit ({info.file_size} > {max_bytes} bytes)")
+    chunks: List[bytes] = []
+    total = 0
+    with zf.open(info, "r") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"DOCX member {name!r} decompressed beyond safe limit ({max_bytes} bytes)")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
     """Extract all DOCX text (separating prose vs tables + OMML), headings, tables, media."""
     with zipfile.ZipFile(docx_path, "r") as zf:
         namelist = zf.namelist()
-        root = ET.fromstring(zf.read("word/document.xml"))
+        if "word/document.xml" not in namelist:
+            raise ValueError("Invalid DOCX archive: missing 'word/document.xml'")
+        root = ET.fromstring(_read_zip_member_bounded(zf, "word/document.xml"))
         media_count = sum(1 for n in namelist if n.startswith("word/media/"))
+
+        aux_texts: List[str] = []
+        for aux_name in namelist:
+            if (
+                aux_name in ("word/footnotes.xml", "word/endnotes.xml")
+                or (aux_name.startswith("word/header") and aux_name.endswith(".xml"))
+                or (aux_name.startswith("word/footer") and aux_name.endswith(".xml"))
+            ):
+                try:
+                    aux_root = ET.fromstring(_read_zip_member_bounded(zf, aux_name, max_bytes=10 * 1024 * 1024))
+                    for ap in aux_root.findall(".//w:p", NS):
+                        atxt = _paragraph_text(ap)
+                        if atxt:
+                            aux_texts.append(atxt)
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed parsing auxiliary DOCX XML {aux_name!r}", exc)
 
     all_para_texts: List[str] = []
     prose_texts: List[str] = []
@@ -156,6 +199,7 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
 
     return {
         "text": "\n".join(all_para_texts),
+        "aux_text": "\n".join(aux_texts),
         "prose_text": "\n".join(prose_texts),
         "table_text": "\n".join(table_texts),
         "headings": headings,
@@ -167,25 +211,43 @@ def _extract_docx_full(docx_path: str) -> Dict[str, Any]:
     }
 
 
+def _count_xobject_images_recursive(resources, visited: Set[int]) -> int:
+    count = 0
+    if resources is None:
+        return 0
+    try:
+        res_obj = resources.get_object() if hasattr(resources, "get_object") else resources
+        if not isinstance(res_obj, dict):
+            return 0
+        xobjects = res_obj.get("/XObject")
+        if xobjects is None:
+            return 0
+        x_obj = xobjects.get_object() if hasattr(xobjects, "get_object") else xobjects
+        if not isinstance(x_obj, dict):
+            return 0
+        for _name, ref in x_obj.items():
+            item = ref.get_object() if hasattr(ref, "get_object") else ref
+            if not isinstance(item, dict):
+                continue
+            obj_key = id(item)
+            if obj_key in visited:
+                continue
+            visited.add(obj_key)
+            subtype = str(item.get("/Subtype", ""))
+            if subtype == "/Image":
+                count += 1
+            elif subtype == "/Form":
+                count += _count_xobject_images_recursive(item.get("/Resources"), visited)
+    except Exception as exc:
+        log_suppressed(_logger, "Failed inspecting PDF XObject resources recursively", exc)
+    return count
+
+
 def _count_pdf_images(reader) -> int:
-    """Count real embedded `/Subtype /Image` XObjects across all pages of a `pypdf.PdfReader`."""
+    """Count real embedded `/Subtype /Image` XObjects across all pages (including nested Form XObjects)."""
     total_imgs = 0
     for page in reader.pages:
-        page_imgs = 0
-        try:
-            resources = page.get("/Resources")
-            if resources is not None:
-                res_obj = resources.get_object() if hasattr(resources, "get_object") else resources
-                xobjects = res_obj.get("/XObject") if isinstance(res_obj, dict) else None
-                if xobjects is not None:
-                    x_obj = xobjects.get_object() if hasattr(xobjects, "get_object") else xobjects
-                    if isinstance(x_obj, dict):
-                        for _name, ref in x_obj.items():
-                            item = ref.get_object() if hasattr(ref, "get_object") else ref
-                            if isinstance(item, dict) and str(item.get("/Subtype", "")) == "/Image":
-                                page_imgs += 1
-        except Exception as exc:
-            log_suppressed(_logger, "Failed inspecting PDF page XObject resources for image count", exc)
+        page_imgs = _count_xobject_images_recursive(page.get("/Resources"), set())
         if page_imgs == 0:
             try:
                 page_imgs = len(getattr(page, "images", []) or [])
@@ -199,6 +261,15 @@ def _extract_pdf_full(pdf_path: str) -> Dict[str, Any]:
     from pypdf import PdfReader
 
     reader = PdfReader(pdf_path)
+    if getattr(reader, "is_encrypted", False):
+        dec_ok = False
+        try:
+            res_dec = reader.decrypt("")
+            dec_ok = bool(res_dec)
+        except Exception:
+            dec_ok = False
+        if not dec_ok:
+            raise ValueError("PDF is encrypted and cannot be decrypted for parity audit")
     pages_txt = [(p.extract_text() or "") for p in reader.pages]
     pdf_images = _count_pdf_images(reader)
     pdf_geometry: Dict[str, Any] = {}
@@ -235,9 +306,9 @@ def _extract_numeric_tokens(text: str) -> Set[str]:
 
 
 def _extract_numbered_items(text: str, prefix: str) -> Set[str]:
-    """Extract canonical `Figure X.Y` / `Figure X` / `Table X.Y` / `Table X` identifiers."""
+    """Extract canonical `Figure X.Y` / `Figure X.Y.Z` / `Table X.Y` identifiers."""
     norm = _normalize_text(text)
-    pat = re.compile(rf"\b{prefix}\s+([A-Z]\.\d+|\d{{1,3}}(?:\.\d+)?)\b")
+    pat = re.compile(rf"\b{prefix}\s+([A-Z]\.\d+(?:\.\d+)*|\d{{1,3}}(?:\.\d+)*)\b", re.IGNORECASE)
     return {m.group(1) for m in pat.finditer(norm)}
 
 
@@ -292,18 +363,29 @@ def audit_pdf_docx_parity(
         "findings": [],
     }
 
-    if not os.path.exists(pdf_path):
+    if not os.path.isfile(pdf_path):
         results["findings"].append(f"CRITICAL: PDF not found: {pdf_path}")
         results["passed"] = False
         return results
 
-    if not os.path.exists(docx_path):
+    if not os.path.isfile(docx_path):
         results["findings"].append(f"CRITICAL: DOCX not found: {docx_path}")
         results["passed"] = False
         return results
 
-    pdf_data = _extract_pdf_full(pdf_path)
-    docx_data = _extract_docx_full(docx_path)
+    try:
+        pdf_data = _extract_pdf_full(pdf_path)
+    except Exception as exc:
+        results["findings"].append(f"CRITICAL: Failed reading PDF for parity audit: {exc}")
+        results["passed"] = False
+        return results
+
+    try:
+        docx_data = _extract_docx_full(docx_path)
+    except Exception as exc:
+        results["findings"].append(f"CRITICAL: Failed reading DOCX for parity audit: {exc}")
+        results["passed"] = False
+        return results
 
     if pdf_data.get("geometry"):
         results["layout_geometry"]["pdf"] = pdf_data["geometry"]
@@ -315,8 +397,8 @@ def audit_pdf_docx_parity(
     docx_prose_norm = _normalize_text(docx_data["prose_text"])
     docx_table_norm = _normalize_text(docx_data["table_text"])
 
-    pdf_words = re.findall(r"\b[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*\b", pdf_norm)
-    docx_words = re.findall(r"\b[A-Za-z0-9]+(?:['-][A-Za-z0-9]+)*\b", docx_norm)
+    pdf_words = _UNICODE_WORD_RE.findall(pdf_norm)
+    docx_words = _UNICODE_WORD_RE.findall(docx_norm)
 
     results["pdf_pages"] = pdf_data["pages"]
     results["pdf_images"] = pdf_data["images"]
@@ -328,7 +410,7 @@ def audit_pdf_docx_parity(
     results["docx_headings"] = len(docx_data["headings"])
     results["docx_omml_blocks"] = docx_data["omml_blocks"]
 
-    # 1. Strict word count ratio gate [0.80, 1.20] & vocabulary recall
+    # 1. Strict word count ratio gate [0.80, 1.20] & vocabulary recall hard gate
     ratio = len(docx_words) / float(max(1, len(pdf_words)))
     results["word_count_ratio"] = round(ratio, 4)
     if ratio < 0.80 or ratio > 1.20:
@@ -337,11 +419,18 @@ def audit_pdf_docx_parity(
             f"CRITICAL: Word count disparity outside [0.80, 1.20]: PDF {len(pdf_words):,} vs DOCX {len(docx_words):,} (ratio: {ratio:.3f})"
         )
 
-    pdf_alpha = {w.lower() for w in pdf_words if len(w) >= 4 and w.isalpha()}
-    docx_alpha = {w.lower() for w in docx_words if len(w) >= 4 and w.isalpha()}
+    pdf_alpha = {w.lower() for w in pdf_words if (len(w) >= 4 and w.isalpha()) or (len(w) == 1 and ord(w) >= 0x3000)}
+    docx_alpha = {w.lower() for w in docx_words if (len(w) >= 4 and w.isalpha()) or (len(w) == 1 and ord(w) >= 0x3000)}
     if pdf_alpha:
         vocab_recall = 100.0 * len(pdf_alpha & docx_alpha) / len(pdf_alpha)
         results["word_vocab_recall_pct"] = round(vocab_recall, 2)
+        vocab_floor = 50.0 if pdf_engine_used == "builtin" else 60.0
+        if len(pdf_alpha) >= 2 and results["word_vocab_recall_pct"] < vocab_floor:
+            results["passed"] = False
+            results["findings"].append(
+                f"CRITICAL: Severe vocabulary divergence between PDF and DOCX "
+                f"(word_vocab_recall_pct={results['word_vocab_recall_pct']:.2f}% < {vocab_floor:.1f}%)"
+            )
 
     # 2. Strict Figure & Table identifier parity gates
     pdf_figs = _extract_numbered_items(pdf_norm, "Figure")
@@ -403,7 +492,27 @@ def audit_pdf_docx_parity(
         "unmatched PDF-only tokens typically originate from vector figure axis labels embedded as PNG in DOCX)."
     )
 
-    # 4. Strict raw LaTeX leakage gate
+    # Hard numeric parity gates: 0% numeric match or severely divergent prose/table numbers must NEVER pass!
+    if len(docx_prose_nums) >= 2 and results["prose_numeric_precision_pct"] < 60.0:
+        results["passed"] = False
+        results["findings"].append(
+            f"CRITICAL: DOCX prose numeric precision vs PDF below gate "
+            f"({results['prose_numeric_precision_pct']:.2f}% < 60.0%; {len(prose_matched_pdf)}/{len(docx_prose_nums)} matched)"
+        )
+    if len(docx_table_nums) >= 2 and results["table_numeric_precision_pct"] < 60.0:
+        results["passed"] = False
+        results["findings"].append(
+            f"CRITICAL: DOCX table numeric precision vs PDF below gate "
+            f"({results['table_numeric_precision_pct']:.2f}% < 60.0%; {len(table_matched_pdf)}/{len(docx_table_nums)} matched)"
+        )
+    if len(pdf_nums) >= 2 and results["numeric_parity_pct"] == 0.0:
+        results["passed"] = False
+        results["findings"].append(
+            f"CRITICAL: 0.0% numeric parity between PDF ({len(pdf_nums)} numeric tokens) and DOCX ({len(docx_nums)} tokens)"
+        )
+
+    # 4. Strict raw LaTeX leakage gate (scan body + footnotes + endnotes + headers + footers)
+    scan_text_full = docx_data["text"] + ("\n" + docx_data["aux_text"] if docx_data.get("aux_text") else "")
     leaked_patterns = [
         r"\\textbf\{",
         r"\\textit\{",
@@ -461,12 +570,12 @@ def audit_pdf_docx_parity(
         r"\b(?:NavyBlue|TealBlue|ForestGreen|DarkOrchid|Maroon|oupblue|ajhgteal|gmteal|gmnavy)!\d+",
     ]
     for pat in leaked_patterns:
-        matches = re.findall(pat, docx_data["text"])
+        matches = re.findall(pat, scan_text_full)
         if matches:
             results["leaked_latex_tokens"].append((pat, len(matches)))
 
     # Also detect leaked \twocolumn[...] opening bracket smashed onto uppercase journal banner
-    twocol_leaks = re.findall(r"(?:^\s*\[\s+[A-Z]{3,}|\[\s{2,}[A-Z]{3,})", docx_data["text"], re.MULTILINE)
+    twocol_leaks = re.findall(r"(?:^\s*\[\s+[A-Z]{3,}|\[\s{2,}[A-Z]{3,})", scan_text_full, re.MULTILINE)
     if twocol_leaks:
         results["leaked_latex_tokens"].append((r"\[\s{2,}[A-Z]{3,}", len(twocol_leaks)))
 
@@ -478,10 +587,10 @@ def audit_pdf_docx_parity(
     # 5. Strict unresolved citation/cross-reference marker gate
     unresolved_bracket = re.findall(
         r"\[(?:ch|chap|chapter|sec|subsec|subsubsec|fig|figure|tab|table|eq|eqn|equation|app|appendix|lst|listing|ref):[A-Za-z0-9_:\-]+\]",
-        docx_data["text"],
+        scan_text_full,
     )
-    unresolved_qmark = re.findall(r"\b(?:Figure|Table|Section|Chapter|Appendix|Equation|Listing)\s+\?\?", docx_data["text"])
-    unresolved_eq_qmark = re.findall(r"\(\?\?\)", docx_data["text"])
+    unresolved_qmark = re.findall(r"\b(?:Figure|Table|Section|Chapter|Appendix|Equation|Listing)\s+\?\?", scan_text_full)
+    unresolved_eq_qmark = re.findall(r"\(\?\?\)", scan_text_full)
     unresolved = sorted(set(unresolved_bracket + unresolved_qmark + unresolved_eq_qmark))
     if unresolved:
         results["unresolved_markers"] = unresolved[:20]

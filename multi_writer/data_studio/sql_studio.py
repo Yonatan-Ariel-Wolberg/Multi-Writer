@@ -34,6 +34,7 @@ import os
 import pathlib
 import re
 import sqlite3
+import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -70,6 +71,86 @@ _READ_ONLY_ALLOWED_ACTIONS = frozenset({
     _SQLITE_RECURSIVE,
 })
 _IDENT_CLEAN_RE = re.compile(r"[^A-Za-z0-9_]+")
+_SQLITE_INT64_MIN = -(1 << 63)
+_SQLITE_INT64_MAX = (1 << 63) - 1
+_DUCKDB_BLOCKED_SQL_RE = re.compile(
+    r"\b(?:COPY|ATTACH|DETACH|INSTALL|LOAD|EXPORT|IMPORT|PRAGMA|SET|CALL|"
+    r"CREATE|DROP|INSERT|UPDATE|DELETE|ALTER|TRUNCATE|VACUUM|REPLACE|"
+    r"READ_CSV|READ_CSV_AUTO|READ_JSON|READ_JSON_AUTO|READ_TEXT|READ_BLOB|"
+    r"READ_PARQUET|PARQUET_SCAN|GLOB|HTTPFS)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip_sql_strings_and_comments(sql: str) -> str:
+    """Replaces SQL string literals and comments with spaces for safe statement inspection."""
+    out: List[str] = []
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            i += 2
+            while i < n and sql[i] != "\n":
+                i += 1
+            out.append(" ")
+            continue
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (sql[i] == "*" and sql[i + 1] == "/"):
+                i += 1
+            i = min(n, i + 2)
+            out.append(" ")
+            continue
+        if ch in ("'", '"'):
+            q = ch
+            i += 1
+            while i < n:
+                if sql[i] == q:
+                    if i + 1 < n and sql[i + 1] == q:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _coerce_finite_int(raw: Any, default: int, *, min_val: int = 1, max_val: Optional[int] = None, label: str = "value") -> int:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} must be a finite integer, not bool")
+    try:
+        fv = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a finite integer: {raw!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{label} must be finite, got {raw!r}")
+    iv = int(fv)
+    if iv < min_val:
+        iv = min_val
+    if max_val is not None and iv > max_val:
+        iv = max_val
+    return iv
+
+
+def _coerce_finite_float(raw: Any, default: float, *, min_val: float = 0.01, max_val: float = 300.0, label: str = "value") -> float:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} must be a finite float, not bool")
+    try:
+        fv = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a finite float: {raw!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{label} must be finite, got {raw!r}")
+    return max(min_val, min(max_val, fv))
 
 
 def _quote_ident(name: str) -> str:
@@ -102,11 +183,13 @@ class OfflineSqlEngine:
         db_path: Optional[str] = None,
     ) -> None:
         self.read_only: bool = bool(read_only)
-        self.timeout_sec: float = max(0.01, float(timeout_sec))
-        self.max_rows: int = max(1, int(max_rows))
+        self.timeout_sec: float = _coerce_finite_float(timeout_sec, 10.0, min_val=0.01, max_val=300.0, label="timeout_sec")
+        self.max_rows: int = _coerce_finite_int(max_rows, 10000, min_val=1, max_val=1_000_000, label="max_rows")
         self._closed: bool = False
+        self._lock = threading.RLock()
         self._attached_dbs: Dict[str, Dict[str, Any]] = {}
         self._registered_datasets: Dict[str, TabularDataset] = {}
+        self._authorizer_mode: str = "off"  # "off" | "ro" | "rw_sandbox"
         self._enforce_authorizer: bool = False
 
         # URI-enabled private in-memory database allows ATTACH DATABASE 'file:...?mode=ro'
@@ -144,10 +227,12 @@ class OfflineSqlEngine:
 
     def set_read_only(self, read_only: bool) -> None:
         """Toggles default query-only enforcement (read-only attached DBs remain VFS mode=ro)."""
-        conn = self._ensure_open()
-        self.read_only = bool(read_only)
-        self._enforce_authorizer = False
-        conn.execute(f"PRAGMA query_only = {'ON' if self.read_only else 'OFF'}")
+        with self._lock:
+            conn = self._ensure_open()
+            self.read_only = bool(read_only)
+            self._authorizer_mode = "off"
+            self._enforce_authorizer = False
+            conn.execute(f"PRAGMA query_only = {'ON' if self.read_only else 'OFF'}")
 
     def attach_sqlite_db(
         self,
@@ -160,62 +245,65 @@ class OfflineSqlEngine:
         When ``read_only=True`` (the strict default), opens via SQLite URI
         ``?mode=ro`` AND keeps ``PRAGMA query_only = ON``.
         """
-        conn = self._ensure_open()
-        if not path or not os.path.isfile(path):
-            raise FileNotFoundError(f"SQLite database not found: {path}")
+        with self._lock:
+            conn = self._ensure_open()
+            if not path or not os.path.isfile(path):
+                raise FileNotFoundError(f"SQLite database not found: {path}")
 
-        abs_path = os.path.abspath(path)
-        stem = os.path.splitext(os.path.basename(abs_path))[0]
-        base_alias = _sanitize_sql_name(alias or stem, prefix="db")
-        final_alias = base_alias
-        idx = 2
-        while final_alias in self._attached_dbs or final_alias.lower() in ("main", "temp"):
-            final_alias = f"{base_alias}_{idx}"
-            idx += 1
+            abs_path = os.path.abspath(path)
+            stem = os.path.splitext(os.path.basename(abs_path))[0]
+            base_alias = _sanitize_sql_name(alias or stem, prefix="db")
+            final_alias = base_alias
+            idx = 2
+            while final_alias in self._attached_dbs or final_alias.lower() in ("main", "temp"):
+                final_alias = f"{base_alias}_{idx}"
+                idx += 1
 
-        uri_base = pathlib.Path(abs_path).as_uri()
-        self._enforce_authorizer = False
-        try:
-            conn.execute("PRAGMA query_only = OFF")
-            if read_only:
-                try:
-                    conn.execute(f"ATTACH DATABASE ? AS {_quote_ident(final_alias)}", (uri_base + "?mode=ro",))
-                except sqlite3.Error as exc:
-                    log_suppressed(
-                        _logger,
-                        f"Standard mode=ro attach failed for {abs_path}; retrying immutable=1",
-                        exc,
-                    )
-                    conn.execute(
-                        f"ATTACH DATABASE ? AS {_quote_ident(final_alias)}",
-                        (uri_base + "?mode=ro&immutable=1",),
-                    )
-            else:
-                conn.execute(f"ATTACH DATABASE ? AS {_quote_ident(final_alias)}", (uri_base + "?mode=rw",))
-        finally:
-            if self.read_only or read_only:
-                conn.execute("PRAGMA query_only = ON")
+            uri_base = pathlib.Path(abs_path).as_uri()
+            self._authorizer_mode = "off"
+            self._enforce_authorizer = False
+            try:
+                conn.execute("PRAGMA query_only = OFF")
+                if read_only:
+                    try:
+                        conn.execute(f"ATTACH DATABASE ? AS {_quote_ident(final_alias)}", (uri_base + "?mode=ro",))
+                    except sqlite3.Error as exc:
+                        log_suppressed(
+                            _logger,
+                            f"Standard mode=ro attach failed for {abs_path}; retrying immutable=1",
+                            exc,
+                        )
+                        conn.execute(
+                            f"ATTACH DATABASE ? AS {_quote_ident(final_alias)}",
+                            (uri_base + "?mode=ro&immutable=1",),
+                        )
+                else:
+                    conn.execute(f"ATTACH DATABASE ? AS {_quote_ident(final_alias)}", (uri_base + "?mode=rw",))
+            finally:
+                conn.execute(f"PRAGMA query_only = {'ON' if self.read_only else 'OFF'}")
 
-        self._attached_dbs[final_alias] = {
-            "path": abs_path,
-            "read_only": bool(read_only),
-        }
-        return final_alias
+            self._attached_dbs[final_alias] = {
+                "path": abs_path,
+                "read_only": bool(read_only),
+            }
+            return final_alias
 
     def detach_sqlite_db(self, alias: str) -> bool:
         """Detaches a previously attached external SQLite database."""
-        conn = self._ensure_open()
-        if alias not in self._attached_dbs:
-            return False
-        self._enforce_authorizer = False
-        try:
-            conn.execute("PRAGMA query_only = OFF")
-            conn.execute(f"DETACH DATABASE {_quote_ident(alias)}")
-            self._attached_dbs.pop(alias, None)
-            return True
-        finally:
-            if self.read_only:
-                conn.execute("PRAGMA query_only = ON")
+        with self._lock:
+            conn = self._ensure_open()
+            if alias not in self._attached_dbs:
+                return False
+            self._authorizer_mode = "off"
+            self._enforce_authorizer = False
+            try:
+                conn.execute("PRAGMA query_only = OFF")
+                conn.execute(f"DETACH DATABASE {_quote_ident(alias)}")
+                self._attached_dbs.pop(alias, None)
+                return True
+            finally:
+                if self.read_only:
+                    conn.execute("PRAGMA query_only = ON")
 
     @staticmethod
     def _infer_sqlite_affinity(dataset: TabularDataset, col_idx: int, col_name: str) -> str:
@@ -234,13 +322,15 @@ class OfflineSqlEngine:
             if TabularDataset._is_missing_value(v) or isinstance(v, bool):
                 continue
             if isinstance(v, int):
+                if v < _SQLITE_INT64_MIN or v > _SQLITE_INT64_MAX:
+                    return "TEXT"
                 has_val = True
                 continue
             if isinstance(v, float):
                 if not math.isfinite(v):
                     continue
                 has_val = True
-                if not v.is_integer():
+                if not v.is_integer() or v < _SQLITE_INT64_MIN or v > _SQLITE_INT64_MAX:
                     all_ints = False
                     break
                 continue
@@ -254,6 +344,9 @@ class OfflineSqlEngine:
                     if "." in s or "e" in s.lower() or not fv.is_integer():
                         all_ints = False
                         break
+                    iv = int(s)
+                    if iv < _SQLITE_INT64_MIN or iv > _SQLITE_INT64_MAX:
+                        return "TEXT"
                 except ValueError:
                     all_ints = False
                     break
@@ -267,10 +360,13 @@ class OfflineSqlEngine:
             return 1 if val else 0
         if affinity == "INTEGER":
             if isinstance(val, int):
-                return val
+                return val if (_SQLITE_INT64_MIN <= val <= _SQLITE_INT64_MAX) else str(val)
             fv = TabularDataset._to_float_or_none(val)
             if fv is not None:
-                return int(round(fv)) if fv.is_integer() else fv
+                if fv.is_integer():
+                    iv = int(round(fv))
+                    return iv if (_SQLITE_INT64_MIN <= iv <= _SQLITE_INT64_MAX) else str(iv)
+                return fv
             return str(val)
         if affinity == "REAL":
             fv = TabularDataset._to_float_or_none(val)
@@ -316,23 +412,25 @@ class OfflineSqlEngine:
                 vals.append(self._coerce_cell_for_sqlite(raw_v, aff))
             rows_prepared.append(tuple(vals))
 
-        self._enforce_authorizer = False
-        try:
-            conn.execute("PRAGMA query_only = OFF")
-            conn.execute(f"DROP TABLE IF EXISTS main.{q_table}")
-            conn.execute(f"CREATE TABLE main.{q_table} ({col_defs})")
-            if rows_prepared:
-                conn.executemany(
-                    f"INSERT INTO main.{q_table} VALUES ({placeholders})",
-                    rows_prepared,
-                )
-            conn.commit()
-        finally:
-            if self.read_only:
-                conn.execute("PRAGMA query_only = ON")
+        with self._lock:
+            self._authorizer_mode = "off"
+            self._enforce_authorizer = False
+            try:
+                conn.execute("PRAGMA query_only = OFF")
+                conn.execute(f"DROP TABLE IF EXISTS main.{q_table}")
+                conn.execute(f"CREATE TABLE main.{q_table} ({col_defs})")
+                if rows_prepared:
+                    conn.executemany(
+                        f"INSERT INTO main.{q_table} VALUES ({placeholders})",
+                        rows_prepared,
+                    )
+                conn.commit()
+            finally:
+                if self.read_only:
+                    conn.execute("PRAGMA query_only = ON")
 
-        self._registered_datasets[table_name] = dataset
-        return table_name
+            self._registered_datasets[table_name] = dataset
+            return table_name
 
     def sync_datasets(self, datasets: Dict[str, TabularDataset]) -> List[str]:
         """Registers all provided datasets into in-memory SQLite tables."""
@@ -361,8 +459,29 @@ class OfflineSqlEngine:
 
     def _build_readonly_authorizer(self):
         def _authorizer(action: int, arg1: Any, arg2: Any, dbname: Any, source: Any) -> int:
-            if not self._enforce_authorizer:
+            mode = self._authorizer_mode
+            if mode == "off" and not self._enforce_authorizer:
                 return sqlite3.SQLITE_OK
+
+            # Always block SQL-level ATTACH / DETACH and load_extension even in RW sandbox mode
+            # so queries cannot create/modify arbitrary SQLite files anywhere on disk.
+            if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
+                return sqlite3.SQLITE_DENY
+            if action == sqlite3.SQLITE_FUNCTION and str(arg2 or "").strip().lower() == "load_extension":
+                return sqlite3.SQLITE_DENY
+
+            if mode == "rw_sandbox":
+                if action == sqlite3.SQLITE_PRAGMA:
+                    pragma_name = str(arg1 or "").strip().lower()
+                    if pragma_name in ("writable_schema", "query_only"):
+                        return sqlite3.SQLITE_DENY
+                # Respect per-database read-only flag on individually attached DBs
+                if dbname and dbname in self._attached_dbs and self._attached_dbs[dbname].get("read_only"):
+                    if action not in _READ_ONLY_ALLOWED_ACTIONS:
+                        return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            # Strict Read-Only mode ("ro")
             if action in _READ_ONLY_ALLOWED_ACTIONS:
                 return sqlite3.SQLITE_OK
             if action == sqlite3.SQLITE_PRAGMA:
@@ -394,93 +513,122 @@ class OfflineSqlEngine:
         Executes a SQL query with progress-handler timeout enforcement, row-cap
         truncation, and strict read-only protection when enabled.
         """
-        conn = self._ensure_open()
-        query = str(sql or "").strip()
-        if not query:
-            return {
-                "ok": False,
-                "columns": [],
-                "rows": [],
-                "row_count": 0,
-                "truncated": False,
-                "elapsed_ms": 0.0,
-                "error": "SQL query is empty.",
-                "dataset": None,
-            }
+        with self._lock:
+            conn = self._ensure_open()
+            query = str(sql or "").strip()
+            if not query:
+                return {
+                    "ok": False,
+                    "columns": [],
+                    "rows": [],
+                    "row_count": 0,
+                    "truncated": False,
+                    "elapsed_ms": 0.0,
+                    "error": "SQL query is empty.",
+                    "dataset": None,
+                }
 
-        eff_timeout = max(0.01, float(self.timeout_sec if timeout_sec is None else timeout_sec))
-        eff_max_rows = max(1, int(self.max_rows if max_rows is None else max_rows))
-        enforce_ro = self._has_any_readonly_lock()
-
-        start_t = time.perf_counter()
-        deadline = time.monotonic() + eff_timeout
-        timed_out = [False]
-
-        def _progress_handler() -> int:
-            if time.monotonic() > deadline:
-                timed_out[0] = True
-                return 1
-            return 0
-
-        self._enforce_authorizer = False
-        conn.execute(f"PRAGMA query_only = {'ON' if enforce_ro else 'OFF'}")
-        self._enforce_authorizer = enforce_ro
-        conn.set_progress_handler(_progress_handler, 1000)
-
-        try:
-            cur = conn.cursor()
-            if params is not None:
-                cur.execute(query, params)
-            else:
-                cur.execute(query)
-
-            columns = [desc[0] for desc in (cur.description or [])]
-            truncated = False
-            rows: List[List[Any]] = []
-            if columns:
-                fetched = cur.fetchmany(eff_max_rows + 1)
-                if len(fetched) > eff_max_rows:
-                    truncated = True
-                    fetched = fetched[:eff_max_rows]
-                rows = [list(r) for r in fetched]
-            elif not enforce_ro:
-                conn.commit()
-
-            elapsed_ms = (time.perf_counter() - start_t) * 1000.0
-            result_ds = TabularDataset("SQL_Result", columns, rows) if columns else None
-            return {
-                "ok": True,
-                "columns": columns,
-                "rows": rows,
-                "row_count": len(rows),
-                "truncated": truncated,
-                "elapsed_ms": round(elapsed_ms, 3),
-                "error": None,
-                "dataset": result_ds,
-            }
-        except sqlite3.Error as exc:
-            elapsed_ms = (time.perf_counter() - start_t) * 1000.0
-            if timed_out[0]:
-                err_msg = f"Query timed out after {eff_timeout:.2f}s."
-            else:
-                err_msg = str(exc)
-            log_suppressed(_logger, "SQL query execution failed", exc)
-            return {
-                "ok": False,
-                "columns": [],
-                "rows": [],
-                "row_count": 0,
-                "truncated": False,
-                "elapsed_ms": round(elapsed_ms, 3),
-                "error": err_msg,
-                "dataset": None,
-            }
-        finally:
-            self._enforce_authorizer = False
             try:
-                conn.set_progress_handler(None, 0)
-            except sqlite3.Error as exc:
-                log_suppressed(_logger, "SQLite handler cleanup warning", exc)
+                eff_timeout = _coerce_finite_float(
+                    self.timeout_sec if timeout_sec is None else timeout_sec,
+                    self.timeout_sec,
+                    min_val=0.01,
+                    max_val=300.0,
+                    label="timeout_sec",
+                )
+                eff_max_rows = _coerce_finite_int(
+                    self.max_rows if max_rows is None else max_rows,
+                    self.max_rows,
+                    min_val=1,
+                    max_val=1_000_000,
+                    label="max_rows",
+                )
+            except ValueError as exc:
+                return {
+                    "ok": False,
+                    "columns": [],
+                    "rows": [],
+                    "row_count": 0,
+                    "truncated": False,
+                    "elapsed_ms": 0.0,
+                    "error": str(exc),
+                    "dataset": None,
+                }
+
+            enforce_ro = self._has_any_readonly_lock()
+
+            start_t = time.perf_counter()
+            deadline = time.monotonic() + eff_timeout
+            timed_out = [False]
+
+            def _progress_handler() -> int:
+                if time.monotonic() > deadline:
+                    timed_out[0] = True
+                    return 1
+                return 0
+
+            self._authorizer_mode = "off"
+            self._enforce_authorizer = False
+            conn.execute(f"PRAGMA query_only = {'ON' if enforce_ro else 'OFF'}")
+            self._authorizer_mode = "ro" if enforce_ro else "rw_sandbox"
+            self._enforce_authorizer = enforce_ro
+            conn.set_progress_handler(_progress_handler, 1000)
+
+            try:
+                cur = conn.cursor()
+                if params is not None:
+                    cur.execute(query, params)
+                else:
+                    cur.execute(query)
+
+                columns = [desc[0] for desc in (cur.description or [])]
+                truncated = False
+                rows: List[List[Any]] = []
+                if columns:
+                    fetched = cur.fetchmany(eff_max_rows + 1)
+                    if len(fetched) > eff_max_rows:
+                        truncated = True
+                        fetched = fetched[:eff_max_rows]
+                    rows = [list(r) for r in fetched]
+                elif not enforce_ro:
+                    conn.commit()
+
+                elapsed_ms = (time.perf_counter() - start_t) * 1000.0
+                result_ds = TabularDataset("SQL_Result", columns, rows) if columns else None
+                return {
+                    "ok": True,
+                    "columns": columns,
+                    "rows": rows,
+                    "row_count": len(rows),
+                    "truncated": truncated,
+                    "elapsed_ms": round(elapsed_ms, 3),
+                    "error": None,
+                    "dataset": result_ds,
+                }
+            except (sqlite3.Error, sqlite3.Warning) as exc:
+                elapsed_ms = (time.perf_counter() - start_t) * 1000.0
+                if timed_out[0]:
+                    err_msg = f"Query timed out after {eff_timeout:.2f}s."
+                else:
+                    err_msg = str(exc)
+                log_suppressed(_logger, "SQL query execution failed", exc)
+                return {
+                    "ok": False,
+                    "columns": [],
+                    "rows": [],
+                    "row_count": 0,
+                    "truncated": False,
+                    "elapsed_ms": round(elapsed_ms, 3),
+                    "error": err_msg,
+                    "dataset": None,
+                }
+            finally:
+                self._authorizer_mode = "off"
+                self._enforce_authorizer = False
+                try:
+                    conn.set_progress_handler(None, 0)
+                except sqlite3.Error as exc:
+                    log_suppressed(_logger, "SQLite handler cleanup warning", exc)
 
     def execute_query_paged(
         self,
@@ -495,9 +643,32 @@ class OfflineSqlEngine:
         and a ``has_more`` lookahead probe (``LIMIT page_size + 1``) so 1M-row SQLite
         databases browse smoothly without exhausting RAM. Preserves strict read-only lock.
         """
-        eff_page = max(1, int(page or 1))
-        eff_page_size = max(1, min(100000, int(page_size or 500)))
-        eff_timeout = max(0.01, float(timeout_sec if timeout_sec is not None else self.timeout_sec))
+        try:
+            eff_page = _coerce_finite_int(page, 1, min_val=1, max_val=10_000_000, label="page")
+            eff_page_size = _coerce_finite_int(page_size, 500, min_val=1, max_val=100000, label="page_size")
+            eff_timeout = _coerce_finite_float(
+                self.timeout_sec if timeout_sec is None else timeout_sec,
+                self.timeout_sec,
+                min_val=0.01,
+                max_val=300.0,
+                label="timeout_sec",
+            )
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "page": 1,
+                "page_size": 500,
+                "offset": 0,
+                "has_more": False,
+                "has_prev": False,
+                "truncated": False,
+                "elapsed_ms": 0.0,
+                "error": str(exc),
+                "dataset": None,
+            }
         offset = (eff_page - 1) * eff_page_size
 
         raw_sql = str(sql or "").strip()
@@ -534,8 +705,9 @@ class OfflineSqlEngine:
             res["has_prev"] = eff_page > 1
             return res
 
+        # Put newlines around stripped_sql so a trailing `-- comment` cannot comment out `)`!
         paged_sql = (
-            f"SELECT * FROM ({stripped_sql}) AS _mw_paged_sub "
+            f"SELECT * FROM (\n{stripped_sql}\n) AS _mw_paged_sub "
             f"LIMIT {eff_page_size + 1} OFFSET {offset}"
         )
         res = self.execute_query(
@@ -597,7 +769,8 @@ class OfflineSqlEngine:
         clean = str(sql or "").strip()
         if not clean:
             return self.execute_query("")
-        if not clean.upper().startswith("EXPLAIN"):
+        lead_check = re.sub(r"^(?:\s*(?:--[^\n]*\n|/\*[\s\S]*?\*/))+", "", clean).lstrip()
+        if not lead_check.upper().startswith("EXPLAIN"):
             clean = f"EXPLAIN QUERY PLAN {clean}"
         return self.execute_query(clean, timeout_sec=timeout_sec)
 
@@ -737,17 +910,93 @@ def attach_parquet_duckdb(
             "error": msg,
         }
 
-    eff_limit = max(1, int(max_rows or 5000))
+    try:
+        eff_limit = _coerce_finite_int(max_rows, 5000, min_val=1, max_val=100_000, label="max_rows")
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "available": True,
+            "engine": "duckdb",
+            "table_name": safe_tbl,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "dataset": None,
+            "message": str(exc),
+            "error": str(exc),
+        }
+
+    # Strictly validate custom DuckDB queries BEFORE opening DuckDB to block COPY TO,
+    # ATTACH, INSTALL, LOAD, multi-statement injection, and external file/network access.
+    user_query = str(query).strip() if query and str(query).strip() else ""
+    if user_query:
+        unquoted = _strip_sql_strings_and_comments(user_query).strip().rstrip(";").strip()
+        if ";" in unquoted:
+            err = "DuckDB sandbox blocks multi-statement SQL queries."
+            return {
+                "ok": False,
+                "available": True,
+                "engine": "duckdb",
+                "table_name": safe_tbl,
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "dataset": None,
+                "message": err,
+                "error": err,
+            }
+        lead_verb = unquoted.split(None, 1)[0].upper() if unquoted else ""
+        if lead_verb not in ("SELECT", "WITH", "EXPLAIN", "DESCRIBE", "SUMMARIZE"):
+            err = f"DuckDB sandbox permits read-only SELECT/WITH/EXPLAIN queries only (blocked: {lead_verb!r})."
+            return {
+                "ok": False,
+                "available": True,
+                "engine": "duckdb",
+                "table_name": safe_tbl,
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "dataset": None,
+                "message": err,
+                "error": err,
+            }
+        blocked = _DUCKDB_BLOCKED_SQL_RE.search(unquoted)
+        if blocked:
+            err = f"DuckDB sandbox blocked forbidden operation/keyword: {blocked.group(0).upper()}"
+            return {
+                "ok": False,
+                "available": True,
+                "engine": "duckdb",
+                "table_name": safe_tbl,
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "dataset": None,
+                "message": err,
+                "error": err,
+            }
+
     start_t = time.perf_counter()
     con = None
     try:
         con = duckdb.connect(database=":memory:")
-        if query and str(query).strip():
+        if user_query:
+            # Materialize the bounded Parquet slice into an in-memory TEMP TABLE first,
+            # then disable external access and extension loading before executing user SQL!
             con.execute(
-                f"CREATE TEMP VIEW {_quote_ident(safe_tbl)} AS SELECT * FROM read_parquet(?)",
+                f"CREATE TEMP TABLE {_quote_ident(safe_tbl)} AS SELECT * FROM read_parquet(?) LIMIT {eff_limit}",
                 [abs_path],
             )
-            cur = con.execute(str(query).strip())
+            for lock_stmt in (
+                "SET enable_external_access = false",
+                "SET allow_community_extensions = false",
+                "SET allow_unsigned_extensions = false",
+            ):
+                try:
+                    con.execute(lock_stmt)
+                except Exception as lock_exc:
+                    log_suppressed(_logger, f"DuckDB sandbox setting skipped ({lock_stmt})", lock_exc)
+            cur = con.execute(user_query)
         else:
             cur = con.execute(
                 f"SELECT * FROM read_parquet(?) LIMIT {eff_limit}",

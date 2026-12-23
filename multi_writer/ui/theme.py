@@ -27,7 +27,10 @@ Key Invariants & Design Notes:
       `DARK_THEME`, `LIGHT_THEME`, and every semantic QSS object selector.
 """
 
+import getpass
 import os
+import re
+import stat
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -159,28 +162,93 @@ def get_theme_tokens(dark: bool = True, mode: Optional[str] = None) -> Dict[str,
     return dict(_TOKENS_BY_MODE[key])
 
 
+_PRIVATE_QSS_ICON_DIR: Optional[str] = None
+
+
+def _get_private_qss_icon_dir() -> str:
+    """
+    Return a user-private (`0o700`), UID-scoped temporary directory for cached
+    QSS SVG icons, immune to shared `/tmp/multi_writer_qss_icons` symlink
+    pre-creation and cross-user overwrite attacks.
+    """
+    global _PRIVATE_QSS_ICON_DIR
+    if _PRIVATE_QSS_ICON_DIR and os.path.isdir(_PRIVATE_QSS_ICON_DIR) and not os.path.islink(_PRIVATE_QSS_ICON_DIR):
+        return _PRIVATE_QSS_ICON_DIR
+
+    if hasattr(os, "getuid"):
+        owner_tag = f"uid{os.getuid()}"
+    else:
+        raw_user = os.environ.get("USERNAME") or getpass.getuser() or "user"
+        owner_tag = re.sub(r"[^A-Za-z0-9_-]+", "_", raw_user)[:32] or "user"
+
+    candidate = os.path.join(tempfile.gettempdir(), f"multi_writer_qss_icons_{owner_tag}")
+    use_mkdtemp = False
+
+    if os.path.lexists(candidate):
+        if os.path.islink(candidate) or not os.path.isdir(candidate):
+            use_mkdtemp = True
+        elif hasattr(os, "getuid"):
+            try:
+                st = os.lstat(candidate)
+                if st.st_uid != os.getuid():
+                    use_mkdtemp = True
+            except OSError:
+                use_mkdtemp = True
+
+    if use_mkdtemp:
+        icon_dir = tempfile.mkdtemp(prefix=f"multi_writer_qss_icons_{owner_tag}_")
+    else:
+        os.makedirs(candidate, mode=0o700, exist_ok=True)
+        icon_dir = candidate
+
+    if os.name == "posix":
+        try:
+            os.chmod(icon_dir, 0o700)
+        except OSError as exc:
+            log_suppressed(_logger, f"Could not enforce 0o700 permissions on {icon_dir}", exc)
+
+    _PRIVATE_QSS_ICON_DIR = icon_dir
+    return icon_dir
+
+
 def _ensure_qss_svg_icon(name: str, svg_markup: str) -> str:
     """
-    Materializes a tiny vector SVG indicator icon in the system temp cache and
-    returns a forward-slash `url(...)` string usable in Qt6 QSS, or empty string
-    if temp storage is read-only.
+    Materializes a tiny vector SVG indicator icon in a user-private (`0o700`)
+    UID-scoped temp cache and returns a forward-slash `url(...)` string usable
+    in Qt6 QSS, or empty string if temp storage is read-only.
     """
     try:
-        icon_dir = os.path.join(tempfile.gettempdir(), "multi_writer_qss_icons")
-        os.makedirs(icon_dir, exist_ok=True)
-        path = os.path.join(icon_dir, f"{name}.svg")
-        if not os.path.isfile(path):
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(svg_markup)
-        else:
+        safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", str(name or "icon")).strip("_") or "icon"
+        icon_dir = _get_private_qss_icon_dir()
+        path = os.path.join(icon_dir, f"{safe_name}.svg")
+        if os.path.islink(path):
+            log_suppressed(_logger, f"Refusing to overwrite symlinked QSS icon {path}", PermissionError("symlink"))
+            return ""
+        needs_write = True
+        if os.path.isfile(path):
             try:
                 with open(path, "r", encoding="utf-8") as fh:
-                    existing = fh.read()
-                if existing != svg_markup:
-                    with open(path, "w", encoding="utf-8") as fh:
-                        fh.write(svg_markup)
+                    if fh.read() == svg_markup:
+                        needs_write = False
             except OSError as exc:
                 log_suppressed(_logger, f"Could not verify cached QSS icon {path}", exc)
+        if needs_write:
+            tmp_fd, tmp_path = tempfile.mkstemp(prefix=f".{safe_name}_", suffix=".tmp", dir=icon_dir)
+            try:
+                with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:
+                    fh.write(svg_markup)
+                if os.name == "posix":
+                    try:
+                        os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
+                    except OSError as exc:
+                        log_suppressed(_logger, f"Could not chmod temp QSS icon {tmp_path}", exc)
+                os.replace(tmp_path, path)
+            except OSError:
+                try:
+                    os.unlink(tmp_path)
+                except OSError as cleanup_exc:
+                    log_suppressed(_logger, f"Could not remove temp QSS icon {tmp_path}", cleanup_exc)
+                raise
         posix_path = path.replace("\\", "/")
         return f'url("{posix_path}")'
     except OSError as exc:

@@ -159,8 +159,8 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertIn(token, self.html, f"Missing light-default/preview token in docs/index.html: {token}")
 
     def test_service_worker_v3_and_network_first_html(self):
-        self.assertIn("multiwriter-v3", self.sw)
-        self.assertNotIn("multiwriter-v2", self.sw)
+        self.assertIn("multiwriter-v4", self.sw)
+        self.assertNotIn("multiwriter-v3", self.sw)
         self.assertIn("event.request.mode === 'navigate'", self.sw)
         self.assertIn("text/html", self.sw)
         self.assertIn("fetch(event.request)", self.sw)
@@ -6025,7 +6025,6 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-69"',
             'id="test-row-70"',
             'id="test-row-71"',
-            "Ready to run 71 comprehensive architectural verification tests",
             "function normalizeProjectRelPath(",
             "function routeProjectFileExtension(",
             "function buildProjectFilesTreeHtml(",
@@ -6041,12 +6040,20 @@ class TestWebDiskIO(unittest.TestCase):
         ):
             self.assertIn(token, self.html, f"Missing Wave M2 token in docs/index.html: {token}")
 
+        self.assertRegex(
+            self.html,
+            r"Ready to run \d+ comprehensive architectural verification tests",
+            "Missing diagnostic test summary count in docs/index.html",
+        )
         test_row_ids = sorted(
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
-        self.assertGreaterEqual(len(test_row_ids), 69, f"Expected >= 69 #test-suite rows, got {len(test_row_ids)}")
-        self.assertEqual(test_row_ids, list(range(1, 72)), "Expected exact 71 #test-suite rows (1..71)")
+        self.assertGreaterEqual(len(test_row_ids), 71, f"Expected >= 71 #test-suite rows, got {len(test_row_ids)}")
+        self.assertTrue(
+            set(range(1, 72)).issubset(set(test_row_ids)),
+            f"Expected #test-suite rows 1..71 to be present, got {test_row_ids}",
+        )
 
         # Verify CI registration & ZERO `python3 ` calls
         ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")

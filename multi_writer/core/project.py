@@ -37,7 +37,7 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from .logging_utils import get_logger, log_suppressed
-from .recovery import atomic_write
+from .recovery import WAL_JOURNAL_FILENAME, atomic_write, recover_project_wal
 from .security import PathSecurity, IntegrityAuditor
 
 _logger = get_logger("core.project")
@@ -660,35 +660,41 @@ class MultiWriterProject:
                 "Pass force_overwrite=True to overwrite explicitly."
             )
 
-        os.makedirs(self.docs_dir, exist_ok=True)
-        os.makedirs(self.snapshots_dir, exist_ok=True)
-        os.makedirs(self.assets_dir, exist_ok=True)
-
-        self.title = title
-        self.items = {}
-        self.root_item_ids = []
-        self._deleted_item_ids.clear()
-        self._text_hash_cache.clear()
-        self._dirty_docs.clear()
-        self._dirty = True
-
-        if template == "novel":
-            self._setup_novel_template()
-        elif template == "academic":
-            self._setup_academic_template()
-        elif template in ("empty", "none"):
-            pass
-        else:
-            from .template_library import TemplateLibrary
-
-            lib_template = TemplateLibrary.get_template(template) if isinstance(template, str) else None
-            if lib_template is not None:
-                self._setup_from_library_template(lib_template)
-            else:
-                self._setup_blank_template()
-
-        self.save(force=True)
+        os.makedirs(self.root_dir, exist_ok=True)
         self.acquire_lock(force=force_overwrite)
+        try:
+            os.makedirs(self.docs_dir, exist_ok=True)
+            os.makedirs(self.snapshots_dir, exist_ok=True)
+            os.makedirs(self.assets_dir, exist_ok=True)
+
+            self.title = title
+            self.items = {}
+            self.root_item_ids = []
+            self._deleted_item_ids.clear()
+            self._text_hash_cache.clear()
+            self._dirty_docs.clear()
+            self.last_conflicts.clear()
+            self._dirty = True
+
+            if template == "novel":
+                self._setup_novel_template()
+            elif template == "academic":
+                self._setup_academic_template()
+            elif template in ("empty", "none"):
+                pass
+            else:
+                from .template_library import TemplateLibrary
+
+                lib_template = TemplateLibrary.get_template(template) if isinstance(template, str) else None
+                if lib_template is not None:
+                    self._setup_from_library_template(lib_template)
+                else:
+                    self._setup_blank_template()
+
+            self.save(force=True)
+        except Exception:
+            self.release_lock()
+            raise
 
     def _setup_from_library_template(self, doc_template: Any) -> None:
         """
@@ -1072,12 +1078,26 @@ class MultiWriterProject:
         primary_item.updated_at = time.time()
 
         for other in valid_items[1:]:
-            if other.id == primary_item.id:
+            if other.id == primary_item.id or other.id not in self.items:
                 continue
-            # Preserve any nested children by re-parenting them before removing secondary item
+            # Guard ancestor-descendant merge (e.g. merge_items([child, parent])):
+            # lift primary_item out of `other`'s subtree BEFORE permanently deleting `other`
+            if self.is_descendant(other.id, primary_item.id):
+                safe_ancestor = other.parent_id
+                while safe_ancestor and (
+                    safe_ancestor == other.id
+                    or self.is_descendant(primary_item.id, safe_ancestor)
+                ):
+                    safe_ancestor = self.items[safe_ancestor].parent_id if safe_ancestor in self.items else None
+                self.move_item(primary_item.id, safe_ancestor)
+            # Preserve any remaining nested children by re-parenting them before removing secondary item
+            target_parent = primary_item.parent_id
             for child_id in list(other.children):
                 if child_id in self.items and child_id != primary_item.id:
-                    self.move_item(child_id, primary_item.parent_id)
+                    dest_p = target_parent
+                    if dest_p and self.is_descendant(child_id, dest_p):
+                        dest_p = None
+                    self.move_item(child_id, dest_p)
             self.delete_item(other.id, permanent=True)
 
         self._dirty = True
@@ -1088,7 +1108,7 @@ class MultiWriterProject:
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
         if os.path.exists(doc_path):
             try:
-                with open(doc_path, "r", encoding="utf-8") as f:
+                with open(doc_path, "r", encoding="utf-8", newline="") as f:
                     content = f.read()
                 if update_cache:
                     self._text_hash_cache[item_id] = hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -1097,7 +1117,7 @@ class MultiWriterProject:
                 # Log decode error without clearing or overwriting _text_hash_cache
                 log_suppressed(_logger, f"UTF-8 decode error reading '{item_id}' from {doc_path}", exc)
                 try:
-                    with open(doc_path, "r", encoding="utf-8", errors="replace") as f:
+                    with open(doc_path, "r", encoding="utf-8", errors="replace", newline="") as f:
                         return f.read()
                 except OSError as io_exc:
                     log_suppressed(_logger, f"Fallback read failed for '{item_id}' from {doc_path}", io_exc)
@@ -1129,7 +1149,7 @@ class MultiWriterProject:
         expected_hash = self._text_hash_cache.get(item_id)
         if os.path.exists(doc_path):
             try:
-                with open(doc_path, "r", encoding="utf-8", errors="replace") as fh:
+                with open(doc_path, "r", encoding="utf-8", errors="replace", newline="") as fh:
                     disk_text = fh.read()
                 disk_hash = hashlib.sha256(disk_text.encode("utf-8")).hexdigest()
             except OSError:
@@ -1414,7 +1434,7 @@ class MultiWriterProject:
         safe_snap = PathSecurity.sanitize_filename(snapshot_id)
         snap_file = PathSecurity.safe_join(self.snapshots_dir, safe_id, f"{safe_snap}.txt")
         if os.path.exists(snap_file):
-            with open(snap_file, "r", encoding="utf-8") as f:
+            with open(snap_file, "r", encoding="utf-8", newline="") as f:
                 return f.read()
         return ""
 
@@ -1437,7 +1457,7 @@ class MultiWriterProject:
             return False
 
         try:
-            with open(snap_txt, "r", encoding="utf-8") as f:
+            with open(snap_txt, "r", encoding="utf-8", newline="") as f:
                 text = f.read()
         except OSError:
             return False
@@ -1524,9 +1544,17 @@ class MultiWriterProject:
                 item.children = valid_children
                 self._dirty = True
 
-        # 3. Clean & deduplicate root item IDs
-        valid_roots = list(dict.fromkeys(r for r in self.root_item_ids if r in self.items))
-        if len(valid_roots) != len(self.root_item_ids):
+        # 3. Clean & deduplicate root item IDs, stripping items with valid parents & attaching invisible roots
+        valid_roots = list(
+            dict.fromkeys(
+                r for r in self.root_item_ids
+                if r in self.items and not (self.items[r].parent_id and self.items[r].parent_id in self.items)
+            )
+        )
+        for i_id, item in self.items.items():
+            if item.parent_id is None and i_id not in valid_roots:
+                valid_roots.append(i_id)
+        if valid_roots != self.root_item_ids:
             repaired_dangling += abs(len(self.root_item_ids) - len(valid_roots))
             self.root_item_ids = valid_roots
             self._dirty = True
@@ -1606,24 +1634,47 @@ class MultiWriterProject:
         self._dirty = False
 
     def load(self, *, acquire_lock: bool = False, force_lock: bool = False):
-        """Loads project from directory (optionally acquiring the advisory `.multiwriter.lock`)."""
+        """Loads project from directory (recovering any unfinished WAL journal and optionally acquiring lock)."""
         if acquire_lock:
             self.acquire_lock(force=force_lock)
-        if os.path.exists(self.meta_file):
-            with open(self.meta_file, "r", encoding="utf-8") as f:
-                meta = json.load(f)
-                self.title = meta.get("title", "Untitled Project")
-                self.author = meta.get("author", "Author")
-                self.target_word_count = meta.get("target_word_count", 50000)
-                self.created_at = meta.get("created_at", time.time())
+        try:
+            # Automatically roll back any unfinished WAL transaction left by a prior crash
+            wal_file = os.path.join(self.root_dir, WAL_JOURNAL_FILENAME)
+            if os.path.isfile(wal_file):
+                recover_project_wal(self.root_dir)
 
-        if os.path.exists(self.binder_file):
-            with open(self.binder_file, "r", encoding="utf-8") as f:
-                binder_data = json.load(f)
-                self.root_item_ids = binder_data.get("root_item_ids", [])
-                self.items = {
-                    k: BinderItem.from_dict(v)
-                    for k, v in binder_data.get("items", {}).items()
-                }
-        self._deleted_item_ids.clear()
-        self._dirty = False
+            self._text_hash_cache.clear()
+            self._dirty_docs.clear()
+            self.last_conflicts.clear()
+            self.items = {}
+            self.root_item_ids = []
+
+            if os.path.exists(self.meta_file):
+                with open(self.meta_file, "r", encoding="utf-8-sig") as f:
+                    meta = json.load(f)
+                    if not isinstance(meta, dict):
+                        raise ValueError("project.json root must be a JSON object.")
+                    self.title = meta.get("title", "Untitled Project")
+                    self.author = meta.get("author", "Author")
+                    self.target_word_count = meta.get("target_word_count", 50000)
+                    self.created_at = meta.get("created_at", time.time())
+
+            if os.path.exists(self.binder_file):
+                with open(self.binder_file, "r", encoding="utf-8-sig") as f:
+                    binder_data = json.load(f)
+                    if not isinstance(binder_data, dict):
+                        raise ValueError("binder.json root must be a JSON object.")
+                    self.root_item_ids = list(binder_data.get("root_item_ids", []))
+                    loaded_items: Dict[str, BinderItem] = {}
+                    for k, v in (binder_data.get("items") or {}).items():
+                        if isinstance(v, dict):
+                            item = BinderItem.from_dict(v)
+                            item.id = k
+                            loaded_items[k] = item
+                    self.items = loaded_items
+            self._deleted_item_ids.clear()
+            self._dirty = False
+        except Exception:
+            if acquire_lock:
+                self.release_lock()
+            raise

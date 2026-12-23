@@ -30,6 +30,7 @@ from __future__ import annotations
 import html
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,86 @@ from ..utils.syntax_highlighter import (
 )
 
 _logger = get_logger("export.quarto_slides")
+
+_DANGEROUS_TEX_PRIMITIVE_RE = re.compile(
+    r"\\(?:immediate|write|write18|ShellEscape|input|include|openin|openout|read|"
+    r"catcode|def|edef|gdef|xdef|let|csname|endcsname|directlua|luaexec|special|"
+    r"newwrite|newread|closein|closeout|verbatiminput|lstinputlisting)\b",
+    re.IGNORECASE,
+)
+_SAFE_BEAMER_THEME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SAFE_ASPECT_RATIO_RE = re.compile(r"^[0-9]{2,4}$")
+_SAFE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "PYTHONPATH",
+    "LD_LIBRARY_PATH",
+    "R_HOME",
+    "R_LIBS",
+    "R_LIBS_USER",
+    "R_LIBS_SITE",
+    "SYSTEMROOT",
+    "WINDIR",
+)
+
+
+def _iter_quarto_chunks(markdown_text: str) -> List[Dict[str, Any]]:
+    """Linear-time, CRLF-safe scanner for fenced `{python}` and `{r}` code chunks."""
+    text = (markdown_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.splitlines(keepends=True)
+    results: List[Dict[str, Any]] = []
+    pos = 0
+    i = 0
+    n = len(lines)
+    hdr_re = re.compile(r"^([ \t]*)(`{3,})\{\s*(python|r)\b([^}\n]*)\}[ \t]*\r?\n?$", re.IGNORECASE)
+    while i < n:
+        ln = lines[i]
+        m = hdr_re.match(ln)
+        if m:
+            fence = m.group(2)
+            lang = m.group(3).lower()
+            header = m.group(4)
+            start_off = pos
+            j = i + 1
+            end_pos = pos + len(ln)
+            body_parts: List[str] = []
+            close_re = re.compile(rf"^[ \t]*{re.escape(fence)}[ \t]*\r?\n?$")
+            found_close = False
+            while j < n:
+                end_pos += len(lines[j])
+                if close_re.match(lines[j]):
+                    found_close = True
+                    break
+                body_parts.append(lines[j])
+                j += 1
+            if found_close:
+                results.append({
+                    "start": start_off,
+                    "end": end_pos,
+                    "raw": text[start_off:end_pos],
+                    "lang": lang,
+                    "header": header,
+                    "body": "".join(body_parts),
+                })
+                pos = end_pos
+                i = j + 1
+                continue
+        pos += len(ln)
+        i += 1
+    return results
+
+
+def _safe_backtick_fence(content: str) -> str:
+    """Return a backtick fence strictly longer than any run of backticks inside `content`."""
+    runs = re.findall(r"`+", content or "")
+    max_run = max((len(r) for r in runs), default=0)
+    return "`" * max(3, max_run + 1)
 
 
 # ==============================================================================
@@ -174,7 +255,8 @@ def execute_code_chunks(
     Security Default: ``allow_execute=False`` NEVER spawns a subprocess and returns
     ``CodeChunkExecutionResult(markdown=markdown_text, executed=False, blocked=True, ...)``.
     """
-    matches = list(_CHUNK_FENCE_RE.finditer(markdown_text or ""))
+    norm_text = (markdown_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    matches = _iter_quarto_chunks(norm_text)
     if not matches:
         return CodeChunkExecutionResult(
             markdown=markdown_text or "",
@@ -189,8 +271,8 @@ def execute_code_chunks(
     if not allow_execute:
         blocked_chunks: List[ExecutedChunk] = []
         for idx, m in enumerate(matches):
-            lang = m.group("lang").lower()
-            opts, code = _parse_chunk_options(m.group("header"), m.group("body"))
+            lang = m["lang"]
+            opts, code = _parse_chunk_options(m["header"], m["body"])
             blocked_chunks.append(
                 ExecutedChunk(
                     index=idx,
@@ -221,8 +303,12 @@ def execute_code_chunks(
     mpl_cache = os.path.join(run_dir, ".mplconfig")
     os.makedirs(mpl_cache, exist_ok=True)
 
-    # Force headless Matplotlib backend & isolated config cache so GUI backends never block or pollute $HOME
-    env = os.environ.copy()
+    # Minimal environment allowlist: prevents leaking secrets/API keys while keeping headless Matplotlib/R working
+    env: Dict[str, str] = {}
+    for key in _SAFE_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
     env["MPLBACKEND"] = "Agg"
     env["MPLCONFIGDIR"] = mpl_cache
     env["PYTHONIOENCODING"] = "utf-8"
@@ -233,14 +319,15 @@ def execute_code_chunks(
     cursor = 0
 
     for idx, m in enumerate(matches):
-        out_parts.append(markdown_text[cursor:m.start()])
-        cursor = m.end()
+        out_parts.append(norm_text[cursor:m["start"]])
+        cursor = m["end"]
 
-        lang = m.group("lang").lower()
-        opts, code = _parse_chunk_options(m.group("header"), m.group("body"))
+        lang = m["lang"]
+        opts, code = _parse_chunk_options(m["header"], m["body"])
         echo_code = opts.get("echo", "true").lower() not in ("false", "0", "no")
         eval_chunk = opts.get("eval", "true").lower() not in ("false", "0", "no")
-        fig_cap = opts.get("fig-cap") or opts.get("fig.cap") or f"Chunk {idx + 1} Output Figure"
+        raw_fig_cap = opts.get("fig-cap") or opts.get("fig.cap") or f"Chunk {idx + 1} Output Figure"
+        fig_cap = re.sub(r"[\r\n]+", " ", str(raw_fig_cap)).replace("]", r"\]")
 
         chunk_rec = ExecutedChunk(index=idx, language=lang, code=code, options=opts)
 
@@ -249,7 +336,7 @@ def execute_code_chunks(
             chunk_rec.skipped_reason = "Skipped by chunk option eval: false"
             executed_chunks.append(chunk_rec)
             if echo_code:
-                out_parts.append(m.group(0))
+                out_parts.append(m["raw"].rstrip("\n"))
             continue
 
         # Snapshot PNG/SVG mtimes before and after execution so newly created or updated figures attach to this chunk
@@ -282,7 +369,7 @@ def execute_code_chunks(
                 chunk_rec.skipped_reason = "Rscript unavailable"
                 executed_chunks.append(chunk_rec)
                 if echo_code:
-                    out_parts.append(m.group(0))
+                    out_parts.append(m["raw"].rstrip("\n"))
                 out_parts.append(f"\n\n> **Chunk Error ({lang}):** Rscript executable not found on PATH.\n")
                 continue
             # --vanilla isolates R execution from user .Rprofile/.Renviron side effects
@@ -322,20 +409,24 @@ def execute_code_chunks(
 
         rendered_pieces: List[str] = []
         if echo_code:
-            rendered_pieces.append(m.group(0))
+            rendered_pieces.append(m["raw"].rstrip("\n"))
         for tb in text_blocks:
-            rendered_pieces.append(f"```text\n{tb}\n```")
+            fence_out = _safe_backtick_fence(tb)
+            rendered_pieces.append(f"{fence_out}text\n{tb}\n{fence_out}")
         for tbl in tables:
             rendered_pieces.append(tbl)
         for fig_path in new_figs:
             rel = os.path.relpath(fig_path, run_dir).replace("\\", "/")
             rendered_pieces.append(f"![{fig_cap}]({rel})")
         if chunk_rec.returncode not in (0, None) and chunk_rec.stderr.strip():
-            rendered_pieces.append(f"```text\n[stderr]\n{chunk_rec.stderr.strip()}\n```")
+            err_txt = chunk_rec.stderr.strip()
+            fence_err = _safe_backtick_fence(err_txt)
+            rendered_pieces.append(f"{fence_err}text\n[stderr]\n{err_txt}\n{fence_err}")
 
-        out_parts.append("\n\n".join(rendered_pieces))
+        trailing_nl = "\n" if m["raw"].endswith("\n") else ""
+        out_parts.append("\n\n".join(rendered_pieces) + trailing_nl)
 
-    out_parts.append(markdown_text[cursor:])
+    out_parts.append(norm_text[cursor:])
     return CodeChunkExecutionResult(
         markdown="".join(out_parts),
         executed=True,
@@ -359,40 +450,46 @@ class Slide:
 
 
 def _latex_escape_inline(text: str) -> str:
-    """Escapes LaTeX special chars in plain prose while preserving inline $math$, citations, and LaTeX macros."""
+    """Escapes LaTeX special chars and dangerous primitives in plain prose while preserving safe $math$, citations, and formatting."""
+    nonce = secrets.token_hex(4)
     math_slots: List[str] = []
 
     def _save_math(m: re.Match) -> str:
+        raw_math = m.group(0)
+        # Neutralize dangerous TeX I/O / shell-escape primitives even inside math spans
+        if _DANGEROUS_TEX_PRIMITIVE_RE.search(raw_math):
+            raw_math = _DANGEROUS_TEX_PRIMITIVE_RE.sub(lambda dm: r"\textbackslash " + dm.group(0)[1:], raw_math)
         idx = len(math_slots)
-        math_slots.append(m.group(0))
-        return f"@@MWMATH{idx}@@"
+        math_slots.append(raw_math)
+        return f"@@MWMATH{nonce}X{idx}@@"
 
-    s = re.sub(r"\$\$.*?\$\$", _save_math, text, flags=re.DOTALL)
+    s = re.sub(r"\$\$.*?\$\$", _save_math, str(text or ""), flags=re.DOTALL)
     s = re.sub(r"(?<!\\)\$[^$\n]+?(?<!\\)\$", _save_math, s)
 
-    # Protect generated and existing LaTeX commands in numbered slots so surrounding
-    # special characters (%, _, &, #) are ALWAYS escaped cleanly even on cited lines.
+    # Protect generated and safe pre-existing LaTeX commands in nonced slots so surrounding
+    # special characters (\, {, }, $, &, %, #, _, ^, ~) are ALWAYS escaped cleanly.
     inline_slots: List[str] = []
 
     def _protect(tex: str) -> str:
         idx = len(inline_slots)
         inline_slots.append(tex)
-        return f"@@MWINL{idx}@@"
+        return f"@@MWINL{nonce}X{idx}@@"
 
     # Inline code FIRST so *, _, %, &, $, [@...] inside backticks stay verbatim
     s = re.sub(r"`([^`]+)`", lambda m: _protect(f"\\texttt{{{escape_latex_inline_code(m.group(1))}}}"), s)
 
     # Convert Pandoc citations into protected \cite{...} tokens
     def _cite_repl(m: re.Match) -> str:
-        keys = [k.strip().lstrip("@") for k in re.split(r"[;,]", m.group(1)) if k.strip()]
+        keys = [re.sub(r"[^A-Za-z0-9_\-:.]", "", k.strip().lstrip("@")) for k in re.split(r"[;,]", m.group(1))]
+        keys = [k for k in keys if k]
         return _protect(f"\\cite{{{', '.join(keys)}}}") if keys else m.group(0)
 
     s = re.sub(r"\[@([A-Za-z0-9_\-:.;, @]+)\]", _cite_repl, s)
 
-    # Protect pre-existing inline LaTeX commands (e.g. \cite{...}, \ref{...}, \textbf{...})
+    # Protect ONLY safe pre-existing inline LaTeX commands whose arguments contain NO nested backslashes/primitives
     s = re.sub(
         r"\\(?:cite|parencite|textcite|autocite|citep|citet|ref|eqref|autoref|cref|label|"
-        r"url|textbf|textit|emph|texttt|textsc|footnote)\*?(?:\[[^\]]*\]){0,2}\{[^{}]*\}",
+        r"url|textbf|textit|emph|texttt|textsc|footnote)\*?(?:\[[^\]\\]*\]){0,2}\{[^{}\\]*\}",
         lambda m: _protect(m.group(0)),
         s,
     )
@@ -401,40 +498,54 @@ def _latex_escape_inline(text: str) -> str:
     s = re.sub(r"\*\*(.+?)\*\*", lambda m: _protect(f"\\textbf{{{_escape_plain_tex(m.group(1))}}}"), s)
     s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", lambda m: _protect(f"\\textit{{{_escape_plain_tex(m.group(1))}}}"), s)
 
-    # Always escape remaining special characters (&, %, #, _) in un-protected prose
+    # Always escape ALL remaining LaTeX special characters (\, {, }, $, &, %, #, _, ^, ~) in prose
     s = _escape_plain_tex(s)
 
     for idx, val in enumerate(inline_slots):
-        s = s.replace(f"@@MWINL{idx}@@", val)
+        s = s.replace(f"@@MWINL{nonce}X{idx}@@", val)
     for idx, val in enumerate(math_slots):
-        s = s.replace(f"@@MWMATH{idx}@@", val)
+        s = s.replace(f"@@MWMATH{nonce}X{idx}@@", val)
     return s
 
 
 def _escape_plain_tex(text: str) -> str:
-    rep = {
+    """Escapes all 10 LaTeX special characters so untrusted prose cannot inject TeX primitives."""
+    repl = {
+        "\\": r"\textbackslash{}",
+        "{": r"\{",
+        "}": r"\}",
+        "$": r"\$",
         "&": r"\&",
         "%": r"\%",
         "#": r"\#",
         "_": r"\_",
+        "^": r"\textasciicircum{}",
+        "~": r"\textasciitilde{}",
     }
-    out = text
-    for ch, esc in rep.items():
-        out = re.sub(rf"(?<!\\){re.escape(ch)}", lambda _m, r=esc: r, out)
-    return out
+    return "".join(repl.get(ch, ch) for ch in str(text or ""))
 
 
 def _strip_yaml_frontmatter(text: str) -> Tuple[Dict[str, str], str]:
     """Extracts simple key: value YAML frontmatter from top of a Markdown/Quarto document."""
-    norm = (text or "").replace("\r\n", "\n")
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?", norm, flags=re.DOTALL)
+    norm = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    m = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)", norm, flags=re.DOTALL)
     if not m:
         return {}, norm
+    block_lines = m.group(1).splitlines()
+    # Guard against deleting Slide 1 when a slide deck begins with a horizontal rule '---'
+    if not block_lines or any(ln.strip().startswith(("#", "-", "*", "```")) for ln in block_lines if ln.strip()):
+        return {}, norm
     meta: Dict[str, str] = {}
-    for line in m.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            meta[k.strip().lower()] = v.strip().strip("\"'")
+    for line in block_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m_kv = re.match(r"^([A-Za-z][A-Za-z0-9_\- ]{0,40}):\s*(.*)$", line)
+        if not m_kv:
+            return {}, norm
+        meta[m_kv.group(1).strip().lower()] = m_kv.group(2).strip().strip("\"'")
+    if not meta:
+        return {}, norm
     return meta, norm[m.end():]
 
 
@@ -760,6 +871,7 @@ class SlideDeckExporter:
         out: List[str] = []
         needs_fragile = False
         in_code = False
+        code_fence = ""
         code_env = "verbatim"
         in_itemize = False
         in_enum = False
@@ -779,29 +891,42 @@ class SlideDeckExporter:
             line = lines[i]
             s = line.strip()
 
-            if s.startswith("```"):
-                _close_lists()
-                # Beamer mandates \begin{frame}[fragile] whenever verbatim or lstlisting environments appear
-                needs_fragile = True
+            m_cf = re.match(r"^(`{3,})(.*)$", s)
+            if m_cf:
+                fence_tok = m_cf.group(1)
+                fence_rest = m_cf.group(2).strip()
                 if not in_code:
-                    raw_lang = s[3:].strip()
-                    if raw_lang:
-                        opts = latex_listings_options(raw_lang)
+                    _close_lists()
+                    # Beamer mandates \begin{frame}[fragile] whenever verbatim or lstlisting environments appear
+                    needs_fragile = True
+                    code_fence = fence_tok
+                    if fence_rest:
+                        opts = latex_listings_options(fence_rest)
                         out.append(f"  \\begin{{lstlisting}}[{opts}]" if opts else "  \\begin{lstlisting}")
                         code_env = "lstlisting"
                     else:
                         out.append("  \\begin{verbatim}")
                         code_env = "verbatim"
                     in_code = True
-                else:
+                    i += 1
+                    continue
+                elif not fence_rest and len(fence_tok) >= len(code_fence):
                     out.append(f"  \\end{{{code_env}}}")
                     in_code = False
+                    code_fence = ""
                     code_env = "verbatim"
-                i += 1
-                continue
+                    i += 1
+                    continue
 
             if in_code:
-                out.append(line)
+                # Neutralize premature \end{lstlisting} / \end{verbatim} breakout inside code blocks
+                safe_line = re.sub(
+                    r"\\end\s*\{\s*(lstlisting|verbatim|frame)\s*\}",
+                    r"\\end {\1}",
+                    line,
+                    flags=re.IGNORECASE,
+                )
+                out.append(safe_line)
                 i += 1
                 continue
 
@@ -828,17 +953,20 @@ class SlideDeckExporter:
                 out.append("  \\end{center}")
                 continue
 
-            # Image
+            # Image (sanitize path strictly to block LaTeX injection via \includegraphics{...})
             m_img = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", s)
             if m_img:
                 _close_lists()
                 cap = _latex_escape_inline(m_img.group(1).strip())
-                path = m_img.group(2).strip()
-                out.append("  \\begin{center}")
-                out.append(f"    \\includegraphics[width=0.75\\linewidth,height=0.58\\textheight,keepaspectratio]{{{path}}}")
-                if cap:
-                    out.append(f"    \\\\\\small {cap}")
-                out.append("  \\end{center}")
+                raw_path = m_img.group(2).strip()
+                if re.search(r"[\r\n\x00-\x1f\\{}%$#&~^]", raw_path) or ".." in raw_path.replace("\\", "/").split("/"):
+                    out.append(f"  {_latex_escape_inline(m_img.group(1).strip() or raw_path)}")
+                else:
+                    out.append("  \\begin{center}")
+                    out.append(f"    \\includegraphics[width=0.75\\linewidth,height=0.58\\textheight,keepaspectratio]{{{raw_path}}}")
+                    if cap:
+                        out.append(f"    \\\\\\small {cap}")
+                    out.append("  \\end{center}")
                 i += 1
                 continue
 
@@ -901,6 +1029,13 @@ class SlideDeckExporter:
         include_notes: bool = False,
     ) -> str:
         """Exports manuscript slides as a clean, compilable LaTeX Beamer ``.tex`` deck."""
+        clean_theme = str(theme or "Madrid").strip()
+        if not _SAFE_BEAMER_THEME_RE.fullmatch(clean_theme):
+            raise ValueError(f"Invalid Beamer theme name: {theme!r}")
+        clean_aspect = str(aspect_ratio or "169").strip()
+        if not _SAFE_ASPECT_RATIO_RE.fullmatch(clean_aspect):
+            raise ValueError(f"Invalid Beamer aspect_ratio: {aspect_ratio!r}")
+
         meta, slides = cls.parse_slides(content, title=title, author=author)
         deck_title = _latex_escape_inline(meta["title"])
         deck_author = _latex_escape_inline(meta["author"] or author)
@@ -911,8 +1046,8 @@ class SlideDeckExporter:
         uses_listings = any(r"\begin{lstlisting}" in bt for bt, _ in rendered_slides)
 
         tex_lines = [
-            f"\\documentclass[aspectratio={aspect_ratio}]{{beamer}}",
-            f"\\usetheme{{{theme}}}",
+            f"\\documentclass[aspectratio={clean_aspect}]{{beamer}}",
+            f"\\usetheme{{{clean_theme}}}",
             "\\usepackage[utf8]{inputenc}",
             "\\usepackage{amsmath,amssymb}",
             "\\usepackage{graphicx}",
@@ -990,15 +1125,19 @@ class SlideDeckExporter:
 
     @classmethod
     def _inline_md_to_html(cls, text: str, *, dark: bool = True) -> str:
-        # Protect inline `code` spans BEFORE HTML/Markdown transforms so * and brackets stay verbatim
+        # Protect inline `code` spans and emitted HTML tags in nonced slots BEFORE bold/italic/citation passes
+        nonce = secrets.token_hex(4)
         code_slots: List[str] = []
 
-        def _hold_code(m: re.Match) -> str:
+        def _hold_html(frag: str) -> str:
             idx = len(code_slots)
-            code_slots.append(format_inline_code_html(m.group(1), dark=dark))
-            return f"@@MWREVCODE{idx}@@"
+            code_slots.append(frag)
+            return f"@@MWREVCODE{nonce}X{idx}@@"
 
-        staged = re.sub(r"`([^`]+)`", _hold_code, text)
+        def _hold_code(m: re.Match) -> str:
+            return _hold_html(format_inline_code_html(m.group(1), dark=dark))
+
+        staged = re.sub(r"`([^`]+)`", _hold_code, str(text or ""))
         s = html.escape(staged)
 
         # Images (block unsafe schemes such as javascript:, vbscript:, data:image/svg+xml)
@@ -1006,8 +1145,10 @@ class SlideDeckExporter:
             alt = m.group(1)
             safe_src = cls._sanitize_html_url(m.group(2), allow_data_image=True)
             if not safe_src:
-                return f'<span class="slide-fig-blocked">{alt}</span>'
-            return f'<figure class="slide-fig"><img src="{safe_src}" alt="{alt}"/><figcaption>{alt}</figcaption></figure>'
+                return _hold_html(f'<span class="slide-fig-blocked">{alt}</span>')
+            return _hold_html(
+                f'<figure class="slide-fig"><img src="{safe_src}" alt="{alt}"/><figcaption>{alt}</figcaption></figure>'
+            )
 
         s = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", _img_repl, s)
 
@@ -1016,8 +1157,8 @@ class SlideDeckExporter:
             label = m.group(1)
             safe_href = cls._sanitize_html_url(m.group(2), allow_data_image=False)
             if not safe_href:
-                return f'<span class="blocked-link">{label}</span>'
-            return f'<a href="{safe_href}">{label}</a>'
+                return _hold_html(f'<span class="blocked-link">{label}</span>')
+            return _hold_html(f'<a href="{safe_href}">{label}</a>')
 
         s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _link_repl, s)
 
@@ -1027,7 +1168,7 @@ class SlideDeckExporter:
         # Pandoc citations
         s = re.sub(r"\[@([A-Za-z0-9_\-:.;, ]+)\]", r'<span class="cite">[\1]</span>', s)
         for idx, code_html in enumerate(code_slots):
-            s = s.replace(f"@@MWREVCODE{idx}@@", code_html)
+            s = s.replace(f"@@MWREVCODE{nonce}X{idx}@@", code_html)
         return s
 
     @classmethod
@@ -1469,12 +1610,28 @@ def _convert_latex_math_to_typst(expr: str) -> str:
 
 
 def _escape_typst_string(s: str) -> str:
-    return (s or "").replace("\\", "\\\\").replace('"', '\\"')
+    return (s or "").replace("\\", "\\\\").replace('"', '\\"').replace("\r", " ").replace("\n", " ")
 
 
 def _escape_typst_prose_at(s: str) -> str:
-    """Escapes literal `@` characters in Typst content mode so emails never become broken citations."""
-    return re.sub(r"(?<!\\)@", r"\\@", s or "")
+    """Escapes Typst markup/code injection characters (`\\`, `#`, `@`, `[`, `]`, `<`, `>`, `$`, `//`, `/*`) in prose."""
+    raw = str(s or "")
+    out: List[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch in ("\\", "#", "@", "[", "]", "<", ">", "$"):
+            out.append("\\" + ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] in ("/", "*"):
+            out.append("\\/" + raw[i + 1])
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 class TypstExporter:
@@ -1490,15 +1647,16 @@ class TypstExporter:
         Converts inline Markdown/LaTeX to Typst content and reports whether at least
         one genuine Pandoc or LaTeX citation was emitted.
         """
+        nonce = secrets.token_hex(4)
         slots: List[str] = []
         found_citation = False
 
         def _hold(val: str) -> str:
             idx = len(slots)
             slots.append(val)
-            return f"\x00MWTYP{idx}\x00"
+            return f"\x00MWTYP{nonce}_{idx}\x00"
 
-        s = re.sub(r"`([^`]+)`", lambda m: _hold(f"`{m.group(1)}`"), text)
+        s = re.sub(r"`([^`]+)`", lambda m: _hold(f"`{m.group(1)}`"), str(text or ""))
         s = re.sub(
             r"\$\$(.+?)\$\$",
             lambda m: _hold(f"$ {_convert_latex_math_to_typst(m.group(1))} $"),
@@ -1524,7 +1682,8 @@ class TypstExporter:
 
         def _latex_cite(m: re.Match) -> str:
             nonlocal found_citation
-            keys = [k.strip() for k in m.group(1).split(",") if k.strip()]
+            keys = [re.sub(r"[^A-Za-z0-9_:\-.]", "", k.strip()) for k in m.group(1).split(",")]
+            keys = [k for k in keys if k]
             if keys:
                 found_citation = True
             return _hold(" ".join(f"@{k}" for k in keys))
@@ -1540,7 +1699,7 @@ class TypstExporter:
             ),
             s,
         )
-        # Links (escape prose '@' inside content label, never inside string URL literal)
+        # Links (escape prose markup inside content label, never inside string URL literal)
         s = re.sub(
             r"\[([^\]]+)\]\(([^)]+)\)",
             lambda m: _hold(
@@ -1549,15 +1708,15 @@ class TypstExporter:
             s,
         )
 
-        # Bold **x** -> *x*, Italic *x* -> _x_ (escape any prose '@' inside formatting spans)
+        # Bold **x** -> *x*, Italic *x* -> _x_ (escape any Typst prose directives inside spans)
         s = re.sub(r"\*\*(.+?)\*\*", lambda m: _hold(f"*{_escape_typst_prose_at(m.group(1))}*"), s)
         s = re.sub(r"(?<!\*)\*([^*]+?)\*(?!\*)", lambda m: _hold(f"_{_escape_typst_prose_at(m.group(1))}_"), s)
 
-        # Escape all remaining raw prose '@' (e.g. user@wits.ac.za -> user\@wits.ac.za)
+        # Escape all remaining raw prose Typst directives (#read, #eval, @, [, ], <, >, //, /*, \)
         s = _escape_typst_prose_at(s)
 
         for idx, val in enumerate(slots):
-            s = s.replace(f"\x00MWTYP{idx}\x00", val)
+            s = s.replace(f"\x00MWTYP{nonce}_{idx}\x00", val)
         return s, found_citation
 
     @classmethod
@@ -1737,6 +1896,9 @@ class TypstExporter:
             typ_lines.append(conv)
             i += 1
 
+        if in_code:
+            typ_lines.append("```")
+
         if bibliography or has_citations:
             bib_file = _escape_typst_string(bibliography or "references.bib")
             typ_lines.extend(["", f'#bibliography("{bib_file}")'])
@@ -1777,15 +1939,27 @@ class TypstExporter:
                     "or set MULTIWRITER_TEX_BUNDLE to a directory containing the `typst` executable."
                 ),
             }
-        target_pdf = pdf_path or (os.path.splitext(typ_path)[0] + ".pdf")
+        abs_typ = os.path.abspath(typ_path)
+        root_dir = os.path.dirname(abs_typ) or "."
+        target_pdf = os.path.abspath(pdf_path or (os.path.splitext(abs_typ)[0] + ".pdf"))
+        target_dir = os.path.dirname(target_pdf)
+        if target_dir:
+            os.makedirs(target_dir, exist_ok=True)
+        fd, tmp_pdf = tempfile.mkstemp(prefix=".mw_typst_", suffix=".pdf", dir=target_dir or None)
+        os.close(fd)
         try:
             proc = subprocess.run(
-                [typst_bin, "compile", typ_path, target_pdf],
+                [typst_bin, "compile", "--root", root_dir, "--", abs_typ, tmp_pdf],
                 capture_output=True,
                 text=True,
                 timeout=max(1, int(timeout)),
             )
-            ok = proc.returncode == 0 and os.path.isfile(target_pdf)
+            ok = proc.returncode == 0 and os.path.isfile(tmp_pdf) and os.path.getsize(tmp_pdf) > 0
+            if ok:
+                with open(tmp_pdf, "rb") as fh:
+                    ok = fh.read(5) == b"%PDF-"
+            if ok:
+                os.replace(tmp_pdf, target_pdf)
             return {
                 "compiled": ok,
                 "typ_path": typ_path,
@@ -1802,6 +1976,19 @@ class TypstExporter:
                 "pdf_path": None,
                 "message": f"typst compile timed out after {timeout}s.",
             }
+        except OSError as exc:
+            return {
+                "compiled": False,
+                "typ_path": typ_path,
+                "pdf_path": None,
+                "message": f"typst compile OS error: {exc}",
+            }
+        finally:
+            if os.path.exists(tmp_pdf):
+                try:
+                    os.unlink(tmp_pdf)
+                except OSError as rm_exc:
+                    log_suppressed(_logger, f"Failed removing temp typst PDF {tmp_pdf}", rm_exc)
 
     @classmethod
     def export_typst(
@@ -1851,8 +2038,13 @@ class TypstExporter:
         items_map = getattr(project, "items", {}) or {}
         ordered_ids: List[str] = []
 
+        visited: set = set()
+
         def _walk(ids: List[str]) -> None:
             for iid in ids:
+                if iid in visited:
+                    continue
+                visited.add(iid)
                 item = items_map.get(iid)
                 if item is None or getattr(item, "type", "") == "trash":
                     continue

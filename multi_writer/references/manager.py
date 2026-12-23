@@ -1551,6 +1551,57 @@ class ReferenceManager:
             return sqlite3.connect(base_uri + "?mode=ro&immutable=1", uri=True)
 
     @staticmethod
+    def _open_sqlite_ro_snapshot(sqlite_path: str):
+        """
+        Safely copies a potentially locked live Zotero/Mendeley SQLite database
+        (plus any sibling ``-wal`` / ``-shm`` files) into a private 0o700 temp
+        directory and opens the snapshot strictly read-only. Detects SQLCipher
+        encrypted headers cleanly before opening.
+        """
+        import contextlib
+        import shutil
+        import sqlite3
+        import pathlib
+        import tempfile
+
+        @contextlib.contextmanager
+        def _ctx():
+            abs_src = os.path.abspath(sqlite_path)
+            with open(abs_src, "rb") as fh:
+                hdr = fh.read(16)
+            if hdr and hdr != b"SQLite format 3\x00":
+                raise ValueError(
+                    f"Database {os.path.basename(abs_src)!r} is not a plaintext SQLite 3 database "
+                    "(may be SQLCipher-encrypted Mendeley Desktop v1.19+); export to BibTeX/RIS instead."
+                )
+
+            tmp_dir = tempfile.mkdtemp(prefix="mw_ref_sqlite_")
+            try:
+                try:
+                    os.chmod(tmp_dir, 0o700)
+                except OSError as ch_exc:
+                    log_suppressed(logger, "Could not chmod temp SQLite snapshot dir", ch_exc)
+                dst_db = os.path.join(tmp_dir, "snapshot.sqlite")
+                shutil.copyfile(abs_src, dst_db)
+                for suffix in ("-wal", "-shm"):
+                    sidecar = abs_src + suffix
+                    if os.path.isfile(sidecar):
+                        try:
+                            shutil.copyfile(sidecar, dst_db + suffix)
+                        except OSError as sc_exc:
+                            log_suppressed(logger, f"Optional SQLite {suffix} copy skipped", sc_exc)
+                uri = pathlib.Path(dst_db).as_uri() + "?mode=ro"
+                conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+                try:
+                    yield conn
+                finally:
+                    conn.close()
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        return _ctx()
+
+    @staticmethod
     def _resolve_zotero_pdf_attachment(zotero_dir: str, att_key: str, raw_path: str) -> str:
         """
         Safely resolves a Zotero ``storage:<filename>`` PDF attachment inside
@@ -1597,295 +1648,335 @@ class ReferenceManager:
         if not os.path.isfile(sqlite_path):
             return 0
         zotero_dir = os.path.dirname(os.path.abspath(sqlite_path))
-        conn = self._connect_sqlite_ro(sqlite_path)
-        cursor = conn.cursor()
         count = 0
         try:
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
-            tables = {row[0] for row in cursor.fetchall()}
-            if "items" not in tables:
-                return 0
+            with self._open_sqlite_ro_snapshot(sqlite_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                tables = {row[0] for row in cursor.fetchall()}
+                if "items" not in tables:
+                    return 0
 
-            # 1. Import nested Zotero collections (if table exists)
-            zot_col_to_cid: Dict[int, str] = {}
-            if "collections" in tables:
-                del_col_clause = (
-                    "WHERE collectionID NOT IN (SELECT collectionID FROM deletedCollections)"
-                    if "deletedCollections" in tables else ""
-                )
-                cursor.execute(f"""
-                    SELECT collectionID, collectionName, parentCollectionID
-                    FROM collections
-                    {del_col_clause}
-                """)
-                raw_cols = cursor.fetchall()
-                pending = {
-                    int(cid): (str(cname or "").strip(), int(pid) if pid is not None else None)
-                    for cid, cname, pid in raw_cols
-                    if str(cname or "").strip()
-                }
-                # Resolve parent collections before children (handles arbitrary row order safely)
-                progressed = True
-                while pending and progressed:
-                    progressed = False
-                    for z_cid in list(pending.keys()):
-                        cname, z_pid = pending[z_cid]
-                        if z_pid is None or z_pid in zot_col_to_cid or z_pid not in pending:
-                            parent_local_id = zot_col_to_cid.get(z_pid) if z_pid is not None else None
-                            # Reuse existing collection with same (name, parent_id) to stay idempotent
-                            existing_cid = None
-                            for ex_cid, ex_node in self.collections_tree.items():
-                                if ex_node.name == cname and ex_node.parent_id == parent_local_id:
-                                    existing_cid = ex_cid
-                                    break
-                            if existing_cid is not None:
-                                zot_col_to_cid[z_cid] = existing_cid
-                            else:
-                                created = self.create_collection(cname, parent_id=parent_local_id)
-                                zot_col_to_cid[z_cid] = created.id
-                            pending.pop(z_cid)
-                            progressed = True
+                # 1. Import nested Zotero collections (if table exists)
+                zot_col_to_cid: Dict[int, str] = {}
+                if "collections" in tables:
+                    del_col_clause = (
+                        "WHERE collectionID NOT IN (SELECT collectionID FROM deletedCollections)"
+                        if "deletedCollections" in tables else ""
+                    )
+                    cursor.execute(f"""
+                        SELECT collectionID, collectionName, parentCollectionID
+                        FROM collections
+                        {del_col_clause}
+                    """)
+                    raw_cols = cursor.fetchall()
+                    pending = {
+                        int(cid): (str(cname or "").strip(), int(pid) if pid is not None else None)
+                        for cid, cname, pid in raw_cols
+                        if str(cname or "").strip()
+                    }
+                    # Resolve parent collections before children (handles arbitrary row order safely)
+                    progressed = True
+                    while pending and progressed:
+                        progressed = False
+                        for z_cid in list(pending.keys()):
+                            cname, z_pid = pending[z_cid]
+                            if z_pid is None or z_pid in zot_col_to_cid or z_pid not in pending:
+                                parent_local_id = zot_col_to_cid.get(z_pid) if z_pid is not None else None
+                                # Reuse existing collection with same (name, parent_id) to stay idempotent
+                                existing_cid = None
+                                for ex_cid, ex_node in self.collections_tree.items():
+                                    if ex_node.name == cname and ex_node.parent_id == parent_local_id:
+                                        existing_cid = ex_cid
+                                        break
+                                if existing_cid is not None:
+                                    zot_col_to_cid[z_cid] = existing_cid
+                                else:
+                                    created = self.create_collection(cname, parent_id=parent_local_id)
+                                    zot_col_to_cid[z_cid] = created.id
+                                pending.pop(z_cid)
+                                progressed = True
 
-            # Preload collection membership map: itemID -> [local_cid, ...]
-            item_to_cids: Dict[int, List[str]] = {}
-            if "collectionItems" in tables and zot_col_to_cid:
-                cursor.execute("SELECT collectionID, itemID FROM collectionItems")
-                for z_cid, z_iid in cursor.fetchall():
-                    local_cid = zot_col_to_cid.get(int(z_cid))
-                    if local_cid:
-                        item_to_cids.setdefault(int(z_iid), []).append(local_cid)
+                # Preload collection membership map: itemID -> [local_cid, ...]
+                item_to_cids: Dict[int, List[str]] = {}
+                if "collectionItems" in tables and zot_col_to_cid:
+                    cursor.execute("SELECT collectionID, itemID FROM collectionItems")
+                    for z_cid, z_iid in cursor.fetchall():
+                        local_cid = zot_col_to_cid.get(int(z_cid))
+                        if local_cid:
+                            item_to_cids.setdefault(int(z_iid), []).append(local_cid)
 
-            # Preload item tags map: itemID -> [tag_name, ...]
-            item_to_tags: Dict[int, List[str]] = {}
-            if "tags" in tables and "itemTags" in tables:
-                cursor.execute("""
-                    SELECT it.itemID, t.name
-                    FROM itemTags it
-                    JOIN tags t ON it.tagID = t.tagID
-                """)
-                for z_iid, tag_name in cursor.fetchall():
-                    t_clean = str(tag_name or "").strip()
-                    if t_clean:
-                        bucket = item_to_tags.setdefault(int(z_iid), [])
-                        if t_clean not in bucket:
-                            bucket.append(t_clean)
-
-            # Preload local PDF attachments map: parentItemID -> resolved local PDF path
-            item_to_pdf: Dict[int, str] = {}
-            if "itemAttachments" in tables:
-                del_att_clause = (
-                    "AND ia.itemID NOT IN (SELECT itemID FROM deletedItems)"
-                    if "deletedItems" in tables else ""
-                )
-                cursor.execute(f"""
-                    SELECT ia.parentItemID, att_i.key, ia.contentType, ia.path
-                    FROM itemAttachments ia
-                    JOIN items att_i ON ia.itemID = att_i.itemID
-                    WHERE ia.parentItemID IS NOT NULL
-                    {del_att_clause}
-                """)
-                for parent_iid, att_key, content_type, raw_path in cursor.fetchall():
-                    if parent_iid is None or int(parent_iid) in item_to_pdf:
-                        continue
-                    ct_low = str(content_type or "").lower()
-                    rp_str = str(raw_path or "")
-                    if ("pdf" not in ct_low) and (not rp_str.lower().endswith(".pdf")):
-                        continue
-                    resolved = self._resolve_zotero_pdf_attachment(zotero_dir, str(att_key or ""), rp_str)
-                    if resolved:
-                        item_to_pdf[int(parent_iid)] = resolved
-
-            deleted_clause = (
-                "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
-                if "deletedItems" in tables else ""
-            )
-            cursor.execute(f"""
-                SELECT i.itemID, i.key, it.typeName
-                FROM items i
-                JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
-                WHERE it.typeName NOT IN ('attachment', 'note', 'annotation')
-                {deleted_clause}
-            """)
-            items_meta = cursor.fetchall()
-
-            for item_id, item_key, type_name in items_meta:
-                fields_dict = {}
-                if "itemData" in tables and "fields" in tables and "itemDataValues" in tables:
+                # Preload item tags map: itemID -> [tag_name, ...]
+                item_to_tags: Dict[int, List[str]] = {}
+                if "tags" in tables and "itemTags" in tables:
                     cursor.execute("""
-                        SELECT f.fieldName, v.value
-                        FROM itemData d
-                        JOIN fields f ON d.fieldID = f.fieldID
-                        JOIN itemDataValues v ON d.valueID = v.valueID
-                        WHERE d.itemID = ?
-                    """, (item_id,))
-                    for f_name, f_val in cursor.fetchall():
-                        fields_dict[f_name] = f_val
+                        SELECT it.itemID, t.name
+                        FROM itemTags it
+                        JOIN tags t ON it.tagID = t.tagID
+                    """)
+                    for z_iid, tag_name in cursor.fetchall():
+                        t_clean = str(tag_name or "").strip()
+                        if t_clean:
+                            bucket = item_to_tags.setdefault(int(z_iid), [])
+                            if t_clean not in bucket:
+                                bucket.append(t_clean)
 
-                authors: List[str] = []
-                editors: List[str] = []
-                if "itemCreators" in tables and "creatorData" in tables:
+                # Preload local PDF attachments map: parentItemID -> resolved local PDF path
+                item_to_pdf: Dict[int, str] = {}
+                if "itemAttachments" in tables:
+                    del_att_clause = (
+                        "AND ia.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                        if "deletedItems" in tables else ""
+                    )
+                    cursor.execute(f"""
+                        SELECT ia.parentItemID, att_i.key, ia.contentType, ia.path
+                        FROM itemAttachments ia
+                        JOIN items att_i ON ia.itemID = att_i.itemID
+                        WHERE ia.parentItemID IS NOT NULL
+                        {del_att_clause}
+                    """)
+                    for parent_iid, att_key, content_type, raw_path in cursor.fetchall():
+                        if parent_iid is None or int(parent_iid) in item_to_pdf:
+                            continue
+                        ct_low = str(content_type or "").lower()
+                        rp_str = str(raw_path or "")
+                        if ("pdf" not in ct_low) and (not rp_str.lower().endswith(".pdf")):
+                            continue
+                        resolved = self._resolve_zotero_pdf_attachment(zotero_dir, str(att_key or ""), rp_str)
+                        if resolved:
+                            item_to_pdf[int(parent_iid)] = resolved
+
+                # Detect Zotero creator schema once (supports Zotero 5/6/7/8 `creators` AND legacy v4 `creatorData`)
+                creator_query_mode = "none"
+                creator_has_field_mode = False
+                has_creator_types = False
+                if "itemCreators" in tables:
                     cursor.execute("PRAGMA table_info(itemCreators)")
                     ic_cols = {row[1] for row in cursor.fetchall()}
                     has_creator_types = "creatorTypes" in tables and "creatorTypeID" in ic_cols
-                    if has_creator_types:
+                    if "creators" in tables:
+                        cursor.execute("PRAGMA table_info(creators)")
+                        cr_cols = {row[1] for row in cursor.fetchall()}
+                        if {"lastName", "firstName"}.issubset(cr_cols):
+                            creator_query_mode = "zotero_v5_v8"
+                            creator_has_field_mode = "fieldMode" in cr_cols
+                        elif "creatorDataID" in cr_cols and "creatorData" in tables:
+                            creator_query_mode = "zotero_v4_join"
+                            cursor.execute("PRAGMA table_info(creatorData)")
+                            cd_cols = {row[1] for row in cursor.fetchall()}
+                            creator_has_field_mode = "fieldMode" in cd_cols
+                    if creator_query_mode == "none" and "creatorData" in tables:
+                        creator_query_mode = "legacy_creatordata"
+                        cursor.execute("PRAGMA table_info(creatorData)")
+                        cd_cols = {row[1] for row in cursor.fetchall()}
+                        creator_has_field_mode = "fieldMode" in cd_cols
+
+                deleted_clause = (
+                    "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                    if "deletedItems" in tables else ""
+                )
+                cursor.execute(f"""
+                    SELECT i.itemID, i.key, it.typeName
+                    FROM items i
+                    JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
+                    WHERE it.typeName NOT IN ('attachment', 'note', 'annotation')
+                    {deleted_clause}
+                """)
+                items_meta = cursor.fetchall()
+
+                for item_id, item_key, type_name in items_meta:
+                    fields_dict = {}
+                    if "itemData" in tables and "fields" in tables and "itemDataValues" in tables:
                         cursor.execute("""
-                            SELECT c.lastName, c.firstName, ct.creatorType
-                            FROM itemCreators ic
-                            JOIN creatorData c ON ic.creatorID = c.creatorID
-                            LEFT JOIN creatorTypes ct ON ic.creatorTypeID = ct.creatorTypeID
-                            WHERE ic.itemID = ?
-                            ORDER BY ic.orderIndex
+                            SELECT f.fieldName, v.value
+                            FROM itemData d
+                            JOIN fields f ON d.fieldID = f.fieldID
+                            JOIN itemDataValues v ON d.valueID = v.valueID
+                            WHERE d.itemID = ?
                         """, (item_id,))
-                        for last, first, ctype in cursor.fetchall():
-                            name = f"{last}, {first}" if (last and first) else (last or first or "")
+                        for f_name, f_val in cursor.fetchall():
+                            fields_dict[f_name] = f_val
+
+                    authors: List[str] = []
+                    editors: List[str] = []
+                    if creator_query_mode != "none":
+                        fm_expr = "c.fieldMode" if creator_has_field_mode else "0"
+                        ct_expr = "ct.creatorType" if has_creator_types else "'author'"
+                        ct_join = "LEFT JOIN creatorTypes ct ON ic.creatorTypeID = ct.creatorTypeID" if has_creator_types else ""
+                        if creator_query_mode == "zotero_v5_v8":
+                            from_join = f"FROM itemCreators ic JOIN creators c ON ic.creatorID = c.creatorID {ct_join}"
+                        elif creator_query_mode == "zotero_v4_join":
+                            from_join = (
+                                "FROM itemCreators ic JOIN creators cr ON ic.creatorID = cr.creatorID "
+                                f"JOIN creatorData c ON cr.creatorDataID = c.creatorDataID {ct_join}"
+                            )
+                        else:
+                            from_join = f"FROM itemCreators ic JOIN creatorData c ON ic.creatorID = c.creatorID {ct_join}"
+
+                        cursor.execute(
+                            f"SELECT c.lastName, c.firstName, {fm_expr}, {ct_expr} "
+                            f"{from_join} WHERE ic.itemID = ? ORDER BY ic.orderIndex",
+                            (item_id,),
+                        )
+                        for last, first, field_mode, ctype in cursor.fetchall():
+                            last_s = str(last or "").strip()
+                            first_s = str(first or "").strip()
+                            if field_mode == 1 or str(field_mode) == "1":
+                                name = last_s or first_s
+                            else:
+                                name = f"{last_s}, {first_s}" if (last_s and first_s) else (last_s or first_s)
                             if not name:
                                 continue
                             ct_low = str(ctype or "author").strip().lower()
                             if ct_low in ("editor", "serieseditor"):
                                 editors.append(name)
                             elif ct_low in ("translator", "contributor", "reviewedauthor", "recipient", "interviewer"):
-                                # Keep non-author roles separated from primary authors
                                 continue
                             else:
                                 authors.append(name)
-                    else:
-                        cursor.execute("""
-                            SELECT c.lastName, c.firstName
-                            FROM itemCreators ic
-                            JOIN creatorData c ON ic.creatorID = c.creatorID
-                            WHERE ic.itemID = ?
-                            ORDER BY ic.orderIndex
-                        """, (item_id,))
+
+                    title = fields_dict.get("title", "")
+                    if not title and not authors and not editors:
+                        continue
+
+                    year_raw = str(fields_dict.get("date", "") or "")
+                    m_year = re.search(r'\b([12]\d{3})\b', year_raw)
+                    year = m_year.group(1) if m_year else year_raw
+
+                    base_key = fields_dict.get("citationKey", "")
+                    if not base_key and fields_dict.get("extra"):
+                        m_bbt = re.search(
+                            r"(?im)^\s*Citation\s+Key\s*:\s*([A-Za-z0-9_.:/\-]+)\s*$",
+                            str(fields_dict.get("extra") or ""),
+                        )
+                        if m_bbt:
+                            base_key = m_bbt.group(1)
+                    if not base_key:
+                        lead = authors[0] if authors else (editors[0] if editors else "zotero")
+                        first_author = re.sub(r'[^a-zA-Z]', '', lead.split(",")[0]).lower() or "zotero"
+                        base_key = f"{first_author}{year}" if year else f"{first_author}_{item_key}"
+
+                    citekey = self._make_unique_citekey(base_key)
+
+                    booktitle = (
+                        fields_dict.get("bookTitle")
+                        or fields_dict.get("proceedingsTitle")
+                        or fields_dict.get("conferenceName")
+                        or ""
+                    )
+                    publisher = (
+                        fields_dict.get("publisher")
+                        or fields_dict.get("institution")
+                        or fields_dict.get("university")
+                        or ""
+                    )
+
+                    iid_int = int(item_id)
+                    ref_item = ReferenceItem(
+                        citekey=citekey,
+                        entry_type=_normalize_bibtex_entry_type(type_name),
+                        title=title,
+                        authors=authors,
+                        editors=editors,
+                        year=year,
+                        journal=fields_dict.get("publicationTitle", ""),
+                        booktitle=booktitle,
+                        publisher=publisher,
+                        volume=fields_dict.get("volume", ""),
+                        number=fields_dict.get("issue", ""),
+                        pages=fields_dict.get("pages", ""),
+                        doi=fields_dict.get("DOI", ""),
+                        url=fields_dict.get("url", ""),
+                        abstract=fields_dict.get("abstractNote", ""),
+                        tags=item_to_tags.get(iid_int, []),
+                        pdf_path=item_to_pdf.get(iid_int, ""),
+                    )
+                    self.add(ref_item)
+                    for cid in item_to_cids.get(iid_int, []):
+                        self.assign_to_collection(ref_item.citekey, cid)
+                    count += 1
+        except Exception as exc:
+            logger.warning("Zotero SQLite import encountered error: %s", exc)
+        return count
+
+    def import_mendeley_sqlite(self, sqlite_path: str) -> int:
+        """Directly imports libraries from Mendeley Desktop sqlite database via read-only snapshot."""
+        if not os.path.isfile(sqlite_path):
+            return 0
+        count = 0
+        try:
+            with self._open_sqlite_ro_snapshot(sqlite_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                tables = {row[0] for row in cursor.fetchall()}
+                if "Documents" not in tables:
+                    return 0
+
+                cursor.execute("PRAGMA table_info(Documents)")
+                doc_cols = {row[1] for row in cursor.fetchall()}
+                wanted = [
+                    "id", "title", "type", "publication", "year", "volume",
+                    "issue", "pages", "doi", "url", "abstract", "citationKey",
+                ]
+                select_exprs = [c if c in doc_cols else f"NULL AS {c}" for c in wanted]
+                where_clause = (
+                    "WHERE COALESCE(LOWER(CAST(deletionPending AS TEXT)), '0') NOT IN ('1', 'true')"
+                    if "deletionPending" in doc_cols
+                    else ""
+                )
+                cursor.execute(f"SELECT {', '.join(select_exprs)} FROM Documents {where_clause}")
+                docs = cursor.fetchall()
+
+                contrib_order = "rowid"
+                if "DocumentContributors" in tables:
+                    cursor.execute("PRAGMA table_info(DocumentContributors)")
+                    contrib_cols = {row[1] for row in cursor.fetchall()}
+                    if "id" in contrib_cols:
+                        contrib_order = "id"
+
+                for doc in docs:
+                    doc_id, title, dtype, pub, year, vol, iss, pgs, doi, url, abs_txt, raw_key = doc
+                    authors = []
+                    if "DocumentContributors" in tables:
+                        cursor.execute(f"""
+                            SELECT lastName, firstNames
+                            FROM DocumentContributors
+                            WHERE documentId = ?
+                            ORDER BY {contrib_order}
+                        """, (doc_id,))
                         for last, first in cursor.fetchall():
                             if last and first:
                                 authors.append(f"{last}, {first}")
                             elif last:
                                 authors.append(last)
 
-                title = fields_dict.get("title", "")
-                if not title and not authors and not editors:
-                    continue
+                    if not title and not authors:
+                        continue
 
-                year_raw = fields_dict.get("date", "")
-                m_year = re.search(r'\b(19\d\d|20\d\d)\b', year_raw)
-                year = m_year.group(1) if m_year else year_raw
+                    base_key = raw_key
+                    if not base_key:
+                        first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "mendeley").lower() or "mendeley"
+                        base_key = f"{first_author}{year}" if year else f"{first_author}_{doc_id}"
 
-                base_key = fields_dict.get("citationKey", "")
-                if not base_key:
-                    lead = authors[0] if authors else (editors[0] if editors else "zotero")
-                    first_author = re.sub(r'[^a-zA-Z]', '', lead.split(",")[0]).lower() or "zotero"
-                    base_key = f"{first_author}{year}" if year else f"{first_author}_{item_key}"
+                    citekey = self._make_unique_citekey(base_key)
 
-                citekey = self._make_unique_citekey(base_key)
-
-                booktitle = (
-                    fields_dict.get("bookTitle")
-                    or fields_dict.get("proceedingsTitle")
-                    or fields_dict.get("conferenceName")
-                    or ""
-                )
-                publisher = (
-                    fields_dict.get("publisher")
-                    or fields_dict.get("institution")
-                    or fields_dict.get("university")
-                    or ""
-                )
-
-                iid_int = int(item_id)
-                ref_item = ReferenceItem(
-                    citekey=citekey,
-                    entry_type=_normalize_bibtex_entry_type(type_name),
-                    title=title,
-                    authors=authors,
-                    editors=editors,
-                    year=year,
-                    journal=fields_dict.get("publicationTitle", ""),
-                    booktitle=booktitle,
-                    publisher=publisher,
-                    volume=fields_dict.get("volume", ""),
-                    number=fields_dict.get("issue", ""),
-                    pages=fields_dict.get("pages", ""),
-                    doi=fields_dict.get("DOI", ""),
-                    url=fields_dict.get("url", ""),
-                    abstract=fields_dict.get("abstractNote", ""),
-                    tags=item_to_tags.get(iid_int, []),
-                    pdf_path=item_to_pdf.get(iid_int, ""),
-                )
-                self.add(ref_item)
-                for cid in item_to_cids.get(iid_int, []):
-                    self.assign_to_collection(ref_item.citekey, cid)
-                count += 1
-        except Exception as exc:
-            logger.warning("Zotero SQLite import encountered error: %s", exc)
-        finally:
-            conn.close()
-        return count
-
-    def import_mendeley_sqlite(self, sqlite_path: str) -> int:
-        """Directly imports libraries from Mendeley Desktop sqlite database in read-only mode."""
-        if not os.path.isfile(sqlite_path):
-            return 0
-        conn = self._connect_sqlite_ro(sqlite_path)
-        cursor = conn.cursor()
-        count = 0
-        try:
-            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
-            tables = {row[0] for row in cursor.fetchall()}
-            if "Documents" not in tables:
-                return 0
-
-            cursor.execute("""
-                SELECT id, title, type, publication, year, volume, issue, pages, doi, url, abstract, citationKey
-                FROM Documents
-                WHERE deletionPending = 'false' OR deletionPending IS NULL
-            """)
-            docs = cursor.fetchall()
-
-            for doc in docs:
-                doc_id, title, dtype, pub, year, vol, iss, pgs, doi, url, abs_txt, raw_key = doc
-                authors = []
-                if "DocumentContributors" in tables:
-                    cursor.execute("""
-                        SELECT lastName, firstNames
-                        FROM DocumentContributors
-                        WHERE documentId = ?
-                        ORDER BY id
-                    """, (doc_id,))
-                    for last, first in cursor.fetchall():
-                        if last and first:
-                            authors.append(f"{last}, {first}")
-                        elif last:
-                            authors.append(last)
-
-                if not title and not authors:
-                    continue
-
-                base_key = raw_key
-                if not base_key:
-                    first_author = re.sub(r'[^a-zA-Z]', '', authors[0].split(",")[0] if authors else "mendeley").lower() or "mendeley"
-                    base_key = f"{first_author}{year}" if year else f"{first_author}_{doc_id}"
-
-                citekey = self._make_unique_citekey(base_key)
-
-                self.add(ReferenceItem(
-                    citekey=citekey,
-                    entry_type=dtype or "article",
-                    title=title or "",
-                    authors=authors,
-                    year=str(year) if year else "",
-                    journal=pub or "",
-                    volume=str(vol) if vol else "",
-                    number=str(iss) if iss else "",
-                    pages=str(pgs) if pgs else "",
-                    doi=doi or "",
-                    url=url or "",
-                    abstract=abs_txt or ""
-                ))
-                count += 1
+                    self.add(ReferenceItem(
+                        citekey=citekey,
+                        entry_type=_normalize_bibtex_entry_type(dtype or "article"),
+                        title=title or "",
+                        authors=authors,
+                        year=str(year) if year else "",
+                        journal=pub or "",
+                        volume=str(vol) if vol else "",
+                        number=str(iss) if iss else "",
+                        pages=str(pgs) if pgs else "",
+                        doi=doi or "",
+                        url=url or "",
+                        abstract=abs_txt or ""
+                    ))
+                    count += 1
         except Exception as exc:
             logger.warning("Mendeley SQLite import encountered error: %s", exc)
-        finally:
-            conn.close()
         return count
 
     @classmethod
@@ -3193,25 +3284,105 @@ def classify_identifier(identifier: str) -> Tuple[str, str]:
     raise ValueError(f"Unrecognized identifier format (expected DOI, PMID, arXiv ID, or ISBN): {identifier!r}")
 
 
+_MAX_HTTP_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB
+
+
+def _validate_public_https_url(url: str) -> str:
+    """Strictly validates HTTPS-only public host URLs, blocking file://, HTTP downgrade, and loopback/private SSRF."""
+    import ipaddress
+    import socket
+    import urllib.parse
+
+    raw_url = str(url or "").strip()
+    if not raw_url or any(ch in raw_url for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"Unsafe or malformed URL: {url!r}")
+    parsed = urllib.parse.urlsplit(raw_url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
+    if parsed.username or parsed.password:
+        raise ValueError(f"Refusing URL with embedded credentials: {url!r}")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        raise ValueError(f"Refusing loopback/local SSRF target: {url!r}")
+
+    # Direct IP literal check
+    try:
+        ip_obj = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if (
+            ip_obj.is_loopback
+            or ip_obj.is_private
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError(f"Refusing private/loopback/link-local SSRF IP: {url!r}")
+    else:
+        # Resolve DNS when available to block private/metadata IP rebinding
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+            for info in infos:
+                addr_str = info[4][0]
+                addr_ip = ipaddress.ip_address(addr_str.split("%")[0])
+                if (
+                    addr_ip.is_loopback
+                    or addr_ip.is_private
+                    or addr_ip.is_link_local
+                    or addr_ip.is_multicast
+                    or addr_ip.is_reserved
+                    or addr_ip.is_unspecified
+                ):
+                    raise ValueError(f"Refusing host {host!r} resolving to restricted IP {addr_ip}")
+        except socket.gaierror as dns_exc:
+            log_suppressed(logger, f"DNS pre-check skipped/unresolved for {host!r}", dns_exc)
+
+    return raw_url
+
+
 def _http_get_text(url: str, timeout: int = 10) -> str:
-    """Performs a strictly HTTPS GET request with polite User-Agent, timeout, and StrictAirGapPolicy gate."""
+    """Performs a strictly HTTPS GET request with SSRF/redirect/size/timeout guards and StrictAirGapPolicy gate."""
     from ..core.security import StrictAirGapPolicy
 
     StrictAirGapPolicy.assert_network_allowed(f"HTTPS metadata fetch ({url})")
 
+    import math
+    import urllib.parse
     import urllib.request
 
-    if not url.startswith("https://"):
-        raise ValueError(f"Refusing non-HTTPS URL: {url!r}")
+    if isinstance(timeout, bool) or timeout is None:
+        raise ValueError(f"timeout must be a finite positive number, got {timeout!r}")
+    try:
+        t_val = float(timeout)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"timeout must be a finite positive number, got {timeout!r}") from exc
+    if not math.isfinite(t_val) or t_val <= 0:
+        raise ValueError(f"timeout must be finite and positive, got {timeout!r}")
+    eff_timeout = max(1.0, min(60.0, t_val))
+
+    clean_url = _validate_public_https_url(url)
+
+    class _SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            resolved_next = urllib.parse.urljoin(req.full_url, str(newurl))
+            _validate_public_https_url(resolved_next)
+            return super().redirect_request(req, fp, code, msg, headers, resolved_next)
+
+    opener = urllib.request.build_opener(_SafeHttpsRedirectHandler())
     req = urllib.request.Request(
-        url,
+        clean_url,
         headers={
             "User-Agent": "Multi-Writer/1.3 (mailto:offline-research@local)",
             "Accept": "application/json, application/atom+xml, text/xml;q=0.9",
         },
     )
-    with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+    with opener.open(req, timeout=eff_timeout) as resp:
+        data = resp.read(_MAX_HTTP_RESPONSE_BYTES + 1)
+        if len(data) > _MAX_HTTP_RESPONSE_BYTES:
+            raise ValueError(f"HTTP response exceeded {_MAX_HTTP_RESPONSE_BYTES} byte limit")
+        return data.decode("utf-8", errors="replace")
 
 
 def _make_default_citekey(authors: List[str], year: str, fallback: str) -> str:
@@ -3344,6 +3515,8 @@ def fetch_identifier_metadata(
         source = "arXiv"
         encoded = urllib.parse.quote(norm_id, safe="/")
         raw = _http_get_text(f"https://export.arxiv.org/api/query?id_list={encoded}", timeout=timeout)
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", raw, flags=re.IGNORECASE):
+            raise ValueError("Refused unsafe XML DTD/ENTITY declaration in arXiv API response.")
         root = ET.fromstring(raw)
         ns = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
         entry = root.find("atom:entry", ns)

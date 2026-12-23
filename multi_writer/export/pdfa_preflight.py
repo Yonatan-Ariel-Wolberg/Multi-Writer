@@ -84,12 +84,11 @@ _TEXT_SHOW_OPERATORS = frozenset({b"Tj", b"TJ", b"'", b'"'})
 def detect_ghostscript() -> Optional[str]:
     """Locate local Ghostscript CLI binary (`gs` / `gswin64c` / `gswin32c`)."""
     path_env = os.environ.get("PATH", "")
-    if not path_env:
-        return None
-    for name in ("gs", "gswin64c", "gswin32c"):
-        found = shutil.which(name, path=path_env)
-        if found:
-            return found
+    if path_env:
+        for name in ("gs", "gswin64c", "gswin32c"):
+            found = shutil.which(name, path=path_env)
+            if found:
+                return found
     for candidate in ("/usr/bin/gs", "/usr/local/bin/gs", "/opt/homebrew/bin/gs"):
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
@@ -128,10 +127,38 @@ def _is_valid_pdf_file(path: str) -> bool:
         if not path or not os.path.isfile(path) or os.path.getsize(path) < 64:
             return False
         with open(path, "rb") as fh:
-            return fh.read(5) == _PDF_MAGIC
+            head = fh.read(1024)
+            return _PDF_MAGIC in head
     except OSError as exc:
         log_suppressed(_logger, f"Failed inspecting PDF header for {path!r}", exc)
         return False
+
+
+def _validate_pdf_structure(path: str) -> Tuple[bool, int, str]:
+    """Validate structural readability & non-encryption of a PDF file via pypdf before/after conversion."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return True, -1, ""
+    try:
+        reader = PdfReader(path)
+        if getattr(reader, "is_encrypted", False):
+            dec_ok = False
+            try:
+                dec_ok = bool(reader.decrypt(""))
+            except Exception as dec_exc:
+                log_suppressed(_logger, f"Failed empty-password decrypt check on {path!r}", dec_exc)
+                dec_ok = False
+            if not dec_ok:
+                return False, 0, "PDF is encrypted and cannot be converted without decryption."
+        pages = list(reader.pages)
+        if len(pages) < 1:
+            return False, 0, "PDF contains 0 readable pages."
+        # Touch first page mediabox to confirm page tree integrity
+        _ = pages[0].mediabox
+        return True, len(pages), ""
+    except Exception as exc:
+        return False, 0, f"Corrupt or unreadable PDF structure: {exc}"
 
 
 def convert_to_pdfa2b(
@@ -143,9 +170,9 @@ def convert_to_pdfa2b(
     """
     Convert an existing PDF to archival ISO 19005-2 PDF/A-2b via local Ghostscript.
 
-    Writes atomically via a sibling temporary file + ``os.replace`` so target files
-    are never left half-written. Gracefully returns ``ok=False`` with actionable
-    install instructions when Ghostscript is absent.
+    Validates input PDF structure before Ghostscript (preventing false-PASS on corrupt
+    garbage files), verifies output page count & integrity before atomic ``os.replace``,
+    and catches filesystem errors cleanly.
     """
     abs_in = os.path.abspath(str(input_pdf or ""))
     abs_out = os.path.abspath(str(output_pdf or ""))
@@ -157,6 +184,16 @@ def convert_to_pdfa2b(
             "pdfa_part": "2b",
             "size_bytes": 0,
             "error": f"Input PDF does not exist or is not a valid PDF file: {input_pdf!r}",
+        }
+
+    in_valid, in_pages, in_err = _validate_pdf_structure(abs_in)
+    if not in_valid:
+        return {
+            "ok": False,
+            "output_pdf": abs_out,
+            "pdfa_part": "2b",
+            "size_bytes": 0,
+            "error": f"Invalid input PDF rejected before conversion: {in_err}",
         }
 
     if not output_pdf or "\x00" in str(output_pdf):
@@ -182,13 +219,12 @@ def convert_to_pdfa2b(
             ),
         }
 
-    out_dir = os.path.dirname(abs_out)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-
     tmp_out: Optional[str] = None
     tmp_pdfmark: Optional[str] = None
     try:
+        out_dir = os.path.dirname(abs_out)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         fd_out, tmp_out = tempfile.mkstemp(prefix=".mw_pdfa_", suffix=".pdf", dir=out_dir or None)
         os.close(fd_out)
 
@@ -230,6 +266,19 @@ def convert_to_pdfa2b(
                 "pdfa_part": "2b",
                 "size_bytes": 0,
                 "error": f"Ghostscript PDF/A-2b conversion failed (rc={proc.returncode}): {err_detail[:400]}",
+            }
+
+        out_valid, out_pages, out_err = _validate_pdf_structure(tmp_out)
+        if not out_valid or (in_pages > 0 and out_pages != in_pages):
+            return {
+                "ok": False,
+                "output_pdf": abs_out,
+                "pdfa_part": "2b",
+                "size_bytes": 0,
+                "error": (
+                    f"Ghostscript output PDF failed post-conversion verification "
+                    f"(in_pages={in_pages}, out_pages={out_pages}): {out_err}"
+                ),
             }
 
         os.replace(tmp_out, abs_out)
@@ -291,6 +340,8 @@ def calculate_paperback_cover_specs(
       - ``color``:          ``0.002347`` in/page
       - ``standard_color``: ``0.002252`` in/page
     """
+    if isinstance(page_count, bool) or isinstance(page_count, float):
+        raise ValueError(f"page_count must be a positive integer, got {page_count!r}")
     pages = int(page_count)
     if pages < 1:
         raise ValueError(f"page_count must be >= 1, got {page_count!r}")
@@ -306,13 +357,13 @@ def calculate_paperback_cover_specs(
         raise ValueError("trim_in must be a (width_in, height_in) 2-tuple.")
     trim_w = float(trim_in[0])
     trim_h = float(trim_in[1])
-    if trim_w <= 0 or trim_h <= 0:
-        raise ValueError(f"trim_in dimensions must be positive, got {trim_in!r}")
+    if not (math.isfinite(trim_w) and math.isfinite(trim_h)) or trim_w <= 0 or trim_h <= 0:
+        raise ValueError(f"trim_in dimensions must be finite positive numbers, got {trim_in!r}")
 
     bleed = float(bleed_in)
     safe = float(safe_margin_in)
-    if bleed < 0 or safe < 0:
-        raise ValueError("bleed_in and safe_margin_in must be non-negative.")
+    if not (math.isfinite(bleed) and math.isfinite(safe)) or bleed < 0 or safe < 0:
+        raise ValueError("bleed_in and safe_margin_in must be finite non-negative numbers.")
 
     caliper = PAPER_STOCK_CALIPER_IN[stock]
     spine_width_in = pages * caliper
@@ -516,8 +567,9 @@ def _inspect_resources_fonts_and_xobjects(
                     visited_ids.add(obj_ident)
                     sub_res = xobj.get("/Resources")
                     if sub_res is not None:
+                        # Audit Type-3 fonts inside Form XObjects without clobbering page-level image_meta_map!
                         _inspect_resources_fonts_and_xobjects(
-                            sub_res, page_num, type3_out, image_meta_map, form_xobj_map, visited_ids
+                            sub_res, page_num, type3_out, {}, {}, visited_ids
                         )
 
 
@@ -543,13 +595,16 @@ def _walk_content_stream(
         ops = cs.operations
     except Exception as exc:
         log_suppressed(_logger, f"Failed parsing content stream on page {page_num}", exc)
+        stats["stream_errors"] = stats.get("stream_errors", 0) + 1
         return
 
-    ctm_stack: List[_Matrix6] = []
+    # Stack full graphics-state tuple (ctm, font_name, font_tf_size, tz_scale) on q/Q
+    gstate_stack: List[Tuple[_Matrix6, str, Optional[float], float]] = []
     ctm: _Matrix6 = init_ctm
     tm: _Matrix6 = _IDENTITY
     current_font_name = ""
     current_tf_size: Optional[float] = None
+    tz_scale: float = 100.0
     in_text = False
     drawn_since_tf = False
     recorded_tiny_on_tf = False
@@ -571,9 +626,13 @@ def _walk_content_stream(
         op = operator if isinstance(operator, bytes) else str(operator).encode("latin-1", errors="ignore")
 
         if op == b"q":
-            ctm_stack.append(ctm)
+            gstate_stack.append((ctm, current_font_name, current_tf_size, tz_scale))
         elif op == b"Q":
-            ctm = ctm_stack.pop() if ctm_stack else init_ctm
+            if gstate_stack:
+                ctm, current_font_name, current_tf_size, tz_scale = gstate_stack.pop()
+            else:
+                ctm = init_ctm
+            recorded_tiny_on_tf = False
         elif op == b"cm" and len(operands) >= 6:
             mat: _Matrix6 = (
                 _as_float(operands[0], 1.0),
@@ -584,6 +643,10 @@ def _walk_content_stream(
                 _as_float(operands[5], 0.0),
             )
             ctm = _matmul_2d(mat, ctm)
+            recorded_tiny_on_tf = False
+        elif op == b"Tz" and len(operands) >= 1:
+            tz_scale = abs(_as_float(operands[0], 100.0)) or 100.0
+            recorded_tiny_on_tf = False
         elif op == b"BT":
             in_text = True
             tm = _IDENTITY
@@ -599,6 +662,7 @@ def _walk_content_stream(
                 _as_float(operands[4], 0.0),
                 _as_float(operands[5], 0.0),
             )
+            recorded_tiny_on_tf = False
         elif op in (b"Td", b"TD") and len(operands) >= 2:
             tx = _as_float(operands[0], 0.0)
             ty = _as_float(operands[1], 0.0)
@@ -616,8 +680,11 @@ def _walk_content_stream(
                     drawn_since_tf = True
                     combined = _matmul_2d(tm, ctm)
                     scale_y = math.hypot(combined[2], combined[3])
-                    scale_x = math.hypot(combined[0], combined[1])
-                    eff_scale = scale_y if scale_y > 1e-6 else scale_x
+                    scale_x = math.hypot(combined[0], combined[1]) * (tz_scale / 100.0)
+                    if scale_x > 1e-6 and scale_y > 1e-6:
+                        eff_scale = min(scale_x, scale_y)
+                    else:
+                        eff_scale = scale_y if scale_y > 1e-6 else scale_x
                     eff_pt = current_tf_size * (eff_scale if eff_scale > 1e-6 else 1.0)
                     _record_tiny_if_needed(eff_pt)
         elif op in _PAINT_OPERATORS:
@@ -763,16 +830,13 @@ def run_pdf_visual_preflight(
             "findings": findings,
         }
 
-    try:
-        reader = PdfReader(abs_path)
-    except Exception as exc:
-        log_suppressed(_logger, f"pypdf failed reading {abs_path!r}", exc)
+    def _preflight_fail(code: str, message: str) -> Dict[str, Any]:
         findings.append(
             {
                 "severity": "FAIL",
-                "code": "PDF_UNREADABLE",
+                "code": code,
                 "page": None,
-                "message": f"Unable to parse PDF: {exc}",
+                "message": message,
             }
         )
         return {
@@ -792,18 +856,47 @@ def run_pdf_visual_preflight(
             "findings": findings,
         }
 
+    try:
+        reader = PdfReader(abs_path)
+        if getattr(reader, "is_encrypted", False):
+            dec_ok = False
+            try:
+                dec_ok = bool(reader.decrypt(""))
+            except Exception as dec_exc:
+                log_suppressed(_logger, f"Failed decrypting PDF {abs_path!r} with empty password", dec_exc)
+                dec_ok = False
+            if not dec_ok:
+                return _preflight_fail(
+                    "PDF_ENCRYPTED",
+                    "PDF is password-protected/encrypted and cannot be preflighted without decryption.",
+                )
+        reader_pages = list(reader.pages)
+    except Exception as exc:
+        log_suppressed(_logger, f"pypdf failed reading {abs_path!r}", exc)
+        return _preflight_fail("PDF_UNREADABLE", f"Unable to parse PDF: {exc}")
+
     pages_summary: List[Dict[str, Any]] = []
     type3_fonts: List[Dict[str, Any]] = []
     tiny_fonts: List[Dict[str, Any]] = []
     all_images: List[Dict[str, Any]] = []
     low_dpi_images: List[Dict[str, Any]] = []
     blank_pages: List[int] = []
+    corrupt_stream_pages: List[int] = []
     dim_buckets: Set[Tuple[int, int]] = set()
 
-    for idx, page in enumerate(reader.pages, start=1):
-        mbox = page.mediabox
-        w_pt = abs(float(mbox.width))
-        h_pt = abs(float(mbox.height))
+    for idx, page in enumerate(reader_pages, start=1):
+        try:
+            mbox = page.mediabox
+            user_unit = _as_float(page.get("/UserUnit"), 1.0)
+            if not math.isfinite(user_unit) or user_unit <= 0:
+                user_unit = 1.0
+            w_pt = abs(float(mbox.width)) * user_unit
+            h_pt = abs(float(mbox.height)) * user_unit
+        except Exception as pg_exc:
+            log_suppressed(_logger, f"Corrupt page geometry on page {idx}", pg_exc)
+            corrupt_stream_pages.append(idx)
+            continue
+
         dim_buckets.add((int(round(w_pt)), int(round(h_pt))))
         size_label = _classify_page_size(w_pt, h_pt)
 
@@ -822,7 +915,8 @@ def run_pdf_visual_preflight(
 
         page_tiny: List[Dict[str, Any]] = []
         page_placed_images: List[Dict[str, Any]] = []
-        stats = {"tf_ops": 0, "text_draw_ops": 0, "paint_ops": 0, "image_ops": 0}
+        stats = {"tf_ops": 0, "text_draw_ops": 0, "paint_ops": 0, "image_ops": 0, "stream_errors": 0}
+        init_ctm: _Matrix6 = (user_unit, 0.0, 0.0, user_unit, 0.0, 0.0)
 
         contents = page.get_contents()
         if contents is not None:
@@ -830,7 +924,7 @@ def run_pdf_visual_preflight(
                 contents,
                 reader,
                 idx,
-                _IDENTITY,
+                init_ctm,
                 image_meta_map,
                 form_xobj_map,
                 float(min_font_pt),
@@ -838,6 +932,9 @@ def run_pdf_visual_preflight(
                 page_placed_images,
                 stats,
             )
+
+        if stats.get("stream_errors", 0) > 0:
+            corrupt_stream_pages.append(idx)
 
         # Fallback: include any image XObject declared in resources but not tracked via Do
         placed_names = {im["name"] for im in page_placed_images}
@@ -875,13 +972,13 @@ def run_pdf_visual_preflight(
             log_suppressed(_logger, f"pypdf extract_text failed on page {idx}", exc)
             extracted_text = ""
 
-        # Blank or near-empty page detection
+        # Blank or near-empty page detection (only count actually drawn images, not unplaced resource XObjects)
         is_blank = (
             len(extracted_text) == 0
             and stats["text_draw_ops"] == 0
             and stats["image_ops"] == 0
-            and len(page_placed_images) == 0
             and stats["paint_ops"] <= 1
+            and stats.get("stream_errors", 0) == 0
         )
         if is_blank:
             blank_pages.append(idx)
@@ -903,7 +1000,16 @@ def run_pdf_visual_preflight(
         )
 
     # Emit actionable findings
-    page_count = len(reader.pages)
+    page_count = len(reader_pages)
+    for csp in corrupt_stream_pages:
+        findings.append(
+            {
+                "severity": "FAIL",
+                "code": "CORRUPT_CONTENT_STREAM",
+                "page": csp,
+                "message": f"Page {csp}: Corrupted or undecodable PDF content stream.",
+            }
+        )
     if page_count == 0:
         findings.append(
             {

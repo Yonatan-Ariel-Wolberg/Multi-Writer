@@ -47,10 +47,12 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import re
 import secrets
 import socket
 import struct
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .logging_utils import get_logger, log_suppressed
@@ -61,6 +63,10 @@ _logger = get_logger("core.lan_sync")
 PROTOCOL_VERSION: int = 1
 MAX_FRAME_BYTES: int = 16 * 1024 * 1024  # 16 MiB defensive frame cap
 PBKDF2_ITERATIONS: int = 60_000
+REPLAY_WINDOW_SECONDS: float = 300.0
+MAX_SEEN_NONCES: int = 10_000
+DEFAULT_MAX_CONNECTIONS: int = 32
+_UNSAFE_DOC_ID_RE = re.compile(r"(?:[/\\\x00]|\.\.)")
 _PAIRING_ALPHABET: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 _RFC1918_NETWORKS = (
@@ -310,6 +316,29 @@ def compute_content_sha256(content: str) -> str:
     return hashlib.sha256(str(content).encode("utf-8")).hexdigest()
 
 
+def _extract_frame_replay_id(raw_frame: bytes) -> Optional[str]:
+    """Compute a deterministic replay identifier from the authenticated frame's salt + nonce."""
+    try:
+        env = json.loads(raw_frame.decode("utf-8"))
+        if isinstance(env, dict) and env.get("type") == "enc":
+            salt_s = str(env.get("salt") or "")
+            nonce_s = str(env.get("nonce") or "")
+            if salt_s and nonce_s:
+                return hashlib.sha256(f"{salt_s}|{nonce_s}".encode("ascii")).hexdigest()
+    except Exception as exc:
+        log_suppressed(_logger, "Could not extract replay id from raw frame", exc)
+    return None
+
+
+def _validate_safe_doc_id(doc_id: str) -> str:
+    clean_id = str(doc_id or "").strip()
+    if not clean_id:
+        raise ValueError("Document envelope requires a non-empty `doc_id`.")
+    if _UNSAFE_DOC_ID_RE.search(clean_id) or clean_id in (".", ".."):
+        raise ValueError(f"Unsafe document identifier rejected (path traversal): {clean_id!r}")
+    return clean_id
+
+
 def make_document_envelope(
     doc_id: str,
     title: str,
@@ -320,9 +349,7 @@ def make_document_envelope(
     base_sha256: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Construct a signed document state envelope with verified SHA-256 digest."""
-    clean_id = str(doc_id or "").strip()
-    if not clean_id:
-        raise ValueError("Document envelope requires a non-empty `doc_id`.")
+    clean_id = _validate_safe_doc_id(doc_id)
     text = str(content if content is not None else "")
     ts = timestamp or datetime.datetime.now(datetime.timezone.utc).isoformat()
     env: Dict[str, Any] = {
@@ -339,16 +366,14 @@ def make_document_envelope(
 
 
 def verify_document_envelope(envelope: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate required fields and SHA-256 content integrity on a received document envelope."""
+    """Validate required fields, safe `doc_id`, and SHA-256 content integrity on a received document envelope."""
     if not isinstance(envelope, dict):
         raise ValueError("Document envelope must be a JSON object.")
     required = ("doc_id", "title", "content", "sha256", "author", "timestamp")
     missing = [field for field in required if field not in envelope]
     if missing:
         raise ValueError(f"Document envelope missing required fields: {missing}")
-    clean_id = str(envelope["doc_id"]).strip()
-    if not clean_id:
-        raise ValueError("Document envelope `doc_id` cannot be empty.")
+    clean_id = _validate_safe_doc_id(envelope["doc_id"])
     content = str(envelope["content"])
     expected_sha = compute_content_sha256(content)
     got_sha = str(envelope["sha256"]).strip().lower()
@@ -427,6 +452,8 @@ class LanSyncServer:
         peer_name: str = "Multi-Writer Host",
         prefer_aesgcm: bool = True,
         on_document_synced: Optional[Callable[[Dict[str, Any], str], None]] = None,
+        max_connections: int = DEFAULT_MAX_CONNECTIONS,
+        replay_window_seconds: float = REPLAY_WINDOW_SECONDS,
     ) -> None:
         self.host: str = validate_bind_host(host, allow_public=allow_public)
         self._requested_port: int = int(port)
@@ -437,11 +464,17 @@ class LanSyncServer:
         self.peer_name: str = str(peer_name or "Multi-Writer Host")
         self.prefer_aesgcm: bool = bool(prefer_aesgcm)
         self._on_document_synced = on_document_synced
+        self._max_connections: int = max(1, int(max_connections))
+        self._replay_window_seconds: float = max(1.0, float(replay_window_seconds))
 
         self._lock = threading.RLock()
+        self._conn_sem = threading.BoundedSemaphore(self._max_connections)
         self._documents: Dict[str, Dict[str, Any]] = {}
         self._conflicts: List[Dict[str, Any]] = []
         self._auth_failures: int = 0
+        self._rejected_connections: int = 0
+        self._seen_nonces: Dict[str, float] = {}
+        self._client_seqs: Dict[str, int] = {}
 
         self._stop_event = threading.Event()
         self._server_socket: Optional[socket.socket] = None
@@ -449,6 +482,15 @@ class LanSyncServer:
         self._client_threads: List[threading.Thread] = []
         self._active_sockets: List[socket.socket] = []
         self._running: bool = False
+
+    @property
+    def max_connections(self) -> int:
+        return self._max_connections
+
+    @property
+    def rejected_connections(self) -> int:
+        with self._lock:
+            return self._rejected_connections
 
     @property
     def is_running(self) -> bool:
@@ -533,7 +575,12 @@ class LanSyncServer:
             else:
                 # Divergent edit detected: preserve local document untouched AND archive conflict copy
                 short_sha = verified["sha256"][:8]
-                conflict_doc_id = f"{doc_id}__conflict_{short_sha}"
+                base_conflict_id = f"{doc_id}__conflict_{short_sha}"
+                conflict_doc_id = base_conflict_id
+                suffix = 1
+                while conflict_doc_id in self._documents:
+                    conflict_doc_id = f"{base_conflict_id}_{suffix}"
+                    suffix += 1
                 conflict_copy = dict(verified)
                 conflict_copy["doc_id"] = conflict_doc_id
                 conflict_copy["conflict_of"] = doc_id
@@ -663,23 +710,115 @@ class LanSyncServer:
                 break
 
             with self._lock:
+                if self._stop_event.is_set():
+                    try:
+                        conn.close()
+                    except OSError as exc:
+                        log_suppressed(_logger, "Error closing late-accepted LAN socket", exc)
+                    break
+
+                # Enforce strict pre-auth concurrent connection cap BEFORE spawning thread / running PBKDF2
+                if not self._conn_sem.acquire(blocking=False):
+                    self._rejected_connections += 1
+                    try:
+                        send_wire_frame(
+                            conn,
+                            _make_error_frame("TOO_MANY_CONNECTIONS", "Pre-auth connection cap exceeded."),
+                        )
+                    except OSError as send_exc:
+                        log_suppressed(_logger, "Could not send TOO_MANY_CONNECTIONS frame", send_exc)
+                    try:
+                        conn.close()
+                    except OSError as close_exc:
+                        log_suppressed(_logger, "Could not close excess LAN connection", close_exc)
+                    continue
+
                 self._active_sockets.append(conn)
                 self._client_threads = [t for t in self._client_threads if t.is_alive()]
                 worker = threading.Thread(
                     target=self._handle_client,
                     args=(conn,),
                     name=f"mw-lan-sync-client-{self.port}",
-                    daemon=False,
+                    daemon=True,
                 )
                 self._client_threads.append(worker)
             worker.start()
+
+    def _check_and_record_replay(
+        self,
+        frame_replay_id: Optional[str],
+        request: Dict[str, Any],
+    ) -> None:
+        """Reject replayed frames, duplicate nonces, stale timestamps, or regressed sequence numbers."""
+        now = time.time()
+        with self._lock:
+            # Prune expired nonce entries to keep replay cache strictly bounded
+            cutoff = now - self._replay_window_seconds
+            if len(self._seen_nonces) >= MAX_SEEN_NONCES:
+                self._seen_nonces = {k: ts for k, ts in self._seen_nonces.items() if ts >= cutoff}
+                if len(self._seen_nonces) >= MAX_SEEN_NONCES:
+                    oldest_keys = sorted(self._seen_nonces, key=lambda k: self._seen_nonces[k])[
+                        : len(self._seen_nonces) - (MAX_SEEN_NONCES // 2)
+                    ]
+                    for old_k in oldest_keys:
+                        self._seen_nonces.pop(old_k, None)
+
+            if frame_replay_id:
+                if frame_replay_id in self._seen_nonces:
+                    raise PermissionError("Replay attack rejected: duplicate authenticated frame nonce.")
+
+            meta = request.get("_meta")
+            msg_nonce: Optional[str] = None
+            client_id: Optional[str] = None
+            seq_val: Optional[int] = None
+            if isinstance(meta, dict):
+                raw_ts = meta.get("ts")
+                if raw_ts is not None:
+                    try:
+                        msg_ts = float(raw_ts)
+                    except (TypeError, ValueError) as exc:
+                        raise PermissionError("Replay check failed: malformed frame timestamp.") from exc
+                    if abs(now - msg_ts) > self._replay_window_seconds:
+                        raise PermissionError("Replay attack rejected: frame timestamp outside freshness window.")
+
+                raw_mn = meta.get("msg_nonce")
+                if raw_mn is not None:
+                    msg_nonce = f"msg:{str(raw_mn)}"
+                    if msg_nonce in self._seen_nonces:
+                        raise PermissionError("Replay attack rejected: duplicate message nonce.")
+
+                raw_cid = meta.get("client_id")
+                raw_seq = meta.get("seq")
+                if raw_cid is not None and raw_seq is not None:
+                    client_id = str(raw_cid)
+                    try:
+                        seq_val = int(raw_seq)
+                    except (TypeError, ValueError) as exc:
+                        raise PermissionError("Replay check failed: invalid sequence number.") from exc
+                    last_seq = self._client_seqs.get(client_id, 0)
+                    if seq_val <= last_seq:
+                        raise PermissionError(
+                            f"Replay attack rejected: sequence {seq_val} <= last accepted {last_seq}."
+                        )
+
+            # Record replay tokens only after all checks pass
+            if frame_replay_id:
+                self._seen_nonces[frame_replay_id] = now
+            if msg_nonce:
+                self._seen_nonces[msg_nonce] = now
+            if client_id is not None and seq_val is not None:
+                if len(self._client_seqs) >= MAX_SEEN_NONCES:
+                    self._client_seqs.clear()
+                self._client_seqs[client_id] = seq_val
 
     def _handle_client(self, conn: socket.socket) -> None:
         try:
             conn.settimeout(5.0)
             raw_req = recv_wire_frame(conn, stop_event=self._stop_event)
+            frame_replay_id = _extract_frame_replay_id(raw_req)
             try:
                 request, client_alg = decrypt_frame(raw_req, self.pairing_token)
+                self._check_and_record_replay(frame_replay_id, request)
             except PermissionError as exc:
                 with self._lock:
                     self._auth_failures += 1
@@ -702,7 +841,7 @@ class LanSyncServer:
         except Exception as exc:
             log_suppressed(_logger, "LAN sync client handler terminated with error", exc)
             try:
-                send_wire_frame(conn, _make_error_frame("SERVER_ERROR", str(exc)))
+                send_wire_frame(conn, _make_error_frame("SERVER_ERROR", "Internal LAN sync request error."))
             except OSError as send_exc:
                 log_suppressed(_logger, "Failed sending SERVER_ERROR frame to LAN peer", send_exc)
         finally:
@@ -713,17 +852,20 @@ class LanSyncServer:
                 conn.close()
             except OSError as close_exc:
                 log_suppressed(_logger, "Error closing handled LAN client socket", close_exc)
+            self._conn_sem.release()
 
     def _dispatch_request(self, request: Dict[str, Any], cipher_alg: str) -> Dict[str, Any]:
         action = str(request.get("action") or "").strip().lower()
         if action == "handshake":
+            with self._lock:
+                doc_count = len(self._documents)
             return {
                 "ok": True,
                 "action": "handshake",
                 "peer_name": self.peer_name,
                 "cipher": cipher_alg,
                 "protocol_version": PROTOCOL_VERSION,
-                "doc_count": len(self._documents),
+                "doc_count": doc_count,
             }
         if action == "push":
             envelope = request.get("envelope")
@@ -779,10 +921,23 @@ class LanSyncClient:
         self.pairing_token: str = pairing_token
         self.timeout: float = float(timeout)
         self.prefer_aesgcm: bool = bool(prefer_aesgcm)
+        self._client_id: str = secrets.token_hex(12)
+        self._seq_lock = threading.Lock()
+        self._seq: int = 0
 
     def _roundtrip(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._seq_lock:
+            self._seq += 1
+            seq_num = self._seq
+        enriched = dict(payload)
+        enriched["_meta"] = {
+            "client_id": self._client_id,
+            "seq": seq_num,
+            "ts": time.time(),
+            "msg_nonce": secrets.token_hex(12),
+        }
         frame = encrypt_frame(
-            payload,
+            enriched,
             self.pairing_token,
             prefer_aesgcm=self.prefer_aesgcm,
         )

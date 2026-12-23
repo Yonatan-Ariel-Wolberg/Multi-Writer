@@ -29,6 +29,7 @@ Key Invariants & Design Notes:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -39,6 +40,9 @@ from .logging_utils import get_logger, log_suppressed
 from .recovery import atomic_write
 
 _logger = get_logger("core.file_associations")
+_XML10_ILLEGAL_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")
+_CTRL_OR_NEWLINE_RE = re.compile(r"[\x00-\x1f\x7f]")
+_REG_INJECTION_RE = re.compile(r"\[HKEY_", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -109,14 +113,51 @@ SUPPORTED_FILE_TYPES: Tuple[FileTypeSpec, ...] = (
 )
 
 
-def _sanitize_desktop_value(value: str) -> str:
-    """Strip newlines/control characters from XDG `.desktop` field values."""
-    return "".join(ch for ch in str(value or "") if ord(ch) >= 32 and ch != "\x7f").strip()
+def _reject_control_or_newline(value: str, field_name: str) -> str:
+    """Fail closed when CRLF, NUL, or control-character injection is passed to OS launcher generators."""
+    text = str(value or "")
+    if _CTRL_OR_NEWLINE_RE.search(text):
+        raise ValueError(
+            f"Rejected control/newline characters in {field_name!r} (CRLF/injection protection)."
+        )
+    return text.strip()
 
 
-def _escape_reg_string(value: str) -> str:
-    """Escape backslashes and double quotes for Windows `.reg` Version 5.00 strings."""
-    return str(value or "").replace("\\", "\\\\").replace('"', '\\"')
+def _sanitize_desktop_value(value: str, *, field_name: str = "desktop_field") -> str:
+    """Reject control/newline injection in XDG `.desktop` field values."""
+    return _reject_control_or_newline(value, field_name)
+
+
+def _format_desktop_exec_token(executable: str) -> str:
+    """Escape an XDG `Exec=` binary path per the Freedesktop Desktop Entry specification."""
+    exe_clean = _reject_control_or_newline(executable, "executable") or "multi-writer"
+    # Double literal '%' so Freedesktop Exec field codes (%u, %f, %F) cannot be smuggled
+    exe_clean = exe_clean.replace("%", "%%")
+    needs_quotes = any(ch in exe_clean for ch in (' ', '\t', '"', "'", '\\', '$', '`', ';', '&', '|', '<', '>'))
+    if needs_quotes:
+        escaped = (
+            exe_clean
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+        )
+        return f'"{escaped}"'
+    return exe_clean
+
+
+def _escape_reg_string(value: str, *, field_name: str = "reg_value") -> str:
+    """Reject CRLF/control/registry-section injection and escape Windows `.reg` Version 5.00 strings."""
+    clean = _reject_control_or_newline(value, field_name)
+    if _REG_INJECTION_RE.search(clean):
+        raise ValueError(f"Rejected suspicious registry hive marker in {field_name!r}.")
+    return clean.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _safe_xml_escape(value: str) -> str:
+    """Strip XML 1.0 illegal control chars before XML escaping."""
+    cleaned = _XML10_ILLEGAL_CTRL_RE.sub("", str(value or ""))
+    return _xml_escape(cleaned)
 
 
 # ==============================================================================
@@ -141,19 +182,20 @@ def generate_linux_desktop_entry(
     comment: str = "Offline Academic, Literary, LaTeX, Word, Slide & Notebook Writing Studio",
 ) -> str:
     """Generate a Freedesktop XDG `.desktop` launcher registering all 5 MIME types."""
-    exe_clean = _sanitize_desktop_value(executable) or "multi-writer"
-    if " " in exe_clean and not (exe_clean.startswith('"') and exe_clean.endswith('"')):
-        exe_clean = f'"{exe_clean}"'
+    exe_clean = _format_desktop_exec_token(executable)
+    app_clean = _sanitize_desktop_value(app_name, field_name="app_name") or "Multi-Writer"
+    icon_clean = _sanitize_desktop_value(icon, field_name="icon") or "multi-writer"
+    comment_clean = _sanitize_desktop_value(comment, field_name="comment")
     mime_list = ";".join(spec.mime_type for spec in SUPPORTED_FILE_TYPES) + ";"
     lines = [
         "[Desktop Entry]",
         "Version=1.0",
         "Type=Application",
-        f"Name={_sanitize_desktop_value(app_name) or 'Multi-Writer'}",
-        f"GenericName=Writing & Publishing Studio",
-        f"Comment={_sanitize_desktop_value(comment)}",
+        f"Name={app_clean}",
+        "GenericName=Writing & Publishing Studio",
+        f"Comment={comment_clean}",
         f"Exec={exe_clean} %F",
-        f"Icon={_sanitize_desktop_value(icon) or 'multi-writer'}",
+        f"Icon={icon_clean}",
         "Terminal=false",
         "StartupNotify=true",
         "Categories=Office;WordProcessor;Science;Education;TextEditor;",
@@ -247,9 +289,9 @@ def generate_macos_info_plist_snippet(
         '<plist version="1.0">',
         "<dict>",
         "  <key>CFBundleName</key>",
-        f"  <string>{_xml_escape(app_name)}</string>",
+        f"  <string>{_safe_xml_escape(app_name)}</string>",
         "  <key>CFBundleIdentifier</key>",
-        f"  <string>{_xml_escape(bundle_id)}</string>",
+        f"  <string>{_safe_xml_escape(bundle_id)}</string>",
         "  <key>CFBundleDocumentTypes</key>",
         "  <array>",
     ]
@@ -257,20 +299,20 @@ def generate_macos_info_plist_snippet(
         lines.extend([
             "    <dict>",
             "      <key>CFBundleTypeName</key>",
-            f"      <string>{_xml_escape(spec.description)}</string>",
+            f"      <string>{_safe_xml_escape(spec.description)}</string>",
             "      <key>CFBundleTypeRole</key>",
             "      <string>Editor</string>",
             "      <key>LSHandlerRank</key>",
-            f"      <string>{_xml_escape(spec.macos_rank)}</string>",
+            f"      <string>{_safe_xml_escape(spec.macos_rank)}</string>",
             "      <key>CFBundleTypeIconFile</key>",
-            f"      <string>{_xml_escape(icon_file)}</string>",
+            f"      <string>{_safe_xml_escape(icon_file)}</string>",
             "      <key>CFBundleTypeExtensions</key>",
             "      <array>",
-            f"        <string>{_xml_escape(spec.ext_bare)}</string>",
+            f"        <string>{_safe_xml_escape(spec.ext_bare)}</string>",
             "      </array>",
             "      <key>LSItemContentTypes</key>",
             "      <array>",
-            f"        <string>{_xml_escape(spec.uti)}</string>",
+            f"        <string>{_safe_xml_escape(spec.uti)}</string>",
             "      </array>",
         ])
         if spec.is_package:
@@ -325,15 +367,17 @@ def generate_windows_reg_script(
     """
     Generate a Windows Registry Editor Version 5.00 script strictly scoped to
     `HKEY_CURRENT_USER\\Software\\Classes` (zero admin/UAC or HKLM writes).
+    Rejects CRLF, control characters, and registry hive injection fail-closed.
     """
-    exe_esc = _escape_reg_string(executable)
-    app_esc = _escape_reg_string(app_name)
+    exe_esc = _escape_reg_string(executable, field_name="executable")
+    app_clean = _reject_control_or_newline(app_name, "app_name") or "Multi-Writer"
+    app_esc = _escape_reg_string(app_clean, field_name="app_name")
     cmd_value = f'\\"{exe_esc}\\" \\"%1\\"'
 
     lines: List[str] = [
         "Windows Registry Editor Version 5.00",
         "",
-        f"; {app_name} user-space file associations (HKCU only — no administrator privileges required)",
+        f"; {app_clean} user-space file associations (HKCU only — no administrator privileges required)",
         "",
     ]
 

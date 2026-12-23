@@ -157,15 +157,30 @@ def safe_extract_zip(
     chunk_size = 64 * 1024
     file_count = 0
     total_extracted = 0
+    try:
+        zip_file_size = max(1, os.path.getsize(zip_path))
+    except OSError:
+        zip_file_size = 1
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    try:
+        zf_ctx = zipfile.ZipFile(zip_path, "r")
+    except zipfile.BadZipFile as bz_exc:
+        raise ValueError(f"Invalid or corrupt ZIP archive: {bz_exc}") from bz_exc
+
+    with zf_ctx as zf:
         for info in zf.infolist():
             name = info.filename
             if not name or name.startswith("__MACOSX/") or name.endswith("/"):
                 continue
 
-            # Block null bytes, absolute paths, drive letters, and path traversal (Zip Slip)
-            if "\x00" in name or os.path.isabs(name) or re.match(r"^[A-Za-z]:", name):
+            # Block null bytes, backslashes, absolute paths, drive letters, and path traversal (Zip Slip)
+            if (
+                "\x00" in name
+                or "\\" in name
+                or os.path.isabs(name)
+                or re.match(r"^[A-Za-z]:", name)
+                or ".." in name.split("/")
+            ):
                 raise ValueError(f"Unsafe zip member path blocked: {name}")
 
             # Block symlinks packed inside zip archives
@@ -205,15 +220,30 @@ def safe_extract_zip(
             if not (dest == target_abs or dest.startswith(target_abs + os.sep)):
                 raise ValueError(f"Unsafe zip member path blocked: {name}")
 
+            # Check every existing ancestor and the destination itself for symlinks BEFORE creating/writing
+            rel_parts = [p for p in os.path.relpath(dest, target_abs).split(os.sep) if p and p != "."]
+            walk_p = target_abs
+            for part in rel_parts:
+                walk_p = os.path.join(walk_p, part)
+                if os.path.islink(walk_p):
+                    raise ValueError(f"Unsafe destination symlink blocked: {name}")
+
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             real_parent = os.path.realpath(os.path.dirname(dest))
             if not (real_parent == target_abs or real_parent.startswith(target_abs + os.sep)):
                 raise ValueError(f"Unsafe symlink destination blocked: {name}")
+            if os.path.islink(dest):
+                raise ValueError(f"Unsafe destination symlink blocked: {name}")
+            real_dest = os.path.realpath(dest)
+            if not (real_dest == target_abs or real_dest.startswith(target_abs + os.sep)):
+                raise ValueError(f"Unsafe symlink destination blocked: {name}")
 
-            # Stream-extract while enforcing real decompressed byte and ratio limits
+            # Stream-extract while enforcing real decompressed byte and ratio limits (O_NOFOLLOW against TOCTOU)
             member_bytes = 0
+            open_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
             try:
-                with zf.open(info, "r") as src, open(dest, "wb") as dst:
+                fd = os.open(dest, open_flags, 0o644)
+                with zf.open(info, "r") as src, os.fdopen(fd, "wb") as dst:
                     while True:
                         chunk = src.read(chunk_size)
                         if not chunk:
@@ -239,9 +269,17 @@ def safe_extract_zip(
                                     f"Zip Bomb suspected while streaming '{name}': ratio "
                                     f"{actual_ratio:.1f}x exceeds limit {max_compression_ratio:.1f}x."
                                 )
+                        if (
+                            info.compress_type != zipfile.ZIP_STORED
+                            and total_extracted >= ratio_min_bytes * 4
+                            and total_extracted / float(zip_file_size) > max_compression_ratio
+                        ):
+                            raise ValueError(
+                                f"Zip Bomb suspected (aggregate archive ratio exceeds {max_compression_ratio:.1f}x)."
+                            )
                         dst.write(chunk)
             except Exception:
-                if os.path.exists(dest):
+                if os.path.exists(dest) and not os.path.islink(dest):
                     try:
                         os.remove(dest)
                     except OSError as rm_exc:
@@ -285,15 +323,47 @@ def find_main_tex(root_dir: str) -> str:
     raise FileNotFoundError(f"No .tex entrypoint found in: {root_dir}")
 
 
+_OP_VERBATIM_BEGIN_RE = re.compile(r"\\begin\{(verbatim\*?|lstlisting\*?|minted\*?)\}")
+_OP_INLINE_VERB_RE = re.compile(r"\\verb\*?(.)")
+_OP_URL_CMD_RE = re.compile(r"\\(?:url|href|nolinkurl)(?![a-zA-Z])\s*")
+
+
 def strip_latex_comments(text: str) -> str:
-    """Strip `%` comments per line while preserving escaped `\\%`."""
-    out_lines = []
+    """Strip `%` comments per line while preserving `\\%`, verbatim/code environments, `\\verb`, and `\\url`/`\\href`."""
+    out_lines: List[str] = []
+    active_verbatim_env: Optional[str] = None
     for line in text.splitlines():
+        if active_verbatim_env is not None:
+            out_lines.append(line)
+            if f"\\end{{{active_verbatim_env}}}" in line:
+                active_verbatim_env = None
+            continue
         i = 0
         n = len(line)
         cut = n
         while i < n:
             if line[i] == "\\":
+                m_vb = _OP_VERBATIM_BEGIN_RE.match(line, i)
+                if m_vb:
+                    env_name = m_vb.group(1)
+                    end_tag = f"\\end{{{env_name}}}"
+                    end_idx = line.find(end_tag, m_vb.end())
+                    if end_idx != -1:
+                        i = end_idx + len(end_tag)
+                        continue
+                    active_verbatim_env = env_name
+                    break
+                m_iv = _OP_INLINE_VERB_RE.match(line, i)
+                if m_iv:
+                    delim = m_iv.group(1)
+                    end_d = line.find(delim, m_iv.end())
+                    i = (end_d + 1) if end_d != -1 else n
+                    continue
+                m_u = _OP_URL_CMD_RE.match(line, i)
+                if m_u and m_u.end() < n and line[m_u.end()] == "{":
+                    _, end_u = extract_balanced_arg(line, m_u.end())
+                    i = end_u if end_u > m_u.end() else (m_u.end() + 1)
+                    continue
                 i += 2
                 continue
             if line[i] == "%":
@@ -311,22 +381,49 @@ def _strip_comment_environments(text: str) -> str:
 def unwrap_afterpage(text: str) -> str:
     """Unwrap `\\afterpage{...}` wrappers so inner landscape/tables stay inline."""
     out = text
-    while True:
-        m = re.search(r"\\afterpage\s*\{", out)
+    search_pos = 0
+    while search_pos < len(out):
+        m = re.search(r"\\afterpage\s*\{", out[search_pos:])
         if not m:
             break
-        brace_idx = m.end() - 1
+        abs_start = search_pos + m.start()
+        brace_idx = search_pos + m.end() - 1
         inner, end_pos = extract_balanced_arg(out, brace_idx)
         if inner is None:
-            break
-        out = out[: m.start()] + "\n" + inner + "\n" + out[end_pos:]
+            search_pos = brace_idx + 1
+            continue
+        out = out[:abs_start] + "\n" + inner + "\n" + out[end_pos:]
+        search_pos = abs_start
     return out
 
 
-def expand_tex_inputs(tex_content: str, cur_dir: str, base_root: str, depth: int = 0) -> str:
-    """Recursively expand `\\input{...}` and `\\include{...}` directives safely within `base_root`."""
+_MAX_EXPAND_TEX_CHARS = 10_000_000
+_MAX_EXPAND_TEX_CALLS = 500
+
+
+def expand_tex_inputs(
+    tex_content: str,
+    cur_dir: str,
+    base_root: str,
+    depth: int = 0,
+    *,
+    _active_stack: Optional[frozenset] = None,
+    _budget: Optional[Dict[str, int]] = None,
+) -> str:
+    """Recursively expand `\\input{...}` and `\\include{...}` directives safely within `base_root`.
+
+    Enforces ancestor-cycle detection (`_active_stack`) and cumulative expansion/character budgets
+    to defeat circular and diamond-DAG TeX inclusion bombs.
+    """
     if depth > 12:
         return tex_content
+
+    active_stack = _active_stack if _active_stack is not None else frozenset()
+    budget = (
+        _budget
+        if _budget is not None
+        else {"chars": len(tex_content or ""), "calls": 0}
+    )
 
     cleaned = _strip_comment_environments(strip_latex_comments(tex_content))
 
@@ -337,6 +434,14 @@ def expand_tex_inputs(tex_content: str, cur_dir: str, base_root: str, depth: int
             return ""
         if "\x00" in rel_path:
             _logger.warning("Blocked TeX %s containing NUL byte: %r", cmd, rel_path)
+            return ""
+        if budget["calls"] >= _MAX_EXPAND_TEX_CALLS or budget["chars"] >= _MAX_EXPAND_TEX_CHARS:
+            _logger.warning(
+                "TeX \\%s expansion halted at safety budget (calls=%d, chars=%d)",
+                cmd,
+                budget["calls"],
+                budget["chars"],
+            )
             return ""
 
         # Reject drive-letter / absolute paths outside project root immediately
@@ -363,9 +468,34 @@ def expand_tex_inputs(tex_content: str, cur_dir: str, base_root: str, depth: int
                 blocked_escape = True
                 continue
             if os.path.isfile(cand):
+                cand_real = os.path.realpath(os.path.abspath(cand))
+                if cand_real in active_stack:
+                    _logger.warning(
+                        "Blocked circular TeX \\%s cycle: %r",
+                        cmd,
+                        rel_path,
+                    )
+                    return ""
+                budget["calls"] += 1
                 with open(cand, "r", encoding="utf-8", errors="ignore") as fh:
-                    sub = fh.read()
-                expanded = expand_tex_inputs(sub, os.path.dirname(cand), base_root, depth + 1)
+                    sub = fh.read(_MAX_EXPAND_TEX_CHARS)
+                if budget["chars"] + len(sub) > _MAX_EXPAND_TEX_CHARS:
+                    _logger.warning(
+                        "Blocked TeX \\%s diamond/size blowup exceeding %d chars: %r",
+                        cmd,
+                        _MAX_EXPAND_TEX_CHARS,
+                        rel_path,
+                    )
+                    return ""
+                budget["chars"] += len(sub)
+                expanded = expand_tex_inputs(
+                    sub,
+                    os.path.dirname(cand),
+                    base_root,
+                    depth + 1,
+                    _active_stack=active_stack | {cand_real},
+                    _budget=budget,
+                )
                 if cmd == "include":
                     return f"\n\\clearpage\n{expanded}\n\\clearpage\n"
                 return f"\n{expanded}\n"
@@ -569,15 +699,25 @@ def build_ast_metadata(
     eq_idx = 0
     lst_idx = 0
 
+    def _alpha_counter(idx_1based: int, *, upper: bool = True) -> str:
+        n_val = max(1, int(idx_1based))
+        base_ord = ord("A") if upper else ord("a")
+        chars: List[str] = []
+        while n_val > 0:
+            n_val -= 1
+            chars.append(chr(base_ord + (n_val % 26)))
+            n_val //= 26
+        return "".join(reversed(chars))
+
     def _cur_ch() -> str:
         if is_appendix:
-            return chr(ord("A") + max(0, app_idx - 1))
+            return _alpha_counter(max(1, app_idx), upper=True)
         return str(ch_idx) if ch_idx > 0 else ""
 
     pat = re.compile(
         r"\\appendix(?![a-zA-Z])|"
         r"\\setcounter\{(figure|table|equation)\}\{(-?\d+)\}|"
-        r"\\(chapter|section|subsection|subsubsection)(\*?)(?:\[[^\]]*\])?\s*\{|"
+        r"\\(chapter|section|subsection|subsubsection)(\*?)(?=\s*[\[\{])|"
         r"\\begin\{(figure|sidewaysfigure|wrapfigure|table|sidewaystable|wraptable|longtable|xltabular|subequations|equation|align|gather|multline|flalign|eqnarray|alignat|lstlisting)(\*?)\}|"
         r"\\label\{([^}]+)\}",
         re.DOTALL,
@@ -603,7 +743,7 @@ def build_ast_metadata(
 
         if m.group(1):  # \setcounter
             cnt_name = m.group(1)
-            cnt_val = int(m.group(2))
+            cnt_val = max(0, int(m.group(2)))
             if cnt_name == "figure":
                 fig_idx = cnt_val
             elif cnt_name == "table":
@@ -616,9 +756,21 @@ def build_ast_metadata(
         if m.group(3):  # Heading
             cmd = m.group(3)
             starred = bool(m.group(4))
-            title_raw, end_pos = extract_balanced_arg(expanded_tex, m.end() - 1)
+            cur_h = m.end()
+            while cur_h < n and expanded_tex[cur_h].isspace():
+                cur_h += 1
+            if cur_h < n and expanded_tex[cur_h] == "[":
+                opt_val, next_h = extract_balanced_arg(expanded_tex, cur_h, "[", "]")
+                if opt_val is not None and next_h > cur_h:
+                    cur_h = next_h
+            while cur_h < n and expanded_tex[cur_h].isspace():
+                cur_h += 1
+            if cur_h >= n or expanded_tex[cur_h] != "{":
+                pos = m.end()
+                continue
+            title_raw, end_pos = extract_balanced_arg(expanded_tex, cur_h)
             title_clean = _clean_heading_for_toc(title_raw or "")
-            pos = end_pos if title_raw is not None else m.end()
+            pos = end_pos if title_raw is not None else cur_h + 1
 
             if cmd == "chapter":
                 if not starred:
@@ -644,7 +796,7 @@ def build_ast_metadata(
                     ssec_idx = sssec_idx = 0
                     ch_str = _cur_ch()
                     if not chapter_based and is_appendix:
-                        num = chr(ord("A") + max(0, sec_idx - 1))
+                        num = _alpha_counter(max(1, sec_idx), upper=True)
                     else:
                         num = f"{ch_str}.{sec_idx}" if ch_str else str(sec_idx)
                     last_target_num = num
@@ -660,7 +812,7 @@ def build_ast_metadata(
                     ssec_idx += 1
                     sssec_idx = 0
                     ch_str = _cur_ch()
-                    sec_prefix = chr(ord("A") + max(0, sec_idx - 1)) if (not chapter_based and is_appendix) else str(sec_idx)
+                    sec_prefix = _alpha_counter(max(1, sec_idx), upper=True) if (not chapter_based and is_appendix) else str(sec_idx)
                     num = f"{ch_str}.{sec_idx}.{ssec_idx}" if ch_str else f"{sec_prefix}.{ssec_idx}"
                     last_target_num = num
                     last_target_title = title_clean
@@ -670,7 +822,7 @@ def build_ast_metadata(
                 if not starred:
                     sssec_idx += 1
                     ch_str = _cur_ch()
-                    sec_prefix = chr(ord("A") + max(0, sec_idx - 1)) if (not chapter_based and is_appendix) else str(sec_idx)
+                    sec_prefix = _alpha_counter(max(1, sec_idx), upper=True) if (not chapter_based and is_appendix) else str(sec_idx)
                     num = (
                         f"{ch_str}.{sec_idx}.{ssec_idx}.{sssec_idx}"
                         if ch_str
@@ -716,7 +868,7 @@ def build_ast_metadata(
                     label_map[lb] = num
                     nameref_map[lb] = cap_text
                 for sub_i, sblk in enumerate(sub_blocks):
-                    sub_num = f"{num}{chr(ord('a') + sub_i)}"
+                    sub_num = f"{num}{_alpha_counter(sub_i + 1, upper=False)}"
                     sub_cap = ""
                     scm = re.search(r"\\caption(?:\[([^\]]*)\])?\s*\{", sblk)
                     if scm:
@@ -737,7 +889,7 @@ def build_ast_metadata(
                     label_map[lb] = num
                     nameref_map[lb] = cap_text
                 for sub_i, sblk in enumerate(sub_blocks):
-                    sub_num = f"{num}{chr(ord('a') + sub_i)}"
+                    sub_num = f"{num}{_alpha_counter(sub_i + 1, upper=False)}"
                     for slm in re.finditer(r"\\label\{([^}]+)\}", sblk):
                         label_map[slm.group(1).strip()] = sub_num
                 if cap_text:
@@ -751,7 +903,7 @@ def build_ast_metadata(
                     label_map[parent_lbl] = base_num
                 inner_lbls = [lb for lb in all_lbls if lb != parent_lbl]
                 for idx_s, lb in enumerate(inner_lbls):
-                    label_map[lb] = f"{base_num}{chr(ord('a') + idx_s)}"
+                    label_map[lb] = f"{base_num}{_alpha_counter(idx_s + 1, upper=False)}"
             elif env in ("equation", "align", "gather", "multline", "flalign", "eqnarray", "alignat"):
                 if not starred:
                     eq_idx += 1
@@ -817,13 +969,15 @@ def load_overleaf_project(
     with open(main_tex, "r", encoding="utf-8", errors="ignore") as fh:
         main_raw = fh.read()
 
-    doc_m = re.search(r"\\begin\{document\}(.*)\\end\{document\}", main_raw, flags=re.DOTALL)
+    # Strip line comments BEFORE finding \begin{document}...\end{document} so commented lines cannot hijack split
+    main_uncommented = strip_latex_comments(main_raw)
+    doc_m = re.search(r"\\begin\{document\}(.*?)\\end\{document\}", main_uncommented, flags=re.DOTALL)
     if doc_m:
-        preamble = main_raw[: doc_m.start()]
+        preamble = main_uncommented[: doc_m.start()]
         raw_body = doc_m.group(1)
     else:
         preamble = ""
-        raw_body = main_raw
+        raw_body = main_uncommented
 
     dc_m = re.search(r"\\documentclass(?:\[[^\]]*\])?\{([^}]+)\}", preamble)
     documentclass = dc_m.group(1).strip() if dc_m else "report"
@@ -851,8 +1005,14 @@ def load_overleaf_project(
         else [".pdf", ".png", ".jpg", ".jpeg"]
     )
 
-    expanded_body = expand_tex_inputs(raw_body, os.path.dirname(main_tex), root_dir)
-    graphics_paths = parse_graphics_paths(strip_latex_comments(preamble) + "\n" + expanded_body)
+    main_real = os.path.realpath(os.path.abspath(main_tex))
+    expanded_body = expand_tex_inputs(
+        raw_body,
+        os.path.dirname(main_tex),
+        root_dir,
+        _active_stack=frozenset({main_real}),
+    )
+    graphics_paths = parse_graphics_paths(preamble + "\n" + expanded_body)
 
     if not title:
         up_m = re.search(r"\\MakeUppercase\{([^}]+)\}", expanded_body)
@@ -892,7 +1052,7 @@ def load_overleaf_project(
         bib_files.append(extra_bib)
     if not bib_files:
         default_bib = os.path.join(root_dir, "references.bib")
-        if os.path.isfile(default_bib):
+        if _is_within_root(default_bib, root_dir) and os.path.isfile(default_bib):
             bib_files.append(default_bib)
 
     bib_db: Dict[str, Dict[str, str]] = {}

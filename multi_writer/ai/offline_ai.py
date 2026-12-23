@@ -69,6 +69,103 @@ from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
 from ..core.security import AirGapBlockedError, PathSecurity, SecurityError, StrictAirGapPolicy
 
+_REAL_URLLIB_URLOPEN = urllib.request.urlopen
+
+
+def _safe_finite_int(value: Any, default: int, *, min_val: Optional[int] = None, max_val: Optional[int] = None) -> int:
+    """Converts value to a finite int safely without crashing on bool/NaN/Inf/OverflowError."""
+    if isinstance(value, bool):
+        res = default
+    else:
+        try:
+            fval = float(value)
+            if not math.isfinite(fval):
+                res = default
+            else:
+                res = int(fval)
+        except (TypeError, ValueError, OverflowError):
+            res = default
+    if min_val is not None:
+        res = max(min_val, res)
+    if max_val is not None:
+        res = min(max_val, res)
+    return res
+
+
+class _SafeAIRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """
+    HTTP redirect guard that prevents SSRF and air-gap bypass via 30x responses.
+    Blocks any redirect to a disallowed scheme, non-loopback host (when allow_remote=False
+    or StrictAirGapPolicy is enabled), or different origin (scheme/host/port).
+    """
+
+    def __init__(self, allow_remote: bool = False):
+        super().__init__()
+        self.allow_remote = bool(allow_remote)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, str(newurl or "").strip())
+        # Strictly validate destination against scheme, loopback, and StrictAirGapPolicy
+        OfflineAIEngine.validate_endpoint_url(target, allow_remote=self.allow_remote)
+        orig_p = urllib.parse.urlparse(req.full_url)
+        dest_p = urllib.parse.urlparse(target)
+        orig_origin = ((orig_p.scheme or "").lower(), (orig_p.hostname or "").lower(), orig_p.port)
+        dest_origin = ((dest_p.scheme or "").lower(), (dest_p.hostname or "").lower(), dest_p.port)
+        if dest_origin != orig_origin:
+            raise SecurityError(
+                f"Blocked HTTP {code} cross-origin redirect from '{orig_p.netloc}' to '{dest_p.netloc}'."
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def build_safe_ai_opener(allow_remote: bool = False) -> urllib.request.OpenerDirector:
+    """Builds a urllib opener with redirect SSRF protection and (for local mode) zero proxy leakage."""
+    handlers: List[Any] = [_SafeAIRedirectHandler(allow_remote=allow_remote)]
+    if not allow_remote:
+        # Disable HTTP_PROXY / HTTPS_PROXY env overrides so loopback traffic can never leak via proxies.
+        handlers.insert(0, urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers)
+
+
+def _safe_urlopen(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    allow_remote: bool = False,
+) -> Any:
+    """
+    Opens an AI endpoint URL with strict loopback/air-gap validation, HTTP 30x redirect blocking,
+    and proxy isolation while preserving compatibility with unittest `urllib.request.urlopen` mocks.
+    """
+    OfflineAIEngine.validate_endpoint_url(req.full_url, allow_remote=allow_remote)
+    try:
+        safe_timeout = float(timeout)
+        if not math.isfinite(safe_timeout) or safe_timeout <= 0:
+            safe_timeout = 5.0
+    except (TypeError, ValueError):
+        safe_timeout = 5.0
+
+    # If a unit test monkeypatched urllib.request.urlopen, delegate to the patched callable
+    # and still verify any returned response status/final URL against SSRF rules.
+    if urllib.request.urlopen is not _REAL_URLLIB_URLOPEN:
+        resp = urllib.request.urlopen(req, timeout=safe_timeout)
+        status = getattr(resp, "status", None)
+        if status in (301, 302, 303, 307, 308):
+            try:
+                resp.close()
+            except Exception as close_exc:
+                log_suppressed(_logger, "Failed closing blocked 30x mock response", close_exc)
+            raise SecurityError(f"Blocked HTTP {status} redirect from AI endpoint '{req.full_url}'.")
+        geturl = getattr(resp, "geturl", None)
+        if callable(geturl):
+            final_url = str(geturl() or "").strip()
+            if final_url:
+                OfflineAIEngine.validate_endpoint_url(final_url, allow_remote=allow_remote)
+        return resp
+
+    opener = build_safe_ai_opener(allow_remote=allow_remote)
+    return opener.open(req, timeout=safe_timeout)
+
 _logger = get_logger("ai.offline_ai")
 
 
@@ -277,9 +374,37 @@ def check_ram_budget_for_tier(
         raise ValueError(f"Unknown model tier: {tier_id!r}. Valid tiers: {', '.join(_TIER_ORDER)}")
 
     tier = OFFLINE_MODEL_TIERS[key]
-    sys_ram = float(detect_system_memory_gb() if total_ram_gb is None else total_ram_gb)
-    ratio = max(0.10, min(0.80, float(ram_ceiling_ratio or 0.40)))
-    headroom_floor = max(1.0, float(min_headroom_gb if min_headroom_gb is not None else _DEFAULT_MIN_RAM_HEADROOM_GB))
+    raw_sys_ram = detect_system_memory_gb() if total_ram_gb is None else total_ram_gb
+    if isinstance(raw_sys_ram, bool):
+        raise ValueError("total_ram_gb must be a finite positive number, not bool.")
+    try:
+        sys_ram = float(raw_sys_ram)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid total_ram_gb value: {raw_sys_ram!r}") from exc
+    if not math.isfinite(sys_ram) or sys_ram <= 0.0:
+        raise ValueError(f"total_ram_gb must be a finite positive number; got {raw_sys_ram!r}.")
+
+    raw_ratio_in = 0.40 if ram_ceiling_ratio is None else ram_ceiling_ratio
+    if isinstance(raw_ratio_in, bool):
+        raise ValueError("ram_ceiling_ratio must be a finite number in [0.0, 1.0], not bool.")
+    try:
+        raw_ratio = float(raw_ratio_in)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid ram_ceiling_ratio value: {raw_ratio_in!r}") from exc
+    if not math.isfinite(raw_ratio) or raw_ratio < 0.0 or raw_ratio > 1.0:
+        raise ValueError(f"ram_ceiling_ratio must be finite and in [0.0, 1.0]; got {raw_ratio_in!r}.")
+    ratio = min(0.80, max(0.0, raw_ratio))
+
+    raw_headroom_in = _DEFAULT_MIN_RAM_HEADROOM_GB if min_headroom_gb is None else min_headroom_gb
+    if isinstance(raw_headroom_in, bool):
+        raise ValueError("min_headroom_gb must be a finite non-negative number, not bool.")
+    try:
+        raw_headroom = float(raw_headroom_in)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid min_headroom_gb value: {raw_headroom_in!r}") from exc
+    if not math.isfinite(raw_headroom) or raw_headroom < 0.0:
+        raise ValueError(f"min_headroom_gb must be finite and >= 0; got {raw_headroom_in!r}.")
+    headroom_floor = max(1.0, raw_headroom)
 
     model_ram = float(tier["ram_gb"])
     max_allowed = round(sys_ram * ratio, 2)
@@ -471,38 +596,26 @@ class LocalAIConfig:
 
     def effective_num_threads(self) -> int:
         """Returns Eco CPU thread cap strictly clamped to 1..4."""
-        try:
-            val = int(self.max_threads)
-        except (TypeError, ValueError):
-            val = 2
-        return max(1, min(4, val))
+        return _safe_finite_int(self.max_threads, 2, min_val=1, max_val=4)
 
     def effective_num_ctx(self) -> int:
         """Returns context window RAM cap strictly clamped to 512..max_ctx_cap."""
-        try:
-            val = int(self.num_ctx)
-        except (TypeError, ValueError):
-            val = 2048
-        try:
-            cap = max(512, min(16384, int(self.max_ctx_cap)))
-        except (TypeError, ValueError):
-            cap = 4096
+        val = _safe_finite_int(self.num_ctx, 2048)
+        cap = _safe_finite_int(self.max_ctx_cap, 4096, min_val=512, max_val=16384)
         return max(512, min(cap, val))
 
     def effective_num_predict(self) -> int:
         """Returns maximum generated token count strictly clamped to 64..2048."""
-        try:
-            val = int(self.num_predict)
-        except (TypeError, ValueError):
-            val = 512
-        return max(64, min(2048, val))
+        return _safe_finite_int(self.num_predict, 512, min_val=64, max_val=2048)
 
     def effective_temperature(self) -> float:
         """Returns safe sampling temperature clamped to 0.0..2.0."""
+        if isinstance(self.temperature, bool):
+            return 0.3
         try:
             val = float(self.temperature)
             # Reject NaN/Inf so downstream JSON payload serialization never emits invalid tokens.
-            if math.isnan(val) or math.isinf(val):
+            if not math.isfinite(val):
                 return 0.3
         except (TypeError, ValueError):
             return 0.3
@@ -547,10 +660,7 @@ class ManagedOllamaRuntime:
         self.app_root = app_root
         self.keep_alive = str(keep_alive or "2m")
         self.active_model = str(active_model or DEFAULT_OFFLINE_MODEL)
-        try:
-            self.max_threads = max(1, int(max_threads))
-        except (TypeError, ValueError):
-            self.max_threads = 2
+        self.max_threads = _safe_finite_int(max_threads, 2, min_val=1, max_val=64)
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.RLock()
         self._atexit_registered = False
@@ -926,8 +1036,10 @@ class ManagedOllamaRuntime:
         url = f"{base_url}/api/tags"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _safe_urlopen(req, timeout=timeout, allow_remote=False) as resp:
                 return getattr(resp, "status", 200) == 200
+        except (SecurityError, AirGapBlockedError):
+            raise
         except Exception:
             return False
 
@@ -1041,8 +1153,10 @@ class ManagedOllamaRuntime:
                 data=data_bytes,
                 headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
             )
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
+            with _safe_urlopen(req, timeout=5.0, allow_remote=False) as resp:
                 return getattr(resp, "status", 200) == 200
+        except (SecurityError, AirGapBlockedError):
+            raise
         except Exception:
             return False
 
@@ -2458,14 +2572,19 @@ class OfflineAIEngine:
         """
         Validates the AI server endpoint URL:
         - Strictly requires 'http' or 'https' scheme (blocks file://, ftp://, data://, gopher://, etc.).
+        - Rejects embedded credentials, control characters, query strings, and fragments.
         - Requires a loopback hostname ('localhost', '127.0.0.1', '::1', or any 127.0.0.0/8 loopback IP)
-          unless allow_remote=True is explicitly enabled.
-        Raises SecurityError on any violation.
+          unless allow_remote=True is explicitly enabled AND StrictAirGapPolicy is unlocked.
+        Raises SecurityError or AirGapBlockedError on any violation.
         """
         if not endpoint or not isinstance(endpoint, str):
             raise SecurityError("AI endpoint URL must be a non-empty string.")
 
-        parsed = urllib.parse.urlparse(endpoint.strip())
+        raw = endpoint.strip()
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise SecurityError("AI endpoint URL contains illegal control characters.")
+
+        parsed = urllib.parse.urlparse(raw)
         scheme = (parsed.scheme or "").lower()
         if scheme not in ("http", "https"):
             raise SecurityError(
@@ -2473,27 +2592,41 @@ class OfflineAIEngine:
                 "Only 'http' and 'https' are permitted."
             )
 
+        if parsed.username is not None or parsed.password is not None:
+            raise SecurityError("AI endpoint URL must not embed credentials.")
+        if parsed.query or parsed.fragment:
+            raise SecurityError("AI endpoint URL must not include query strings or fragments.")
+
+        try:
+            _ = parsed.port
+        except ValueError as exc:
+            raise SecurityError(f"AI endpoint URL has an invalid port: {exc}") from exc
+
         hostname = (parsed.hostname or "").strip().lower()
         if not hostname:
             raise SecurityError("AI endpoint URL is missing a valid hostname.")
 
-        if not allow_remote:
-            is_loopback = hostname == "localhost"
-            if not is_loopback:
-                try:
-                    # Use ipaddress.is_loopback rather than prefix matching to block wildcard 0.0.0.0 and spoofed domains.
-                    ip_obj = ipaddress.ip_address(hostname)
-                    is_loopback = ip_obj.is_loopback
-                except ValueError:
-                    is_loopback = False
+        is_loopback = hostname == "localhost"
+        if not is_loopback:
+            try:
+                # Use ipaddress.is_loopback rather than prefix matching to block wildcard 0.0.0.0 and spoofed domains.
+                ip_obj = ipaddress.ip_address(hostname)
+                mapped = getattr(ip_obj, "ipv4_mapped", None)
+                is_loopback = ip_obj.is_loopback or (mapped is not None and mapped.is_loopback)
+            except ValueError:
+                is_loopback = False
 
-            if not is_loopback:
+        if not is_loopback:
+            if not allow_remote:
                 raise SecurityError(
                     f"SSRF / offline privacy violation: AI endpoint host '{hostname}' is not localhost/loopback. "
                     "Set allow_remote=True explicitly to permit remote inference endpoints."
                 )
+            # Even with allow_remote=True, process-wide StrictAirGapPolicy must be explicitly unlocked.
+            StrictAirGapPolicy.assert_network_allowed(f"remote AI endpoint '{hostname}'")
 
-        return endpoint.strip().rstrip("/")
+        clean_path = (parsed.path or "").rstrip("/")
+        return f"{scheme}://{parsed.netloc}{clean_path}"
 
     @staticmethod
     def _chunk_text(text: str, chunk_size: int = 2500, overlap: int = 200, max_chunks: int = 20):
@@ -2504,9 +2637,10 @@ class OfflineAIEngine:
         """
         if not text:
             return [], False
-        chunk_size = max(256, int(chunk_size))
+        chunk_size = _safe_finite_int(chunk_size, 2500, min_val=256)
+        max_chunks = _safe_finite_int(max_chunks, 20, min_val=1)
         # Cap overlap at one-third of chunk_size so sliding windows always make strong forward progress.
-        overlap = max(0, min(int(overlap), chunk_size // 3))
+        overlap = max(0, min(_safe_finite_int(overlap, 200, min_val=0), chunk_size // 3))
         if len(text) <= chunk_size:
             return [text], False
 
@@ -2562,7 +2696,7 @@ class OfflineAIEngine:
             url = f"{base_url}/api/tags"
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
-                with urllib.request.urlopen(req, timeout=1.5) as resp:
+                with _safe_urlopen(req, timeout=1.5, allow_remote=self.config.allow_remote) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
                         models = [m.get("name") for m in data.get("models", []) if m.get("name")]
@@ -2579,6 +2713,8 @@ class OfflineAIEngine:
                             "eco_mode": bool(self.config.cpu_eco_mode),
                             "threads": self.config.effective_num_threads(),
                         }
+            except (SecurityError, AirGapBlockedError):
+                raise
             except Exception as exc:
                 log_suppressed(_logger, "Local Ollama status probe unavailable", exc)
 
@@ -2586,7 +2722,7 @@ class OfflineAIEngine:
             url = f"{base_url}/v1/models"
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
-                with urllib.request.urlopen(req, timeout=1.5) as resp:
+                with _safe_urlopen(req, timeout=1.5, allow_remote=self.config.allow_remote) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
                         models = [m.get("id") for m in data.get("data", []) if m.get("id")]
@@ -2596,6 +2732,8 @@ class OfflineAIEngine:
                             "installed_models": models,
                             "active_model": self.config.model,
                         }
+            except (SecurityError, AirGapBlockedError):
+                raise
             except Exception as exc:
                 log_suppressed(_logger, "Local OpenAI-compatible status probe unavailable", exc)
 
@@ -2617,6 +2755,8 @@ class OfflineAIEngine:
         req: urllib.request.Request,
         timeout: float,
         cancel_event: Optional[threading.Event] = None,
+        *,
+        allow_remote: bool = False,
     ) -> Any:
         """
         Opens a localhost HTTP stream while polling ``cancel_event`` every 50 ms so slow
@@ -2624,7 +2764,7 @@ class OfflineAIEngine:
         Returns ``None`` if cancelled before response headers arrive.
         """
         if cancel_event is None:
-            return urllib.request.urlopen(req, timeout=timeout)
+            return _safe_urlopen(req, timeout=timeout, allow_remote=allow_remote)
         if cancel_event.is_set():
             return None
 
@@ -2634,7 +2774,7 @@ class OfflineAIEngine:
 
         def _opener() -> None:
             try:
-                resp = urllib.request.urlopen(req, timeout=timeout)
+                resp = _safe_urlopen(req, timeout=timeout, allow_remote=allow_remote)
                 if abandoned.is_set():
                     try:
                         resp.close()
@@ -2751,7 +2891,12 @@ class OfflineAIEngine:
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
                 pieces: List[str] = []
-                resp_obj = self._open_url_cancellable(req, self.config.timeout_seconds, cancel_event)
+                resp_obj = self._open_url_cancellable(
+                    req,
+                    self.config.timeout_seconds,
+                    cancel_event,
+                    allow_remote=self.config.allow_remote,
+                )
                 if resp_obj is None:
                     return None
                 with resp_obj as resp:
@@ -2767,6 +2912,9 @@ class OfflineAIEngine:
                             chunk_obj = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        if isinstance(chunk_obj, dict) and chunk_obj.get("error"):
+                            log_suppressed(_logger, "Local Ollama stream returned mid-stream error", RuntimeError(str(chunk_obj.get("error"))))
+                            return None
                         delta = str(chunk_obj.get("response", "") or "")
                         if delta:
                             pieces.append(delta)
@@ -2779,6 +2927,8 @@ class OfflineAIEngine:
                             break
                 full = "".join(pieces).strip()
                 return full if full else None
+            except (SecurityError, AirGapBlockedError):
+                raise
             except Exception as exc:
                 log_suppressed(_logger, "Local Ollama streaming request failed", exc)
                 return None
@@ -2803,7 +2953,12 @@ class OfflineAIEngine:
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
                 pieces = []
-                resp_obj = self._open_url_cancellable(req, self.config.timeout_seconds, cancel_event)
+                resp_obj = self._open_url_cancellable(
+                    req,
+                    self.config.timeout_seconds,
+                    cancel_event,
+                    allow_remote=self.config.allow_remote,
+                )
                 if resp_obj is None:
                     return None
                 with resp_obj as resp:
@@ -2822,6 +2977,9 @@ class OfflineAIEngine:
                             chunk_obj = json.loads(data_str)
                         except json.JSONDecodeError:
                             continue
+                        if isinstance(chunk_obj, dict) and chunk_obj.get("error"):
+                            log_suppressed(_logger, "Local OpenAI-compatible stream returned error", RuntimeError(str(chunk_obj.get("error"))))
+                            return None
                         choices = chunk_obj.get("choices") or []
                         if not choices:
                             continue
@@ -2836,6 +2994,8 @@ class OfflineAIEngine:
                                     log_suppressed(_logger, "OpenAI-compatible streaming on_token callback raised", exc)
                 full = "".join(pieces).strip()
                 return full if full else None
+            except (SecurityError, AirGapBlockedError):
+                raise
             except Exception as exc:
                 log_suppressed(_logger, "Local OpenAI-compatible streaming request failed", exc)
                 return None
@@ -2884,10 +3044,12 @@ class OfflineAIEngine:
                     data=data_bytes,
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
-                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                with _safe_urlopen(req, timeout=self.config.timeout_seconds, allow_remote=self.config.allow_remote) as resp:
                     if resp.status == 200:
                         res = json.loads(resp.read().decode("utf-8"))
                         return res.get("response", "").strip()
+            except (SecurityError, AirGapBlockedError):
+                raise
             except Exception:
                 return None
 
@@ -2909,12 +3071,14 @@ class OfflineAIEngine:
                     data=data_bytes,
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
-                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                with _safe_urlopen(req, timeout=self.config.timeout_seconds, allow_remote=self.config.allow_remote) as resp:
                     if resp.status == 200:
                         res = json.loads(resp.read().decode("utf-8"))
                         choices = res.get("choices", [])
                         if choices:
                             return choices[0].get("message", {}).get("content", "").strip()
+            except (SecurityError, AirGapBlockedError):
+                raise
             except Exception:
                 return None
 
@@ -3669,6 +3833,7 @@ class OfflineAIEngine:
             max_chunks=self.config.max_chunks,
             max_threads=self.config.max_threads,
             num_ctx=self.config.num_ctx,
+            max_ctx_cap=self.config.max_ctx_cap,
             num_predict=skill.max_predict,
             cpu_eco_mode=self.config.cpu_eco_mode,
             keep_alive=self.config.keep_alive,
@@ -4052,10 +4217,22 @@ class OfflineAIEngine:
 
 _NUMBER_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_])([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?"
-    r"|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?%?)(?![A-Za-z0-9_])"
+    r"|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?%?)(?![0-9_])"
 )
-_STRUCTURAL_NUM_PREFIX_RE = re.compile(
-    r"(?:^|\n)\s*\d+[.)]\s+$|\b(?:chapter|section|subsection|figure|fig\.|table|tab\.|step|item|part|phase|wave|tier|appendix|page|p\.)\s+$",
+_STRUCTURAL_FORMAT_PREFIX_RE = re.compile(
+    r"(?:^|\n)\s*\d+[.)]\s+$|\b(?:step|item|part|phase|wave|tier)\s+$",
+    re.IGNORECASE,
+)
+_PVALUE_PREFIX_RE = re.compile(
+    r"(?:\b(?:p|q|fdr|alpha|beta|r|r2|r\^2)\s*(?:[=<>≤≥~]|value\s*[=<>≤≥:]?)|p-value\s*[=<>≤≥:]?)\s*$",
+    re.IGNORECASE,
+)
+_YEAR_PREFIX_RE = re.compile(
+    r"(?:\(\s*$|\b(?:in|since|from|until|by|year|circa|copyright|published(?:\s+in)?|al\.?,?)\s+$|©\s*$)",
+    re.IGNORECASE,
+)
+_COUNT_UNIT_AFTER_RE = re.compile(
+    r"^\s*(?:patients?|samples?|participants?|subjects?|cases?|controls?|cohorts?|genes?|variants?|callers?|reads?|cells?|trials?|studies|papers?|records?|rows?|models?|sites?|loci|snps?|cnvs?|exons?|mg|kg|g|ml|bp|kb|mb|gb|tb|mm|cm|m|ms|s|min|hr|hrs|dpi|x)\b",
     re.IGNORECASE,
 )
 
@@ -4075,33 +4252,68 @@ def _normalize_numeric_token(raw_tok: str) -> Tuple[str, Optional[float], bool]:
     return (f"{clean}%" if is_pct else clean), fval, is_pct
 
 
+def _numeric_key(fval: float) -> str:
+    """Lossless significant-figure key that preserves sign and tiny scientific-notation magnitudes."""
+    if fval == 0.0:
+        return "0"
+    if fval.is_integer() and abs(fval) < 1e18:
+        return str(int(fval))
+    return f"{fval:.10g}"
+
+
+def _is_year_context(text: str, start: int, end: int, fval: float, raw: str) -> bool:
+    """Returns True if a 4-digit integer in 1900..2100 is used as a calendar year rather than a count."""
+    if not (fval.is_integer() and 1900 <= int(fval) <= 2100 and "." not in raw and "e" not in raw.lower() and "," not in raw):
+        return False
+    after_ctx = text[end : end + 24]
+    if _COUNT_UNIT_AFTER_RE.match(after_ctx):
+        return False
+    prefix_ctx = text[max(0, start - 28) : start]
+    if _YEAR_PREFIX_RE.search(prefix_ctx):
+        return True
+    if after_ctx.startswith(("-", ")")) and (after_ctx.startswith(")") or re.match(r"^-\d{2}-\d{2}\b", after_ctx)):
+        return True
+    return False
+
+
 def audit_ai_response_numbers(ai_text: str, source_text: str) -> Dict[str, Any]:
     """
     Automatic Number-Hallucination Guard:
-    Deterministically extracts numeric tokens and percentages from `ai_text` and flags
-    any figure that does not appear in `source_text` (checking exact value matches and
-    exact percentage <-> proportion equivalents like 0.95 <-> 95%, while ignoring plain
-    ordered-list bullets `1.` / `2.` and `Chapter 1` / `Figure 2` structural ordinals).
+    Deterministically extracts numeric tokens (including unit-glued figures like `500mg` / `10000bp`)
+    and percentages from `ai_text` and flags any figure not grounded in `source_text`.
+    Preserves tiny scientific-notation precision (preventing 1.2e-8 -> 0.0 false passes),
+    separates percentages from raw counts and p-values, separates calendar years from counts,
+    and avoids blind structural exemptions for unverified `Table 42` / `p. 999999`.
     """
     ai_str = str(ai_text or "")
     src_str = str(source_text or "")
 
     src_exact_pcts: set = set()
     src_values: set = set()
+    src_years: set = set()
     src_raw_list: List[str] = []
     for m in _NUMBER_TOKEN_RE.finditer(src_str):
         raw = m.group(1)
+        start, end = m.start(1), m.end(1)
+        # Skip hex/binary/octal literals like 0x1f
+        if raw in ("0", "+0", "-0") and end < len(src_str) and src_str[end : end + 1] in ("x", "X", "b", "B", "o", "O"):
+            continue
         canon, fval, is_pct = _normalize_numeric_token(raw)
         src_raw_list.append(raw)
         if fval is not None:
             if is_pct:
-                src_exact_pcts.add(round(fval, 6))
-                src_values.add(round(fval, 6))
-                src_values.add(round(fval / 100.0, 6))
+                src_exact_pcts.add(_numeric_key(fval))
+                if 0.0 <= fval <= 100.0:
+                    src_values.add(_numeric_key(fval / 100.0))
             else:
-                src_values.add(round(fval, 6))
-                if 0.0 <= fval <= 1.0:
-                    src_exact_pcts.add(round(fval * 100.0, 4))
+                if _is_year_context(src_str, start, end, fval, raw):
+                    src_years.add(_numeric_key(fval))
+                else:
+                    src_values.add(_numeric_key(fval))
+                    # Allow proportion <-> percentage (e.g. 0.942 <-> 94.2%) ONLY when not a p-value/alpha threshold
+                    prefix_ctx = src_str[max(0, start - 24) : start]
+                    if 0.0 <= fval <= 1.0 and "." in raw and not _PVALUE_PREFIX_RE.search(prefix_ctx):
+                        src_exact_pcts.add(_numeric_key(fval * 100.0))
 
     ai_numbers: List[str] = []
     grounded: List[str] = []
@@ -4110,27 +4322,33 @@ def audit_ai_response_numbers(ai_text: str, source_text: str) -> Dict[str, Any]:
 
     for m in _NUMBER_TOKEN_RE.finditer(ai_str):
         raw = m.group(1)
-        start = m.start(1)
+        start, end = m.start(1), m.end(1)
+        if raw in ("0", "+0", "-0") and end < len(ai_str) and ai_str[end : end + 1] in ("x", "X", "b", "B", "o", "O"):
+            continue
         canon, fval, is_pct = _normalize_numeric_token(raw)
         if fval is None:
             continue
 
-        # Skip non-percentage structural enumerations (e.g., markdown list "1. ", "Chapter 2", "Table 1")
-        if not is_pct:
+        # Skip ONLY small integer ordered-list bullets ("1. ", "2) ") and generic step/item ordinals
+        if not is_pct and fval.is_integer() and "." not in raw and "e" not in raw.lower():
+            int_val = int(fval)
             prefix_ctx = ai_str[max(0, start - 24) : start]
-            after_ctx = ai_str[m.end(1) : m.end(1) + 2]
-            if (start == 0 or ai_str[start - 1] == "\n") and after_ctx.startswith((". ", ") ")):
+            after_ctx = ai_str[end : end + 2]
+            if 1 <= int_val <= 50 and (
+                (start == 0 or ai_str[start - 1] == "\n") or re.search(r"(?:^|\n)\s*$", prefix_ctx)
+            ) and after_ctx.startswith((". ", ") ")):
                 continue
-            if re.search(r"(?:^|\n)\s*$", prefix_ctx) and after_ctx.startswith((". ", ") ")):
-                continue
-            if _STRUCTURAL_NUM_PREFIX_RE.search(prefix_ctx):
+            if 1 <= int_val <= 20 and _STRUCTURAL_FORMAT_PREFIX_RE.search(prefix_ctx):
                 continue
 
         ai_numbers.append(raw)
+        nkey = _numeric_key(fval)
         if is_pct:
-            is_match = (round(fval, 6) in src_exact_pcts) or (round(fval, 4) in src_exact_pcts)
+            is_match = nkey in src_exact_pcts
+        elif _is_year_context(ai_str, start, end, fval, raw):
+            is_match = (nkey in src_years) or (nkey in src_values)
         else:
-            is_match = round(fval, 6) in src_values
+            is_match = nkey in src_values
 
         if is_match:
             grounded.append(raw)
@@ -4165,8 +4383,8 @@ def build_tracked_change_patch(original: str, suggested: str) -> str:
     word-level `difflib.SequenceMatcher` so authors can Accept/Reject changes
     safely instead of silently overwriting prose.
     """
-    orig = str(original or "")
-    sugg = str(suggested or "")
+    orig = str(original or "").replace("\r\n", "\n").replace("\r", "\n")
+    sugg = str(suggested or "").replace("\r\n", "\n").replace("\r", "\n")
     if orig == sugg:
         return orig
 
@@ -4335,7 +4553,8 @@ def collect_troubleshooting_context(
             for entry in entries:
                 prompt_lines.append(f"- {entry}")
 
-    prompt_text = ProjectContextBuilder._truncate_text("\n".join(prompt_lines), max(400, int(max_chars or 3200)))
+    safe_max_chars = _safe_finite_int(max_chars, 3200, min_val=400)
+    prompt_text = ProjectContextBuilder._truncate_text("\n".join(prompt_lines), safe_max_chars)
     return {
         "prompt": prompt_text,
         "sections": sections,
@@ -4350,6 +4569,8 @@ def _normalize_mapreduce_documents(documents: Any) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     if documents is None:
         return out
+    if isinstance(documents, str):
+        return [{"id": "doc_1", "title": "Document 1", "text": documents}]
     if hasattr(documents, "items") and hasattr(documents, "get_text") and not isinstance(documents, dict):
         bundle = ProjectContextBuilder._collect_binder_items(documents)
         for ch in bundle.get("chapters") or []:

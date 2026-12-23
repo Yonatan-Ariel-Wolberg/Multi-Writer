@@ -32,6 +32,7 @@ Key Invariants & Design Notes:
 
 import hashlib
 import logging
+import math
 import os
 import re
 import shutil
@@ -61,9 +62,11 @@ from multiwriter.docx_engine.page_layout import (
     end_landscape_section,
 )
 from multiwriter.docx_engine.table_formatter import (
+    _insert_tblpr_child,
     append_seq_caption_prefix,
     format_docx_table,
 )
+from multiwriter.parser.latex_ast import _strip_xml_illegal_chars
 from multiwriter.docx_engine.omml_converter import (
     extract_equation_tag,
     latex_equation_to_omml_paras,
@@ -222,18 +225,18 @@ def _append_instr_text(paragraph, instr: str) -> None:
     r_el = OxmlElement("w:r")
     it = OxmlElement("w:instrText")
     it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-    it.text = f" {instr} "
+    it.text = f" {_strip_xml_illegal_chars(instr)} "
     r_el.append(it)
     paragraph._p.append(r_el)
 
 
 def _append_tc_field(paragraph, entry_text: str, list_id: str, level: int = 1) -> None:
     """Append a hidden native Word `TC` field (`TC "<text>" \\f <id> \\l <lvl>`) for short LOF/LOT refresh."""
-    clean_entry = re.sub(r"\s+", " ", str(entry_text or "")).strip()
+    clean_entry = re.sub(r"\s+", " ", _strip_xml_illegal_chars(entry_text or "")).strip()
     if not clean_entry:
         return
     escaped = clean_entry.replace("\\", "\\\\").replace('"', '\\"')
-    instr = f'TC "{escaped}" \\f {list_id} \\l {max(1, int(level))}'
+    instr = f'TC "{escaped}" \\f {_strip_xml_illegal_chars(list_id)} \\l {max(1, int(level))}'
 
     def _vanished_run() -> Any:
         r_el = OxmlElement("w:r")
@@ -301,7 +304,11 @@ def _set_section_pg_num_type(sec, fmt: Optional[str], start: Optional[int]) -> N
     if ooxml_fmt is not None:
         pg_num.set(qn("w:fmt"), ooxml_fmt)
     if start is not None:
-        pg_num.set(qn("w:start"), str(max(1, int(start))))
+        try:
+            start_int = max(0, int(start))
+            pg_num.set(qn("w:start"), str(start_int))
+        except (TypeError, ValueError) as exc:
+            log_suppressed(_logger, f"Ignored invalid page numbering start value {start!r}", exc)
 
     children = list(sectPr)
     insert_idx = len(children)
@@ -344,19 +351,20 @@ def _configure_section_footer_for_numbering(
             sec._sectPr.remove(old_tp)
 
     # Always write crisp running header on default pages
-    hdr_p = sec.header.paragraphs[0]
+    hdr_p = sec.header.paragraphs[0] if sec.header.paragraphs else sec.header.add_paragraph()
     hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
     for child in list(hdr_p._p):
         if child.tag != qn("w:pPr"):
             hdr_p._p.remove(child)
-    if title:
-        r_hdr = hdr_p.add_run(title)
+    safe_hdr_title = _strip_xml_illegal_chars(title)
+    if safe_hdr_title:
+        r_hdr = hdr_p.add_run(safe_hdr_title)
         r_hdr.font.name = "Calibri"
         r_hdr.font.size = Pt(8.5)
         r_hdr.font.color.rgb = RGBColor(148, 163, 184)
 
     # Footer: omit page field when fmt is none/gobble; emit dynamic PAGE field otherwise
-    ftr_p = sec.footer.paragraphs[0]
+    ftr_p = sec.footer.paragraphs[0] if sec.footer.paragraphs else sec.footer.add_paragraph()
     ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     for child in list(ftr_p._p):
         if child.tag != qn("w:pPr"):
@@ -387,19 +395,27 @@ class DocxBuilder:
         layout: Optional[Dict[str, Any]] = None,
         tikz_preamble_extras: str = "",
     ):
-        self.title = title
+        self.title = _strip_xml_illegal_chars(title)
         self.project_root = os.path.abspath(project_root) if project_root else os.getcwd()
         self.graphics_extensions = graphics_extensions or [".pdf", ".png", ".jpg", ".jpeg", ".svg"]
         self.graphics_paths = list(graphics_paths or [])
         self.render_dpi = render_dpi
         self.layout: Dict[str, Any] = dict(layout) if layout else {}
         self.tikz_preamble_extras: str = tikz_preamble_extras or ""
-        self.body_font_size_pt: float = max(
-            8.0, min(18.0, float(self.layout.get("base_font_size_pt", 11.0)))
-        )
-        self.line_spacing: float = max(
-            1.0, min(3.0, float(self.layout.get("line_spacing", 1.35)))
-        )
+        try:
+            _bfs = float(self.layout.get("base_font_size_pt", 11.0))
+            if not math.isfinite(_bfs):
+                _bfs = 11.0
+        except (TypeError, ValueError):
+            _bfs = 11.0
+        try:
+            _ls = float(self.layout.get("line_spacing", 1.35))
+            if not math.isfinite(_ls):
+                _ls = 1.35
+        except (TypeError, ValueError):
+            _ls = 1.35
+        self.body_font_size_pt: float = max(8.0, min(18.0, _bfs))
+        self.line_spacing: float = max(1.0, min(3.0, _ls))
         self.chapter_page_break: bool = bool(self.layout.get("chapter_page_break", False))
         self.doc = Document()
         self.is_landscape = bool(self.layout.get("orientation") == "landscape")
@@ -414,7 +430,17 @@ class DocxBuilder:
         self._current_page_num_fmt: Optional[str] = None
         self._bookmark_state: Dict[str, Any] = {"next_id": 1, "seen": set()}
         self._cache_tmp = tempfile.TemporaryDirectory(prefix="multiwriter_figs_")
-        self._init_layout()
+        try:
+            self._init_layout()
+        except Exception:
+            self.cleanup()
+            raise
+
+    def __enter__(self) -> "DocxBuilder":
+        return self
+
+    def __exit__(self, _exc_type, _exc_val, _exc_tb) -> None:
+        self.cleanup()
 
     def _init_layout(self) -> None:
         setup_document_styles(self.doc)
@@ -481,24 +507,15 @@ class DocxBuilder:
         tbl_el = tbl._tbl
         tblPr = tbl_el.tblPr
 
-        # Replace or insert <w:tblW w:w="<dxa>" w:type="dxa"/>
-        for old_w in list(tblPr.findall(qn("w:tblW"))):
-            tblPr.remove(old_w)
+        # Replace or insert <w:tblW w:w="<dxa>" w:type="dxa"/> and <w:tblLayout w:type="fixed"/> in CT_TblPr order
         tblW = OxmlElement("w:tblW")
         tblW.set(qn("w:w"), str(total_dxa))
         tblW.set(qn("w:type"), "dxa")
-        style_el = tblPr.find(qn("w:tblStyle"))
-        if style_el is not None:
-            tblPr.insert(list(tblPr).index(style_el) + 1, tblW)
-        else:
-            tblPr.insert(0, tblW)
+        _insert_tblpr_child(tblPr, tblW)
 
-        # Replace or insert <w:tblLayout w:type="fixed"/>
-        for old_lay in list(tblPr.findall(qn("w:tblLayout"))):
-            tblPr.remove(old_lay)
         tblLayout = OxmlElement("w:tblLayout")
         tblLayout.set(qn("w:type"), "fixed")
-        tblPr.append(tblLayout)
+        _insert_tblpr_child(tblPr, tblLayout)
 
         # Rebuild <w:tblGrid> with exact <w:gridCol w:w="..."/> entries
         tblGrid = tbl_el.find(qn("w:tblGrid"))
@@ -604,21 +621,21 @@ class DocxBuilder:
             max(min_col_dxa, min(max_col_dxa, int(round((w / total_w) * avail_dxa))))
             for w in weights
         ]
-        # Rescale proportionally so sum(col_dxas) == avail_dxa exactly
+        # Rescale proportionally so sum(col_dxas) == avail_dxa exactly even for very wide tables
+        min_floor = min(480, max(180, avail_dxa // max(1, ncols)))
         scale = avail_dxa / float(max(sum(raw_dxas), 1))
-        col_dxas = [max(480, int(round(d * scale))) for d in raw_dxas]
+        col_dxas = [max(min_floor, int(round(d * scale))) for d in raw_dxas]
         diff = avail_dxa - sum(col_dxas)
         if col_dxas and diff != 0:
             widest_i = max(range(ncols), key=lambda idx: col_dxas[idx])
-            col_dxas[widest_i] = max(480, col_dxas[widest_i] + diff)
+            col_dxas[widest_i] = max(min_floor, col_dxas[widest_i] + diff)
 
         self._set_table_explicit_dxa_widths(tbl, col_dxas)
 
         # 3. Booktabs rules (1.5pt top/bottom #003366, 0.75pt midrule after header, zero vertical lines)
         tblPr = tbl_el.tblPr
-        for old_b in list(tblPr.findall(qn("w:tblBorders"))):
-            tblPr.remove(old_b)
-        tblPr.append(
+        _insert_tblpr_child(
+            tblPr,
             parse_xml(
                 f'<w:tblBorders {nsdecls("w")}>'
                 f'<w:top w:val="single" w:sz="12" w:space="0" w:color="003366"/>'
@@ -628,12 +645,11 @@ class DocxBuilder:
                 f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
                 f'<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
                 f"</w:tblBorders>"
-            )
+            ),
         )
-        for old_m in list(tblPr.findall(qn("w:tblCellMar"))):
-            tblPr.remove(old_m)
         pad_lr = "75" if ncols >= 8 else "110"
-        tblPr.append(
+        _insert_tblpr_child(
+            tblPr,
             parse_xml(
                 f'<w:tblCellMar {nsdecls("w")}>'
                 f'<w:top w:w="70" w:type="dxa"/>'
@@ -641,7 +657,7 @@ class DocxBuilder:
                 f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
                 f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
                 f"</w:tblCellMar>"
-            )
+            ),
         )
 
         # 4. Adaptive clean font sizing inside wide tables (9.5pt for <=6 cols, 8.5pt for 7-9, 7.5pt for 10+)
@@ -671,7 +687,22 @@ class DocxBuilder:
                         eff_diag_cells[(r_i, c_cur)] = c_item[3]
                 c_cur += max(1, cspan_i)
 
-        eff_hdr_rows = max(1, int(header_row_count or 1))
+        if header_row_count is not None:
+            try:
+                eff_hdr_rows = max(0, int(header_row_count))
+            except (TypeError, ValueError):
+                eff_hdr_rows = 1
+        else:
+            # Preserve multi-row <w:tblHeader/> count emitted by format_docx_table
+            existing_hdr_count = 0
+            for tr_chk in tr_els:
+                trpr_chk = tr_chk.find(qn("w:trPr"))
+                if trpr_chk is not None and trpr_chk.find(qn("w:tblHeader")) is not None:
+                    existing_hdr_count += 1
+                else:
+                    break
+            eff_hdr_rows = max(1, existing_hdr_count)
+
         for r_idx, tr in enumerate(tr_els):
             trPr = tr.find(qn("w:trPr"))
             if trPr is None:
@@ -952,9 +983,11 @@ class DocxBuilder:
             return None
 
         page_num = 1
+        has_explicit_page_opt = False
         pm = re.search(r"page\s*=\s*(\d+)", inc_opts or "")
         if pm:
-            page_num = int(pm.group(1))
+            page_num = max(1, int(pm.group(1)))
+            has_explicit_page_opt = True
 
         # Strictly contain \graphicspath search bases inside project_root
         search_bases: List[str] = [self.project_root]
@@ -1034,7 +1067,19 @@ class DocxBuilder:
             if cand.lower().endswith(".pdf"):
                 rendered = _render_pdf_page_to_png(cand, self._cache_tmp.name, page=page_num, dpi=self.render_dpi)
                 if rendered:
-                    _record_sibling_svg(cand, rendered)
+                    # Only map sibling single-page SVG when page= was not specified and PDF is 1 page
+                    is_single_page_pdf = True
+                    if has_explicit_page_opt or page_num > 1:
+                        is_single_page_pdf = False
+                    else:
+                        try:
+                            from pypdf import PdfReader
+                            if len(PdfReader(cand).pages) > 1:
+                                is_single_page_pdf = False
+                        except Exception as exc:
+                            log_suppressed(_logger, f"Failed checking PDF page count for {cand!r}", exc)
+                    if is_single_page_pdf:
+                        _record_sibling_svg(cand, rendered)
                     return rendered
                 continue
             _record_sibling_svg(cand, cand)
@@ -1070,40 +1115,44 @@ class DocxBuilder:
         if not img_path or not os.path.isfile(img_path):
             return False
 
-        if img_path.lower().endswith(".svg"):
-            png_fallback = self._rasterize_svg_cached(img_path)
-            if not png_fallback:
-                sib_png = os.path.splitext(img_path)[0] + ".png"
-                if _is_within_root(sib_png, self.project_root) and os.path.isfile(sib_png):
-                    png_fallback = sib_png
-            if not png_fallback:
-                return False
-            fit_w, _ = self._fit_image_dimensions(png_fallback, max_w, max_h)
-            if embed_svg_blip_in_docx_run(run, img_path, png_fallback, fit_w):
+        try:
+            if img_path.lower().endswith(".svg"):
+                png_fallback = self._rasterize_svg_cached(img_path)
+                if not png_fallback:
+                    sib_png = os.path.splitext(img_path)[0] + ".png"
+                    if _is_within_root(sib_png, self.project_root) and os.path.isfile(sib_png):
+                        png_fallback = sib_png
+                if not png_fallback:
+                    return False
+                fit_w, _ = self._fit_image_dimensions(png_fallback, max_w, max_h)
+                if embed_svg_blip_in_docx_run(run, img_path, png_fallback, fit_w):
+                    return True
+                run.add_picture(png_fallback, width=Inches(fit_w))
                 return True
-            run.add_picture(png_fallback, width=Inches(fit_w))
+
+            abs_img = os.path.abspath(img_path)
+            sibling_svg = self._svg_sibling_map.get(abs_img)
+            if not sibling_svg:
+                cand_svg = os.path.splitext(img_path)[0] + ".svg"
+                if _is_within_root(cand_svg, self.project_root) and os.path.isfile(cand_svg):
+                    sibling_svg = cand_svg
+
+            if sibling_svg and os.path.isfile(sibling_svg):
+                png_fallback = (
+                    img_path
+                    if img_path.lower().endswith(".png")
+                    else (self._rasterize_svg_cached(sibling_svg) or img_path)
+                )
+                fit_w, _ = self._fit_image_dimensions(png_fallback, max_w, max_h)
+                if embed_svg_blip_in_docx_run(run, sibling_svg, png_fallback, fit_w):
+                    return True
+
+            fit_w, _ = self._fit_image_dimensions(img_path, max_w, max_h)
+            run.add_picture(img_path, width=Inches(fit_w))
             return True
-
-        abs_img = os.path.abspath(img_path)
-        sibling_svg = self._svg_sibling_map.get(abs_img)
-        if not sibling_svg:
-            cand_svg = os.path.splitext(img_path)[0] + ".svg"
-            if _is_within_root(cand_svg, self.project_root) and os.path.isfile(cand_svg):
-                sibling_svg = cand_svg
-
-        if sibling_svg and os.path.isfile(sibling_svg):
-            png_fallback = (
-                img_path
-                if img_path.lower().endswith(".png")
-                else (self._rasterize_svg_cached(sibling_svg) or img_path)
-            )
-            fit_w, _ = self._fit_image_dimensions(png_fallback, max_w, max_h)
-            if embed_svg_blip_in_docx_run(run, sibling_svg, png_fallback, fit_w):
-                return True
-
-        fit_w, _ = self._fit_image_dimensions(img_path, max_w, max_h)
-        run.add_picture(img_path, width=Inches(fit_w))
-        return True
+        except Exception as exc:
+            log_suppressed(_logger, f"Skipped corrupt or unrecognized image {img_path!r}", exc)
+            return False
 
     def _fit_image_dimensions(self, img_path: str, max_w_in: float, max_h_in: float) -> Tuple[float, Optional[float]]:
         """Compute aspect-preserving `(width_in, height_in)` guaranteed to fit within A4 margins."""
@@ -1140,16 +1189,16 @@ class DocxBuilder:
 
         p = self.doc.add_paragraph(style=style_name)
         p.paragraph_format.keep_with_next = True
+        p.paragraph_format.widow_control = True
         if page_break_before and self._has_body_content and not self._at_fresh_page:
             p.paragraph_format.page_break_before = True
-        pPr = p._p.get_or_add_pPr()
-        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
-        if prefix:
-            p.add_run(prefix)
+        safe_prefix = _strip_xml_illegal_chars(prefix)
+        if safe_prefix:
+            p.add_run(safe_prefix)
 
         runs = parse_latex_to_runs(
-            text,
+            _strip_xml_illegal_chars(text),
             bib_db=bib_db,
             cited_keys=cited_keys,
             label_map=label_map,
@@ -1243,10 +1292,14 @@ class DocxBuilder:
             color_rgb = (71, 85, 105)
             font_sz_override = 9.0
 
-        p = self.doc.add_paragraph(style=eff_style)
+        try:
+            p = self.doc.add_paragraph(style=eff_style)
+        except KeyError:
+            eff_style = "Normal"
+            p = self.doc.add_paragraph(style="Normal")
         self._ensure_explicit_normal_style(p, eff_style)
+        p.paragraph_format.widow_control = True
         pPr = p._p.get_or_add_pPr()
-        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
         if eff_align is not None:
             p.alignment = eff_align
 
@@ -1295,7 +1348,7 @@ class DocxBuilder:
             p.paragraph_format.first_line_indent = Inches(-0.22)
             p.paragraph_format.space_before = Pt(1)
             p.paragraph_format.space_after = Pt(3)
-            lbl_txt = list_label or ("•" if bullet else "1.")
+            lbl_txt = _strip_xml_illegal_chars(list_label or ("•" if bullet else "1."))
             r_b = p.add_run(f"{lbl_txt}  ")
             r_b.font.name = "Calibri"
             r_b.font.size = Pt(font_sz)
@@ -1384,43 +1437,130 @@ class DocxBuilder:
         if seen_first:
             items.append((cur_label, "".join(cur_buf).strip()))
 
-        romans = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"]
+        def _to_roman_lower(num_v: int) -> str:
+            val_n = max(1, int(num_v))
+            table = (
+                (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"),
+                (100, "c"), (90, "xc"), (50, "l"), (40, "xl"),
+                (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"),
+            )
+            res_r: List[str] = []
+            for Arabic, sym in table:
+                while val_n >= Arabic:
+                    res_r.append(sym)
+                    val_n -= Arabic
+            return "".join(res_r)
+
+        def _to_alpha(num_v: int, upper: bool) -> str:
+            val_n = max(1, int(num_v))
+            base_o = ord("A") if upper else ord("a")
+            chars_a: List[str] = []
+            while val_n > 0:
+                val_n -= 1
+                chars_a.append(chr(base_o + (val_n % 26)))
+                val_n //= 26
+            return "".join(reversed(chars_a))
+
+        def _find_matching_list_end(text_s: str, sub_env: str, start_after_open: int) -> int:
+            open_tok = f"\\begin{{{sub_env}}}"
+            close_tok = f"\\end{{{sub_env}}}"
+            d_lvl = 1
+            k = start_after_open
+            tn = len(text_s)
+            while k < tn:
+                nxt_o = text_s.find(open_tok, k)
+                nxt_c = text_s.find(close_tok, k)
+                if nxt_c == -1:
+                    return -1
+                if nxt_o != -1 and nxt_o < nxt_c:
+                    d_lvl += 1
+                    k = nxt_o + len(open_tok)
+                else:
+                    d_lvl -= 1
+                    if d_lvl == 0:
+                        return nxt_c + len(close_tok)
+                    k = nxt_c + len(close_tok)
+            return -1
+
+        nested_list_re = re.compile(r"\\begin\{(itemize|enumerate|description)\}")
         for idx, (custom_lbl, raw_item) in enumerate(items, start=1):
             if custom_lbl:
                 lbl = custom_lbl
             elif env_name == "enumerate":
                 if enum_fmt == "alpha_upper":
-                    lbl = f"{chr(ord('A') + (idx - 1) % 26)}."
+                    lbl = f"{_to_alpha(idx, True)}."
                 elif enum_fmt == "alpha_lower":
-                    lbl = f"({chr(ord('a') + (idx - 1) % 26)})"
+                    lbl = f"({_to_alpha(idx, False)})"
                 elif enum_fmt == "roman_lower":
-                    lbl = f"({romans[(idx - 1) % len(romans)]})"
+                    lbl = f"({_to_roman_lower(idx)})"
                 else:
                     lbl = f"{idx}."
             else:
                 lbl = "•" if ilvl == 0 else ("–" if ilvl == 1 else "▪")
 
-            nested_m = re.search(r"\\begin\{(itemize|enumerate|description)\}", raw_item)
-            if nested_m:
-                before = raw_item[: nested_m.start()].strip()
-                sub_env = nested_m.group(1)
-                sub_end_tag = f"\\end{{{sub_env}}}"
-                sub_end = raw_item.rfind(sub_end_tag)
-                if sub_end != -1:
-                    sub_block = raw_item[nested_m.start() : sub_end + len(sub_end_tag)]
-                    after = raw_item[sub_end + len(sub_end_tag) :].strip()
-                    if before:
+            if nested_list_re.search(raw_item):
+                seg_pos = 0
+                emitted_parent_lbl = False
+                while seg_pos < len(raw_item):
+                    nm = nested_list_re.search(raw_item, seg_pos)
+                    if not nm:
+                        tail_s = raw_item[seg_pos:].strip()
+                        if tail_s:
+                            self.add_paragraph(
+                                tail_s,
+                                numbered=(env_name == "enumerate") if not emitted_parent_lbl else False,
+                                bullet=(env_name != "enumerate") if not emitted_parent_lbl else False,
+                                list_label=lbl if not emitted_parent_lbl else None,
+                                ilvl=ilvl,
+                                bib_db=bib_db,
+                                cited_keys=cited_keys,
+                                label_map=label_map,
+                                nameref_map=nameref_map,
+                            )
+                            emitted_parent_lbl = True
+                        break
+                    sub_env = nm.group(1)
+                    end_sub = _find_matching_list_end(raw_item, sub_env, nm.end())
+                    if end_sub == -1:
+                        tail_s = raw_item[seg_pos:].strip()
+                        if tail_s:
+                            self.add_paragraph(
+                                tail_s,
+                                numbered=(env_name == "enumerate") if not emitted_parent_lbl else False,
+                                bullet=(env_name != "enumerate") if not emitted_parent_lbl else False,
+                                list_label=lbl if not emitted_parent_lbl else None,
+                                ilvl=ilvl,
+                                bib_db=bib_db,
+                                cited_keys=cited_keys,
+                                label_map=label_map,
+                                nameref_map=nameref_map,
+                            )
+                            emitted_parent_lbl = True
+                        break
+                    before_s = raw_item[seg_pos : nm.start()].strip()
+                    if before_s:
                         self.add_paragraph(
-                            before,
-                            numbered=(env_name == "enumerate"),
-                            bullet=(env_name != "enumerate"),
-                            list_label=lbl,
+                            before_s,
+                            numbered=(env_name == "enumerate") if not emitted_parent_lbl else False,
+                            bullet=(env_name != "enumerate") if not emitted_parent_lbl else False,
+                            list_label=lbl if not emitted_parent_lbl else None,
                             ilvl=ilvl,
                             bib_db=bib_db,
                             cited_keys=cited_keys,
                             label_map=label_map,
                             nameref_map=nameref_map,
                         )
+                        emitted_parent_lbl = True
+                    elif not emitted_parent_lbl:
+                        self.add_paragraph(
+                            "\u00a0",
+                            numbered=(env_name == "enumerate"),
+                            bullet=(env_name != "enumerate"),
+                            list_label=lbl,
+                            ilvl=ilvl,
+                        )
+                        emitted_parent_lbl = True
+                    sub_block = raw_item[nm.start() : end_sub]
                     self.add_latex_list(
                         sub_block,
                         list_type=sub_env,
@@ -1430,15 +1570,8 @@ class DocxBuilder:
                         label_map=label_map,
                         nameref_map=nameref_map,
                     )
-                    if after:
-                        self.add_paragraph(
-                            after,
-                            bib_db=bib_db,
-                            cited_keys=cited_keys,
-                            label_map=label_map,
-                            nameref_map=nameref_map,
-                        )
-                    continue
+                    seg_pos = end_sub
+                continue
 
             self.add_paragraph(
                 raw_item,
@@ -1483,6 +1616,11 @@ class DocxBuilder:
         prev_el = children[t_idx - 1]
         if prev_el.tag != qn("w:p"):
             return
+        # Only inject hidden TC marker into an actual Caption paragraph, never unrelated body prose
+        prev_pPr = prev_el.find(qn("w:pPr"))
+        prev_st = prev_pPr.find(qn("w:pStyle")) if prev_pPr is not None else None
+        if prev_st is None or prev_st.get(qn("w:val")) != "Caption":
+            return
         from docx.text.paragraph import Paragraph
         p_cap = Paragraph(prev_el, self.doc)
         _append_tc_field(p_cap, f"Table {tab_num}: {clean_short}", "T", level=1)
@@ -1508,18 +1646,26 @@ class DocxBuilder:
         if not rows:
             return
 
+        def _safe_span(val: Any) -> int:
+            try:
+                return max(1, int(val))
+            except (TypeError, ValueError):
+                return 1
+
         def _row_w(r: Any) -> int:
             if isinstance(r, dict):
                 if r.get("is_panel"):
-                    return int(r.get("span", 1))
+                    return _safe_span(r.get("span", 1))
                 if r.get("is_highlighted"):
-                    return sum(c[1] if isinstance(c, tuple) else 1 for c in r.get("cells", []))
+                    return sum(_safe_span(c[1]) if (isinstance(c, tuple) and len(c) >= 2) else 1 for c in r.get("cells", []))
             if isinstance(r, list):
-                return sum(c[1] if isinstance(c, tuple) else 1 for c in r)
+                return sum(_safe_span(c[1]) if (isinstance(c, tuple) and len(c) >= 2) else 1 for c in r)
             return 1
 
         # Rotate wide tables (>= 6 effective columns) into an isolated landscape section and restore portrait afterward
-        target_cols = max((_row_w(r) for r in rows), default=1)
+        non_panel_w = [_row_w(r) for r in rows if not (isinstance(r, dict) and r.get("is_panel"))]
+        target_cols = max(non_panel_w) if non_panel_w else max((_row_w(r) for r in rows), default=1)
+        target_cols = max(1, target_cols)
         is_wide = force_landscape or (target_cols >= 6)
 
         if is_wide and not self.is_landscape:
@@ -2037,14 +2183,18 @@ class DocxBuilder:
                 opt_inner, pos = extract_balanced_arg(raw, pos, "[", "]")
                 if opt_inner:
                     if not caption:
-                        cm = re.search(r"caption\s*=\s*\{", opt_inner)
+                        cm = re.search(r"(?<![A-Za-z])caption\s*=\s*\{", opt_inner)
                         if cm:
                             c_in, _ = extract_balanced_arg(opt_inner, cm.end() - 1)
                             if c_in:
                                 caption = clean_plain_text(c_in)
+                        else:
+                            cm2 = re.search(r"(?<![A-Za-z])caption\s*=\s*([^,\]]+)", opt_inner)
+                            if cm2:
+                                caption = clean_plain_text(cm2.group(1).strip())
                     if not detected_lang:
                         detected_lang = _extract_language_from_opts(opt_inner)
-                    for lm in re.finditer(r"label\s*=\s*\{?([^},\]]+)\}?", opt_inner):
+                    for lm in re.finditer(r"(?<![A-Za-z])label\s*=\s*\{?([^},\]]+)\}?", opt_inner):
                         lb = lm.group(1).strip()
                         if lb and lb not in lst_labels:
                             lst_labels.append(lb)
@@ -2058,7 +2208,7 @@ class DocxBuilder:
             if pos < len(raw) and raw[pos] == "[":
                 opt_inner, pos = extract_balanced_arg(raw, pos, "[", "]")
                 if opt_inner:
-                    for lm in re.finditer(r"label\s*=\s*\{?([^},\]]+)\}?", opt_inner):
+                    for lm in re.finditer(r"(?<![A-Za-z])label\s*=\s*\{?([^},\]]+)\}?", opt_inner):
                         lb = lm.group(1).strip()
                         if lb and lb not in lst_labels:
                             lst_labels.append(lb)
@@ -2070,16 +2220,18 @@ class DocxBuilder:
                     detected_lang = mint_lang.strip()
             end_i = raw.rfind(f"\\end{{{env_name}}}")
             raw = raw[pos : end_i if end_i != -1 else len(raw)].strip("\n")
-        elif raw.lstrip().startswith(r"\begin{verbatim}"):
-            raw = re.sub(r"^\s*\\begin\{verbatim\}\s*", "", raw)
-            raw = re.sub(r"\s*\\end\{verbatim\}\s*$", "", raw)
+        elif re.match(r"^\s*\\begin\{verbatim\*?\}", raw):
+            raw = re.sub(r"^\s*\\begin\{verbatim\*?\}\s*", "", raw)
+            raw = re.sub(r"\s*\\end\{verbatim\*?\}\s*$", "", raw)
+
+        raw = _strip_xml_illegal_chars(raw)
+        caption = _strip_xml_illegal_chars(caption) if caption else caption
 
         bm_placed = False
         if caption:
             p_cap = self.doc.add_paragraph(style="Caption")
             p_cap.paragraph_format.keep_with_next = True
             p_cap.paragraph_format.widow_control = True
-            p_cap._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
             r_c = p_cap.add_run(caption)
             r_c.font.name = "Calibri"
             r_c.font.size = Pt(9.5)
@@ -2093,14 +2245,15 @@ class DocxBuilder:
         tbl = self.doc.add_table(rows=1, cols=1)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         self._set_table_explicit_dxa_widths(tbl, [self._available_content_width_dxa()])
-        tbl._tbl.tblPr.append(
+        _insert_tblpr_child(
+            tbl._tbl.tblPr,
             parse_xml(
                 f'<w:tblBorders {nsdecls("w")}>'
                 '<w:top w:val="none"/><w:left w:val="none"/>'
                 '<w:bottom w:val="none"/><w:right w:val="none"/>'
                 '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
                 "</w:tblBorders>"
-            )
+            ),
         )
         tbl.rows[0]._tr.get_or_add_trPr().append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
 
@@ -2150,8 +2303,9 @@ class DocxBuilder:
             rgb = RGBColor.from_string(hex_rgb)
             parts = tok_text.split("\n")
             for idx_part, seg in enumerate(parts):
-                if seg:
-                    r = p.add_run(seg)
+                safe_seg = _strip_xml_illegal_chars(seg)
+                if safe_seg:
+                    r = p.add_run(safe_seg)
                     r.font.name = "Consolas"
                     r.font.size = Pt(8.5)
                     r.font.color.rgb = rgb
@@ -2189,8 +2343,6 @@ class DocxBuilder:
         p_cap.paragraph_format.keep_together = True
         if keep_with_next:
             p_cap.paragraph_format.keep_with_next = True
-        pPr = p_cap._p.get_or_add_pPr()
-        pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
         # Emit genuine Word SEQ Figure / SEQ Table field codes so TOC \c "Figure"/"Table" never wipes LOF/LOT on open
         eff_seq_label = seq_label
@@ -2212,13 +2364,13 @@ class DocxBuilder:
                 suffix=": ",
             )
         elif prefix_label:
-            r_pre = p_cap.add_run(prefix_label)
+            r_pre = p_cap.add_run(_strip_xml_illegal_chars(prefix_label))
             r_pre.bold = True
             r_pre.font.name = "Calibri"
             r_pre.font.size = Pt(9.5)
             r_pre.font.color.rgb = RGBColor(30, 58, 138)
         runs = parse_latex_to_runs(
-            cap_source,
+            _strip_xml_illegal_chars(cap_source),
             bib_db=bib_db,
             cited_keys=cited_keys,
             label_map=label_map,
@@ -2270,7 +2422,6 @@ class DocxBuilder:
             elif labels:
                 p_bm = self.doc.add_paragraph(style="Caption")
                 p_bm.paragraph_format.widow_control = True
-                p_bm._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
                 add_bookmarks_to_paragraph(p_bm, labels, self._bookmark_state)
             return
 
@@ -2280,10 +2431,18 @@ class DocxBuilder:
         p.paragraph_format.space_after = Pt(4)
         p.paragraph_format.keep_with_next = True
         p.paragraph_format.widow_control = True
-        p._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
 
         avail_w = self._available_content_width_in()
-        max_w = width_override_in or max(3.5, min(avail_w, 8.6 if self.is_landscape else 6.0))
+        default_max_w = max(3.5, min(avail_w, 8.6 if self.is_landscape else 6.0))
+        eff_override = None
+        if width_override_in is not None:
+            try:
+                wf = float(width_override_in)
+                if math.isfinite(wf) and wf > 0:
+                    eff_override = max(0.25, min(avail_w, wf))
+            except (TypeError, ValueError):
+                eff_override = None
+        max_w = eff_override if eff_override is not None else default_max_w
         max_h = 5.4 if self.is_landscape else 7.6
         if self._embed_picture_in_run(p.add_run(), img_path, max_w, max_h):
             self.images.append(img_path)
@@ -2376,7 +2535,7 @@ class DocxBuilder:
         raw_cap = extract_latex_caption(figure_block)
         raw_short_cap = extract_latex_short_caption(figure_block) or None
         subfigs = extract_subfigures(figure_block)
-        is_sideways = "sidewaysfigure" in figure_block
+        is_sideways = bool(re.search(r"\\begin\{sidewaysfigure\*?\}", figure_block))
 
         opened_land = False
         if is_sideways and not self.is_landscape:
@@ -2385,10 +2544,19 @@ class DocxBuilder:
 
         tikz_re = re.compile(r"\\begin\{(tikzpicture|pgfpicture|forest|circuitikz)\}.*?\\end\{\1\}", re.DOTALL)
 
+        def _subfig_letter(idx0: int) -> str:
+            nv = max(0, int(idx0)) + 1
+            ch_l: List[str] = []
+            while nv > 0:
+                nv -= 1
+                ch_l.append(chr(ord("a") + (nv % 26)))
+                nv //= 26
+            return "".join(reversed(ch_l))
+
         # Dispatch priority: (1) subfigure grid -> (2) pure TikZ figure -> (3) tcolorbox fallback -> (4) \includegraphics (+ trailing TikZ)
         if subfigs:
             for s_idx, sf in enumerate(subfigs):
-                sub_letter = chr(ord("a") + s_idx)
+                sub_letter = _subfig_letter(s_idx)
                 img_path = self.resolve_figure_path(sf["image"], sf["inc_opts"]) if sf["image"] else None
                 sub_cap = sf.get("raw_caption") or ""
                 self.add_image(
@@ -2419,7 +2587,7 @@ class DocxBuilder:
                 self.end_landscape()
             return
 
-        inc_matches = list(re.finditer(r"\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}", figure_block))
+        inc_matches = list(re.finditer(r"\\includegraphics\*?(?:\[([^\]]*)\])?\{([^}]+)\}", figure_block))
         tikz_matches = list(tikz_re.finditer(figure_block))
         if not inc_matches and tikz_matches:
             for idx, tm in enumerate(tikz_matches):
@@ -2684,10 +2852,13 @@ class DocxBuilder:
                 _append_instr_text(p, field_instr)
                 _append_fld_char(p, "separate")
 
-            lvl = int(ent.get("level", "1")) if ent.get("level") else 1
-            num = str(ent.get("number") or "").strip()
-            txt = str(ent.get("short_caption") or ent.get("title") or ent.get("caption") or "").strip()
-            page_str = str(ent.get("page") or "").strip()
+            try:
+                lvl = max(1, min(6, int(ent.get("level", "1")))) if ent.get("level") else 1
+            except (TypeError, ValueError):
+                lvl = 1
+            num = _strip_xml_illegal_chars(ent.get("number") or "").strip()
+            txt = _strip_xml_illegal_chars(ent.get("short_caption") or ent.get("title") or ent.get("caption") or "").strip()
+            page_str = _strip_xml_illegal_chars(ent.get("page") or "").strip()
 
             p.paragraph_format.right_indent = Inches(0.55)
             is_float_list = is_lof or is_lot or num.startswith(("Figure ", "Table "))
@@ -2771,9 +2942,8 @@ class DocxBuilder:
         formatted.sort(key=bibliography_sort_key)
         for ref_str in formatted:
             p = self.doc.add_paragraph(style="Bibliography")
-            pPr = p._p.get_or_add_pPr()
-            pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
-            r = p.add_run(ref_str)
+            p.paragraph_format.widow_control = True
+            r = p.add_run(_strip_xml_illegal_chars(ref_str))
             r.font.name = "Calibri"
             r.font.size = Pt(10.0)
             r.font.color.rgb = RGBColor(31, 41, 55)

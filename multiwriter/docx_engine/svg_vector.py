@@ -34,15 +34,17 @@ Key Invariants & Design Notes:
       recorded via `log_suppressed`.
 """
 
+import hashlib
 import io
 import logging
+import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from multi_writer.core.logging_utils import get_logger, log_suppressed
@@ -65,11 +67,92 @@ _PDF_MAGIC = b"%PDF-"
 _MAX_SVG_BYTES = 50 * 1024 * 1024  # 50 MiB defensive ceiling
 
 _INCLUDEGRAPHICS_RE = re.compile(
-    r"(\\includegraphics\*?(?:\[[^\]]*\])?\{)([^}]+)(\})"
+    r"(\\includegraphics\*?(?:\[[^\]]*\])?\{)([^}]+)(\})",
+    re.DOTALL,
 )
 _GRAPHICSPATH_RE = re.compile(r"\\graphicspath\{((?:\s*\{[^}]+\}\s*)+)\}")
-_DIM_TOKEN_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(px|pt|in|mm|cm)?\s*$", re.IGNORECASE)
+_DIM_TOKEN_RE = re.compile(
+    r"^\s*([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*(px|pt|in|mm|cm|pc|em|rem|ex)?\s*$",
+    re.IGNORECASE,
+)
 _SVG_OPEN_TAG_RE = re.compile(r"<svg\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_SVG_DTD_ENTITY_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_SVG_DANGEROUS_TAGS = frozenset({"script", "foreignobject", "iframe", "object", "embed", "applet"})
+_SVG_SAFE_DATA_IMG_RE = re.compile(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$", re.IGNORECASE)
+_SVG_STYLE_EXT_URL_RE = re.compile(r"url\(\s*['\"]?(?!#)[^)'\"]+['\"]?\s*\)", re.IGNORECASE)
+
+
+def _svg_local_name(tag_or_attr: str) -> str:
+    return tag_or_attr.rsplit("}", 1)[-1].lower() if "}" in tag_or_attr else tag_or_attr.lower()
+
+
+def _sanitize_svg_xml_bytes(raw: bytes) -> Optional[bytes]:
+    """Validate and sanitize raw SVG bytes, blocking DTD/XXE, `<script>`, `on*`, and external/local LFI refs."""
+    if not raw or len(raw) > _MAX_SVG_BYTES:
+        return None
+    # Strictly reject DTD/ENTITY declarations before XML parsing (defeats XXE & entity expansion)
+    if _SVG_DTD_ENTITY_RE.search(raw):
+        _logger.warning("Blocked SVG containing forbidden DTD/ENTITY declaration.")
+        return None
+    try:
+        try:
+            from lxml import etree as _lxml_et
+
+            parser = _lxml_et.XMLParser(
+                resolve_entities=False,
+                load_dtd=False,
+                no_network=True,
+                huge_tree=False,
+                remove_comments=False,
+            )
+            root = _lxml_et.fromstring(raw, parser=parser)
+            use_lxml = True
+        except Exception:
+            root = ET.fromstring(raw)
+            use_lxml = False
+    except Exception as exc:
+        log_suppressed(_logger, "Malformed SVG XML rejected", exc)
+        return None
+
+    if _svg_local_name(str(root.tag)) != "svg":
+        return None
+
+    def _clean_elem(elem) -> None:
+        # Remove dangerous child elements (<script>, <foreignObject>, etc.)
+        for child in list(elem):
+            tag_s = child.tag
+            if not isinstance(tag_s, str):
+                continue
+            if _svg_local_name(tag_s) in _SVG_DANGEROUS_TAGS:
+                elem.remove(child)
+                continue
+            _clean_elem(child)
+
+        # Strip event handlers (on*) and external/local-file href/src references (LFI & javascript: XSS)
+        for attr_k in list(elem.attrib.keys()):
+            lk = _svg_local_name(attr_k)
+            val_s = str(elem.attrib.get(attr_k, "")).strip()
+            if lk.startswith("on"):
+                del elem.attrib[attr_k]
+                continue
+            if lk in ("href", "src", "action", "formaction"):
+                # Permit internal fragment references (#grad1) and verified raster data URIs only
+                if not (val_s.startswith("#") or _SVG_SAFE_DATA_IMG_RE.match(val_s)):
+                    del elem.attrib[attr_k]
+                continue
+            if lk == "style" and _SVG_STYLE_EXT_URL_RE.search(val_s):
+                elem.attrib[attr_k] = _SVG_STYLE_EXT_URL_RE.sub("none", val_s)
+
+    _clean_elem(root)
+    try:
+        if use_lxml:
+            return _lxml_et.tostring(root, encoding="utf-8", xml_declaration=False)
+        ET.register_namespace("", "http://www.w3.org/2000/svg")
+        ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+        return ET.tostring(root, encoding="utf-8")
+    except Exception as exc:
+        log_suppressed(_logger, "Failed serializing sanitized SVG XML", exc)
+        return None
 
 
 def _is_within_root(candidate_path: str, root_dir: str) -> bool:
@@ -130,7 +213,7 @@ def _atomic_write_bytes(path: str, data: bytes) -> None:
 
 
 def _read_svg_bytes(svg_path: str) -> Optional[bytes]:
-    """Read and validate an SVG file on disk, returning raw bytes or `None` if invalid."""
+    """Read, validate, and sanitize an SVG file on disk, blocking DTD/scripts/LFI."""
     if not svg_path or "\x00" in svg_path or not os.path.isfile(svg_path):
         return None
     try:
@@ -139,49 +222,64 @@ def _read_svg_bytes(svg_path: str) -> Optional[bytes]:
             return None
         with open(svg_path, "rb") as fh:
             raw = fh.read()
-        root = ET.fromstring(raw)
-        local_tag = root.tag.split("}", 1)[-1].lower() if "}" in root.tag else root.tag.lower()
-        if local_tag != "svg":
-            return None
-        return raw
+        return _sanitize_svg_xml_bytes(raw)
     except Exception as exc:
         log_suppressed(_logger, f"Invalid or unreadable SVG file {svg_path!r}", exc)
         return None
 
 
 def _dim_to_css_px(raw_val: Optional[str]) -> Optional[float]:
-    """Convert an SVG length attribute (`px`, `pt`, `in`, `mm`, `cm`, or unitless) to CSS px (96 DPI)."""
+    """Convert an SVG length attribute (`px`, `pt`, `in`, `mm`, `cm`, `pc`, `em`, `rem`, `ex`) to finite CSS px."""
     if not raw_val:
         return None
     m = _DIM_TOKEN_RE.match(str(raw_val))
     if not m:
         return None
-    val = float(m.group(1))
-    unit = (m.group(2) or "px").lower()
-    if val <= 0:
+    try:
+        val = float(m.group(1))
+    except (TypeError, ValueError, OverflowError):
         return None
+    if not math.isfinite(val) or val <= 0:
+        return None
+    unit = (m.group(2) or "px").lower()
     if unit == "px":
-        return val
-    if unit == "in":
-        return val * 96.0
-    if unit == "cm":
-        return val * (96.0 / 2.54)
-    if unit == "mm":
-        return val * (96.0 / 25.4)
-    if unit == "pt":
-        return val * (96.0 / 72.0)
-    return val
+        px = val
+    elif unit == "in":
+        px = val * 96.0
+    elif unit == "cm":
+        px = val * (96.0 / 2.54)
+    elif unit == "mm":
+        px = val * (96.0 / 25.4)
+    elif unit == "pt":
+        px = val * (96.0 / 72.0)
+    elif unit == "pc":
+        px = val * 16.0
+    elif unit in ("em", "rem"):
+        px = val * 16.0
+    elif unit == "ex":
+        px = val * 8.0
+    else:
+        px = val
+    if not math.isfinite(px) or px <= 0 or px > 100_000.0:
+        return None
+    return px
 
 
 def _parse_svg_viewbox(svg_text: str) -> Tuple[float, float, float, float]:
-    """Extract `(min_x, min_y, width, height)` from SVG `viewBox` or `width`/`height` attributes."""
+    """Extract finite `(min_x, min_y, width, height)` from SVG `viewBox` or `width`/`height` attributes."""
     try:
         root = ET.fromstring(svg_text.encode("utf-8"))
         vb_attr = root.attrib.get("viewBox") or root.attrib.get("viewbox")
         if vb_attr:
-            parts = [float(p) for p in vb_attr.replace(",", " ").split()[:4]]
-            if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
-                return parts[0], parts[1], parts[2], parts[3]
+            raw_parts = vb_attr.replace(",", " ").split()
+            if len(raw_parts) == 4:
+                parts = [float(p) for p in raw_parts]
+                if (
+                    all(math.isfinite(p) for p in parts)
+                    and 0.0 < parts[2] <= 100_000.0
+                    and 0.0 < parts[3] <= 100_000.0
+                ):
+                    return parts[0], parts[1], parts[2], parts[3]
         w_px = _dim_to_css_px(root.attrib.get("width"))
         h_px = _dim_to_css_px(root.attrib.get("height"))
         if w_px and h_px:
@@ -192,18 +290,62 @@ def _parse_svg_viewbox(svg_text: str) -> Tuple[float, float, float, float]:
 
 
 def _ensure_svg_viewbox(svg_text: str) -> str:
-    """Inject a derived `viewBox` into an in-memory SVG string if absent (never mutates files)."""
-    if re.search(r'\bviewBox\s*=', svg_text, re.IGNORECASE):
+    """Inject a derived `viewBox` onto the root `<svg>` element via XML DOM (immune to XML comments)."""
+    try:
+        root = ET.fromstring(svg_text.encode("utf-8"))
+        if any(_svg_local_name(k) == "viewbox" for k in root.attrib):
+            return svg_text
+        vb_x, vb_y, vb_w, vb_h = _parse_svg_viewbox(svg_text)
+        root.attrib["viewBox"] = f"{vb_x:g} {vb_y:g} {vb_w:g} {vb_h:g}"
+        return ET.tostring(root, encoding="unicode")
+    except Exception:
         return svg_text
-    vb_x, vb_y, vb_w, vb_h = _parse_svg_viewbox(svg_text)
 
-    def _inject(match: re.Match) -> str:
-        tag = match.group(0)
-        if tag.endswith("/>"):
-            return f'{tag[:-2]} viewBox="{vb_x:g} {vb_y:g} {vb_w:g} {vb_h:g}"/>'
-        return f'{tag[:-1]} viewBox="{vb_x:g} {vb_y:g} {vb_w:g} {vb_h:g}">'
 
-    return _SVG_OPEN_TAG_RE.sub(_inject, svg_text, count=1)
+def _safe_finite_dpi(dpi: Any, default: int = 600) -> Optional[int]:
+    try:
+        f = float(dpi)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(f) or f <= 0:
+        return None
+    return max(72, min(2400, int(round(f))))
+
+
+def _safe_temp_path(target_path: str, suffix: str) -> str:
+    parent = os.path.dirname(os.path.abspath(target_path)) or None
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd, tmp_p = tempfile.mkstemp(prefix=".mw_svg_tmp_", suffix=suffix, dir=parent)
+    os.close(fd)
+    return tmp_p
+
+
+def _has_non_finite_svg_geometry(svg_bytes: bytes) -> bool:
+    """Return True if root `<svg>` explicitly specifies a non-finite (`inf`/`nan`) viewBox or dimension."""
+    try:
+        root = ET.fromstring(svg_bytes)
+        vb = root.attrib.get("viewBox") or root.attrib.get("viewbox")
+        if vb:
+            for tok in vb.replace(",", " ").split()[:4]:
+                try:
+                    if not math.isfinite(float(tok)):
+                        return True
+                except (ValueError, OverflowError):
+                    return True
+        for attr in ("width", "height"):
+            v = root.attrib.get(attr)
+            if v is not None:
+                m_num = re.match(r"^\s*([+-]?(?:inf|nan|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))", str(v), re.IGNORECASE)
+                if m_num:
+                    try:
+                        if not math.isfinite(float(m_num.group(1))):
+                            return True
+                    except (ValueError, OverflowError):
+                        return True
+    except Exception:
+        return False
+    return False
 
 
 def _which_tool(name: str) -> Optional[str]:
@@ -224,7 +366,7 @@ def _cleanup_invalid_output(path: str) -> None:
 
 
 def rasterize_svg_to_png(svg_path: str, png_path: str, dpi: int = 600) -> bool:
-    """Rasterize an SVG file to a lossless high-DPI PNG.
+    """Rasterize an SVG file to a lossless high-DPI PNG safely (sanitized DOM, finite bounds, atomic write).
 
     Cascades cleanly across:
       1. `cairosvg.svg2png`
@@ -233,19 +375,30 @@ def rasterize_svg_to_png(svg_path: str, png_path: str, dpi: int = 600) -> bool:
       4. `TableauPlotterEngine.export_png_600dpi()` pure-Python Pillow rasterizer
          (with a minimal standalone Pillow fallback if `multi_writer` is unavailable).
     """
+    target_dpi = _safe_finite_dpi(dpi)
+    if target_dpi is None:
+        _logger.warning("Rejected non-finite or non-positive SVG rasterization DPI: %r", dpi)
+        return False
+
     svg_bytes = _read_svg_bytes(svg_path)
     if svg_bytes is None:
         return False
+    if _has_non_finite_svg_geometry(svg_bytes):
+        _logger.warning("Rejected SVG with non-finite viewBox/dimension geometry: %r", svg_path)
+        return False
 
-    abs_svg = os.path.abspath(svg_path)
     abs_png = os.path.abspath(png_path)
+    if os.path.islink(abs_png):
+        _logger.warning("Blocked symlink output target for SVG rasterization: %r", png_path)
+        return False
     parent = os.path.dirname(abs_png)
     if parent:
         os.makedirs(parent, exist_ok=True)
 
-    target_dpi = max(72, int(dpi))
     svg_text = svg_bytes.decode("utf-8", errors="replace")
     _, _, vb_w, vb_h = _parse_svg_viewbox(svg_text)
+    if not (math.isfinite(vb_w) and math.isfinite(vb_h) and vb_w > 0 and vb_h > 0):
+        return False
     scale = target_dpi / 96.0
     px_w = max(64, int(round(vb_w * scale)))
     px_h = max(64, int(round(vb_h * scale)))
@@ -255,16 +408,31 @@ def rasterize_svg_to_png(svg_path: str, png_path: str, dpi: int = 600) -> bool:
         px_w = max(64, int(round(px_w * ratio)))
         px_h = max(64, int(round(px_h * ratio)))
 
-    # 1. cairosvg backend
+    # 1. cairosvg backend (with deny-all url_fetcher blocking SSRF/LFI)
     try:
         import cairosvg  # type: ignore
 
-        png_bytes = cairosvg.svg2png(
-            bytestring=svg_bytes,
-            output_width=px_w,
-            output_height=px_h,
-            dpi=target_dpi,
-        )
+        def _deny_external_url(url, _resource_type=None):
+            if isinstance(url, str) and _SVG_SAFE_DATA_IMG_RE.match(url.strip()):
+                import base64
+                return base64.b64decode(url.split(",", 1)[1])
+            raise ValueError(f"Blocked external/local URL fetch during SVG rasterization: {url!r}")
+
+        try:
+            png_bytes = cairosvg.svg2png(
+                bytestring=svg_bytes,
+                output_width=px_w,
+                output_height=px_h,
+                dpi=target_dpi,
+                url_fetcher=_deny_external_url,
+            )
+        except TypeError:
+            png_bytes = cairosvg.svg2png(
+                bytestring=svg_bytes,
+                output_width=px_w,
+                output_height=px_h,
+                dpi=target_dpi,
+            )
         if png_bytes and png_bytes.startswith(_PNG_MAGIC):
             _atomic_write_bytes(abs_png, png_bytes)
             if _is_valid_png(abs_png):
@@ -272,71 +440,93 @@ def rasterize_svg_to_png(svg_path: str, png_path: str, dpi: int = 600) -> bool:
     except Exception as exc:
         log_suppressed(_logger, f"cairosvg.svg2png unavailable/failed for {svg_path!r}", exc)
 
-    # 2. rsvg-convert CLI backend
+    # Write sanitized SVG into an isolated temp directory before invoking external CLI tools
     rsvg_bin = _which_tool("rsvg-convert")
-    if rsvg_bin:
-        try:
-            proc = subprocess.run(
-                [
-                    rsvg_bin,
-                    "-d",
-                    str(target_dpi),
-                    "-p",
-                    str(target_dpi),
-                    "-f",
-                    "png",
-                    "-o",
-                    abs_png,
-                    abs_svg,
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=60,
-            )
-            if proc.returncode == 0 and _is_valid_png(abs_png):
-                return True
-            _cleanup_invalid_output(abs_png)
-        except Exception as exc:
-            log_suppressed(_logger, f"rsvg-convert PNG rasterization failed for {svg_path!r}", exc)
-            _cleanup_invalid_output(abs_png)
-
-    # 3. Inkscape CLI backend
     inkscape_bin = _which_tool("inkscape")
-    if inkscape_bin:
-        try:
-            proc = subprocess.run(
-                [
-                    inkscape_bin,
-                    "--export-type=png",
-                    f"--export-dpi={target_dpi}",
-                    f"--export-filename={abs_png}",
-                    abs_svg,
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=90,
-            )
-            if proc.returncode == 0 and _is_valid_png(abs_png):
-                return True
-            _cleanup_invalid_output(abs_png)
-        except Exception as exc:
-            log_suppressed(_logger, f"inkscape PNG rasterization failed for {svg_path!r}", exc)
-            _cleanup_invalid_output(abs_png)
+    if rsvg_bin or inkscape_bin:
+        with tempfile.TemporaryDirectory(prefix="mw_svg_san_") as san_dir:
+            san_svg = os.path.join(san_dir, "sanitized.svg")
+            with open(san_svg, "wb") as sfh:
+                sfh.write(svg_bytes)
+
+            # 2. rsvg-convert CLI backend (atomic temp output so pre-existing target is never deleted on error)
+            if rsvg_bin:
+                tmp_png = _safe_temp_path(abs_png, ".png")
+                try:
+                    proc = subprocess.run(
+                        [
+                            rsvg_bin,
+                            "-d",
+                            str(target_dpi),
+                            "-p",
+                            str(target_dpi),
+                            "-w",
+                            str(px_w),
+                            "-h",
+                            str(px_h),
+                            "--keep-aspect-ratio",
+                            "-f",
+                            "png",
+                            "-o",
+                            tmp_png,
+                            "--",
+                            san_svg,
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=60,
+                    )
+                    if proc.returncode == 0 and _is_valid_png(tmp_png):
+                        os.replace(tmp_png, abs_png)
+                        return True
+                    _cleanup_invalid_output(tmp_png)
+                except Exception as exc:
+                    log_suppressed(_logger, f"rsvg-convert PNG rasterization failed for {svg_path!r}", exc)
+                    _cleanup_invalid_output(tmp_png)
+
+            # 3. Inkscape CLI backend (atomic temp output)
+            if inkscape_bin:
+                tmp_png = _safe_temp_path(abs_png, ".png")
+                try:
+                    proc = subprocess.run(
+                        [
+                            inkscape_bin,
+                            "--export-type=png",
+                            f"--export-dpi={target_dpi}",
+                            f"--export-width={px_w}",
+                            f"--export-filename={tmp_png}",
+                            san_svg,
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=90,
+                    )
+                    if proc.returncode == 0 and _is_valid_png(tmp_png):
+                        os.replace(tmp_png, abs_png)
+                        return True
+                    _cleanup_invalid_output(tmp_png)
+                except Exception as exc:
+                    log_suppressed(_logger, f"inkscape PNG rasterization failed for {svg_path!r}", exc)
+                    _cleanup_invalid_output(tmp_png)
 
     # 4. TableauPlotterEngine.export_png_600dpi() pure-Python Pillow rasterizer
+    tmp_png = _safe_temp_path(abs_png, ".png")
     try:
         from multi_writer.data_studio.plotter import TableauPlotterEngine
 
         svg_ready = _ensure_svg_viewbox(svg_text)
-        TableauPlotterEngine.export_png_600dpi(svg_ready, abs_png, dpi=target_dpi)
-        if _is_valid_png(abs_png):
+        TableauPlotterEngine.export_png_600dpi(svg_ready, tmp_png, dpi=target_dpi)
+        if _is_valid_png(tmp_png):
+            os.replace(tmp_png, abs_png)
             return True
+        _cleanup_invalid_output(tmp_png)
     except Exception as exc:
         log_suppressed(
             _logger,
             f"TableauPlotterEngine.export_png_600dpi fallback failed for {svg_path!r}",
             exc,
         )
+        _cleanup_invalid_output(tmp_png)
 
     # 5. Minimal standalone Pillow fallback when multi_writer package is absent
     try:
@@ -353,12 +543,11 @@ def rasterize_svg_to_png(svg_path: str, png_path: str, dpi: int = 600) -> bool:
         return _is_valid_png(abs_png)
     except Exception as exc:
         log_suppressed(_logger, f"Standalone Pillow SVG fallback failed for {svg_path!r}", exc)
-        _cleanup_invalid_output(abs_png)
         return False
 
 
 def convert_svg_to_pdf(svg_path: str, pdf_path: str) -> bool:
-    """Convert an SVG file to a true vector PDF.
+    """Convert an SVG file to a true vector PDF safely (sanitized DOM & atomic temp output).
 
     Cascades cleanly across:
       1. `rsvg-convert -f pdf`
@@ -370,64 +559,78 @@ def convert_svg_to_pdf(svg_path: str, pdf_path: str) -> bool:
     svg_bytes = _read_svg_bytes(svg_path)
     if svg_bytes is None:
         return False
+    if _has_non_finite_svg_geometry(svg_bytes):
+        _logger.warning("Rejected SVG with non-finite geometry for PDF conversion: %r", svg_path)
+        return False
 
-    abs_svg = os.path.abspath(svg_path)
     abs_pdf = os.path.abspath(pdf_path)
+    if os.path.islink(abs_pdf):
+        _logger.warning("Blocked symlink output target for SVG->PDF conversion: %r", pdf_path)
+        return False
     parent = os.path.dirname(abs_pdf)
     if parent:
         os.makedirs(parent, exist_ok=True)
 
-    # 1. rsvg-convert -f pdf
     rsvg_bin = _which_tool("rsvg-convert")
-    if rsvg_bin:
-        try:
-            proc = subprocess.run(
-                [rsvg_bin, "-f", "pdf", "-o", abs_pdf, abs_svg],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=60,
-            )
-            if proc.returncode == 0 and _is_valid_pdf(abs_pdf):
-                return True
-            _cleanup_invalid_output(abs_pdf)
-        except Exception as exc:
-            log_suppressed(_logger, f"rsvg-convert PDF export failed for {svg_path!r}", exc)
-            _cleanup_invalid_output(abs_pdf)
-
-    # 2. cairosvg.svg2pdf
-    try:
-        import cairosvg  # type: ignore
-
-        pdf_bytes = cairosvg.svg2pdf(bytestring=svg_bytes)
-        if pdf_bytes and pdf_bytes.startswith(_PDF_MAGIC):
-            _atomic_write_bytes(abs_pdf, pdf_bytes)
-            if _is_valid_pdf(abs_pdf):
-                return True
-            _cleanup_invalid_output(abs_pdf)
-    except Exception as exc:
-        log_suppressed(_logger, f"cairosvg.svg2pdf unavailable/failed for {svg_path!r}", exc)
-
-    # 3. inkscape --export-type=pdf
     inkscape_bin = _which_tool("inkscape")
-    if inkscape_bin:
+
+    with tempfile.TemporaryDirectory(prefix="mw_svg_pdf_") as san_dir:
+        san_svg = os.path.join(san_dir, "sanitized.svg")
+        with open(san_svg, "wb") as sfh:
+            sfh.write(svg_bytes)
+
+        # 1. rsvg-convert -f pdf (atomic temp output so existing file is never deleted on error)
+        if rsvg_bin:
+            tmp_pdf = _safe_temp_path(abs_pdf, ".pdf")
+            try:
+                proc = subprocess.run(
+                    [rsvg_bin, "-f", "pdf", "-o", tmp_pdf, "--", san_svg],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                )
+                if proc.returncode == 0 and _is_valid_pdf(tmp_pdf):
+                    os.replace(tmp_pdf, abs_pdf)
+                    return True
+                _cleanup_invalid_output(tmp_pdf)
+            except Exception as exc:
+                log_suppressed(_logger, f"rsvg-convert PDF export failed for {svg_path!r}", exc)
+                _cleanup_invalid_output(tmp_pdf)
+
+        # 2. cairosvg.svg2pdf
         try:
-            proc = subprocess.run(
-                [
-                    inkscape_bin,
-                    "--export-type=pdf",
-                    f"--export-filename={abs_pdf}",
-                    abs_svg,
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=90,
-            )
-            if proc.returncode == 0 and _is_valid_pdf(abs_pdf):
-                return True
-            _cleanup_invalid_output(abs_pdf)
+            import cairosvg  # type: ignore
+
+            pdf_bytes = cairosvg.svg2pdf(bytestring=svg_bytes)
+            if pdf_bytes and pdf_bytes.startswith(_PDF_MAGIC):
+                _atomic_write_bytes(abs_pdf, pdf_bytes)
+                if _is_valid_pdf(abs_pdf):
+                    return True
         except Exception as exc:
-            log_suppressed(_logger, f"inkscape PDF export failed for {svg_path!r}", exc)
-            _cleanup_invalid_output(abs_pdf)
+            log_suppressed(_logger, f"cairosvg.svg2pdf unavailable/failed for {svg_path!r}", exc)
+
+        # 3. inkscape --export-type=pdf (atomic temp output)
+        if inkscape_bin:
+            tmp_pdf = _safe_temp_path(abs_pdf, ".pdf")
+            try:
+                proc = subprocess.run(
+                    [
+                        inkscape_bin,
+                        "--export-type=pdf",
+                        f"--export-filename={tmp_pdf}",
+                        san_svg,
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=90,
+                )
+                if proc.returncode == 0 and _is_valid_pdf(tmp_pdf):
+                    os.replace(tmp_pdf, abs_pdf)
+                    return True
+                _cleanup_invalid_output(tmp_pdf)
+            except Exception as exc:
+                log_suppressed(_logger, f"inkscape PDF export failed for {svg_path!r}", exc)
+                _cleanup_invalid_output(tmp_pdf)
 
     return False
 
@@ -438,22 +641,24 @@ def embed_svg_blip_in_docx_run(
     png_fallback_path: str,
     width_inches: float,
 ) -> bool:
-    """Embed a 600-DPI PNG fallback upgraded with a native OOXML `<asvg:svgBlip>` SVG in a `python-docx` run.
-
-    Attaches the raw `.svg` bytes as `/word/media/image_vec_<N>.svg` (`image/svg+xml`),
-    links it via `RT.IMAGE` on `run.part` (ensuring `[Content_Types].xml` declares
-    `image/svg+xml` and `word/_rels/document.xml.rels` records the target), and injects
-    `<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip .../></a:ext></a:extLst>`
-    inside the picture's `<a:blip>` element.
-    """
+    """Embed a 600-DPI PNG fallback upgraded with a sanitized native OOXML `<asvg:svgBlip>` SVG in a `python-docx` run."""
     if run is None:
+        return False
+    try:
+        w_f = float(width_inches)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(w_f) or w_f <= 0:
         return False
 
     svg_bytes = _read_svg_bytes(svg_path)
     if svg_bytes is None:
         return False
+    if _has_non_finite_svg_geometry(svg_bytes):
+        return False
 
     tmp_ctx: Optional[tempfile.TemporaryDirectory] = None
+    added_drawing_el = None
     try:
         from docx.opc.constants import RELATIONSHIP_TYPE as RT
         from docx.opc.packuri import PackURI
@@ -472,21 +677,36 @@ def embed_svg_blip_in_docx_run(
                 if not rasterize_svg_to_png(svg_path, png_to_use, dpi=600):
                     return False
 
-        eff_w = max(0.25, float(width_inches))
-        inline = run.add_picture(png_to_use, width=Inches(eff_w))
-
+        eff_w = max(0.25, min(48.0, w_f))
         pkg = run.part.package
-        existing_partnames = {str(p.partname) for p in pkg.iter_parts()}
-        idx = 1
-        while f"/word/media/image_vec_{idx}.svg" in existing_partnames:
-            idx += 1
+        # Prepare & deduplicate SVG part BEFORE adding drawing so failure leaves zero orphan drawing
+        svg_sha = hashlib.sha256(svg_bytes).hexdigest()
+        svg_part = None
+        for existing_p in pkg.iter_parts():
+            if getattr(existing_p, "content_type", None) == SVG_CONTENT_TYPE:
+                try:
+                    if hashlib.sha256(existing_p.blob).hexdigest() == svg_sha:
+                        svg_part = existing_p
+                        break
+                except Exception as sha_exc:
+                    log_suppressed(_logger, "Failed hashing existing SVG part for deduplication", sha_exc)
+        if svg_part is None:
+            existing_partnames = {str(p.partname) for p in pkg.iter_parts()}
+            idx = 1
+            while f"/word/media/image_vec_{idx}.svg" in existing_partnames:
+                idx += 1
+            svg_part = Part(
+                PackURI(f"/word/media/image_vec_{idx}.svg"),
+                SVG_CONTENT_TYPE,
+                blob=svg_bytes,
+                package=pkg,
+            )
 
-        svg_part = Part(
-            PackURI(f"/word/media/image_vec_{idx}.svg"),
-            SVG_CONTENT_TYPE,
-            blob=svg_bytes,
-            package=pkg,
-        )
+        before_children = len(run._r)
+        inline = run.add_picture(png_to_use, width=Inches(eff_w))
+        if len(run._r) > before_children:
+            added_drawing_el = run._r[-1]
+
         svg_rid = run.part.relate_to(svg_part, RT.IMAGE)
 
         blip = inline._inline.graphic.graphicData.pic.blipFill.blip
@@ -503,6 +723,11 @@ def embed_svg_blip_in_docx_run(
         )
         return True
     except Exception as exc:
+        if added_drawing_el is not None and added_drawing_el.getparent() is run._r:
+            try:
+                run._r.remove(added_drawing_el)
+            except Exception as rm_exc:
+                log_suppressed(_logger, "Failed rolling back orphan drawing after svgBlip error", rm_exc)
         log_suppressed(_logger, f"Failed embedding native <asvg:svgBlip> for {svg_path!r}", exc)
         return False
     finally:
@@ -633,46 +858,106 @@ def prepare_svg_assets_for_latex(src_dir: str, dpi: int = 600) -> Dict[str, str]
         return {}
 
     graphics_dirs = _collect_staged_graphics_paths(tex_files, real_root)
-    # Cache keyed by real SVG path -> (new_ext, real_output_path)
-    conversion_cache: Dict[str, Optional[Tuple[str, str]]] = {}
+    # Cache keyed by (real SVG path, output stem) -> (new_ext, real_output_path)
+    conversion_cache: Dict[Tuple[str, str], Optional[Tuple[str, str]]] = {}
     rewritten_map: Dict[str, str] = {}
 
-    def _convert_once(real_svg: str) -> Optional[Tuple[str, str]]:
-        if real_svg in conversion_cache:
-            return conversion_cache[real_svg]
+    def _convert_once(real_svg: str, ref_cand_path: Optional[str] = None) -> Optional[Tuple[str, str]]:
+        # Write alongside the referenced in-root path when valid (fixes in-root symlinks like figs/linked.svg -> assets/real.svg)
+        out_base = real_svg
+        if ref_cand_path:
+            ref_abs = os.path.abspath(ref_cand_path)
+            if _is_within_root(os.path.dirname(ref_abs), real_root):
+                out_base = ref_abs
+        stem_disk, _ = os.path.splitext(out_base)
+        cache_key = (real_svg, stem_disk)
+        if cache_key in conversion_cache:
+            return conversion_cache[cache_key]
 
-        stem_disk, _ = os.path.splitext(real_svg)
         pdf_out = stem_disk + ".pdf"
         png_out = stem_disk + ".png"
 
-        if not _is_within_root(pdf_out, real_root) or not _is_within_root(png_out, real_root):
-            conversion_cache[real_svg] = None
+        if not _is_within_root(os.path.dirname(pdf_out), real_root):
+            conversion_cache[cache_key] = None
             return None
 
-        if convert_svg_to_pdf(real_svg, pdf_out) and _is_valid_pdf(pdf_out):
-            conversion_cache[real_svg] = (".pdf", os.path.realpath(pdf_out))
-            return conversion_cache[real_svg]
+        # Never clobber pre-existing hand-curated sibling PDF/PNG files; use dedicated suffix if occupied
+        eff_pdf_out = pdf_out
+        pdf_suffix = ".pdf"
+        if os.path.exists(pdf_out) and not os.path.islink(pdf_out):
+            eff_pdf_out = stem_disk + "__mw_svg.pdf"
+            pdf_suffix = "__mw_svg.pdf"
 
-        if rasterize_svg_to_png(real_svg, png_out, dpi=dpi) and _is_valid_png(png_out):
-            conversion_cache[real_svg] = (".png", os.path.realpath(png_out))
-            return conversion_cache[real_svg]
+        if not os.path.islink(eff_pdf_out) and convert_svg_to_pdf(real_svg, eff_pdf_out) and _is_valid_pdf(eff_pdf_out):
+            conversion_cache[cache_key] = (pdf_suffix, os.path.realpath(eff_pdf_out))
+            return conversion_cache[cache_key]
 
-        conversion_cache[real_svg] = None
+        eff_png_out = png_out
+        png_suffix = ".png"
+        if os.path.exists(png_out) and not os.path.islink(png_out):
+            eff_png_out = stem_disk + "__mw_svg.png"
+            png_suffix = "__mw_svg.png"
+
+        if not os.path.islink(eff_png_out) and rasterize_svg_to_png(real_svg, eff_png_out, dpi=dpi) and _is_valid_png(eff_png_out):
+            conversion_cache[cache_key] = (png_suffix, os.path.realpath(eff_png_out))
+            return conversion_cache[cache_key]
+
+        conversion_cache[cache_key] = None
         return None
+
+    def _resolve_ref_and_real_svg(raw_t: str, tex_dir: str) -> Tuple[Optional[str], Optional[str]]:
+        real_s = _resolve_contained_svg_for_latex(raw_t, tex_dir, real_root, graphics_dirs)
+        if not real_s:
+            return None, None
+        norm_rel = raw_t.strip().replace("\\", "/")
+        ref_cand = None
+        if os.path.isabs(raw_t.strip()) or re.match(r"^[A-Za-z]:", raw_t.strip()):
+            if _is_within_root(raw_t.strip(), real_root) and os.path.isfile(raw_t.strip()):
+                ref_cand = raw_t.strip()
+        else:
+            for base in [real_root, tex_dir] + graphics_dirs:
+                cand = os.path.join(base, norm_rel)
+                if _is_within_root(cand, real_root) and os.path.isfile(cand):
+                    ref_cand = cand
+                    break
+        return real_s, ref_cand
+
+    verbatim_env_re = re.compile(r"\\begin\{(verbatim\*?|lstlisting\*?|minted\*?)\}")
 
     for tex_p in tex_files:
         try:
-            with open(tex_p, "r", encoding="utf-8", errors="ignore") as fh:
-                original_src = fh.read()
+            with open(tex_p, "rb") as fh:
+                raw_bytes = fh.read()
         except OSError as exc:
             log_suppressed(_logger, f"Failed reading staged .tex file {tex_p!r}", exc)
             continue
 
+        file_encoding = "utf-8"
+        try:
+            original_src = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            file_encoding = "latin-1"
+            original_src = raw_bytes.decode("latin-1")
+
         tex_dir = os.path.dirname(tex_p)
         changed = False
         out_lines: List[str] = []
+        active_verbatim_env: Optional[str] = None
 
         for line in original_src.splitlines(keepends=True):
+            if active_verbatim_env is not None:
+                out_lines.append(line)
+                if f"\\end{{{active_verbatim_env}}}" in line:
+                    active_verbatim_env = None
+                continue
+            vb_m = verbatim_env_re.search(line)
+            if vb_m:
+                env_nm = vb_m.group(1)
+                out_lines.append(line)
+                if f"\\end{{{env_nm}}}" not in line[vb_m.end() :]:
+                    active_verbatim_env = env_nm
+                continue
+
             code_part, comment_part = _strip_unescaped_tex_comment_split(line)
 
             def _replace_inc(match: re.Match) -> str:
@@ -684,12 +969,10 @@ def prepare_svg_assets_for_latex(src_dir: str, dpi: int = 600) -> Dict[str, str]
 
                 low_t = target_stripped.lower()
                 if low_t.endswith(".svg"):
-                    real_svg = _resolve_contained_svg_for_latex(
-                        target_stripped, tex_dir, real_root, graphics_dirs
-                    )
+                    real_svg, ref_cand = _resolve_ref_and_real_svg(target_stripped, tex_dir)
                     if not real_svg:
                         return match.group(0)
-                    conv = _convert_once(real_svg)
+                    conv = _convert_once(real_svg, ref_cand)
                     if not conv:
                         return match.group(0)
                     new_ext, _ = conv
@@ -709,11 +992,9 @@ def prepare_svg_assets_for_latex(src_dir: str, dpi: int = 600) -> Dict[str, str]
                             has_native = True
                             break
                     if not has_native:
-                        real_svg = _resolve_contained_svg_for_latex(
-                            target_stripped + ".svg", tex_dir, real_root, graphics_dirs
-                        )
+                        real_svg, ref_cand = _resolve_ref_and_real_svg(target_stripped + ".svg", tex_dir)
                         if real_svg:
-                            conv = _convert_once(real_svg)
+                            conv = _convert_once(real_svg, ref_cand)
                             if conv:
                                 new_ext, _ = conv
                                 rewritten_map[target_stripped + ".svg"] = target_stripped + new_ext
@@ -724,7 +1005,7 @@ def prepare_svg_assets_for_latex(src_dir: str, dpi: int = 600) -> Dict[str, str]
 
         if changed:
             try:
-                _atomic_write_bytes(tex_p, "".join(out_lines).encode("utf-8"))
+                _atomic_write_bytes(tex_p, "".join(out_lines).encode(file_encoding))
             except OSError as exc:
                 log_suppressed(_logger, f"Failed writing rewritten staged .tex file {tex_p!r}", exc)
 

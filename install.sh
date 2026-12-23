@@ -6,6 +6,9 @@
 # Optional flags:
 #   --source          Explicitly install from GitHub source into an isolated .venv
 #                     (required for Intel macOS x86_64 or Linux aarch64/ARM64)
+#   --prefix <dir>    Custom rootless per-user installation directory
+#   --no-shortcuts    Skip Desktop and Applications menu shortcut creation
+#   --dry-run         Print exact planned actions without downloading or modifying disk
 #   --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification
 #                     (NOT recommended)
 # ==============================================================================
@@ -20,24 +23,83 @@ NC='\033[0m' # No Color
 
 SKIP_CHECKSUM=0
 FROM_SOURCE=0
-for arg in "$@"; do
+DRY_RUN=0
+NO_SHORTCUTS=0
+CUSTOM_PREFIX=""
+
+shell_quote_single() {
+    printf "'%s'" "${1//\'/\'\\\'\'}"
+}
+
+escape_desktop_arg() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//\$/\\\$}"
+    s="${s//\`/\\\`}"
+    printf '"%s"' "$s"
+}
+
+validate_safe_path_arg() {
+    local label="$1"
+    local val="$2"
+    if [ -z "$val" ]; then
+        echo -e "${RED}ERROR: ${label} cannot be empty.${NC}" >&2
+        exit 2
+    fi
+    if [[ "$val" == *$'\n'* ]] || [[ "$val" == *$'\r'* ]]; then
+        echo -e "${RED}ERROR: ${label} must not contain newline or control characters.${NC}" >&2
+        exit 2
+    fi
+}
+
+while [ "$#" -gt 0 ]; do
+    arg="$1"
     case "$arg" in
         --skip-checksum)
             SKIP_CHECKSUM=1
+            shift
             ;;
         --source)
             FROM_SOURCE=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --no-shortcuts)
+            NO_SHORTCUTS=1
+            shift
+            ;;
+        --prefix)
+            shift
+            if [ "$#" -lt 1 ]; then
+                echo -e "${RED}ERROR: --prefix requires a directory argument.${NC}" >&2
+                exit 2
+            fi
+            validate_safe_path_arg "--prefix" "$1"
+            CUSTOM_PREFIX="$1"
+            shift
+            ;;
+        --prefix=*)
+            CUSTOM_PREFIX="${arg#*=}"
+            validate_safe_path_arg "--prefix" "$CUSTOM_PREFIX"
+            shift
             ;;
         -h|--help)
             echo "Multi-Writer Automated Installer (Rootless, Fail-Closed SHA-256)"
-            echo "Usage: install.sh [--source] [--skip-checksum]"
+            echo "Usage: install.sh [--source] [--prefix <dir>] [--no-shortcuts] [--dry-run] [--skip-checksum]"
             echo "  --source          Explicitly install from source into an isolated .venv (required on Intel Mac x86_64 or Linux ARM64/aarch64)."
+            echo "  --prefix <dir>    Install into a custom per-user directory (rootless)."
+            echo "  --no-shortcuts    Skip Desktop & Applications shortcut creation."
+            echo "  --dry-run         Preview exact install actions without modifying disk or downloading."
             echo "  --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification (not recommended)."
             exit 0
             ;;
         *)
             echo -e "${RED}ERROR: Unknown argument: ${arg}${NC}" >&2
-            echo "Usage: install.sh [--source] [--skip-checksum]" >&2
+            echo "Usage: install.sh [--source] [--prefix <dir>] [--no-shortcuts] [--dry-run] [--skip-checksum]" >&2
             exit 2
             ;;
     esac
@@ -164,11 +226,13 @@ install_uninstaller() {
 
     if [ -f "$uninstaller_dst" ]; then
         chmod +x "$uninstaller_dst"
-        cat <<EOF > "$bin_dir/uninstall-multi-writer"
-#!/usr/bin/env bash
-set -euo pipefail
-exec "$uninstaller_dst" "\$@"
-EOF
+        local quoted_unins
+        quoted_unins="$(shell_quote_single "$uninstaller_dst")"
+        {
+            printf '%s\n' '#!/usr/bin/env bash'
+            printf '%s\n' 'set -euo pipefail'
+            printf 'exec %s "$@"\n' "$quoted_unins"
+        } > "$bin_dir/uninstall-multi-writer"
         chmod +x "$bin_dir/uninstall-multi-writer"
     fi
 }
@@ -209,6 +273,19 @@ if [ "$OS" = "Darwin" ]; then
     INSTALL_DIR="$HOME/.local/share/multi-writer"
     DEST_DIR="$HOME/Applications/Multi-Writer"
     APPS_DIR="$HOME/Applications"
+    if [ -n "$CUSTOM_PREFIX" ]; then
+        INSTALL_DIR="$CUSTOM_PREFIX"
+        DEST_DIR="$CUSTOM_PREFIX"
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo -e "${CYAN}[DRY-RUN] macOS rootless installation plan (zero files modified):${NC}"
+        echo "  Mode:        $([ "$FROM_SOURCE" -eq 1 ] && echo 'Source (.venv)' || echo 'Verified Release Binary')"
+        echo "  Install Dir: $INSTALL_DIR"
+        echo "  Apps Dir:    $APPS_DIR"
+        echo "  Shortcuts:   $([ "$NO_SHORTCUTS" -eq 1 ] && echo 'Disabled (--no-shortcuts)' || echo 'Enabled')"
+        echo "  Checksum:    $([ "$SKIP_CHECKSUM" -eq 1 ] && echo 'Bypassed (--skip-checksum)' || echo 'Fail-closed SHA-256')"
+        exit 0
+    fi
     mkdir -p "$APPS_DIR" "$INSTALL_DIR" "$HOME/.local/bin"
 
     if [ "$FROM_SOURCE" -eq 1 ]; then
@@ -274,6 +351,18 @@ elif [ "$OS" = "Linux" ]; then
     echo -e "Preparing installation for ${CYAN}Linux / Unix${NC}..."
     INSTALL_DIR="$HOME/.local/share/multi-writer"
     BIN_DIR="$HOME/.local/bin"
+    if [ -n "$CUSTOM_PREFIX" ]; then
+        INSTALL_DIR="$CUSTOM_PREFIX"
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo -e "${CYAN}[DRY-RUN] Linux rootless installation plan (zero files modified):${NC}"
+        echo "  Mode:        $([ "$FROM_SOURCE" -eq 1 ] && echo 'Source (.venv)' || echo 'Verified Release Binary')"
+        echo "  Install Dir: $INSTALL_DIR"
+        echo "  Bin Dir:     $BIN_DIR"
+        echo "  Shortcuts:   $([ "$NO_SHORTCUTS" -eq 1 ] && echo 'Disabled (--no-shortcuts)' || echo 'Desktop & Applications Menu')"
+        echo "  Checksum:    $([ "$SKIP_CHECKSUM" -eq 1 ] && echo 'Bypassed (--skip-checksum)' || echo 'Fail-closed SHA-256')"
+        exit 0
+    fi
     mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 
     if [ "$FROM_SOURCE" -eq 1 ]; then
@@ -334,56 +423,60 @@ elif [ "$OS" = "Linux" ]; then
         cp "$INSTALL_DIR/icon.png" "$ICON_DIR/multi-writer.png"
     fi
 
-    # Create robust launcher wrapper in BIN_DIR
-    cat << 'EOF' > "$BIN_DIR/multi-writer"
-#!/usr/bin/env bash
-set -euo pipefail
-APP_DIR="$HOME/.local/share/multi-writer"
-if [ -f "$APP_DIR/Multi-Writer" ] && [ -x "$APP_DIR/Multi-Writer" ]; then
-    exec "$APP_DIR/Multi-Writer" "$@"
-elif [ -f "$APP_DIR/.venv/bin/python" ]; then
-    exec "$APP_DIR/.venv/bin/python" "$APP_DIR/run.py" "$@"
-else
-    exec python3 "$APP_DIR/run.py" "$@"
-fi
-EOF
+    # Create robust launcher wrapper in BIN_DIR (safely single-quoted against shell metacharacters)
+    QUOTED_INSTALL_DIR="$(shell_quote_single "$INSTALL_DIR")"
+    {
+        printf '%s\n' '#!/usr/bin/env bash'
+        printf '%s\n' 'set -euo pipefail'
+        printf 'APP_DIR=%s\n' "$QUOTED_INSTALL_DIR"
+        printf '%s\n' 'if [ -f "$APP_DIR/Multi-Writer" ] && [ -x "$APP_DIR/Multi-Writer" ]; then'
+        printf '%s\n' '    exec "$APP_DIR/Multi-Writer" "$@"'
+        printf '%s\n' 'elif [ -f "$APP_DIR/.venv/bin/python" ]; then'
+        printf '%s\n' '    exec "$APP_DIR/.venv/bin/python" "$APP_DIR/run.py" "$@"'
+        printf '%s\n' 'else'
+        printf '%s\n' '    exec python3 "$APP_DIR/run.py" "$@"'
+        printf '%s\n' 'fi'
+    } > "$BIN_DIR/multi-writer"
     chmod +x "$BIN_DIR/multi-writer"
 
-    # Create Desktop Entry
-    DESKTOP_DIR="$HOME/.local/share/applications"
-    mkdir -p "$DESKTOP_DIR"
-    ICON_PATH="$INSTALL_DIR/icon.png"
-    if [ -f "$ICON_DIR/multi-writer.png" ]; then
-        ICON_FIELD="multi-writer"
-    else
-        ICON_FIELD="$ICON_PATH"
-    fi
+    # Create Desktop Entry (unless --no-shortcuts was requested)
+    if [ "$NO_SHORTCUTS" -eq 0 ]; then
+        DESKTOP_DIR="$HOME/.local/share/applications"
+        mkdir -p "$DESKTOP_DIR"
+        ICON_PATH="$INSTALL_DIR/icon.png"
+        if [ -f "$ICON_DIR/multi-writer.png" ]; then
+            ICON_FIELD="multi-writer"
+        else
+            ICON_FIELD="$ICON_PATH"
+        fi
+        ESCAPED_EXEC="$(escape_desktop_arg "$BIN_DIR/multi-writer")"
 
-    cat <<EOF > "$DESKTOP_DIR/multi-writer.desktop"
+        cat <<EOF > "$DESKTOP_DIR/multi-writer.desktop"
 [Desktop Entry]
 Version=1.0
 Type=Application
 Name=Multi-Writer
 GenericName=Writing Studio
 Comment=Offline Academic & Creative Writing Studio
-Exec=$BIN_DIR/multi-writer %F
+Exec=$ESCAPED_EXEC %F
 Icon=$ICON_FIELD
 Terminal=false
 Categories=Office;WordProcessor;TextEditor;
 StartupWMClass=Multi-Writer
 EOF
-    chmod +x "$DESKTOP_DIR/multi-writer.desktop"
+        chmod +x "$DESKTOP_DIR/multi-writer.desktop"
 
-    if [ -d "$HOME/Desktop" ]; then
-        cp "$DESKTOP_DIR/multi-writer.desktop" "$HOME/Desktop/"
-        chmod +x "$HOME/Desktop/multi-writer.desktop"
-    fi
+        if [ -d "$HOME/Desktop" ]; then
+            cp "$DESKTOP_DIR/multi-writer.desktop" "$HOME/Desktop/"
+            chmod +x "$HOME/Desktop/multi-writer.desktop"
+        fi
 
-    if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
-    fi
-    if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$HOME/.local/share/icons/hicolor" ]; then
-        gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+        fi
+        if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$HOME/.local/share/icons/hicolor" ]; then
+            gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+        fi
     fi
 
     echo -e "${GREEN}✓ Multi-Writer has been successfully installed on your system!${NC}"

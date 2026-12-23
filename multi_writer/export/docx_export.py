@@ -29,8 +29,10 @@ Key Invariants & Design Notes:
 import os
 import re
 import io
+import math
 import hashlib
 import logging
+import posixpath
 import tempfile
 import zipfile
 import datetime
@@ -38,7 +40,7 @@ import html
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple
 
-from ..core.recovery import atomic_write
+from ..core.recovery import atomic_write, atomic_write_bytes
 from ..core.security import PathSecurity
 from ..utils.syntax_highlighter import (
     CODE_BLOCK_FONT_SIZE_PT,
@@ -75,7 +77,9 @@ except Exception:
         logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
 
 
-_INVALID_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
+_INVALID_XML_CTRL_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
+)
 _CRITIC_CHANGE_RE = re.compile(
     r"\{\+\+(?P<ins>.*?)\+\+\}|\{--(?P<del>.*?)--\}|\{~~(?P<sub_old>.*?)~>(?P<sub_new>.*?)~~\}",
     re.DOTALL,
@@ -323,11 +327,11 @@ def _normalize_pagenum_fmt(raw_fmt: str) -> str:
 
 
 def _split_markdown_pipe_row(raw_row: str) -> List[str]:
-    """Split a Markdown pipe-table row on unescaped `|` outside `[[...]]` and `{...}` groups."""
+    """Split a Markdown pipe-table row on unescaped `|` outside `[[...]]`, `{...}`, and `` `...` `` groups."""
     inner = (raw_row or "").strip()
     if inner.startswith("|"):
         inner = inner[1:]
-    if inner.endswith("|"):
+    if inner.endswith("|") and not inner.endswith(r"\|"):
         inner = inner[:-1]
     cells: List[str] = []
     buf: List[str] = []
@@ -335,30 +339,39 @@ def _split_markdown_pipe_row(raw_row: str) -> List[str]:
     n = len(inner)
     bracket_depth = 0
     brace_depth = 0
+    in_code = False
     while i < n:
         ch = inner[i]
-        if ch == "\\" and i + 1 < n:
+        if ch == "\\" and not in_code and i + 1 < n:
             if inner[i + 1] == "|":
                 buf.append("|")
             else:
                 buf.append(inner[i : i + 2])
             i += 2
             continue
-        if ch == "[":
-            bracket_depth += 1
+        if ch == "`":
+            in_code = not in_code
             buf.append(ch)
-        elif ch == "]":
-            bracket_depth = max(0, bracket_depth - 1)
-            buf.append(ch)
-        elif ch == "{":
-            brace_depth += 1
-            buf.append(ch)
-        elif ch == "}":
-            brace_depth = max(0, brace_depth - 1)
-            buf.append(ch)
-        elif ch == "|" and bracket_depth == 0 and brace_depth == 0:
-            cells.append("".join(buf).strip())
-            buf = []
+            i += 1
+            continue
+        if not in_code:
+            if ch == "[":
+                bracket_depth += 1
+                buf.append(ch)
+            elif ch == "]":
+                bracket_depth = max(0, bracket_depth - 1)
+                buf.append(ch)
+            elif ch == "{":
+                brace_depth += 1
+                buf.append(ch)
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+                buf.append(ch)
+            elif ch == "|" and bracket_depth == 0 and brace_depth == 0:
+                cells.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
         else:
             buf.append(ch)
         i += 1
@@ -490,9 +503,96 @@ class DocxEngine:
         "jetbrains mono", "ibm plex mono", "cascadia mono", "inconsolata",
     })
 
-    @staticmethod
-    def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, max_bytes: int = 50 * 1024 * 1024) -> bytes:
-        """Stream-reads a ZIP member with a hard decompressed byte ceiling (defeats spoofed ZIP headers)."""
+    MAX_DOCX_FILES = 2_000
+    MAX_DOCX_MEMBER_BYTES = 50 * 1024 * 1024     # 50 MB per single XML/media member
+    MAX_DOCX_TOTAL_BYTES = 100 * 1024 * 1024     # 100 MB cumulative archive ceiling
+    MAX_DOCX_COMPRESSION_RATIO = 100.0
+
+    @classmethod
+    def _validate_docx_archive(cls, zf: zipfile.ZipFile) -> None:
+        """Enforce Zip-Slip, symlink, entry-count, declared-size, and compression-ratio limits on a `.docx` archive."""
+        infos = zf.infolist()
+        if len(infos) > cls.MAX_DOCX_FILES:
+            raise ValueError(
+                f"DOCX archive contains too many entries ({len(infos)} > {cls.MAX_DOCX_FILES})."
+            )
+        total_claimed = 0
+        for info in infos:
+            raw_name = info.filename
+            if "\x00" in raw_name:
+                raise ValueError(f"Unsafe NUL byte in DOCX archive member: {raw_name!r}")
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                raise ValueError(f"Unsafe symlink entry in DOCX archive: {raw_name!r}")
+            norm_slashes = raw_name.replace("\\", "/")
+            if norm_slashes.startswith("/") or re.match(r"^[A-Za-z]:", norm_slashes):
+                raise ValueError(f"Zip-Slip blocked (absolute archive path): {raw_name!r}")
+            segments = [seg for seg in norm_slashes.split("/") if seg]
+            if ".." in segments or (segments and posixpath.normpath("/".join(segments)).startswith("..")):
+                raise ValueError(f"Zip-Slip blocked (parent traversal path): {raw_name!r}")
+            if info.file_size > cls.MAX_DOCX_MEMBER_BYTES:
+                raise ValueError(
+                    f"DOCX member {raw_name!r} exceeds safe member limit ({info.file_size} bytes)."
+                )
+            total_claimed += max(0, info.file_size)
+            if total_claimed > cls.MAX_DOCX_TOTAL_BYTES:
+                raise ValueError(
+                    f"DOCX archive uncompressed size exceeds safe total limit ({cls.MAX_DOCX_TOTAL_BYTES} bytes)."
+                )
+            if info.file_size > 256 * 1024 and info.compress_size > 0:
+                ratio = info.file_size / float(info.compress_size)
+                if ratio > cls.MAX_DOCX_COMPRESSION_RATIO:
+                    raise ValueError(
+                        f"Zip-Bomb suspected in DOCX member {raw_name!r} (compression ratio {ratio:.1f}x)."
+                    )
+
+    @classmethod
+    def _preflight_validate_docx_file(cls, filepath: str) -> None:
+        """Pre-flight validate `.docx` archive safety (including streaming checks on core XML) BEFORE loading python-docx."""
+        if not filepath or not os.path.exists(filepath):
+            raise FileNotFoundError(f"DOCX file not found: {filepath}")
+        with zipfile.ZipFile(filepath, "r") as zf:
+            cls._validate_docx_archive(zf)
+            names = set(zf.namelist())
+            if "word/document.xml" not in names:
+                raise ValueError("Invalid DOCX format: word/document.xml missing")
+            budget = [0]
+            # Stream-check critical XML parts to defeat spoofed local/central header file_size bombs
+            for part in (
+                "word/document.xml",
+                "[Content_Types].xml",
+                "_rels/.rels",
+                "word/_rels/document.xml.rels",
+                "word/styles.xml",
+                "word/comments.xml",
+                "word/footnotes.xml",
+            ):
+                if part in names:
+                    cls._read_zip_member_bounded(zf, part, total_budget=budget)
+
+    @classmethod
+    def _verify_docx_bytes(cls, payload: bytes) -> None:
+        """Verify generated `.docx` ZIP CRC integrity and XML well-formedness BEFORE replacing target file on disk."""
+        with zipfile.ZipFile(io.BytesIO(payload), "r") as check_zf:
+            bad = check_zf.testzip()
+            if bad is not None:
+                raise ValueError(f"Generated DOCX failed ZIP integrity check on member: {bad}")
+            names = set(check_zf.namelist())
+            for req in ("[Content_Types].xml", "_rels/.rels", "word/document.xml"):
+                if req not in names:
+                    raise ValueError(f"Generated DOCX missing required part: {req}")
+            for member in check_zf.namelist():
+                if member.lower().endswith((".xml", ".rels")):
+                    ET.fromstring(check_zf.read(member))
+
+    @classmethod
+    def _read_zip_member_bounded(
+        cls,
+        zf: zipfile.ZipFile,
+        member: str,
+        max_bytes: int = 50 * 1024 * 1024,
+        total_budget: Optional[List[int]] = None,
+    ) -> bytes:
+        """Stream-reads a ZIP member with hard per-member, cumulative, and compression-ratio ceilings."""
         info = zf.getinfo(member)
         if info.file_size > max_bytes:
             raise ValueError(f"Archive member {member} exceeds safe size limit.")
@@ -506,6 +606,17 @@ class DocxEngine:
                 total += len(buf)
                 if total > max_bytes:
                     raise ValueError(f"Archive member {member} exceeded streaming size limit ({max_bytes} bytes).")
+                if total_budget is not None:
+                    total_budget[0] += len(buf)
+                    if total_budget[0] > cls.MAX_DOCX_TOTAL_BYTES:
+                        raise ValueError(
+                            f"DOCX archive exceeded cumulative decompression limit ({cls.MAX_DOCX_TOTAL_BYTES} bytes)."
+                        )
+                if total > 256 * 1024 and info.compress_size > 0:
+                    if (total / float(info.compress_size)) > cls.MAX_DOCX_COMPRESSION_RATIO:
+                        raise ValueError(
+                            f"Zip-Bomb suspected during streaming read of DOCX member {member!r}."
+                        )
                 chunks.append(buf)
         return b"".join(chunks)
 
@@ -1055,6 +1166,8 @@ class DocxEngine:
     @classmethod
     def import_docx(cls, filepath: str, *, preserve_redlines: bool = True) -> str:
         """Reads a .docx file and returns formatted Markdown preserving inline runs, hyperlinks, Track Changes redlines, comments, code blocks, and Portrait <-> Landscape section breaks."""
+        # Security pre-flight BEFORE python-docx touches the archive (defeats ZIP bombs & Zip-Slip)
+        cls._preflight_validate_docx_file(filepath)
         comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
         hyperlinks_by_id = cls._load_hyperlinks_map_from_docx(filepath)
         if cls.is_available():
@@ -1064,6 +1177,20 @@ class DocxEngine:
                 doc = docx.Document(filepath)
                 md_lines: List[str] = []
                 w_ns = cls._W_NS
+
+                def _unwrap_sdt(elems: List[Any], depth: int = 0) -> List[Any]:
+                    if depth > 8:
+                        return []
+                    out_e: List[Any] = []
+                    for el in elems:
+                        if el.tag == f"{w_ns}sdt":
+                            sdt_c = el.find(f"./{w_ns}sdtContent")
+                            if sdt_c is not None:
+                                out_e.extend(_unwrap_sdt(list(sdt_c), depth + 1))
+                        else:
+                            out_e.append(el)
+                    return out_e
+
                 sections = cls._partition_body_by_sections_rich(doc.element.body)
                 active_orient = "portrait"
                 active_pg_fmt: Optional[str] = None
@@ -1082,7 +1209,7 @@ class DocxEngine:
                     if sec_orient != active_orient:
                         md_lines.append(f"\n<!-- section:{sec_orient} -->\n")
                         active_orient = sec_orient
-                    for child in sec_elems:
+                    for child in _unwrap_sdt(sec_elems):
                         if child.tag == f"{w_ns}p":
                             p = Paragraph(child, doc)
                             style_name = (p.style.name or "").lower() if p.style else ""
@@ -1161,14 +1288,17 @@ class DocxEngine:
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
 
+        cls._preflight_validate_docx_file(filepath)
         comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
         hyperlinks_by_id = cls._load_hyperlinks_map_from_docx(filepath)
 
         with zipfile.ZipFile(filepath, "r") as z:
+            cls._validate_docx_archive(z)
             if "word/document.xml" not in z.namelist():
                 raise ValueError("Invalid DOCX format: word/document.xml missing")
             # Streaming guard against zip-bomb XML expansion before loading into ElementTree
-            xml_bytes = cls._read_zip_member_bounded(z, "word/document.xml")
+            total_budget = [0]
+            xml_bytes = cls._read_zip_member_bounded(z, "word/document.xml", total_budget=total_budget)
 
         root = ET.fromstring(xml_bytes)
         ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -1177,6 +1307,19 @@ class DocxEngine:
         body = root.find("w:body", ns)
         if body is None:
             body = root
+
+        def _unwrap_xml_sdt(elems: List[Any], depth: int = 0) -> List[Any]:
+            if depth > 8:
+                return []
+            out_e: List[Any] = []
+            for el in elems:
+                if el.tag == f"{w_ns}sdt":
+                    sdt_c = el.find("./w:sdtContent", ns)
+                    if sdt_c is not None:
+                        out_e.extend(_unwrap_xml_sdt(list(sdt_c), depth + 1))
+                else:
+                    out_e.append(el)
+            return out_e
 
         md_lines: List[str] = []
         sections = cls._partition_body_by_sections_rich(body)
@@ -1198,10 +1341,10 @@ class DocxEngine:
             if sec_orient != active_orient:
                 md_lines.append(f"\n<!-- section:{sec_orient} -->\n")
                 active_orient = sec_orient
-            for child in sec_elems:
+            for child in _unwrap_xml_sdt(sec_elems):
                 if child.tag == f"{w_ns}p":
                     p = child
-                    p_style = p.find(".//w:pStyle", ns)
+                    p_style = p.find("./w:pPr/w:pStyle", ns)
                     style_val = p_style.get(f"{w_ns}val", "").lower() if p_style is not None else ""
                     hm_v = re.search(r"heading\s*([1-6])", style_val)
                     heading_lvl = int(hm_v.group(1)) if hm_v else (1 if style_val == "title" else 0)
@@ -1298,12 +1441,15 @@ class DocxEngine:
         anchor_map: Dict[str, List[str]] = {}
 
         with zipfile.ZipFile(docx_path, "r") as z:
+            cls._validate_docx_archive(z)
             names = set(z.namelist())
             if "word/document.xml" not in names:
                 raise ValueError("Invalid DOCX format: word/document.xml missing")
 
+            total_budget = [0]
+
             def _read_xml(member: str) -> ET.Element:
-                return ET.fromstring(cls._read_zip_member_bounded(z, member))
+                return ET.fromstring(cls._read_zip_member_bounded(z, member, total_budget=total_budget))
 
             doc_root = _read_xml("word/document.xml")
 
@@ -1486,17 +1632,17 @@ class DocxEngine:
             return None, None
 
         out_root = os.path.realpath(os.path.dirname(os.path.abspath(output_path)))
+        is_abs = os.path.isabs(cleaned) or bool(re.match(r"^[A-Za-z]:", cleaned))
         if base_dir:
             allowed_roots = [os.path.realpath(os.path.abspath(base_dir))]
         else:
+            # Never fall back to os.getcwd() (prevents CWD LFI); reject absolute paths when base_dir is None
+            if is_abs:
+                _logger.warning("Blocked absolute Markdown image path with base_dir=None (LFI protection): %r", raw_target)
+                return None, None
             allowed_roots = [out_root]
-            cwd_root = os.path.realpath(os.getcwd())
-            if cwd_root not in allowed_roots:
-                allowed_roots.append(cwd_root)
 
-        is_abs = os.path.isabs(cleaned) or bool(re.match(r"^[A-Za-z]:", cleaned))
-        # Absolute paths are only permitted inside the explicit base_dir or output_path directory
-        roots_to_check = [allowed_roots[0]] if is_abs else allowed_roots
+        roots_to_check = allowed_roots
 
         matched_cand: Optional[str] = None
         matched_root: Optional[str] = None
@@ -1553,6 +1699,19 @@ class DocxEngine:
         (`word/comments.xml`), native footnotes (`word/footnotes.xml`), custom page margins,
         running headers/footers, and native `<asvg:svgBlip>` vector SVG + 600-DPI PNG images.
         """
+        if not output_path or not str(output_path).strip():
+            raise ValueError("Output path must not be empty.")
+        if os.path.isdir(output_path):
+            raise ValueError(f"Output path is a directory: {output_path!r}")
+
+        # Strip XML 1.0 illegal control characters / surrogates before any OOXML serialization
+        markdown_text = _xml_safe_text(markdown_text)
+        title = _xml_safe_text(title)
+        author = _xml_safe_text(author)
+        bibliography = _xml_safe_text(bibliography) if bibliography is not None else None
+        header_text = _xml_safe_text(header_text) if header_text is not None else None
+        footer_text = _xml_safe_text(footer_text) if footer_text is not None else None
+
         # Bypass python-docx when pro OOXML features are requested because python-docx
         # lacks native <w:ins>/<w:del> Track Changes, word/comments.xml, and word/footnotes.xml emitters.
         use_native_ooxml = cls._has_ooxml_pro_features(
@@ -1718,6 +1877,11 @@ class DocxEngine:
         }
 
         # Title & Author use native Title/Subtitle styles so body font-consistency audits remain clean
+        title = _xml_safe_text(title)
+        author = _xml_safe_text(author)
+        markdown_text = _xml_safe_text(markdown_text)
+        bibliography = _xml_safe_text(bibliography) if bibliography is not None else None
+
         p_title = doc.add_paragraph(style="Title")
         run_title = p_title.add_run(title)
         run_title.font.name = "Georgia"
@@ -1857,9 +2021,9 @@ class DocxEngine:
                 in_table = False
                 return
             parsed_rows = []
-            for raw_row in table_lines:
+            for raw_idx, raw_row in enumerate(table_lines):
                 cells = _split_markdown_pipe_row(raw_row)
-                if all(re.match(r'^:?-+:?$', c) for c in cells):
+                if raw_idx == 1 and all(re.match(r'^:?-+:?$', c) for c in cells):
                     continue
                 parsed_rows.append(cells)
             if parsed_rows:
@@ -2313,7 +2477,12 @@ class DocxEngine:
                 )
                 doc.part.relate_to(comments_part, RT.COMMENTS)
 
-            doc.save(output_path)
+            # Atomic verify-before-overwrite: serialize to BytesIO, verify ZIP/XML integrity, then atomic_write_bytes
+            out_buf = io.BytesIO()
+            doc.save(out_buf)
+            docx_payload = out_buf.getvalue()
+            cls._verify_docx_bytes(docx_payload)
+            atomic_write_bytes(output_path, docx_payload)
         finally:
             try:
                 svg_tmp_ctx.cleanup()
@@ -2432,7 +2601,7 @@ class DocxEngine:
         from docx.oxml import parse_xml
         from docx.oxml.ns import nsdecls
 
-        work = text or ""
+        work = _xml_safe_text(text)
         tc_placeholders: Dict[str, List[Any]] = {}
         anchored_comments_in_line: List[Tuple[str, int]] = []
         w_ns = cls._W_NS
@@ -2766,18 +2935,28 @@ class DocxEngine:
 
     @classmethod
     def _normalize_margins_twips(cls, page_margins_in: Optional[Any]) -> Dict[str, int]:
-        # OOXML measures page margins in twips (1440 dxa/in); floor at 180 dxa (0.125 in) for valid geometry
+        # OOXML measures page margins in twips (1440 dxa/in); clamp to [0.125 in, 3.0 in] for valid geometry
         default_twips = 1440  # 1.0 inch
         margins = {"top": default_twips, "right": default_twips, "bottom": default_twips, "left": default_twips}
         if page_margins_in is None:
             return margins
-        if isinstance(page_margins_in, (int, float)):
-            tw = max(180, int(round(float(page_margins_in) * 1440.0)))
+
+        def _clamp_in(val: Any) -> int:
+            try:
+                f = float(val)
+                if not math.isfinite(f):
+                    return default_twips
+                return max(180, min(4320, int(round(f * 1440.0))))
+            except (TypeError, ValueError):
+                return default_twips
+
+        if isinstance(page_margins_in, (int, float)) and not isinstance(page_margins_in, bool):
+            tw = _clamp_in(page_margins_in)
             return {"top": tw, "right": tw, "bottom": tw, "left": tw}
         if isinstance(page_margins_in, dict):
             for side in ("top", "right", "bottom", "left"):
                 if side in page_margins_in and page_margins_in[side] is not None:
-                    margins[side] = max(180, int(round(float(page_margins_in[side]) * 1440.0)))
+                    margins[side] = _clamp_in(page_margins_in[side])
         return margins
 
     @classmethod
@@ -2864,10 +3043,10 @@ class DocxEngine:
     def _build_header_footer_xml(cls, root_tag: str, template: str, title: str, author: str) -> str:
         """Builds a valid ISO/IEC 29500 `w:hdr` or `w:ftr` XML part supporting {PAGE}/{NUMPAGES} fields."""
         today_str = datetime.date.today().strftime("%B %d, %Y")
-        expanded = (
-            str(template)
-            .replace("{TITLE}", title)
-            .replace("{AUTHOR}", author)
+        expanded = _xml_safe_text(
+            str(template or "")
+            .replace("{TITLE}", _xml_safe_text(title))
+            .replace("{AUTHOR}", _xml_safe_text(author))
             .replace("{DATE}", today_str)
         )
         run_parts: List[str] = []
@@ -2920,8 +3099,19 @@ class DocxEngine:
         `word/header1.xml`, `word/footer1.xml`, `word/styles.xml`, custom margins, and
         consistent `[Content_Types].xml` & `_rels` parts (zero Word/LibreOffice repair warnings).
         """
+        if not output_path or not str(output_path).strip():
+            raise ValueError("Output path must not be empty.")
+        if os.path.isdir(output_path):
+            raise ValueError(f"Output path is a directory: {output_path!r}")
         if not output_path.lower().endswith(".docx"):
             output_path += ".docx"
+
+        markdown_text = _xml_safe_text(markdown_text)
+        title = _xml_safe_text(title)
+        author = _xml_safe_text(author)
+        bibliography = _xml_safe_text(bibliography) if bibliography is not None else None
+        header_text = _xml_safe_text(header_text) if header_text is not None else None
+        footer_text = _xml_safe_text(footer_text) if footer_text is not None else None
 
         now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         default_initials = "".join(w[0].upper() for w in (author or "A").split()[:2]) or "AU"
@@ -4069,7 +4259,7 @@ class DocxEngine:
                     f'  <w:footnote w:id="{fid}">\n'
                     '    <w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr>'
                     '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>'
-                    f'<w:r><w:t xml:space="preserve"> {html.escape(fn_id_to_text[fid])}</w:t></w:r></w:p>\n'
+                    f'<w:r><w:t xml:space="preserve"> {html.escape(_xml_safe_text(fn_id_to_text[fid]))}</w:t></w:r></w:p>\n'
                     '  </w:footnote>'
                 )
             extra_parts["word/footnotes.xml"] = (
@@ -4271,7 +4461,8 @@ class DocxEngine:
             + "</Relationships>"
         )
 
-        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as z:
+        zip_buf = io.BytesIO()
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("[Content_Types].xml", content_types_xml)
             z.writestr("_rels/.rels", rels_xml)
             z.writestr("word/_rels/document.xml.rels", doc_rels_xml)
@@ -4281,6 +4472,10 @@ class DocxEngine:
             for member_path, member_bytes in media_binary_parts.items():
                 z.writestr(member_path, member_bytes)
 
+        # Verify-before-overwrite: check ZIP integrity and XML well-formedness BEFORE replacing target file
+        docx_payload = zip_buf.getvalue()
+        cls._verify_docx_bytes(docx_payload)
+        atomic_write_bytes(output_path, docx_payload)
         return output_path
 
     @classmethod
@@ -4303,10 +4498,11 @@ class DocxEngine:
         )
 
         def _cell_runs_xml(text: str, is_header_cell: bool) -> str:
+            clean_txt = _xml_safe_text(text)
             if inline_renderer is not None:
-                return inline_renderer(text, is_header_cell)
+                return inline_renderer(clean_txt, is_header_cell)
             parts: List[str] = []
-            for tok in cell_token_re.split(text):
+            for tok in cell_token_re.split(clean_txt):
                 if not tok:
                     continue
                 if tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
@@ -4352,16 +4548,26 @@ class DocxEngine:
                     )
             return "".join(parts)
 
-        is_header = True
-        for r in rows:
+        parsed_rows: List[List[str]] = []
+        for raw_idx, r in enumerate(rows):
             cells = _split_markdown_pipe_row(r)
-            if all(set(c).issubset({"-", ":", " "}) for c in cells):
+            if raw_idx == 1 and cells and all(set(c).issubset({"-", ":", " "}) for c in cells):
                 continue
+            if cells:
+                parsed_rows.append(cells)
+
+        ncols = max((len(r) for r in parsed_rows), default=1)
+        col_w = max(600, 9360 // max(1, ncols))
+        tbl_parts.append("<w:tblGrid>" + (f'<w:gridCol w:w="{col_w}"/>' * ncols) + "</w:tblGrid>")
+
+        for r_idx, cells in enumerate(parsed_rows):
+            is_header = r_idx == 0
+            padded = cells + [""] * (ncols - len(cells))
             row_pr = "<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>" if is_header else "<w:trPr><w:cantSplit/></w:trPr>"
             tbl_parts.append(f"<w:tr>{row_pr}")
-            for raw_cell_txt in cells:
+            for raw_cell_txt in padded[:ncols]:
                 diag_pair, cell_txt = _parse_diag_cell(raw_cell_txt)
-                bg_color = '<w:shd w:fill="F8FAFC"/>' if is_header else ""
+                bg_color = '<w:shd w:val="clear" w:fill="F8FAFC"/>' if is_header else ""
                 diag_bdr = (
                     '<w:tcBorders><w:tl2br w:val="single" w:sz="4" w:space="0" w:color="64748B"/></w:tcBorders>'
                     if diag_pair is not None
@@ -4372,7 +4578,6 @@ class DocxEngine:
                     f'<w:p>{_cell_runs_xml(cell_txt, is_header)}</w:p></w:tc>'
                 )
             tbl_parts.append('</w:tr>')
-            is_header = False
 
         tbl_parts.append('</w:tbl>')
         return "\n".join(tbl_parts)
@@ -4462,8 +4667,7 @@ class DocxEngine:
                     content += f"\\fs20 {cls._rtf_escape(ref)}\\par\n"
 
         content += "}"
-        with open(rtf_path, "w", encoding="utf-8") as f:
-            f.write(content)
+        atomic_write(rtf_path, content)
         return rtf_path
 
     @classmethod
@@ -4685,7 +4889,10 @@ class DocxEngine:
 
         flags = 0 if match_case else re.IGNORECASE
         count = len(re.findall(pattern, text, flags=flags))
-        modified = re.sub(pattern, replace_str, text, flags=flags)
+        if is_regex:
+            modified = re.sub(pattern, replace_str, text, flags=flags)
+        else:
+            modified = re.sub(pattern, lambda _m, _rep=replace_str: _rep, text, flags=flags)
         return modified, count
 
     @classmethod
@@ -4729,10 +4936,28 @@ class DocxEngine:
         footnotes: Dict[str, str] = {}
         endnotes: Dict[str, str] = {}
 
-        # Match multiline or single-line note definitions: [^label]: text
-        note_def_pattern = re.compile(r"^\[\^([a-zA-Z0-9_\-]+)\]:\s*(.*)$", re.MULTILINE)
+        # Match multiline or single-line note definitions outside fenced code blocks: [^label]: text
+        note_def_pattern = re.compile(r"^\[\^([a-zA-Z0-9_\-]+)\]:\s*(.*)$")
         cleaned_lines = []
-        for line in text.splitlines():
+        in_fence = False
+        fence_char = ""
+        fence_len = 0
+        for line in (text or "").splitlines():
+            s = line.strip()
+            m_f = re.match(r"^(`{3,}|~{3,})", s)
+            if m_f:
+                tok = m_f.group(1)
+                if not in_fence:
+                    in_fence = True
+                    fence_char = tok[0]
+                    fence_len = len(tok)
+                elif tok[0] == fence_char and len(tok) >= fence_len and s == fence_char * len(tok):
+                    in_fence = False
+                cleaned_lines.append(line)
+                continue
+            if in_fence:
+                cleaned_lines.append(line)
+                continue
             m = note_def_pattern.match(line)
             if m:
                 label = m.group(1).strip()
@@ -4773,15 +4998,19 @@ class DocxEngine:
                 return ""
             doc = cond_pattern.sub(replace_cond, doc)
 
-            # 2. Process field tokens
-            for key, val in record.items():
-                val_str = str(val) if val is not None else ""
-                # Replace <<Key>>
-                doc = doc.replace(f"<<{key}>>", val_str)
-                # Replace {{Key}}
-                doc = doc.replace(f"{{{{{key}}}}}", val_str)
-                # Replace {Key} safely (lambda prevents backslash-escape errors in val_str)
-                doc = re.sub(rf"\{{{re.escape(str(key))}\}}", lambda _m, _v=val_str: _v, doc)
+            # 2. Single-pass field token substitution (prevents double-substitution when values contain {{OtherKey}})
+            if record:
+                key_alts = "|".join(re.escape(str(k)) for k in sorted(record.keys(), key=lambda x: len(str(x)), reverse=True))
+                token_re = re.compile(
+                    rf"<<({key_alts})>>|\{{\{{({key_alts})\}}\}}|\{{({key_alts})\}}"
+                )
+
+                def _replace_tok(m: re.Match) -> str:
+                    k = m.group(1) or m.group(2) or m.group(3)
+                    v = record.get(k)
+                    return str(v) if v is not None else ""
+
+                doc = token_re.sub(_replace_tok, doc)
 
             merged_documents.append(doc)
 
@@ -4806,6 +5035,7 @@ class DocxEngine:
         norm_fmt = (format_type or "docx").strip().lower()
         ext = "odt" if norm_fmt == "odt" else ("md" if norm_fmt in ("md", "markdown") else "docx")
 
+        used_names = set()
         for idx, (m_text, rec) in enumerate(zip(merged_texts, data_records), 1):
             # Sanitize interpolated record values so path separators / traversal cannot escape output_dir
             safe_rec = {
@@ -4816,6 +5046,12 @@ class DocxEngine:
             fname = PathSecurity.sanitize_filename(raw_fname)
             if not fname or fname == "untitled":
                 fname = f"merged_{idx}.{ext}"
+            stem_base, ext_part = os.path.splitext(fname)
+            suffix_n = 2
+            while fname.lower() in used_names:
+                fname = PathSecurity.sanitize_filename(f"{stem_base}_{suffix_n}{ext_part or '.' + ext}")
+                suffix_n += 1
+            used_names.add(fname.lower())
             fpath = PathSecurity.safe_join(out_real, fname)
             if norm_fmt == "odt":
                 cls.export_odt(m_text, fpath)
@@ -4976,8 +5212,10 @@ def render_mail_merge(
         # Defuse any embedded '..' tokens inside filename stems
         safe_stem = re.sub(r"\.{2,}", "_", safe_stem).strip(" ._") or f"record_{idx:03d}"
         fname = PathSecurity.sanitize_filename(f"{safe_stem}.{norm_fmt}")
-        if fname.lower() in used_names:
-            fname = PathSecurity.sanitize_filename(f"{safe_stem}_{idx:03d}.{norm_fmt}")
+        suffix_n = 2
+        while fname.lower() in used_names:
+            fname = PathSecurity.sanitize_filename(f"{safe_stem}_{idx:03d}_{suffix_n}.{norm_fmt}")
+            suffix_n += 1
         used_names.add(fname.lower())
 
         fpath = PathSecurity.safe_join(out_real, fname)

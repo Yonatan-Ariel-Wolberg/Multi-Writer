@@ -35,6 +35,7 @@ import os
 import ast
 import csv
 import io
+import json
 import math
 import operator
 import posixpath
@@ -48,6 +49,18 @@ from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write, atomic_write_bytes
 
 _logger = get_logger("data_studio.dataset")
+MAX_RANGE_CELLS = 50_000
+_MAX_EXCEL_ROWS = 1_048_576
+_MAX_EXCEL_COLS = 16_384
+_MAX_EXCEL_DENSE_CELLS = 5_000_000
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_STRICT_NUMERIC_STR_RE = re.compile(
+    r"^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$"
+)
+
+
+class _DatasetRangeLimitError(Exception):
+    """Raised when a dataset formula range exceeds MAX_RANGE_CELLS."""
 
 
 # Whitelisted arithmetic AST operators only: ast.Pow (**) is deliberately omitted
@@ -364,20 +377,18 @@ class TabularDataset:
                 if isinstance(v, bool):
                     num_bool += 1
                 elif isinstance(v, (int, float)):
-                    num_numeric += 1
+                    if math.isfinite(float(v)):
+                        num_numeric += 1
                 elif isinstance(v, str):
                     clean = v.strip()
                     if not clean:
                         continue
                     if clean.lower() in bool_strs:
                         num_bool += 1
-                    else:
-                        try:
-                            float(clean if "," not in clean else clean.replace(",", ""))
-                            num_numeric += 1
-                        except ValueError:
-                            if clean[0].isdigit() and date_match(clean):
-                                num_date += 1
+                    elif self._is_numeric_str(clean):
+                        num_numeric += 1
+                    elif clean[0].isdigit() and date_match(clean):
+                        num_date += 1
 
             # 70% majority threshold tolerates occasional dirty/sentinel entries
             # without collapsing an otherwise numeric, boolean, or date column to text.
@@ -393,9 +404,12 @@ class TabularDataset:
 
     @staticmethod
     def _is_numeric_str(s: str) -> bool:
+        clean = s.strip()
+        if not clean or not _STRICT_NUMERIC_STR_RE.match(clean):
+            return False
         try:
-            float(s if "," not in s else s.replace(",", ""))
-            return True
+            fv = float(clean if "," not in clean else clean.replace(",", ""))
+            return math.isfinite(fv)
         except ValueError:
             return False
 
@@ -437,8 +451,27 @@ class TabularDataset:
 
         vals = self.get_column_values(col_name)
         col_type = self.col_types.get(col_name, "text")
-        null_count = sum(1 for v in vals if v in (None, "", "NA", "NaN", "null"))
-        unique_count = len(set(v for v in vals if v is not None))
+        null_count = 0
+        unique_keys = set()
+        for v in vals:
+            is_missing = False
+            if v is None:
+                is_missing = True
+            elif isinstance(v, float) and math.isnan(v):
+                is_missing = True
+            elif isinstance(v, str) and v.strip().lower() in ("", "na", "nan", "null", "none"):
+                is_missing = True
+            if is_missing:
+                null_count += 1
+            if v is not None:
+                if isinstance(v, float) and math.isnan(v):
+                    continue
+                try:
+                    hash(v)
+                    unique_keys.add(v)
+                except TypeError:
+                    unique_keys.add(("__unhashable__", repr(v)))
+        unique_count = len(unique_keys)
         total_count = len(vals)
 
         if col_type == "numeric":
@@ -501,7 +534,11 @@ class TabularDataset:
                     null_rows.append(row)
                     continue
                 try:
-                    non_null_rows.append((float(str(v).replace(",", "")), row))
+                    fv = float(str(v).replace(",", ""))
+                    if math.isfinite(fv):
+                        non_null_rows.append((fv, row))
+                    else:
+                        null_rows.append(row)
                 except ValueError:
                     null_rows.append(row)
             else:
@@ -537,11 +574,13 @@ class TabularDataset:
                 groups[g_val].append(1.0)
             elif m_idx >= 0 and m_idx < len(r):
                 raw = r[m_idx]
-                try:
-                    val = float(str(raw).replace(",", "").strip())
-                    groups[g_val].append(val)
-                except (ValueError, TypeError) as exc:
-                    log_suppressed(_logger, f"Skipping non-numeric aggregate value in '{measure_col}'", exc)
+                if not isinstance(raw, bool):
+                    try:
+                        val = float(str(raw).replace(",", "").strip())
+                        if math.isfinite(val):
+                            groups[g_val].append(val)
+                    except (ValueError, TypeError) as exc:
+                        log_suppressed(_logger, f"Skipping non-numeric aggregate value in '{measure_col}'", exc)
 
         result = {}
         for k, vals in groups.items():
@@ -594,10 +633,14 @@ class TabularDataset:
             if agg_func == "count" or m_idx == -1:
                 cell_buckets[key].append(1.0)
             elif m_idx < len(r):
-                try:
-                    cell_buckets[key].append(float(str(r[m_idx]).replace(",", "").strip()))
-                except (ValueError, TypeError) as exc:
-                    log_suppressed(_logger, f"Skipping non-numeric cross_tabulate value in '{measure_col}'", exc)
+                raw_m = r[m_idx]
+                if not isinstance(raw_m, bool):
+                    try:
+                        fv = float(str(raw_m).replace(",", "").strip())
+                        if math.isfinite(fv):
+                            cell_buckets[key].append(fv)
+                    except (ValueError, TypeError) as exc:
+                        log_suppressed(_logger, f"Skipping non-numeric cross_tabulate value in '{measure_col}'", exc)
 
         matrix: List[List[float]] = []
         for rh in row_headers:
@@ -627,7 +670,10 @@ class TabularDataset:
         """Sets a cell's value and invalidates cached column stats."""
         if 0 <= row_idx < len(self.rows) and 0 <= col_idx < len(self.columns):
             self._push_undo_state()
-            self.rows[row_idx][col_idx] = value
+            row = self.rows[row_idx]
+            if len(row) <= col_idx:
+                row.extend([""] * (col_idx - len(row) + 1))
+            row[col_idx] = value
             self._stats_cache.clear()
 
     def add_row(self, row_values: Optional[List[Any]] = None, at_index: Optional[int] = None):
@@ -1625,15 +1671,22 @@ class TabularDataset:
         if m:
             func_name = m.group(1).upper()
             range_str = m.group(2)
-            vals = self._get_cell_range_values(range_str)
+            try:
+                vals = self._get_cell_range_values(range_str)
+            except _DatasetRangeLimitError:
+                return "#RANGE!"
             nums = []
             for v in vals:
                 if isinstance(v, bool) or v is None:
                     continue
                 if isinstance(v, (int, float)):
-                    nums.append(float(v))
+                    fv = float(v)
+                    if math.isfinite(fv):
+                        nums.append(fv)
                 elif isinstance(v, str) and TabularDataset._is_numeric_str(v):
-                    nums.append(float(v.replace(",", "").strip()))
+                    fv = float(v.replace(",", "").strip())
+                    if math.isfinite(fv):
+                        nums.append(fv)
             if not nums:
                 return 0.0 if func_name in ("SUM", "COUNT") else "N/A"
             if func_name == "SUM":
@@ -1686,11 +1739,26 @@ class TabularDataset:
                 r2 = int(m2.group(2)) - 1
                 r_start, r_end = min(r1, r2), max(r1, r2)
                 c_start, c_end = min(c1, c2), max(c1, c2)
+                if not self.rows or not self.columns:
+                    return []
+                # Intersect requested range against populated table bounds first so
+                # sparse/oversized ranges like =SUM(A1:ZZ99999) never hang.
+                r_lo = max(0, r_start)
+                r_hi = min(len(self.rows) - 1, r_end)
+                c_lo = max(0, c_start)
+                c_hi = min(len(self.columns) - 1, c_end)
+                if r_lo > r_hi or c_lo > c_hi:
+                    return []
+                if (r_hi - r_lo + 1) * (c_hi - c_lo + 1) > MAX_RANGE_CELLS:
+                    raise _DatasetRangeLimitError(
+                        f"Range {range_str!r} exceeds MAX_RANGE_CELLS ({MAX_RANGE_CELLS})"
+                    )
                 vals = []
-                for r in range(r_start, r_end + 1):
-                    for c in range(c_start, c_end + 1):
-                        if 0 <= r < len(self.rows) and 0 <= c < len(self.columns):
-                            vals.append(self.rows[r][c])
+                for r in range(r_lo, r_hi + 1):
+                    row = self.rows[r]
+                    row_len = len(row)
+                    for c in range(c_lo, min(c_hi + 1, row_len)):
+                        vals.append(row[c])
                 return vals
         else:
             val = self._get_cell_by_coord(range_str.strip())
@@ -1726,6 +1794,10 @@ class TabularDataLoader:
 
         if ext in (".xlsx", ".xlsm", ".xltx"):
             return cls.load_excel(file_path, sheet_name=sheet_name)
+        elif ext in (".parquet", ".pq"):
+            return cls.load_parquet(file_path)
+        elif ext in (".json", ".jsonl"):
+            return cls.load_json_file(file_path, name=base_name)
         elif ext in (".tsv", ".tab"):
             return cls.load_csv_file(file_path, delimiter="\t", name=base_name)
         elif ext in (".csv", ".txt"):
@@ -1735,19 +1807,80 @@ class TabularDataLoader:
             return cls.load_csv_file(file_path, delimiter=None, name=base_name)
 
     @classmethod
+    def load_json_file(cls, file_path: str, name: Optional[str] = None) -> TabularDataset:
+        """Loads a tabular JSON (array of objects or dict of column lists) or JSONL file."""
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError(f"File not found: {file_path}")
+        name = name or os.path.basename(file_path)
+        with open(file_path, "r", encoding="utf-8-sig", errors="replace") as fh:
+            raw = fh.read().strip()
+        if not raw:
+            return TabularDataset(name, [], [])
+        if os.path.splitext(file_path)[1].lower() == ".jsonl":
+            records = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        else:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                if "columns" in parsed and "rows" in parsed:
+                    return TabularDataset.from_dict(parsed)
+                if all(isinstance(v, list) for v in parsed.values()):
+                    cols = [str(k) for k in parsed.keys()]
+                    max_len = max((len(v) for v in parsed.values()), default=0)
+                    rows = [
+                        [parsed[c][i] if i < len(parsed[c]) else "" for c in cols]
+                        for i in range(max_len)
+                    ]
+                    return TabularDataset(name, cols, rows)
+                records = [parsed]
+            elif isinstance(parsed, list):
+                records = parsed
+            else:
+                raise ValueError(f"Unsupported JSON tabular root type: {type(parsed).__name__}")
+        cols_seen: Dict[str, None] = {}
+        for rec in records:
+            if isinstance(rec, dict):
+                for k in rec.keys():
+                    cols_seen.setdefault(str(k), None)
+        cols = list(cols_seen.keys())
+        rows = [[rec.get(c, "") if isinstance(rec, dict) else "" for c in cols] for rec in records]
+        return TabularDataset(name, cols, rows)
+
+    @staticmethod
+    def _strip_quoted_header_text(line: str) -> str:
+        """Removes content inside double-quoted CSV segments so delimiter sniffing ignores quoted text."""
+        out: List[str] = []
+        in_q = False
+        for ch in line:
+            if ch == '"':
+                in_q = not in_q
+            elif not in_q:
+                out.append(ch)
+        return "".join(out)
+
+    @classmethod
     def load_csv_string(cls, content: str, delimiter: Optional[str] = None, name: str = "Dataset") -> TabularDataset:
+        if content.startswith("\ufeff"):
+            content = content[1:]
+        if "\x00" in content:
+            content = content.replace("\x00", "")
         if not content.strip():
             return TabularDataset(name, [], [])
 
         if delimiter is None:
-            # Auto-detect comma vs tab vs semicolon
-            first_line = content.strip().split("\n")[0]
+            # Auto-detect comma vs tab vs semicolon ignoring delimiters inside quotes.
+            first_line = cls._strip_quoted_header_text(content.strip().split("\n")[0])
             if "\t" in first_line:
                 delimiter = "\t"
             elif ";" in first_line and first_line.count(";") > first_line.count(","):
                 delimiter = ";"
             else:
                 delimiter = ","
+
+        try:
+            if csv.field_size_limit() < 10 * 1024 * 1024:
+                csv.field_size_limit(10 * 1024 * 1024)
+        except (OverflowError, ValueError) as exc:
+            log_suppressed(_logger, "Could not expand csv.field_size_limit", exc)
 
         reader = csv.reader(io.StringIO(content), delimiter=delimiter)
         rows = list(reader)
@@ -1767,7 +1900,15 @@ class TabularDataLoader:
                 seen_cols[col_name] = 1
                 unique_cols.append(col_name)
 
-        data_rows = rows[1:]
+        n_cols = len(unique_cols)
+        data_rows: List[List[Any]] = []
+        for r in rows[1:]:
+            if len(r) < n_cols:
+                data_rows.append(list(r) + [""] * (n_cols - len(r)))
+            elif len(r) > n_cols:
+                data_rows.append(list(r[:n_cols]))
+            else:
+                data_rows.append(list(r))
         return TabularDataset(name, unique_cols, data_rows)
 
     @classmethod
@@ -1776,9 +1917,9 @@ class TabularDataLoader:
             raise FileNotFoundError(f"File not found: {path}")
 
         name = name or os.path.basename(path)
-        # Try strict UTF-8 first, fallback to latin-1
+        # Try strict UTF-8 (with BOM stripping) first, fallback to latin-1
         try:
-            with open(path, "r", encoding="utf-8", errors="strict") as f:
+            with open(path, "r", encoding="utf-8-sig", errors="strict") as f:
                 content = f.read()
         except UnicodeDecodeError:
             with open(path, "r", encoding="latin-1", errors="replace") as f:
@@ -1905,28 +2046,33 @@ class TabularDataLoader:
                     ref = cell.attrib.get('r', '')
                     col_letters = "".join(filter(str.isalpha, ref))
                     col_num = cls._col_letters_to_index(col_letters) if col_letters else len(col_dict)
+                    if col_num >= _MAX_EXCEL_COLS:
+                        raise ValueError(
+                            f"Excel column index {col_num + 1} exceeds OOXML limit ({_MAX_EXCEL_COLS})"
+                        )
                     if col_num > max_col_idx:
                         max_col_idx = col_num
 
                     cell_type = cell.attrib.get('t', 'n')
                     val_el = cell.find('.//{*}v')
-                    raw_val = val_el.text if val_el is not None else ""
+                    raw_val = val_el.text if (val_el is not None and val_el.text is not None) else ""
 
                     if cell_type == 's':  # Shared string
                         try:
                             s_idx = int(raw_val)
-                            final_val = shared_strings[s_idx] if s_idx < len(shared_strings) else ""
+                            final_val = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
                         except (ValueError, IndexError):
                             final_val = raw_val
                     elif cell_type == 'b':  # Boolean
                         final_val = (raw_val == '1')
                     elif cell_type == 'inlineStr':
-                        is_el = cell.find('.//{*}t')
-                        final_val = is_el.text if is_el is not None else ""
+                        t_nodes = cell.findall('.//{*}t')
+                        final_val = "".join(t.text or "" for t in t_nodes)
                     else:  # Number or raw text
                         try:
                             if '.' in raw_val or 'e' in raw_val.lower():
-                                final_val = float(raw_val)
+                                fv = float(raw_val)
+                                final_val = fv if math.isfinite(fv) else raw_val
                             elif raw_val:
                                 final_val = int(raw_val)
                             else:
@@ -1937,13 +2083,20 @@ class TabularDataLoader:
                     col_dict[col_num] = final_val
 
                 if col_dict:
+                    if len(raw_rows) >= _MAX_EXCEL_ROWS:
+                        raise ValueError(f"Excel row count exceeds OOXML limit ({_MAX_EXCEL_ROWS})")
                     raw_rows.append(col_dict)
 
         if not raw_rows:
             return TabularDataset(f"{file_name} ({target_sheet})", [], [])
 
-        # Convert sparse dicts to rectangular grid
+        # Guard dense grid materialization against sparse-coordinate OOM bombs (e.g. ZZZZ1)
         total_cols = max_col_idx + 1
+        if total_cols * len(raw_rows) > _MAX_EXCEL_DENSE_CELLS:
+            raise ValueError(
+                f"Excel worksheet dimensions ({len(raw_rows)}x{total_cols}) exceed safe cell budget "
+                f"({_MAX_EXCEL_DENSE_CELLS})"
+            )
         grid = []
         for r_dict in raw_rows:
             row_arr = [r_dict.get(c, "") for c in range(total_cols)]
@@ -2015,12 +2168,16 @@ class TabularDataLoader:
             z.writestr('_rels/.rels', rels_xml)
 
             # xl/workbook.xml
+            safe_sheet = _XML_CTRL_RE.sub("", str(sheet_name or "Sheet1"))
+            safe_sheet = re.sub(r"[\[\]\*\?:/\\]", "_", safe_sheet).strip().strip("'")[:31].strip("'")
+            if not safe_sheet or safe_sheet.lower() == "history":
+                safe_sheet = "Sheet1" if not safe_sheet else "History_1"
             wb_xml = (
                 f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
                 f'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
                 f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
                 f'  <sheets>\n'
-                f'    <sheet name="{html.escape(sheet_name)}" sheetId="1" r:id="rId1"/>\n'
+                f'    <sheet name="{html.escape(safe_sheet, quote=True)}" sheetId="1" r:id="rId1"/>\n'
                 f'  </sheets>\n'
                 f'</workbook>'
             )
@@ -2041,10 +2198,11 @@ class TabularDataLoader:
             string_index = {}
 
             def get_str_id(s):
-                if s not in string_index:
-                    string_index[s] = len(shared_strings)
-                    shared_strings.append(s)
-                return string_index[s]
+                clean_s = _XML_CTRL_RE.sub("", str(s))
+                if clean_s not in string_index:
+                    string_index[clean_s] = len(shared_strings)
+                    shared_strings.append(clean_s)
+                return string_index[clean_s]
 
             sheet_rows = []
             # Header row
@@ -2164,8 +2322,14 @@ class TabularDataLoader:
             validated = str(row[0])
             quoted = '"' + validated.replace('"', '""') + '"'
             sql = f"SELECT * FROM {quoted}"
-            if limit is not None and int(limit) > 0:
-                cur.execute(sql + " LIMIT ?", (int(limit),))
+            if limit is not None:
+                if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(float(limit)):
+                    raise ValueError(f"SQLite row limit must be a finite integer, got {limit!r}")
+                lim_int = int(limit)
+                if lim_int > 0:
+                    cur.execute(sql + " LIMIT ?", (lim_int,))
+                else:
+                    cur.execute(sql)
             else:
                 cur.execute(sql)
             cols = [desc[0] for desc in (cur.description or [])]

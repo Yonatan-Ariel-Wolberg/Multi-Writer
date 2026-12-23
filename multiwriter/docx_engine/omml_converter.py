@@ -22,11 +22,90 @@ Key Invariants & Design Notes:
 from __future__ import annotations
 
 import re
+import threading
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple, Union
 from lxml import etree
 
 from multiwriter.parser.bib_resolver import extract_balanced_arg
+from multiwriter.parser.latex_ast import _strip_xml_illegal_chars
+
+_OMML_DEPTH_TLS = threading.local()
+_MAX_OMML_DEPTH = 96
+_CMD_RE = re.compile(r"\\([a-zA-Z]+)")
+_BEGIN_ENV_RE = re.compile(r"\\begin\{([a-zA-Z]+\*?)\}")
+_DELIM_CMD_RE = re.compile(r"\\[a-zA-Z]+")
+
+
+def _is_escaped_at(s: str, pos: int) -> bool:
+    """Return True iff `s[pos]` is preceded by an odd number of consecutive backslashes."""
+    bs = 0
+    k = pos - 1
+    while k >= 0 and s[k] == "\\":
+        bs += 1
+        k -= 1
+    return (bs % 2) == 1
+
+
+def _alpha_lower_suffix(idx_0based: int) -> str:
+    n_val = max(0, int(idx_0based)) + 1
+    chars: List[str] = []
+    while n_val > 0:
+        n_val -= 1
+        chars.append(chr(ord("a") + (n_val % 26)))
+        n_val //= 26
+    return "".join(reversed(chars))
+
+
+def _precompute_left_right_pairs(s: str) -> Dict[int, Tuple[int, int, str, int]]:
+    """Map each matched `\\left` index -> `(after_beg_delim, right_pos, end_delim, after_end)` in O(N)."""
+    pairs: Dict[int, Tuple[int, int, str, int]] = {}
+    if r"\left" not in s or r"\right" not in s:
+        return pairs
+    stack: List[Tuple[int, int]] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == "\\":
+            if s.startswith(r"\left", i) and (i + 5 >= n or not s[i + 5].isalpha()):
+                _, after_beg = _read_delim_token(s, i + 5)
+                stack.append((i, after_beg))
+                i = max(i + 5, after_beg)
+                continue
+            if s.startswith(r"\right", i) and (i + 6 >= n or not s[i + 6].isalpha()):
+                end_d, after_end = _read_delim_token(s, i + 6)
+                if stack:
+                    lp, after_beg = stack.pop()
+                    pairs[lp] = (after_beg, i, end_d, after_end)
+                i = max(i + 6, after_end)
+                continue
+        i += 1
+    return pairs
+
+
+def _precompute_cmd_pairs(s: str, open_cmd: str, close_cmd: str) -> Dict[int, Tuple[int, int]]:
+    """Map each matched `open_cmd` index -> `(inner_end, after_close)` in O(N)."""
+    pairs: Dict[int, Tuple[int, int]] = {}
+    if open_cmd not in s or close_cmd not in s:
+        return pairs
+    stack: List[int] = []
+    i = 0
+    n = len(s)
+    olen, clen = len(open_cmd), len(close_cmd)
+    while i < n:
+        if s[i] == "\\":
+            if s.startswith(open_cmd, i) and (i + olen >= n or not s[i + olen].isalpha()):
+                stack.append(i)
+                i += olen
+                continue
+            if s.startswith(close_cmd, i) and (i + clen >= n or not s[i + clen].isalpha()):
+                if stack:
+                    op_pos = stack.pop()
+                    pairs[op_pos] = (i, i + clen)
+                i += clen
+                continue
+        i += 1
+    return pairs
 
 OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -43,7 +122,7 @@ def _om(tag: str, *children):
 
 def _omval(tag: str, val: str):
     el = etree.Element(f"{{{OMML_NS}}}{tag}")
-    el.set(f"{{{OMML_NS}}}val", str(val))
+    el.set(f"{{{OMML_NS}}}val", _strip_xml_illegal_chars(val))
     return el
 
 
@@ -66,12 +145,12 @@ def _om_w_rpr(size_pt: float = 10.5, bold: bool = False):
 
 
 def _om_run(text: str, upright: bool = False, bold: bool = False, size_pt: float = 10.5, align_point: bool = False):
-    if not text and not align_point:
+    safe_text = _strip_xml_illegal_chars(text)
+    if not safe_text and not align_point:
         return None
     run = _om("r")
     mrpr = _om("rPr")
-    if align_point:
-        mrpr.append(_om("aln"))
+    # ISO/IEC 29500 CT_RPR XSD order: lit -> nor -> scr -> sty -> brk -> aln (aln MUST be last!)
     if upright:
         mrpr.append(_om("nor"))
     if bold and upright:
@@ -80,13 +159,15 @@ def _om_run(text: str, upright: bool = False, bold: bool = False, size_pt: float
         mrpr.append(_omval("sty", "bi"))
     elif not upright:
         mrpr.append(_omval("sty", "i"))
+    if align_point:
+        mrpr.append(_om("aln"))
     if len(mrpr):
         run.append(mrpr)
     run.append(_om_w_rpr(size_pt=size_pt, bold=bold))
     t = _om("t")
-    if text and (text[0].isspace() or text[-1].isspace()):
+    if safe_text and (safe_text[0].isspace() or safe_text[-1].isspace()):
         t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-    t.text = text
+    t.text = safe_text
     run.append(t)
     return run
 
@@ -102,7 +183,7 @@ def _mark_first_run_aligned(nodes: list) -> list:
                 rpr = _om("rPr")
                 el.insert(0, rpr)
             if rpr.find(f"{{{OMML_NS}}}aln") is None:
-                rpr.insert(0, _om("aln"))
+                rpr.append(_om("aln"))
             return nodes
         break
     return [_om_run("", upright=True, align_point=True)] + list(nodes)
@@ -208,10 +289,11 @@ def _om_lim_upp(base, lim_nodes):
 
 def _om_nary(sym: str, sub_nodes, sup_nodes, body_nodes, lim_loc: str = "undOvr"):
     npr = _om("naryPr", _omval("chr", sym), _omval("limLoc", lim_loc), _omval("grow", "1"))
-    if not sup_nodes:
-        npr.append(_omval("supHide", "1"))
+    # ISO/IEC 29500 CT_NaryPr XSD order: subHide MUST precede supHide
     if not sub_nodes:
         npr.append(_omval("subHide", "1"))
+    if not sup_nodes:
+        npr.append(_omval("supHide", "1"))
     return _om(
         "nary",
         npr,
@@ -461,12 +543,12 @@ def _split_top_level(s: str, sep: str) -> List[str]:
             buf.append(r"\end{")
             i += 5
             continue
-        if s[i] == "{" and (i == 0 or s[i - 1] != "\\"):
+        if s[i] == "{" and not _is_escaped_at(s, i):
             bdepth += 1
             buf.append("{")
             i += 1
             continue
-        if s[i] == "}" and (i == 0 or s[i - 1] != "\\"):
+        if s[i] == "}" and not _is_escaped_at(s, i):
             bdepth = max(0, bdepth - 1)
             buf.append("}")
             i += 1
@@ -485,7 +567,7 @@ def _split_top_level(s: str, sep: str) -> List[str]:
                     if end_sq != -1:
                         i = end_sq + 1
                 continue
-            if sep == "&" and s[i] == "&" and (i == 0 or s[i - 1] != "\\"):
+            if sep == "&" and s[i] == "&" and not _is_escaped_at(s, i):
                 parts.append("".join(buf))
                 buf = []
                 i += 1
@@ -506,7 +588,7 @@ def _read_delim_token(s: str, pos: int) -> Tuple[str, int]:
         if pos + 1 < n and s[pos + 1] in "{}|":
             tok = s[pos : pos + 2]
             return _DELIM_TOKENS.get(tok, tok[1]), pos + 2
-        m = re.match(r"\\[a-zA-Z]+", s[pos:])
+        m = _DELIM_CMD_RE.match(s, pos)
         if m:
             tok = m.group(0)
             return _DELIM_TOKENS.get(tok, ""), pos + len(tok)
@@ -566,9 +648,9 @@ def _extract_tex_arg(s: str, pos: int) -> Tuple[Optional[str], int]:
     if s[pos] == "\\":
         if pos + 1 < n and s[pos + 1] == "\\":
             return None, pos
-        m = re.match(r"\\[a-zA-Z]+", s[pos:])
+        m = _DELIM_CMD_RE.match(s, pos)
         if m:
-            return m.group(0), pos + len(m.group(0))
+            return m.group(0), m.end()
         if pos + 1 < n:
             return s[pos : pos + 2], pos + 2
         return None, pos
@@ -595,11 +677,11 @@ def _split_top_level_cmd(s: str, cmd_name: str) -> Optional[Tuple[str, str]]:
             i += 5
             continue
         ch = s[i]
-        if ch == "{" and (i == 0 or s[i - 1] != "\\"):
+        if ch == "{" and not _is_escaped_at(s, i):
             bdepth += 1
             i += 1
             continue
-        if ch == "}" and (i == 0 or s[i - 1] != "\\"):
+        if ch == "}" and not _is_escaped_at(s, i):
             bdepth = max(0, bdepth - 1)
             i += 1
             continue
@@ -639,11 +721,11 @@ def _split_top_level_middle(s: str) -> Tuple[List[str], Optional[str]]:
             ldepth = max(0, ldepth - 1)
             continue
         ch = s[i]
-        if ch == "{" and (i == 0 or s[i - 1] != "\\"):
+        if ch == "{" and not _is_escaped_at(s, i):
             bdepth += 1
             i += 1
             continue
-        if ch == "}" and (i == 0 or s[i - 1] != "\\"):
+        if ch == "}" and not _is_escaped_at(s, i):
             bdepth = max(0, bdepth - 1)
             i += 1
             continue
@@ -1170,8 +1252,19 @@ def _parse_aligned_line(line: str, bold_ctx: bool = False, use_align: bool = Tru
 
 
 def _parse_array_col_aligns(spec: str) -> List[str]:
+    # Strip brace-delimited modifiers (p{3cm}, m{...}, @{...}) before scanning column alignments
+    cleaned_chars: List[str] = []
+    i = 0
+    n = len(spec)
+    while i < n:
+        if spec[i] == "{":
+            _, next_i = extract_balanced_arg(spec, i)
+            i = next_i if next_i > i else (i + 1)
+            continue
+        cleaned_chars.append(spec[i])
+        i += 1
     aligns: List[str] = []
-    for ch in spec:
+    for ch in cleaned_chars:
         if ch == "l":
             aligns.append("left")
         elif ch == "r":
@@ -1186,7 +1279,25 @@ def parse_latex_omml_nodes(
     bold_ctx: bool = False,
     operators: Optional[Dict[str, Tuple[str, bool]]] = None,
 ):
-    """Recursive-descent LaTeX math -> list of native OOXML OMML XML elements."""
+    """Recursive-descent LaTeX math -> list of native OOXML OMML XML elements (depth- & O(N)-bounded)."""
+    cur_depth = getattr(_OMML_DEPTH_TLS, "parse_depth", 0)
+    if cur_depth >= _MAX_OMML_DEPTH:
+        safe_fb = _strip_xml_illegal_chars(s).strip()
+        run_el = _om_run(safe_fb, upright=True, bold=bold_ctx) if safe_fb else None
+        return [run_el] if run_el is not None else []
+    _OMML_DEPTH_TLS.parse_depth = cur_depth + 1
+    try:
+        return _parse_latex_omml_nodes_impl(s, bold_ctx=bold_ctx, operators=operators)
+    finally:
+        _OMML_DEPTH_TLS.parse_depth = cur_depth
+
+
+def _parse_latex_omml_nodes_impl(
+    s: str,
+    bold_ctx: bool = False,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+):
+    s = _strip_xml_illegal_chars(s)
     if operators or r"\DeclareMathOperator" in s:
         s = expand_math_operators(s, operators=operators)
 
@@ -1198,6 +1309,11 @@ def parse_latex_omml_nodes(
             n1 = parse_latex_omml_nodes(left_s, bold_ctx=bold_ctx)
             n2 = parse_latex_omml_nodes(right_s, bold_ctx=bold_ctx)
             return [_om_delim([_om_frac(n1, n2, no_bar=True)], "(", ")")]
+
+    # O(N) delimiter pair precomputation defeats quadratic DoS on unclosed \left( / \lfloor / \lceil
+    lr_pairs = _precompute_left_right_pairs(s)
+    floor_pairs = _precompute_cmd_pairs(s, r"\lfloor", r"\rfloor")
+    ceil_pairs = _precompute_cmd_pairs(s, r"\lceil", r"\rceil")
 
     nodes = []
     i = 0
@@ -1212,16 +1328,16 @@ def parse_latex_omml_nodes(
 
         # Nested environments: matrices, arrays, cases, aligned, gathered, split, multline, subequations
         if s.startswith(r"\begin{", i):
-            m_env = re.match(r"\\begin\{([a-zA-Z]+\*?)\}", s[i:])
+            m_env = _BEGIN_ENV_RE.match(s, i)
             if m_env:
                 env_name = m_env.group(1)
-                body_start = i + m_env.end()
+                body_start = m_env.end()
                 end_pos = _find_matching_env_end(s, env_name, body_start)
                 if end_pos != -1:
                     raw_body = s[body_start:end_pos].strip()
                     after_end = end_pos + len(f"\\end{{{env_name}}}")
 
-                    if env_name == "cases":
+                    if env_name in ("cases", "dcases", "rcases", "cases*"):
                         branches = [b.strip() for b in _split_top_level(raw_body, r"\\") if b.strip()]
                         row_lists = []
                         for br in branches:
@@ -1234,27 +1350,35 @@ def parse_latex_omml_nodes(
                             if rnodes:
                                 row_lists.append(rnodes)
                         if row_lists:
-                            nodes.append(_om_delim([_om_eq_arr(row_lists)], "{", ""))
+                            beg_c, end_c = ("", "}") if env_name == "rcases" else ("{", "")
+                            nodes.append(_om_delim([_om_eq_arr(row_lists)], beg_c, end_c))
                         i = after_end
                         expect_unary = False
                         continue
 
-                    if env_name in _MATRIX_DELIMS:
+                    base_mat_env = env_name.rstrip("*")
+                    if base_mat_env in _MATRIX_DELIMS:
                         col_aligns: Optional[List[str]] = None
                         mat_body = raw_body
-                        if env_name == "array":
+                        if env_name.endswith("*") and mat_body.startswith("["):
+                            opt_al, next_m = extract_balanced_arg(mat_body, 0, "[", "]")
+                            if opt_al is not None and next_m > 0:
+                                col_aligns = _parse_array_col_aligns(opt_al)
+                                mat_body = mat_body[next_m:].strip()
+                        if base_mat_env == "array":
                             pos_a = 0
                             while pos_a < len(mat_body) and mat_body[pos_a].isspace():
                                 pos_a += 1
                             if pos_a < len(mat_body) and mat_body[pos_a] == "[":
-                                _, pos_a = extract_balanced_arg(mat_body, pos_a, "[", "]")
+                                opt_v, next_a = extract_balanced_arg(mat_body, pos_a, "[", "]")
+                                pos_a = next_a if (opt_v is not None and next_a > pos_a) else (pos_a + 1)
                                 while pos_a < len(mat_body) and mat_body[pos_a].isspace():
                                     pos_a += 1
                             if pos_a < len(mat_body) and mat_body[pos_a] == "{":
-                                spec, pos_a = extract_balanced_arg(mat_body, pos_a, "{", "}")
+                                spec, next_a = extract_balanced_arg(mat_body, pos_a, "{", "}")
                                 if spec is not None:
                                     col_aligns = _parse_array_col_aligns(spec)
-                                    mat_body = mat_body[pos_a:].strip()
+                                    mat_body = mat_body[next_a:].strip()
                         raw_rows = [r.strip() for r in _split_top_level(mat_body, r"\\") if r.strip()]
                         row_cell_nodes: List[List[list]] = []
                         for r_str in raw_rows:
@@ -1265,7 +1389,7 @@ def parse_latex_omml_nodes(
                             row_cell_nodes.append([parse_latex_omml_nodes(cell.strip(), bold_ctx=bold_ctx) for cell in cells])
                         if row_cell_nodes:
                             mat_el = _om_matrix(row_cell_nodes, col_aligns=col_aligns)
-                            beg_d, end_d = _MATRIX_DELIMS[env_name]
+                            beg_d, end_d = _MATRIX_DELIMS[base_mat_env]
                             if beg_d or end_d:
                                 nodes.append(_om_delim([mat_el], beg_d, end_d))
                             else:
@@ -1405,17 +1529,20 @@ def parse_latex_omml_nodes(
                 expect_unary = True
                 continue
 
-            m_cmd = re.match(r"\\([a-zA-Z]+)", s[i:])
+            cmd_start = i
+            m_cmd = _CMD_RE.match(s, i)
             if not m_cmd:
                 i += 1
                 continue
             cmd = m_cmd.group(1)
-            i += len(cmd) + 1
+            i = m_cmd.end()
 
             if cmd == "left":
                 beg_d, after_beg = _read_delim_token(s, i)
-                inner, end_d, after_end = _find_matching_right(s, after_beg)
-                if inner is not None:
+                matched_lr = lr_pairs.get(cmd_start)
+                if matched_lr is not None:
+                    _, right_pos, end_d, after_end = matched_lr
+                    inner = s[after_beg:right_pos]
                     mid_parts, sep_ch = _split_top_level_middle(inner)
                     if sep_ch is not None and len(mid_parts) > 1:
                         part_nodes = [parse_latex_omml_nodes(p, bold_ctx=bold_ctx) for p in mid_parts]
@@ -1442,8 +1569,10 @@ def parse_latex_omml_nodes(
                 continue
 
             if cmd == "lfloor":
-                inner, after_end = _find_matching_cmd_pair(s, i, r"\lfloor", r"\rfloor")
-                if inner is not None:
+                matched_fl = floor_pairs.get(cmd_start)
+                if matched_fl is not None:
+                    inner_end, after_end = matched_fl
+                    inner = s[i:inner_end]
                     nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), "⌊", "⌋"))
                     i = after_end
                     expect_unary = False
@@ -1452,8 +1581,10 @@ def parse_latex_omml_nodes(
                 expect_unary = True
                 continue
             if cmd == "lceil":
-                inner, after_end = _find_matching_cmd_pair(s, i, r"\lceil", r"\rceil")
-                if inner is not None:
+                matched_cl = ceil_pairs.get(cmd_start)
+                if matched_cl is not None:
+                    inner_end, after_end = matched_cl
+                    inner = s[i:inner_end]
                     nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), "⌈", "⌉"))
                     i = after_end
                     expect_unary = False
@@ -1477,6 +1608,9 @@ def parse_latex_omml_nodes(
                             nodes.append(_om_frac(n1, n2, no_bar=False))
                         expect_unary = False
                         continue
+                    # Preserve already-parsed first argument if second argument is missing/unclosed
+                    nodes.extend(parse_latex_omml_nodes(a1, bold_ctx=bold_ctx))
+                    expect_unary = False
                 continue
 
             if cmd == "sqrt":
@@ -1521,6 +1655,10 @@ def parse_latex_omml_nodes(
                             nodes.append(_om_spre(base_n, sub_n, sup_n))
                             expect_unary = False
                             continue
+                        nodes.extend(parse_latex_omml_nodes(sup_arg, bold_ctx=bold_ctx))
+                        nodes.extend(parse_latex_omml_nodes(sub_arg, bold_ctx=bold_ctx))
+                        continue
+                    nodes.extend(parse_latex_omml_nodes(sup_arg, bold_ctx=bold_ctx))
                 continue
 
             if cmd in ("overset", "underset", "stackrel"):
@@ -1538,6 +1676,7 @@ def parse_latex_omml_nodes(
                             nodes.append(_om_lim_low(base_nodes, lbl_nodes))
                         expect_unary = False
                         continue
+                    nodes.extend(parse_latex_omml_nodes(lbl_arg, bold_ctx=bold_ctx))
                 continue
 
             if cmd in ("ce", "ch"):
@@ -1566,6 +1705,8 @@ def parse_latex_omml_nodes(
                             nodes.extend(unit_nodes)
                         expect_unary = False
                         continue
+                    nodes.extend(_parse_siunitx_num_omml_nodes(val_arg, bold_ctx=bold_ctx))
+                    expect_unary = False
                 continue
 
             if cmd in ("si", "unit"):
@@ -2032,7 +2173,9 @@ def latex_subequations_to_omml_rows(
 
     # Collect raw equation entries (either multiple inner equation/align blocks or split lines)
     raw_entries: List[Tuple[str, bool]] = []  # (raw_line, is_starred_env)
-    inner_env_pat = re.compile(r"\\begin\{(equation\*?|align\*?|gather\*?|displaymath)\}")
+    inner_env_pat = re.compile(
+        r"\\begin\{(equation\*?|align\*?|gather\*?|flalign\*?|alignat\*?|multline\*?|eqnarray\*?|displaymath)\}"
+    )
     pos = 0
     n = len(inner)
     found_inner_env = False
@@ -2048,7 +2191,10 @@ def latex_subequations_to_omml_rows(
         env_body = inner[em.end() : end_p].strip()
         starred = env.endswith("*") or env == "displaymath"
         pos = end_p + len(f"\\end{{{env}}}")
-        if env.rstrip("*") in ("align", "gather"):
+        if env.rstrip("*") == "alignat" and env_body.startswith("{"):
+            _, after_n = extract_balanced_arg(env_body, 0)
+            env_body = env_body[after_n:].strip()
+        if env.rstrip("*") in ("align", "gather", "flalign", "alignat", "multline", "eqnarray"):
             for ln in _split_top_level(env_body, r"\\"):
                 if ln.strip():
                     raw_entries.append((ln.strip(), starred))
@@ -2069,10 +2215,10 @@ def latex_subequations_to_omml_rows(
             line_labels = parent_labels + [lb for lb in line_labels if lb not in parent_labels]
 
         has_nonumber = bool(re.search(r"\\(?:nonumber|notag)(?![a-zA-Z])", entry_raw))
-        tag_m = re.search(r"\\tag\{([^}]*)\}", entry_raw)
+        explicit_tag, _ = extract_equation_tag(entry_raw)
 
         clean_line = re.sub(r"\\label\{[^}]*\}", "", entry_raw)
-        clean_line = re.sub(r"\\tag\{[^}]*\}", "", clean_line)
+        clean_line = _strip_tag_commands(clean_line)
         clean_line = re.sub(r"\\(?:nonumber|notag)(?![a-zA-Z])", "", clean_line)
         clean_line = _normalize_eq_str(clean_line)
         if not clean_line:
@@ -2086,8 +2232,8 @@ def latex_subequations_to_omml_rows(
         omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
 
         eq_num: Optional[str] = None
-        if tag_m:
-            eq_num = tag_m.group(1).strip()
+        if explicit_tag is not None:
+            eq_num = explicit_tag
         elif not is_starred and not has_nonumber:
             # Prefer exact label_map match for this line's own label
             own_lbls = [lb for lb in line_labels if lb not in parent_labels]
@@ -2095,7 +2241,7 @@ def latex_subequations_to_omml_rows(
             if mapped:
                 eq_num = mapped
             elif base_num:
-                eq_num = f"{base_num}{chr(ord('a') + sub_idx)}"
+                eq_num = f"{base_num}{_alpha_lower_suffix(sub_idx)}"
             sub_idx += 1
 
         rows_out.append((omp, eq_num, line_labels))
@@ -2112,7 +2258,7 @@ def latex_equation_to_omml_paras(
     Multi-line `align`/`aligned`/`gather`/`gathered`/`split`/`multline` blocks emit a single unified
     `<m:oMathPara>` containing `<m:eqArr>` (with `<m:aln/>` alignment points for `align`/`split`).
     """
-    eq_str = str(eq_content or "").strip()
+    eq_str = _strip_xml_illegal_chars(eq_content or "").strip()
     if not eq_str:
         return []
 
@@ -2123,9 +2269,8 @@ def latex_equation_to_omml_paras(
     eq_str = _strip_tag_commands(eq_str)
     eq_str = re.sub(r"\\(?:nonumber|notag)(?![a-zA-Z])", "", eq_str)
 
-    env_outer = re.compile(
-        r"^\s*\\begin\{(subequations|equation\*?|align\*?|aligned|gather\*?|gathered|multline\*?|flalign\*?|eqnarray\*?|alignat\*?|split|displaymath)\}(.*)\\end\{\1\}\s*$",
-        re.DOTALL,
+    env_open_re = re.compile(
+        r"^\s*\\begin\{(subequations|equation\*?|align\*?|aligned|gather\*?|gathered|multline\*?|flalign\*?|eqnarray\*?|alignat\*?|split|displaymath)\}"
     )
     outer_envs: List[str] = []
     for _ in range(5):
@@ -2136,43 +2281,51 @@ def latex_equation_to_omml_paras(
         if eq_str.startswith("$$") and eq_str.endswith("$$"):
             eq_str = eq_str[2:-2].strip()
             continue
-        m_env = env_outer.match(eq_str)
-        if m_env:
-            env_nm = m_env.group(1)
-            # If subequations wraps multiple separate equation environments, keep as row list
-            if env_nm == "subequations":
-                inner_sub = m_env.group(2).strip()
-                sub_blocks = list(re.finditer(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_sub))
-                if len(sub_blocks) > 1:
-                    row_lists = []
-                    pos_s = 0
-                    while pos_s < len(inner_sub):
-                        em = re.search(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_sub[pos_s:])
-                        if not em:
-                            break
-                        in_env = em.group(1)
-                        b_start = pos_s + em.end()
-                        b_end = _find_matching_env_end(inner_sub, in_env, b_start)
-                        if b_end == -1:
-                            break
-                        seg = _normalize_eq_str(inner_sub[b_start:b_end].strip())
-                        for ln in _split_top_level(seg, r"\\"):
-                            if ln.strip():
-                                rn = _parse_aligned_line(ln.strip(), use_align=("&" in ln))
-                                if rn:
-                                    row_lists.append(rn)
-                        pos_s = b_end + len(f"\\end{{{in_env}}}")
-                    if row_lists:
-                        om = _om("oMath", _om_eq_arr(row_lists))
-                        omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
-                        return [omp]
-            outer_envs.append(env_nm)
-            eq_str = m_env.group(2).strip()
-            # alignat{N} starts with a required column-count brace arg
-            if env_nm.rstrip("*") == "alignat" and eq_str.startswith("{"):
-                _, after_n = extract_balanced_arg(eq_str, 0)
-                eq_str = eq_str[after_n:].strip()
-            continue
+        m_open = env_open_re.match(eq_str)
+        if m_open:
+            env_nm = m_open.group(1)
+            end_pos = _find_matching_env_end(eq_str, env_nm, m_open.end())
+            end_tag = f"\\end{{{env_nm}}}"
+            # Only unwrap when the matching \end{env_nm} reaches the end of eq_str;
+            # consecutive separate equation blocks are split cleanly into multiple <m:oMathPara> elements.
+            if end_pos != -1 and not eq_str[end_pos + len(end_tag) :].strip():
+                inner_body = eq_str[m_open.end() : end_pos].strip()
+                if env_nm == "subequations":
+                    sub_blocks = list(re.finditer(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_body))
+                    if len(sub_blocks) > 1:
+                        row_lists = []
+                        pos_s = 0
+                        while pos_s < len(inner_body):
+                            em = re.search(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_body[pos_s:])
+                            if not em:
+                                break
+                            in_env = em.group(1)
+                            b_start = pos_s + em.end()
+                            b_end = _find_matching_env_end(inner_body, in_env, b_start)
+                            if b_end == -1:
+                                break
+                            seg = _normalize_eq_str(inner_body[b_start:b_end].strip())
+                            for ln in _split_top_level(seg, r"\\"):
+                                if ln.strip():
+                                    rn = _parse_aligned_line(ln.strip(), use_align=("&" in ln))
+                                    if rn:
+                                        row_lists.append(rn)
+                            pos_s = b_end + len(f"\\end{{{in_env}}}")
+                        if row_lists:
+                            om = _om("oMath", _om_eq_arr(row_lists))
+                            omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
+                            return [omp]
+                outer_envs.append(env_nm)
+                eq_str = inner_body
+                if env_nm.rstrip("*") == "alignat" and eq_str.startswith("{"):
+                    _, after_n = extract_balanced_arg(eq_str, 0)
+                    eq_str = eq_str[after_n:].strip()
+                continue
+            elif end_pos != -1:
+                # Multiple consecutive display environments in one string -> convert each independently
+                first_block = eq_str[: end_pos + len(end_tag)]
+                rest_blocks = eq_str[end_pos + len(end_tag) :].strip()
+                return latex_equation_to_omml_paras(first_block) + latex_equation_to_omml_paras(rest_blocks)
         break
 
     eq_str = _normalize_eq_str(eq_str)
@@ -2456,7 +2609,29 @@ def _convert_run_text_to_latex(raw: str, *, is_upright: bool = False, sty: str =
     return f"{lead_sp}{core}{trail_sp}"
 
 
+def _is_atomic_latex_base(base_s: str) -> bool:
+    if len(base_s) <= 1:
+        return True
+    if re.fullmatch(r"\\[a-zA-Z]+", base_s):
+        return True
+    if base_s.startswith("{") and base_s.endswith("}"):
+        inner, end_p = extract_balanced_arg(base_s, 0)
+        return inner is not None and end_p == len(base_s)
+    return False
+
+
 def _convert_omml_elem(el, *, in_substack: bool = False) -> str:
+    cur_depth = getattr(_OMML_DEPTH_TLS, "rev_depth", 0)
+    if cur_depth >= _MAX_OMML_DEPTH:
+        return ""
+    _OMML_DEPTH_TLS.rev_depth = cur_depth + 1
+    try:
+        return _convert_omml_elem_impl(el, in_substack=in_substack)
+    finally:
+        _OMML_DEPTH_TLS.rev_depth = cur_depth
+
+
+def _convert_omml_elem_impl(el, *, in_substack: bool = False) -> str:
     tag = _local_tag(el)
     if not tag:
         return ""
@@ -2509,14 +2684,14 @@ def _convert_omml_elem(el, *, in_substack: bool = False) -> str:
     if tag == "sSup":
         base_s = _convert_omml_elem(_find_child(el, "e")).strip()
         sup_s = _convert_omml_elem(_find_child(el, "sup")).strip()
-        if len(base_s) > 1 and not base_s.startswith("\\") and not (base_s.startswith("{") and base_s.endswith("}")):
+        if not _is_atomic_latex_base(base_s):
             base_s = f"{{{base_s}}}"
         return f"{base_s}^{_needs_script_braces(sup_s)}" if sup_s else base_s
 
     if tag == "sSub":
         base_s = _convert_omml_elem(_find_child(el, "e")).strip()
         sub_s = _convert_omml_elem(_find_child(el, "sub")).strip()
-        if len(base_s) > 1 and not base_s.startswith("\\") and not (base_s.startswith("{") and base_s.endswith("}")):
+        if not _is_atomic_latex_base(base_s):
             base_s = f"{{{base_s}}}"
         return f"{base_s}_{_needs_script_braces(sub_s)}" if sub_s else base_s
 
@@ -2524,7 +2699,7 @@ def _convert_omml_elem(el, *, in_substack: bool = False) -> str:
         base_s = _convert_omml_elem(_find_child(el, "e")).strip()
         sub_s = _convert_omml_elem(_find_child(el, "sub")).strip()
         sup_s = _convert_omml_elem(_find_child(el, "sup")).strip()
-        if len(base_s) > 1 and not base_s.startswith("\\") and not (base_s.startswith("{") and base_s.endswith("}")):
+        if not _is_atomic_latex_base(base_s):
             base_s = f"{{{base_s}}}"
         out = base_s
         if sub_s:
@@ -2727,18 +2902,23 @@ def omml_to_latex(omml_element_or_xml: Union[str, etree._Element, ET.Element]) -
     if isinstance(omml_element_or_xml, (bytes, bytearray)):
         omml_element_or_xml = omml_element_or_xml.decode("utf-8", errors="replace")
     if isinstance(omml_element_or_xml, str):
-        raw = omml_element_or_xml.strip()
+        raw = _strip_xml_illegal_chars(omml_element_or_xml).strip()
         if not raw:
             return ""
+        # Reject DTD / entity expansion payloads before parsing
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", raw, re.IGNORECASE):
+            return ""
+        raw_no_decl = re.sub(r"^\s*<\?xml\b[^?]*\?>\s*", "", raw, count=1)
+        parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True, huge_tree=False)
         try:
-            el = ET.fromstring(raw)
-        except ET.ParseError:
-            # Handle bare fragments referencing m: or w: prefixes without namespace declarations
-            wrapped = (
-                f'<root xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{raw}</root>'
-            )
-            root = ET.fromstring(wrapped)
-            el = root[0] if len(root) else root
+            el = etree.fromstring(raw_no_decl.encode("utf-8"), parser=parser)
+        except Exception:
+            try:
+                wrapped = f'<root xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{raw_no_decl}</root>'
+                root = etree.fromstring(wrapped.encode("utf-8"), parser=parser)
+                el = root[0] if len(root) else root
+            except Exception:
+                return ""
     else:
         el = omml_element_or_xml
 
