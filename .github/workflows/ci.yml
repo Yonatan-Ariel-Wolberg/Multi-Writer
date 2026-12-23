@@ -249,7 +249,9 @@ jobs:
             tests/test_waveA_sync_roundtrip.py \
             tests/test_waveB_widgets_and_theme.py \
             tests/test_waveB_shell_wiring_and_dialogs.py \
-            tests/test_waveC_ops_packaging_and_security.py -v
+            tests/test_waveC_ops_packaging_and_security.py \
+            tests/test_waveD_editor_templates_ui.py \
+            tests/test_waveD_multipanel_composer.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -268,6 +270,8 @@ jobs:
             tests/test_waveA_sync_roundtrip.py \
             tests/test_waveB_widgets_and_theme.py \
             tests/test_waveB_shell_wiring_and_dialogs.py \
+            tests/test_waveD_editor_templates_ui.py \
+            tests/test_waveD_multipanel_composer.py \
             tests/test_datastudio_persistence.py \
             tests/test_latex_editor_module.py \
             tests/test_phase0_core_hardening.py \

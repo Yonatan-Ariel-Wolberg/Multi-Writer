@@ -38,6 +38,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write, atomic_write_bytes
+from ..core.security import PathSecurity
 from .dataset import TabularDataset
 from .table_exporter import TableExporter
 
@@ -45,6 +46,45 @@ _logger = get_logger("data_studio.plotter")
 _SVG_PATH_TOKEN_RE = re.compile(
     r"[MmLlHhVvAaCcSsQqTtZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 )
+_LAYOUT_PRESET_GRID_RE = re.compile(r"^(\d+)\s*[x×]\s*(\d+)")
+_SVG_ID_ATTR_RE = re.compile(r'\bid="([^"]+)"')
+
+JOURNAL_WIDTH_PRESETS_MM: Dict[str, Tuple[float, float]] = {
+    "Single Column (85mm)": (85.0, 65.0),
+    "1.5 Column (120mm)": (120.0, 85.0),
+    "Double Column (170mm)": (170.0, 120.0),
+    "Full Page (180x220mm)": (180.0, 220.0),
+}
+
+
+def resolve_panel_grid(layout_preset: str, panel_count: int) -> Tuple[int, int]:
+    """
+    Resolves a layout preset ('auto', '1x2', '1x3', '2x1', '2x2', '2x3', '3x2',
+    or full UI label such as '2x2 (4-Panel Grid)') into a ``(rows, cols)`` tuple
+    guaranteed to accommodate at least ``panel_count`` panels.
+    """
+    n = max(1, int(panel_count))
+    raw = str(layout_preset or "auto").strip().lower().replace("×", "x")
+    m = _LAYOUT_PRESET_GRID_RE.match(raw)
+    if m:
+        preset_rows = max(1, int(m.group(1)))
+        preset_cols = max(1, int(m.group(2)))
+        rows = max(preset_rows, int(math.ceil(n / float(preset_cols))))
+        return rows, preset_cols
+
+    if n == 1:
+        return 1, 1
+    if n == 2:
+        return 1, 2
+    if n == 3:
+        return 1, 3
+    if n == 4:
+        return 2, 2
+    if n <= 6:
+        return 2, 3
+    cols = int(math.ceil(math.sqrt(n)))
+    rows = int(math.ceil(n / float(cols)))
+    return rows, cols
 _NAMED_SVG_COLORS: Dict[str, Tuple[int, int, int]] = {
     "white": (255, 255, 255),
     "black": (0, 0, 0),
@@ -91,6 +131,9 @@ class TableauPlotterEngine:
     Tableau & ggplot2-inspired publication visual analytics plotter.
     Pure offline vector SVG & 600-DPI PNG renderer with colorblind-safe Okabe-Ito & Viridis palettes.
     """
+
+    JOURNAL_WIDTH_PRESETS_MM: Dict[str, Tuple[float, float]] = JOURNAL_WIDTH_PRESETS_MM
+    resolve_panel_grid = staticmethod(resolve_panel_grid)
 
     PALETTES = {
         "okabe_ito": [
@@ -1759,6 +1802,59 @@ class TableauPlotterEngine:
         return "\n".join(svg_parts)
 
     # 19. Multi-Panel Publication Figure (A / B / C / D)
+    @staticmethod
+    def _normalize_panel_entry(
+        item: Any,
+        idx: int,
+        panel_labels: Optional[List[str]] = None,
+    ) -> Tuple[str, str, str, str]:
+        """Normalizes a panel item into ``(badge_label, svg_str, title, panel_subtitle)``."""
+        default_lbl = chr(ord("A") + (idx % 26))
+        lbl = default_lbl
+        panel_svg = ""
+        panel_title = ""
+        panel_sub = ""
+
+        if isinstance(item, dict):
+            lbl = str(item.get("label") or default_lbl).strip() or default_lbl
+            panel_svg = str(item.get("svg") or "")
+            panel_title = str(item.get("title") or "").strip()
+            panel_sub = str(item.get("subtitle") or "").strip()
+        elif isinstance(item, tuple):
+            if len(item) >= 3:
+                lbl = str(item[0] or default_lbl).strip() or default_lbl
+                panel_svg = str(item[1] or "")
+                panel_sub = str(item[2] or "").strip()
+                panel_title = panel_sub
+            elif len(item) == 2:
+                lbl = str(item[0] or default_lbl).strip() or default_lbl
+                panel_svg = str(item[1] or "")
+            elif len(item) == 1:
+                panel_svg = str(item[0] or "")
+        else:
+            panel_svg = str(item or "")
+
+        if panel_labels is not None and idx < len(panel_labels):
+            override = str(panel_labels[idx] or "").strip()
+            if override:
+                lbl = override
+
+        return lbl, panel_svg, panel_title, panel_sub
+
+    @staticmethod
+    def _namespace_inner_svg_ids(inner_svg: str, prefix: str) -> str:
+        """Scopes local SVG ``id="..."`` references inside a nested panel to avoid gradient collisions."""
+        found_ids = list(dict.fromkeys(_SVG_ID_ATTR_RE.findall(inner_svg)))
+        if not found_ids:
+            return inner_svg
+        scoped = inner_svg
+        for orig_id in found_ids:
+            new_id = f"{prefix}{orig_id}"
+            scoped = scoped.replace(f'id="{orig_id}"', f'id="{new_id}"')
+            scoped = scoped.replace(f"url(#{orig_id})", f"url(#{new_id})")
+            scoped = scoped.replace(f'href="#{orig_id}"', f'href="#{new_id}"')
+        return scoped
+
     @classmethod
     def render_multi_panel_svg(
         cls,
@@ -1769,31 +1865,61 @@ class TableauPlotterEngine:
         panel_height: int = 300,
         width_mm: Optional[float] = None,
         height_mm: Optional[float] = None,
+        layout_preset: Optional[str] = None,
+        journal_size: Optional[str] = None,
+        panel_labels: Optional[List[str]] = None,
+        subtitle: Optional[str] = None,
     ) -> str:
         """
         Composes multiple standalone SVGs into a publication-ready multi-panel figure
-        labeled A, B, C, D, ... using nested ``<svg>`` viewports.
-        Each item in ``panels`` may be either an SVG string or a ``(label, svg_str)`` tuple.
+        labeled A, B, C, D, ... (or custom badge labels) using nested ``<svg>`` viewports.
+        Supports layout presets (``auto``, ``1x2``, ``1x3``, ``2x1``, ``2x2``, ``2x3``, ``3x2``),
+        journal physical column presets (``JOURNAL_WIDTH_PRESETS_MM``), per-panel custom
+        badge labels, and an optional subtitle caption bar.
+        Each item in ``panels`` may be an SVG string, ``(label, svg_str)``,
+        ``(label, svg_str, panel_subtitle)``, or a composer dict ``{"label", "svg", ...}``.
         """
         if not panels:
             return cls._empty_svg(760, 440, "No panels provided for Multi-Panel Figure")
 
-        ncols = max(1, min(int(cols), len(panels)))
-        nrows = int(math.ceil(len(panels) / float(ncols)))
+        if layout_preset:
+            nrows, ncols = resolve_panel_grid(layout_preset, len(panels))
+        else:
+            ncols = max(1, min(int(cols), len(panels)))
+            nrows = int(math.ceil(len(panels) / float(ncols)))
+
+        resolved_w_mm = width_mm
+        resolved_h_mm = height_mm
+        if resolved_w_mm is None and resolved_h_mm is None and journal_size:
+            preset_dims = cls.JOURNAL_WIDTH_PRESETS_MM.get(str(journal_size).strip())
+            if preset_dims is None:
+                key_low = str(journal_size).strip().lower()
+                for k, dims in cls.JOURNAL_WIDTH_PRESETS_MM.items():
+                    if k.lower() == key_low:
+                        preset_dims = dims
+                        break
+            if preset_dims is not None:
+                resolved_w_mm, resolved_h_mm = preset_dims
+
         gap = 20
         top_title_h = 38 if title else 12
+        clean_subtitle = str(subtitle).strip() if subtitle else ""
+        subtitle_bar_h = 30 if clean_subtitle else 0
         total_w = ncols * panel_width + (ncols + 1) * gap
-        total_h = top_title_h + nrows * panel_height + (nrows + 1) * gap
+        total_h = top_title_h + nrows * panel_height + (nrows + 1) * gap + subtitle_bar_h
 
-        cfg = PlotConfig(title=title, width=total_w, height=total_h, width_mm=width_mm, height_mm=height_mm)
+        cfg = PlotConfig(
+            title=title,
+            width=total_w,
+            height=total_h,
+            width_mm=resolved_w_mm,
+            height_mm=resolved_h_mm,
+        )
         svg_parts = [cls._svg_header(total_w, total_h, title, config=cfg)]
+        svg_parts.append(f'<g class="multi-panel-grid" data-rows="{nrows}" data-cols="{ncols}">')
 
         for idx, item in enumerate(panels):
-            if isinstance(item, tuple) and len(item) == 2:
-                lbl, panel_svg = str(item[0]), str(item[1])
-            else:
-                lbl = chr(ord("A") + (idx % 26))
-                panel_svg = str(item)
+            lbl, panel_svg, _, panel_sub = cls._normalize_panel_entry(item, idx, panel_labels=panel_labels)
 
             r_i, c_i = divmod(idx, ncols)
             px = gap + c_i * (panel_width + gap)
@@ -1805,17 +1931,159 @@ class TableauPlotterEngine:
             vb = m_vb.group(1) if m_vb else f"0 0 {panel_width} {panel_height}"
             inner = re.sub(r"^.*?<svg[^>]*>", "", panel_svg, count=1, flags=re.DOTALL)
             inner = re.sub(r"</svg>\s*$", "", inner, count=1)
+            inner = cls._namespace_inner_svg_ids(inner, f"p{idx}_")
 
+            panel_sub_h = 22 if panel_sub else 0
+            inner_h = max(40, panel_height - panel_sub_h)
+            badge_w = max(24, min(140, 12 + len(lbl) * 9))
+
+            panel_markup = [
+                f'<g class="figure-panel" data-panel="{html.escape(lbl)}">',
+                f'<rect x="{px}" y="{py}" width="{panel_width}" height="{panel_height}" fill="#ffffff" stroke="#e2e8f0" rx="4"/>',
+                f'<svg x="{px}" y="{py}" width="{panel_width}" height="{inner_h}" viewBox="{html.escape(vb)}">{inner}</svg>',
+                f'<rect x="{px + 6}" y="{py + 6}" width="{badge_w}" height="24" fill="#ffffff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="1" rx="4"/>',
+                f'<text class="panel-badge" x="{px + 6 + badge_w / 2.0:.1f}" y="{py + 23}" font-size="15" font-weight="800" text-anchor="middle" fill="#0f172a">{html.escape(lbl)}</text>',
+            ]
+            if panel_sub:
+                sub_y = py + panel_height - panel_sub_h
+                panel_markup.append(
+                    f'<rect x="{px + 1}" y="{sub_y}" width="{panel_width - 2}" height="{panel_sub_h - 1}" fill="#f8fafc" rx="2"/>'
+                )
+                panel_markup.append(
+                    f'<line x1="{px}" y1="{sub_y}" x2="{px + panel_width}" y2="{sub_y}" stroke="#e2e8f0" stroke-width="1"/>'
+                )
+                panel_markup.append(
+                    f'<text class="panel-subtitle" x="{px + panel_width / 2.0:.1f}" y="{py + panel_height - 7}" '
+                    f'font-size="10.5" font-weight="600" text-anchor="middle" fill="#475569">{html.escape(panel_sub[:60])}</text>'
+                )
+            panel_markup.append("</g>")
+            svg_parts.append("".join(panel_markup))
+
+        svg_parts.append("</g>")
+
+        if clean_subtitle:
+            bar_y = total_h - subtitle_bar_h - 4
             svg_parts.append(
-                f'<g class="figure-panel" data-panel="{html.escape(lbl)}">'
-                f'<rect x="{px}" y="{py}" width="{panel_width}" height="{panel_height}" fill="#ffffff" stroke="#e2e8f0" rx="4"/>'
-                f'<svg x="{px}" y="{py}" width="{panel_width}" height="{panel_height}" viewBox="{html.escape(vb)}">{inner}</svg>'
-                f'<text x="{px + 10}" y="{py + 22}" font-size="18" font-weight="800" fill="#0f172a">{html.escape(lbl)}</text>'
+                f'<g class="figure-subtitle-bar">'
+                f'<rect x="{gap}" y="{bar_y}" width="{total_w - 2 * gap}" height="24" fill="#f8fafc" stroke="#e2e8f0" rx="4"/>'
+                f'<text class="figure-subtitle" x="{total_w / 2.0:.1f}" y="{bar_y + 16}" font-size="11" '
+                f'text-anchor="middle" fill="#475569">{html.escape(clean_subtitle)}</text>'
                 f'</g>'
             )
 
         svg_parts.append("</svg>")
         return "\n".join(svg_parts)
+
+    @classmethod
+    def export_multi_panel_latex_subfigures(
+        cls,
+        panels: List[Any],
+        output_dir: str,
+        stem: str = "composite_fig",
+        cols: int = 2,
+        main_caption: str = "Composite Multi-Panel Figure",
+        main_label: str = "fig:composite",
+        dpi: int = 600,
+        rel_dir: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Writes every panel's vector ``.svg`` AND high-resolution ``.png`` (default 600 DPI)
+        into ``output_dir`` using symlink-safe path containment, and generates both an
+        Overleaf-ready LaTeX ``subcaption`` figure block (never emitting nonexistent ``.pdf``
+        paths) and a matching Markdown summary block.
+        """
+        if not panels:
+            return {"latex": "", "markdown": "", "files": [], "panel_count": 0}
+
+        os.makedirs(output_dir, exist_ok=True)
+        real_out_dir = os.path.realpath(output_dir)
+
+        safe_stem = PathSecurity.sanitize_filename(stem or "composite_fig")
+        safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", safe_stem).strip("_") or "composite_fig"
+        ncols = max(1, int(cols))
+        target_dpi = max(72, int(dpi))
+
+        if ncols == 1:
+            sub_width = "0.95"
+        elif ncols == 2:
+            sub_width = "0.48"
+        elif ncols == 3:
+            sub_width = "0.31"
+        else:
+            sub_width = f"{max(0.18, round((0.96 - 0.02 * (ncols - 1)) / float(ncols), 2)):.2f}"
+
+        clean_rel_dir = ""
+        if rel_dir:
+            clean_rel_dir = str(rel_dir).replace("\\", "/").strip("/")
+
+        safe_main_label = re.sub(r"[\r\n{}]+", "", str(main_label or "fig:composite")).strip() or "fig:composite"
+        safe_main_caption = cls.escape_latex(str(main_caption or "Composite Multi-Panel Figure"))
+
+        written_files: List[str] = []
+        used_slugs: set = set()
+        subfig_blocks: List[str] = []
+        md_lines: List[str] = [f"\n### {str(main_caption or 'Composite Multi-Panel Figure').strip()}\n"]
+
+        for idx, item in enumerate(panels):
+            lbl, panel_svg, panel_title, panel_sub = cls._normalize_panel_entry(item, idx)
+            caption_raw = panel_title or panel_sub or f"Panel {lbl}"
+            slug_lbl = re.sub(r"[^a-zA-Z0-9_-]+", "_", lbl.lower()).strip("_") or f"p{idx + 1}"
+            if slug_lbl in used_slugs:
+                slug_lbl = f"{slug_lbl}_{idx + 1}"
+            used_slugs.add(slug_lbl)
+
+            svg_name = PathSecurity.sanitize_filename(f"{safe_stem}_panel_{slug_lbl}.svg")
+            png_name = PathSecurity.sanitize_filename(f"{safe_stem}_panel_{slug_lbl}.png")
+            svg_path = PathSecurity.safe_join(real_out_dir, svg_name)
+            png_path = PathSecurity.safe_join(real_out_dir, png_name)
+
+            cls.save_plot_svg(panel_svg, svg_path)
+            cls.export_png_600dpi(panel_svg, png_path, dpi=target_dpi)
+            written_files.extend([svg_path, png_path])
+
+            tex_img_ref = f"{clean_rel_dir}/{png_name}" if clean_rel_dir else png_name
+            md_img_ref = f"{clean_rel_dir}/{png_name}" if clean_rel_dir else png_name
+            sub_cap = cls.escape_latex(caption_raw)
+            sub_lbl = f"{safe_main_label}_{slug_lbl}"
+
+            sub_block = (
+                f"  \\begin{{subfigure}}[b]{{{sub_width}\\textwidth}}\n"
+                f"    \\centering\n"
+                f"    \\includegraphics[width=\\linewidth]{{{tex_img_ref}}}\n"
+                f"    \\caption{{{sub_cap}}}\n"
+                f"    \\label{{{sub_lbl}}}\n"
+                f"  \\end{{subfigure}}"
+            )
+            is_last = (idx == len(panels) - 1)
+            is_row_end = ((idx + 1) % ncols == 0)
+            if not is_last:
+                if is_row_end:
+                    sub_block += "\n  \\par\\medskip"
+                else:
+                    sub_block += "\n  \\hfill"
+            subfig_blocks.append(sub_block)
+
+            md_lines.append(f"![Panel {lbl}: {caption_raw}]({md_img_ref})")
+            md_lines.append(f"*({lbl}) {caption_raw}*\n")
+
+        latex_block = (
+            "\n% Requires \\usepackage{graphicx} and \\usepackage{subcaption}\n"
+            "\\begin{figure}[htbp]\n"
+            "  \\centering\n"
+            + "\n".join(subfig_blocks)
+            + "\n"
+            f"  \\caption{{{safe_main_caption}}}\n"
+            f"  \\label{{{safe_main_label}}}\n"
+            "\\end{figure}\n"
+        )
+        markdown_block = "\n".join(md_lines)
+
+        return {
+            "latex": latex_block,
+            "markdown": markdown_block,
+            "files": written_files,
+            "panel_count": len(panels),
+        }
 
     @classmethod
     def _render_auto_multi_panel(cls, dataset: TabularDataset, config: PlotConfig) -> str:

@@ -206,6 +206,7 @@ def _coerce_int(value: Any, default: int = 0) -> int:
 
 from .command_palette import CommandPaletteDialog
 from .document_sync_mixin import DocumentSyncMixin
+from .template_gallery_dialog import TemplateGalleryDialog
 from .studio_dialogs import (
     _FallbackScriveningsWidget,
     SnowflakeWizardDialog,
@@ -574,6 +575,10 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             self.editor_tab.comment_added.connect(self._on_editor_comment_added)
         if hasattr(self.editor_tab, "request_add_comment"):
             self.editor_tab.request_add_comment.connect(self._on_editor_request_add_comment)
+        if hasattr(self.editor_tab, "template_gallery_requested"):
+            self.editor_tab.template_gallery_requested.connect(
+                lambda: self.show_template_gallery(initial_tab=0)
+            )
         self.tabs.addTab(self.editor_tab, "Markdown")
 
         self.latex_editor_tab = OverleafLaTeXEditor()
@@ -590,6 +595,10 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             self.docx_tab.send_to_latex.connect(self._on_docx_send_to_latex)
         if hasattr(self.docx_tab, "send_to_markdown"):
             self.docx_tab.send_to_markdown.connect(self._on_docx_send_to_markdown)
+        if hasattr(self.docx_tab, "template_gallery_requested"):
+            self.docx_tab.template_gallery_requested.connect(
+                lambda: self.show_template_gallery(initial_tab=0)
+            )
         self.tabs.addTab(self.docx_tab, "Word (DOCX)")
 
         if ScriveningsEditor is not None:
@@ -1908,6 +1917,11 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_new_acad.triggered.connect(lambda: self._prompt_new_project("academic"))
         menu_file.addAction(act_new_acad)
 
+        act_template_library = QAction("New From Template / Template Library...", self)
+        act_template_library.setShortcut(QKeySequence("Ctrl+Shift+N"))
+        act_template_library.triggered.connect(lambda _c=False: self.show_template_gallery(initial_tab=0))
+        menu_file.addAction(act_template_library)
+
         act_open = QAction("Open Project...", self)
         act_open.setShortcut(QKeySequence.StandardKey.Open)
         act_open.triggered.connect(self._prompt_open_project)
@@ -2253,6 +2267,10 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_ai_review = QAction("Offline AI Manuscript Review...", self)
         act_ai_review.triggered.connect(self._request_ai_review)
         menu_tools.addAction(act_ai_review)
+
+        act_table_fig_gallery = QAction("Table & Figure Template Gallery...", self)
+        act_table_fig_gallery.triggered.connect(lambda _c=False: self.show_template_gallery(initial_tab=1))
+        menu_tools.addAction(act_table_fig_gallery)
 
         menu_tools.addSeparator()
 
@@ -3877,6 +3895,8 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             {"id": "file:folder", "category": "File", "label": "Open Project Folder in File Explorer", "shortcut": "", "keywords": "explorer finder folder directory", "callback": self.open_project_folder},
             {"id": "security:airgap", "category": "Security", "label": "Toggle Strict Air-Gap Lock (Block External Network)", "shortcut": "", "keywords": "airgap offline privacy network security lock", "callback": self.toggle_strict_airgap},
             {"id": "tool:terminology", "category": "Review", "label": "Cross-Chapter Terminology, Acronym & Label Audit", "shortcut": "", "keywords": "acronym terminology uk us spelling hyphenation label ref consistency", "callback": self.show_terminology_audit},
+            {"id": "tool:template_library", "category": "Templates", "label": "Open Cross-Editor Template Library (Journals, Manuals, CV, Letters)", "shortcut": "Ctrl+Shift+N", "keywords": "template library journal apa elsevier plos oxford cell manual sop rfc fiction screenplay book cv resume cover letter motivation open newsletter", "callback": lambda: self.show_template_gallery(initial_tab=0)},
+            {"id": "tool:table_figure_templates", "category": "Templates", "label": "Insert Table / Figure Template", "shortcut": "", "keywords": "table figure booktabs threeparttable longtable tabularx sidewaystable clinical comparison subfigure wrapfigure sidewaysfigure", "callback": lambda: self.show_template_gallery(initial_tab=1)},
             {"id": "tool:health", "category": "Tools", "label": "Run Project Health & Integrity Self-Check", "shortcut": "", "keywords": "health integrity audit backup lockfile wikilinks citations", "callback": self.show_project_health_check},
             {"id": "tool:log", "category": "Tools", "label": "View Local Diagnostic Log Path", "shortcut": "", "keywords": "log debug diagnostics errors", "callback": self.show_diagnostic_log},
         ]

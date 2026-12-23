@@ -66,6 +66,10 @@ from multiwriter.docx_engine.omml_converter import (
     latex_equation_to_omml_paras,
     latex_subequations_to_omml_rows,
 )
+from multiwriter.docx_engine.svg_vector import (
+    embed_svg_blip_in_docx_run,
+    rasterize_svg_to_png,
+)
 
 try:
     from multi_writer.core.logging_utils import get_logger, log_suppressed
@@ -234,7 +238,7 @@ class DocxBuilder:
     ):
         self.title = title
         self.project_root = os.path.abspath(project_root) if project_root else os.getcwd()
-        self.graphics_extensions = graphics_extensions or [".pdf", ".png", ".jpg", ".jpeg"]
+        self.graphics_extensions = graphics_extensions or [".pdf", ".png", ".jpg", ".jpeg", ".svg"]
         self.graphics_paths = list(graphics_paths or [])
         self.render_dpi = render_dpi
         self.layout: Dict[str, Any] = dict(layout) if layout else {}
@@ -249,6 +253,7 @@ class DocxBuilder:
         self.doc = Document()
         self.is_landscape = bool(self.layout.get("orientation") == "landscape")
         self.images: List[str] = []
+        self._svg_sibling_map: Dict[str, str] = {}
         self.equations_rendered: int = 0
         self.omml_equations_rendered: int = 0
         self.tikz_rendered: int = 0
@@ -376,9 +381,11 @@ class DocxBuilder:
                 search_bases.append(gp_abs)
 
         has_pdf_rasterizer = _discover_pdf_rasterizer()[0] is not None
-        raster_exts = [".png", ".jpg", ".jpeg"]
+        raster_exts = [".png", ".jpg", ".jpeg", ".svg"]
         norm_gexts = [ge if ge.startswith(".") else f".{ge}" for ge in self.graphics_extensions]
-        # Prefer raster siblings over .pdf when no PDF rasterizer (gs/gswin*/pdftoppm) is installed
+        if not any(e.lower() == ".svg" for e in norm_gexts):
+            norm_gexts.append(".svg")
+        # Prefer raster/SVG siblings over .pdf when no PDF rasterizer (gs/gswin*/pdftoppm) is installed
         if not has_pdf_rasterizer:
             ordered_exts = [e for e in norm_gexts if e.lower() != ".pdf"] + [
                 e for e in norm_gexts if e.lower() == ".pdf"
@@ -420,6 +427,11 @@ class DocxBuilder:
                         for rext in raster_exts:
                             candidates.append(os.path.join(base_dir, base_no_ext + rext))
 
+        def _record_sibling_svg(source_asset: str, resolved_key: str) -> None:
+            sib_svg = os.path.splitext(source_asset)[0] + ".svg"
+            if _is_within_root(sib_svg, self.project_root) and os.path.isfile(sib_svg):
+                self._svg_sibling_map[os.path.abspath(resolved_key)] = os.path.abspath(sib_svg)
+
         blocked_escape = False
         seen_cands = set()
         for cand in candidates:
@@ -431,11 +443,15 @@ class DocxBuilder:
                 continue
             if not os.path.isfile(cand):
                 continue
+            if cand.lower().endswith(".svg"):
+                return cand
             if cand.lower().endswith(".pdf"):
                 rendered = _render_pdf_page_to_png(cand, self._cache_tmp.name, page=page_num, dpi=self.render_dpi)
                 if rendered:
+                    _record_sibling_svg(cand, rendered)
                     return rendered
                 continue
+            _record_sibling_svg(cand, cand)
             return cand
 
         if blocked_escape:
@@ -444,6 +460,64 @@ class DocxBuilder:
                 rel_clean,
             )
         return None
+
+    def _rasterize_svg_cached(self, svg_path: str) -> Optional[str]:
+        """Rasterize an SVG to a 600-DPI lossless PNG inside the managed temporary cache."""
+        if not svg_path or not os.path.isfile(svg_path):
+            return None
+        try:
+            target_dpi = max(600, int(self.render_dpi))
+            key = hashlib.sha256(
+                f"{os.path.abspath(svg_path)}|{target_dpi}|{os.path.getmtime(svg_path)}".encode()
+            ).hexdigest()[:16]
+            out_png = os.path.join(self._cache_tmp.name, f"svg_{key}.png")
+            if os.path.isfile(out_png) and os.path.getsize(out_png) > 64:
+                return out_png
+            if rasterize_svg_to_png(svg_path, out_png, dpi=target_dpi):
+                return out_png
+        except Exception as exc:
+            log_suppressed(_logger, f"Cached SVG rasterization failed for {svg_path!r}", exc)
+        return None
+
+    def _embed_picture_in_run(self, run, img_path: str, max_w: float, max_h: float) -> bool:
+        """Embed a figure into `run`, upgrading SVG (or sibling-SVG) assets to native `<asvg:svgBlip>`."""
+        if not img_path or not os.path.isfile(img_path):
+            return False
+
+        if img_path.lower().endswith(".svg"):
+            png_fallback = self._rasterize_svg_cached(img_path)
+            if not png_fallback:
+                sib_png = os.path.splitext(img_path)[0] + ".png"
+                if _is_within_root(sib_png, self.project_root) and os.path.isfile(sib_png):
+                    png_fallback = sib_png
+            if not png_fallback:
+                return False
+            fit_w, _ = self._fit_image_dimensions(png_fallback, max_w, max_h)
+            if embed_svg_blip_in_docx_run(run, img_path, png_fallback, fit_w):
+                return True
+            run.add_picture(png_fallback, width=Inches(fit_w))
+            return True
+
+        abs_img = os.path.abspath(img_path)
+        sibling_svg = self._svg_sibling_map.get(abs_img)
+        if not sibling_svg:
+            cand_svg = os.path.splitext(img_path)[0] + ".svg"
+            if _is_within_root(cand_svg, self.project_root) and os.path.isfile(cand_svg):
+                sibling_svg = cand_svg
+
+        if sibling_svg and os.path.isfile(sibling_svg):
+            png_fallback = (
+                img_path
+                if img_path.lower().endswith(".png")
+                else (self._rasterize_svg_cached(sibling_svg) or img_path)
+            )
+            fit_w, _ = self._fit_image_dimensions(png_fallback, max_w, max_h)
+            if embed_svg_blip_in_docx_run(run, sibling_svg, png_fallback, fit_w):
+                return True
+
+        fit_w, _ = self._fit_image_dimensions(img_path, max_w, max_h)
+        run.add_picture(img_path, width=Inches(fit_w))
+        return True
 
     def _fit_image_dimensions(self, img_path: str, max_w_in: float, max_h_in: float) -> Tuple[float, Optional[float]]:
         """Compute aspect-preserving `(width_in, height_in)` guaranteed to fit within A4 margins."""
@@ -1307,9 +1381,8 @@ class DocxBuilder:
         avail_w = self._available_content_width_in()
         max_w = width_override_in or max(3.5, min(avail_w, 8.6 if self.is_landscape else 6.0))
         max_h = 5.4 if self.is_landscape else 7.6
-        fit_w, _ = self._fit_image_dimensions(img_path, max_w, max_h)
-        p.add_run().add_picture(img_path, width=Inches(fit_w))
-        self.images.append(img_path)
+        if self._embed_picture_in_run(p.add_run(), img_path, max_w, max_h):
+            self.images.append(img_path)
         self._has_body_content = True
         self._at_fresh_page = False
 
@@ -1550,8 +1623,8 @@ class DocxBuilder:
                 p_logo.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 p_logo.paragraph_format.space_before = Pt(18)
                 p_logo.paragraph_format.space_after = Pt(24)
-                p_logo.add_run().add_picture(logo_path, width=Inches(2.4))
-                self.images.append(logo_path)
+                if self._embed_picture_in_run(p_logo.add_run(), logo_path, 2.4, 2.4):
+                    self.images.append(logo_path)
             body = body[: inc_m.start()] + "\n" + body[inc_m.end() :]
 
         tab_pat = re.compile(r"\\begin\{tabular\*?\}.*?\\end\{tabular\*?\}", re.DOTALL)

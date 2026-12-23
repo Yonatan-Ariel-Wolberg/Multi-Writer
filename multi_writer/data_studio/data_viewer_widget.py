@@ -57,7 +57,12 @@ from ..core.recovery import atomic_write
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata, safe_eval_arithmetic
 from .table_exporter import TableExporter
-from .plotter import TableauPlotterEngine, PlotConfig
+from .plotter import (
+    JOURNAL_WIDTH_PRESETS_MM,
+    PlotConfig,
+    TableauPlotterEngine,
+    resolve_panel_grid,
+)
 from .story_analytics import StoryAnalyticsExtractor
 from .stat_engine import (
     RLibrary,
@@ -142,6 +147,7 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QPushButton = QtWidgets.QPushButton
     QTableWidget = QtWidgets.QTableWidget
     QTableWidgetItem = QtWidgets.QTableWidgetItem
+    QListWidget = QtWidgets.QListWidget
     QComboBox = QtWidgets.QComboBox
     QLineEdit = QtWidgets.QLineEdit
     QSplitter = QtWidgets.QSplitter
@@ -306,6 +312,37 @@ else:
             SelectColumns = 1
             SelectItems = 2
     QTableWidgetItem = _DummyWidget
+
+    class _DummyListItem:
+        def __init__(self, text: str = ""):
+            self._text = str(text)
+        def text(self) -> str:
+            return self._text
+
+    class QListWidget(_DummyWidget):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._current_row = -1
+        def clear(self):
+            super().clear()
+            self._current_row = -1
+        def addItem(self, item, *a, **k):
+            txt = item.text() if hasattr(item, "text") else str(item)
+            self._items.append(txt)
+        def item(self, row, col=None):
+            if 0 <= int(row) < len(self._items):
+                return _DummyListItem(self._items[int(row)])
+            return None
+        def currentRow(self):
+            return self._current_row
+        def setCurrentRow(self, row):
+            r = int(row)
+            if -1 <= r < len(self._items):
+                changed = (r != self._current_row)
+                self._current_row = r
+                if changed and not self._signals_blocked and "currentRowChanged" in self._signals:
+                    self._signals["currentRowChanged"].emit(r)
+
     QComboBox = _DummyWidget
     QLineEdit = _DummyWidget
     QSplitter = _DummyWidget
@@ -795,6 +832,32 @@ class DataStudioWidget(QWidget):
     data_modified = pyqtSignal()
     script_finished = pyqtSignal(dict)
 
+    _COMPOSER_LAYOUT_PRESETS = [
+        ("Auto", "auto"),
+        ("1x2 (Side-by-Side)", "1x2"),
+        ("1x3 (3-Panel Strip)", "1x3"),
+        ("2x1 (Stacked)", "2x1"),
+        ("2x2 (4-Panel Grid)", "2x2"),
+        ("2x3 (6-Panel Grid)", "2x3"),
+        ("3x2 (6-Panel Tall)", "3x2"),
+    ]
+    _COMPOSER_SIZE_OPTIONS = [
+        "Default (Auto px)",
+        "Single Column (85mm)",
+        "1.5 Column (120mm)",
+        "Double Column (170mm)",
+        "Full Page (180x220mm)",
+    ]
+
+    @property
+    def last_svg(self) -> str:
+        """Active rendered SVG markup in Plot Studio (aliases ``_last_rendered_svg``)."""
+        return self._last_rendered_svg
+
+    @last_svg.setter
+    def last_svg(self, value: str) -> None:
+        self._last_rendered_svg = str(value or "")
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.dataset: Optional[TabularDataset] = None
@@ -806,6 +869,9 @@ class DataStudioWidget(QWidget):
         self._filtered_row_indices: List[int] = []
         self._last_rendered_svg: str = ""
         self._last_math_report: str = ""
+        self._panel_tray: List[Dict[str, Any]] = []
+        self._panel_tray_auto_labels: List[bool] = []
+        self._composer_expanded: bool = True
         self._is_dirty: bool = False
         # Re-entrancy guards suppress spurious dirty flags and recursive itemChanged
         # callbacks during programmatic grid population and workspace restoration.
@@ -1081,8 +1147,95 @@ class DataStudioWidget(QWidget):
         self.btn_save_png600.clicked.connect(lambda _checked=False: self._on_save_png_600dpi_dialog())
         shelf_layout.addWidget(self.btn_save_png600)
 
+        # Collapsible/Compact Interactive Multi-Panel Figure Composer Drawer
+        self.composer_group = QGroupBox("Multi-Panel Figure Composer (Mix Any Plots into A/B/C/D)")
+        composer_outer = QVBoxLayout(self.composer_group)
+        composer_outer.setContentsMargins(6, 6, 6, 6)
+        composer_outer.setSpacing(5)
+
+        composer_hdr = QHBoxLayout()
+        composer_hdr.setSpacing(6)
+        self.lbl_composer_count = QLabel("0 panels in tray")
+        composer_hdr.addWidget(self.lbl_composer_count)
+        composer_hdr.addStretch()
+        self.btn_toggle_composer = QPushButton("▾ Hide")
+        self.btn_toggle_composer.setToolTip("Collapse or expand the Multi-Panel Figure Composer")
+        self.btn_toggle_composer.clicked.connect(lambda _checked=False: self._toggle_composer_drawer())
+        composer_hdr.addWidget(self.btn_toggle_composer)
+        composer_outer.addLayout(composer_hdr)
+
+        self.composer_body = QWidget()
+        composer_body_layout = QVBoxLayout(self.composer_body)
+        composer_body_layout.setContentsMargins(0, 2, 0, 0)
+        composer_body_layout.setSpacing(5)
+
+        self.btn_composer_add = QPushButton("➕ Add Current Plot")
+        self.btn_composer_add.setToolTip("Capture active plot into the multi-panel tray as next panel (A, B, C, D...)")
+        self.btn_composer_add.clicked.connect(lambda _checked=False: self.add_current_plot_to_composer())
+        composer_body_layout.addWidget(self.btn_composer_add)
+
+        self.lst_composer_panels = QListWidget()
+        self.lst_composer_panels.setMaximumHeight(112)
+        composer_body_layout.addWidget(self.lst_composer_panels)
+
+        tray_btn_row = QHBoxLayout()
+        tray_btn_row.setSpacing(4)
+        self.btn_composer_up = QPushButton("↑ Up")
+        self.btn_composer_up.setToolTip("Move selected panel earlier")
+        self.btn_composer_up.clicked.connect(lambda _checked=False: self.move_composer_panel(-1))
+        tray_btn_row.addWidget(self.btn_composer_up)
+
+        self.btn_composer_down = QPushButton("↓ Down")
+        self.btn_composer_down.setToolTip("Move selected panel later")
+        self.btn_composer_down.clicked.connect(lambda _checked=False: self.move_composer_panel(+1))
+        tray_btn_row.addWidget(self.btn_composer_down)
+
+        self.btn_composer_remove = QPushButton("✕ Remove")
+        self.btn_composer_remove.setToolTip("Remove selected panel from tray")
+        self.btn_composer_remove.clicked.connect(lambda _checked=False: self.remove_selected_composer_panel())
+        tray_btn_row.addWidget(self.btn_composer_remove)
+
+        self.btn_composer_clear = QPushButton("Clear")
+        self.btn_composer_clear.setToolTip("Remove all panels from tray")
+        self.btn_composer_clear.clicked.connect(lambda _checked=False: self.clear_composer_panels())
+        tray_btn_row.addWidget(self.btn_composer_clear)
+        composer_body_layout.addLayout(tray_btn_row)
+
+        composer_opts = QFormLayout()
+        composer_opts.setContentsMargins(0, 2, 0, 2)
+        composer_opts.setSpacing(4)
+        self.cb_composer_layout = QComboBox()
+        self.cb_composer_layout.addItems([lbl for lbl, _ in self._COMPOSER_LAYOUT_PRESETS])
+        self.cb_composer_layout.currentTextChanged.connect(self._on_composer_option_changed)
+        composer_opts.addRow("Grid Layout:", self.cb_composer_layout)
+
+        self.cb_composer_size = QComboBox()
+        self.cb_composer_size.addItems(list(self._COMPOSER_SIZE_OPTIONS))
+        self.cb_composer_size.currentTextChanged.connect(self._on_composer_option_changed)
+        composer_opts.addRow("Journal Size:", self.cb_composer_size)
+        composer_body_layout.addLayout(composer_opts)
+
+        self.btn_composer_compose = QPushButton("🧩 Compose Multi-Panel")
+        self.btn_composer_compose.setToolTip("Combine all tray panels into a live A/B/C/D publication composite figure")
+        self.btn_composer_compose.clicked.connect(lambda _checked=False: self.compose_custom_multi_panel())
+        composer_body_layout.addWidget(self.btn_composer_compose)
+
+        self.btn_composer_insert_latex = QPushButton("📑 Insert LaTeX Subfigures")
+        self.btn_composer_insert_latex.setToolTip("Export panel SVG+600-DPI PNG files into figures/ and insert subcaption LaTeX or Markdown")
+        self.btn_composer_insert_latex.clicked.connect(lambda _checked=False: self.insert_composer_as_latex_subfigures())
+        composer_body_layout.addWidget(self.btn_composer_insert_latex)
+
+        self.lbl_composer_status = QLabel("Add plots from any chart type or dataset, then click Compose Multi-Panel.")
+        composer_body_layout.addWidget(self.lbl_composer_status)
+
+        composer_outer.addWidget(self.composer_body)
+        shelf_layout.addWidget(self.composer_group)
+
         shelf_layout.addStretch()
-        splitter.addWidget(shelf_widget)
+        self._shelf_scroll = QScrollArea()
+        self._shelf_scroll.setWidgetResizable(True)
+        self._shelf_scroll.setWidget(shelf_widget)
+        splitter.addWidget(self._shelf_scroll)
 
         # Right: Live Interactive SVG Plot View (QWebEngineView -> QtSvg -> informative fallback)
         self.plot_preview = _SvgHtmlPreviewWidget(self, prefer_svg=True)
@@ -1521,18 +1674,54 @@ class DataStudioWidget(QWidget):
             f"border: 1px solid {t['border']}; padding: 4px 10px; border-radius: 4px; }}"
             f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
         )
-        for attr in ("btn_open", "btn_save"):
+        for attr in ("btn_open", "btn_save", "btn_composer_add"):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(primary_btn)
-        for attr in ("btn_arc", "btn_pov"):
+        for attr in (
+            "btn_arc",
+            "btn_pov",
+            "btn_toggle_composer",
+            "btn_composer_up",
+            "btn_composer_down",
+            "btn_composer_remove",
+            "btn_composer_clear",
+        ):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(subtle_btn)
-        for attr in ("btn_plot_insert", "btn_run_math", "btn_knime_run", "btn_run_script"):
+        for attr in (
+            "btn_plot_insert",
+            "btn_run_math",
+            "btn_knime_run",
+            "btn_run_script",
+            "btn_composer_compose",
+            "btn_composer_insert_latex",
+        ):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(success_btn)
         for attr in ("btn_pin_table", "btn_pin_plot", "btn_pin_math"):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(warn_btn)
+
+        if hasattr(self, "composer_group"):
+            self.composer_group.setStyleSheet(
+                f"QGroupBox {{ background-color: {t['surface']}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 6px; margin-top: 8px; padding-top: 10px; font-weight: 600; }}"
+                f"QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 4px; color: {t['text']}; }}"
+            )
+        if hasattr(self, "lst_composer_panels"):
+            self.lst_composer_panels.setStyleSheet(
+                f"QListWidget {{ background-color: {grid_bg}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 4px; }}"
+                f"QListWidget::item:selected {{ background-color: {t['selection_bg']}; color: {t['selection_text']}; }}"
+            )
+        for attr in ("cb_composer_layout", "cb_composer_size"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(input_css)
+        for attr in ("lbl_composer_count", "lbl_composer_status"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        if hasattr(self, "_shelf_scroll"):
+            self._shelf_scroll.setStyleSheet(f"QScrollArea {{ background-color: {t['bg']}; border: none; }}")
 
         if getattr(self, "_last_rendered_svg", "") and hasattr(self, "plot_preview"):
             self.plot_preview.set_svg(self._last_rendered_svg, html_wrapper=self._wrap_plot_html(self._last_rendered_svg))
@@ -1663,6 +1852,17 @@ class DataStudioWidget(QWidget):
             "show_labels": self._safe_check_state("chk_labels", False),
         }
         script_code = self.txt_script_editor.toPlainText() if hasattr(self, "txt_script_editor") else ""
+        composer_panels = [
+            {
+                "label": str(p.get("label", "")),
+                "title": str(p.get("title", "")),
+                "chart_type": str(p.get("chart_type", "")),
+                "svg": str(p.get("svg", "")),
+                "dataset_name": str(p.get("dataset_name", "")),
+            }
+            for p in getattr(self, "_panel_tray", [])
+            if isinstance(p, dict) and str(p.get("svg", "")).strip()
+        ]
         return {
             "schema_version": 2,
             "updated_at": time.time(),
@@ -1677,6 +1877,9 @@ class DataStudioWidget(QWidget):
                 "language": self._safe_combo_text("cb_script_lang", "Python"),
                 "code": script_code,
             },
+            "composer_panels": composer_panels,
+            "composer_layout": self._safe_combo_text("cb_composer_layout", "Auto"),
+            "composer_size": self._safe_combo_text("cb_composer_size", "Default (Auto px)"),
         }
 
     def _apply_plot_config(self, plot_cfg: Dict[str, Any]) -> None:
@@ -1724,6 +1927,8 @@ class DataStudioWidget(QWidget):
             self._filtered_row_indices = []
             self._last_rendered_svg = ""
             self._last_math_report = ""
+            self._panel_tray = []
+            self._panel_tray_auto_labels = []
             self._is_dirty = False
             self.workbook = CalcWorkbook("Workbook")
             self.dashboard = None
@@ -1796,6 +2001,17 @@ class DataStudioWidget(QWidget):
 
             if hasattr(self, "plot_preview"):
                 self.plot_preview.setHtml("")
+            if hasattr(self, "cb_composer_layout"):
+                self.cb_composer_layout.blockSignals(True)
+                self.cb_composer_layout.setCurrentText("Auto")
+                self.cb_composer_layout.blockSignals(False)
+            if hasattr(self, "cb_composer_size"):
+                self.cb_composer_size.blockSignals(True)
+                self.cb_composer_size.setCurrentText("Default (Auto px)")
+                self.cb_composer_size.blockSignals(False)
+            self._refresh_composer_list(select_row=-1)
+            if hasattr(self, "lbl_composer_status"):
+                self.lbl_composer_status.setText("Add plots from any chart type or dataset, then click Compose Multi-Panel.")
             if hasattr(self, "txt_math_output"):
                 self.txt_math_output.setPlainText("")
             if hasattr(self, "lbl_status"):
@@ -1823,8 +2039,9 @@ class DataStudioWidget(QWidget):
         has_wb = self._has_workbook_content()
         has_knime = bool(self._knime_steps)
         has_script = bool(self.txt_script_editor.toPlainText().strip()) if hasattr(self, "txt_script_editor") else False
+        has_composer = bool(getattr(self, "_panel_tray", []))
         has_existing = os.path.exists(workspace_path)
-        if not has_dataset and not has_math and not has_wb and not has_knime and not has_script and not has_existing:
+        if not has_dataset and not has_math and not has_wb and not has_knime and not has_script and not has_composer and not has_existing:
             self._is_dirty = False
             return None
 
@@ -1912,6 +2129,42 @@ class DataStudioWidget(QWidget):
                     self.txt_script_editor.blockSignals(True)
                     self.txt_script_editor.setPlainText(code)
                     self.txt_script_editor.blockSignals(False)
+
+            comp_layout = data.get("composer_layout")
+            if isinstance(comp_layout, str) and comp_layout and hasattr(self, "cb_composer_layout"):
+                self.cb_composer_layout.blockSignals(True)
+                self.cb_composer_layout.setCurrentText(comp_layout)
+                self.cb_composer_layout.blockSignals(False)
+
+            comp_size = data.get("composer_size")
+            if isinstance(comp_size, str) and comp_size and hasattr(self, "cb_composer_size"):
+                self.cb_composer_size.blockSignals(True)
+                self.cb_composer_size.setCurrentText(comp_size)
+                self.cb_composer_size.blockSignals(False)
+
+            comp_panels = data.get("composer_panels")
+            if isinstance(comp_panels, list):
+                restored_tray: List[Dict[str, Any]] = []
+                restored_auto: List[bool] = []
+                for idx, entry in enumerate(comp_panels):
+                    if not isinstance(entry, dict):
+                        continue
+                    svg_val = entry.get("svg")
+                    if not isinstance(svg_val, str) or not svg_val.strip():
+                        continue
+                    expected_auto = chr(ord("A") + (idx % 26))
+                    lbl_val = str(entry.get("label") or expected_auto).strip() or expected_auto
+                    restored_tray.append({
+                        "label": lbl_val,
+                        "title": str(entry.get("title") or "Visual Analytics"),
+                        "chart_type": str(entry.get("chart_type") or ""),
+                        "svg": svg_val,
+                        "dataset_name": str(entry.get("dataset_name") or ""),
+                    })
+                    restored_auto.append(lbl_val == expected_auto)
+                self._panel_tray = restored_tray
+                self._panel_tray_auto_labels = restored_auto
+                self._refresh_composer_list(select_row=0 if restored_tray else -1)
 
             if self.dataset is not None:
                 self._render_current_plot()
@@ -2430,6 +2683,276 @@ class DataStudioWidget(QWidget):
                 )
             except Exception as exc:
                 QMessageBox.critical(self, "PNG Export Error", f"Failed to export 600-DPI PNG:\n{exc}")
+
+    # ==========================================================================
+    # Interactive Custom Multi-Panel Figure Composer (Tab 2 Drawer)
+    # ==========================================================================
+    def _toggle_composer_drawer(self, expanded: Optional[bool] = None) -> bool:
+        """Collapses or expands the Multi-Panel Figure Composer body inside Plot Studio."""
+        self._composer_expanded = (not self._composer_expanded) if expanded is None else bool(expanded)
+        if hasattr(self, "composer_body"):
+            self.composer_body.setVisible(self._composer_expanded)
+        if hasattr(self, "btn_toggle_composer"):
+            self.btn_toggle_composer.setText("▾ Hide" if self._composer_expanded else "▸ Expand")
+        return self._composer_expanded
+
+    def _on_composer_option_changed(self, *_args) -> None:
+        if not getattr(self, "_is_restoring", False) and not getattr(self, "_is_populating", False):
+            self._mark_dirty()
+
+    def _composer_layout_key(self) -> str:
+        raw = self._safe_combo_text("cb_composer_layout", "Auto").strip()
+        for label, key in self._COMPOSER_LAYOUT_PRESETS:
+            if raw == label or raw.lower() == key:
+                return key
+        return raw.lower() or "auto"
+
+    def _resequence_auto_composer_labels(self) -> None:
+        """Keeps auto-assigned A/B/C/D labels in reading order while preserving custom user labels."""
+        while len(self._panel_tray_auto_labels) < len(self._panel_tray):
+            self._panel_tray_auto_labels.append(True)
+        if len(self._panel_tray_auto_labels) > len(self._panel_tray):
+            self._panel_tray_auto_labels = self._panel_tray_auto_labels[:len(self._panel_tray)]
+
+        reserved = {
+            str(entry.get("label", "")).strip()
+            for entry, is_auto in zip(self._panel_tray, self._panel_tray_auto_labels)
+            if not is_auto and str(entry.get("label", "")).strip()
+        }
+        next_idx = 0
+        for entry, is_auto in zip(self._panel_tray, self._panel_tray_auto_labels):
+            if not is_auto:
+                continue
+            cand = chr(ord("A") + (next_idx % 26))
+            while cand in reserved and next_idx < 26:
+                next_idx += 1
+                cand = chr(ord("A") + (next_idx % 26))
+            entry["label"] = cand
+            next_idx += 1
+
+    def _refresh_composer_list(self, select_row: Optional[int] = None) -> None:
+        """Synchronizes ``self.lst_composer_panels`` and panel counter with ``self._panel_tray``."""
+        count = len(self._panel_tray)
+        if hasattr(self, "lbl_composer_count"):
+            suffix = "panel" if count == 1 else "panels"
+            self.lbl_composer_count.setText(f"{count} {suffix} in tray")
+        if not hasattr(self, "lst_composer_panels"):
+            return
+
+        lst = self.lst_composer_panels
+        prev_row = lst.currentRow()
+        lst.blockSignals(True)
+        lst.clear()
+        for entry in self._panel_tray:
+            lbl = entry.get("label", "?")
+            ctype = entry.get("chart_type", "")
+            title = entry.get("title", "Untitled Plot")
+            ds_name = entry.get("dataset_name", "")
+            meta = f"{ctype} — {title}" if ctype else title
+            if ds_name:
+                meta = f"{meta} [{ds_name}]"
+            lst.addItem(f"[{lbl}] {meta}")
+        lst.blockSignals(False)
+
+        target_row = prev_row if select_row is None else select_row
+        if count == 0:
+            lst.setCurrentRow(-1)
+        elif 0 <= target_row < count:
+            lst.setCurrentRow(target_row)
+        else:
+            lst.setCurrentRow(count - 1)
+
+    def add_current_plot_to_composer(self, label: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Captures the active rendered plot (``self.last_svg``) into ``self._panel_tray``."""
+        if not self.last_svg and self.dataset is not None:
+            self._render_current_plot()
+        if not self.last_svg:
+            if hasattr(self, "lbl_composer_status"):
+                self.lbl_composer_status.setText("Render a plot first before adding it to the Multi-Panel Composer.")
+            return None
+
+        custom_label = str(label).strip() if (label is not None and str(label).strip()) else ""
+        is_auto = not bool(custom_label)
+        panel_label = custom_label or chr(ord("A") + (len(self._panel_tray) % 26))
+
+        entry: Dict[str, Any] = {
+            "label": panel_label,
+            "title": self._safe_line_text("txt_title", "Visual Analytics").strip() or "Visual Analytics",
+            "chart_type": self._safe_combo_text("cb_chart_type", "Bar Chart"),
+            "svg": self.last_svg,
+            "dataset_name": getattr(self.dataset, "name", "") if self.dataset is not None else "",
+        }
+        self._panel_tray.append(entry)
+        self._panel_tray_auto_labels.append(is_auto)
+        if is_auto:
+            self._resequence_auto_composer_labels()
+
+        self._refresh_composer_list(select_row=len(self._panel_tray) - 1)
+        if hasattr(self, "lbl_composer_status"):
+            self.lbl_composer_status.setText(
+                f"Added Panel {entry['label']}: {entry['title']} ({entry['chart_type']})."
+            )
+        self._mark_dirty()
+        return entry
+
+    def move_composer_panel(self, delta: int, index: Optional[int] = None) -> bool:
+        """Moves the selected (or indexed) panel up (``-1``) or down (``+1``) in the tray."""
+        if len(self._panel_tray) < 2:
+            return False
+        row = int(index) if index is not None else (
+            self.lst_composer_panels.currentRow() if hasattr(self, "lst_composer_panels") else -1
+        )
+        target = row + int(delta)
+        if not (0 <= row < len(self._panel_tray)) or not (0 <= target < len(self._panel_tray)):
+            return False
+
+        while len(self._panel_tray_auto_labels) < len(self._panel_tray):
+            self._panel_tray_auto_labels.append(True)
+
+        self._panel_tray[row], self._panel_tray[target] = self._panel_tray[target], self._panel_tray[row]
+        self._panel_tray_auto_labels[row], self._panel_tray_auto_labels[target] = (
+            self._panel_tray_auto_labels[target],
+            self._panel_tray_auto_labels[row],
+        )
+        self._resequence_auto_composer_labels()
+        self._refresh_composer_list(select_row=target)
+        if hasattr(self, "lbl_composer_status"):
+            self.lbl_composer_status.setText(
+                f"Moved '{self._panel_tray[target]['title']}' to position {target + 1} (Panel {self._panel_tray[target]['label']})."
+            )
+        self._mark_dirty()
+        return True
+
+    def remove_selected_composer_panel(self, index: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        """Removes the currently selected (or indexed) panel from the composer tray."""
+        if not self._panel_tray:
+            return None
+        row = int(index) if index is not None else (
+            self.lst_composer_panels.currentRow() if hasattr(self, "lst_composer_panels") else -1
+        )
+        if not (0 <= row < len(self._panel_tray)):
+            return None
+
+        while len(self._panel_tray_auto_labels) < len(self._panel_tray):
+            self._panel_tray_auto_labels.append(True)
+
+        removed = self._panel_tray.pop(row)
+        self._panel_tray_auto_labels.pop(row)
+        self._resequence_auto_composer_labels()
+        next_sel = min(row, len(self._panel_tray) - 1) if self._panel_tray else -1
+        self._refresh_composer_list(select_row=next_sel)
+        if hasattr(self, "lbl_composer_status"):
+            self.lbl_composer_status.setText(f"Removed '{removed.get('title', 'panel')}' from tray.")
+        self._mark_dirty()
+        return removed
+
+    def clear_composer_panels(self) -> None:
+        """Clears all panels from the Multi-Panel Figure Composer tray."""
+        self._panel_tray.clear()
+        self._panel_tray_auto_labels.clear()
+        self._refresh_composer_list(select_row=-1)
+        if hasattr(self, "lbl_composer_status"):
+            self.lbl_composer_status.setText("Composer tray cleared.")
+        self._mark_dirty()
+
+    def compose_custom_multi_panel(
+        self,
+        title: Optional[str] = None,
+        subtitle: Optional[str] = None,
+    ) -> str:
+        """Composes all tray panels into a live multi-panel SVG preview and sets ``self.last_svg``."""
+        if not self._panel_tray:
+            if hasattr(self, "lbl_composer_status"):
+                self.lbl_composer_status.setText("Add at least one plot to the tray before composing.")
+            return ""
+
+        layout_key = self._composer_layout_key()
+        nrows, ncols = resolve_panel_grid(layout_key, len(self._panel_tray))
+        size_text = self._safe_combo_text("cb_composer_size", "Default (Auto px)")
+        width_mm, height_mm = JOURNAL_WIDTH_PRESETS_MM.get(size_text, (None, None))
+        composite_title = (
+            str(title).strip()
+            if title is not None
+            else (self._safe_line_text("txt_title", "").strip() or "Multi-Panel Composite Figure")
+        )
+
+        composite_svg = TableauPlotterEngine.render_multi_panel_svg(
+            self._panel_tray,
+            cols=ncols,
+            title=composite_title,
+            width_mm=width_mm,
+            height_mm=height_mm,
+            layout_preset=layout_key,
+            journal_size=size_text if size_text in JOURNAL_WIDTH_PRESETS_MM else None,
+            subtitle=subtitle,
+        )
+        self.last_svg = composite_svg
+        if hasattr(self, "plot_preview"):
+            self.plot_preview.set_svg(composite_svg, html_wrapper=self._wrap_plot_html(composite_svg))
+        if hasattr(self, "lbl_composer_status"):
+            self.lbl_composer_status.setText(
+                f"Composed {len(self._panel_tray)} panel(s) in {nrows}x{ncols} grid ({size_text})."
+            )
+        return composite_svg
+
+    def insert_composer_as_latex_subfigures(
+        self,
+        stem: Optional[str] = None,
+        main_caption: Optional[str] = None,
+        main_label: Optional[str] = None,
+        dpi: int = 600,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Saves each tray panel's ``.svg`` and 600-DPI ``.png`` into ``<project>/figures/`` and
+        emits ready-to-compile LaTeX ``subcaption`` + Markdown snippets via ``insert_plot_requested``.
+        """
+        if not self._panel_tray:
+            if hasattr(self, "lbl_composer_status"):
+                self.lbl_composer_status.setText("Add plots to the composer tray before inserting subfigures.")
+            return None
+
+        base_dir = self.project_path or getattr(self.project, "root_dir", None) or "."
+        figures_dir = os.path.join(base_dir, "figures")
+        layout_key = self._composer_layout_key()
+        _, ncols = resolve_panel_grid(layout_key, len(self._panel_tray))
+
+        caption = (
+            str(main_caption).strip()
+            if main_caption is not None
+            else (self._safe_line_text("txt_title", "").strip() or "Composite Multi-Panel Figure")
+        )
+        if stem is not None and str(stem).strip():
+            raw_stem = str(stem).strip()
+        else:
+            raw_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", caption.lower()).strip("_")[:40] or "composite_fig"
+        label = (
+            str(main_label).strip()
+            if main_label is not None and str(main_label).strip()
+            else f"fig:{raw_stem}"
+        )
+
+        try:
+            result = TableauPlotterEngine.export_multi_panel_latex_subfigures(
+                self._panel_tray,
+                figures_dir,
+                stem=raw_stem,
+                cols=ncols,
+                main_caption=caption,
+                main_label=label,
+                dpi=dpi,
+                rel_dir="figures",
+            )
+        except Exception as exc:
+            log_suppressed(logger, f"Failed exporting multi-panel LaTeX subfigures to {figures_dir}", exc)
+            QMessageBox.critical(self, "Multi-Panel Export Error", f"Failed to export subfigures:\n{exc}")
+            return None
+
+        self.insert_plot_requested.emit(result["markdown"], result["latex"])
+        if hasattr(self, "lbl_composer_status"):
+            self.lbl_composer_status.setText(
+                f"Inserted {result['panel_count']} subfigures ({len(result['files'])} files saved in figures/)."
+            )
+        return result
 
     def _on_pin_plot_to_shelf(self):
         if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:

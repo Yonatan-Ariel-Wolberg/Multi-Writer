@@ -30,6 +30,8 @@ import os
 import pathlib
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -1049,8 +1051,181 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
         self.assertNotIn(r"\begin{table}", corrected_lt)
         self.assertIn(r"Alpha \& Beta & 42 \\", corrected_lt)
 
+    def test_tex_file_path_stages_sibling_assets_skips_stale_artifacts_and_blocks_escapes(self):
+        """Regression (#213/#214): passing a .tex file stages sibling figures/, .bib, .sty,
+        and \\input{} subfiles cleanly into compile_overleaf_pdf()'s sandbox while skipping
+        stale build artifacts (.aux, .bbl, .pdf, .docx, .synctex.gz), .git/__pycache__, and
+        blocking escaping/cyclic symlinks without recursing into a nested work_dir.
+        """
+        with tempfile.TemporaryDirectory() as outer:
+            outside_secret = os.path.join(outer, "host_secret.tex")
+            with open(outside_secret, "w", encoding="utf-8") as fh:
+                fh.write("HOST_SECRET_SHOULD_NEVER_STAGE")
+            outside_dir = os.path.join(outer, "outside_assets")
+            _make_png(os.path.join(outside_dir, "secret.png"), color=(220, 38, 38))
+
+            proj_dir = os.path.join(outer, "manuscript")
+            fig_dir = os.path.join(proj_dir, "figures")
+            sec_dir = os.path.join(proj_dir, "sections")
+            os.makedirs(fig_dir, exist_ok=True)
+            os.makedirs(sec_dir, exist_ok=True)
+
+            fig1_png = _make_png(os.path.join(fig_dir, "fig1.png"), color=(30, 58, 138))
+            fig2_pdf = os.path.join(fig_dir, "fig2.pdf")
+            with open(fig2_pdf, "wb") as fh:
+                fh.write(b"%PDF-1.4\n%%EOF\n")
+            with open(os.path.join(sec_dir, "intro.tex"), "w", encoding="utf-8") as fh:
+                fh.write("Introduction subfile body citing \\cite{smith2025}.\n")
+            with open(os.path.join(proj_dir, "refs.bib"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    "@article{smith2025,\n"
+                    "  author = {Smith, Jane},\n"
+                    "  title = {Exome CNV Consensus},\n"
+                    "  journal = {Bioinformatics},\n"
+                    "  year = {2025}\n"
+                    "}\n"
+                )
+            with open(os.path.join(proj_dir, "custom.sty"), "w", encoding="utf-8") as fh:
+                fh.write("\\ProvidesPackage{custom}\n")
+
+            paper_tex = os.path.join(proj_dir, "paper.tex")
+            with open(paper_tex, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "\\documentclass{article}\n"
+                    "\\usepackage{graphicx}\n"
+                    "\\begin{document}\n"
+                    "\\input{sections/intro}\n"
+                    "\\begin{figure}[h]\\includegraphics[width=0.5\\textwidth]{figures/fig1.png}\\end{figure}\n"
+                    "\\bibliographystyle{plain}\n"
+                    "\\bibliography{refs}\n"
+                    "\\end{document}\n"
+                )
+
+            # Stale build artifacts that MUST NOT be staged
+            stale_files = [
+                "paper.aux",
+                "paper.bbl",
+                "paper.blg",
+                "paper.fls",
+                "paper.fdb_latexmk",
+                "paper.log",
+                "paper.out",
+                "paper.toc",
+                "paper.lof",
+                "paper.lot",
+                "paper.pdf",
+                "stale_prev.pdf",
+                "paper.docx",
+                "paper.synctex.gz",
+            ]
+            for sf in stale_files:
+                with open(os.path.join(proj_dir, sf), "wb") as fh:
+                    fh.write(b"stale artifact payload")
+
+            # Ignored VCS / cache directories
+            os.makedirs(os.path.join(proj_dir, ".git"), exist_ok=True)
+            with open(os.path.join(proj_dir, ".git", "config"), "w", encoding="utf-8") as fh:
+                fh.write("[core]\n")
+            os.makedirs(os.path.join(proj_dir, "__pycache__"), exist_ok=True)
+            with open(os.path.join(proj_dir, "__pycache__", "mod.pyc"), "wb") as fh:
+                fh.write(b"\x00\x00")
+
+            # Safe intra-project symlink (MUST stage) vs escaping & cyclic symlinks (MUST block)
+            os.symlink(fig1_png, os.path.join(fig_dir, "fig1_alias.png"))
+            os.symlink(outside_secret, os.path.join(proj_dir, "evil_escape.tex"))
+            os.symlink(outside_dir, os.path.join(proj_dir, "evil_dir"))
+            os.symlink(proj_dir, os.path.join(sec_dir, "loop_parent"))
+
+            # Put work_dir INSIDE proj_dir to verify nested build_root never recurses infinitely
+            work_dir = os.path.join(proj_dir, "_nested_build_work")
+            out_pdf = os.path.join(outer, "paper_out.pdf")
+
+            fake_engines = {
+                "has_native_tex": True,
+                "has_libreoffice": False,
+                "tectonic": None,
+                "latexmk": "/usr/bin/latexmk",
+                "pdflatex": "/usr/bin/pdflatex",
+                "xelatex": None,
+                "lualatex": None,
+                "bibtex": "/usr/bin/bibtex",
+                "biber": None,
+                "makeindex": None,
+            }
+            captured_cwds = []
+
+            def _fake_run(cmd, cwd=None, **kwargs):
+                captured_cwds.append(cwd)
+                m = mock.MagicMock()
+                m.returncode = 0
+                return m
+
+            with mock.patch("multiwriter.compiler.discover_tex_engines", return_value=fake_engines), \
+                 mock.patch("multiwriter.compiler.subprocess.run", side_effect=_fake_run):
+                compile_overleaf_pdf(paper_tex, out_pdf, work_dir=work_dir, pdf_engine="latex")
+
+            src_dir = os.path.join(work_dir, "src")
+            self.assertEqual(captured_cwds, [src_dir])
+
+            # Required project assets staged cleanly
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "paper.tex")))
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "figures", "fig1.png")))
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "figures", "fig2.pdf")))
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "figures", "fig1_alias.png")))
+            self.assertFalse(os.path.islink(os.path.join(src_dir, "figures", "fig1_alias.png")))
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "refs.bib")))
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "custom.sty")))
+            self.assertTrue(os.path.isfile(os.path.join(src_dir, "sections", "intro.tex")))
+
+            # Stale artifacts strictly skipped
+            for sf in stale_files:
+                self.assertFalse(
+                    os.path.exists(os.path.join(src_dir, sf)),
+                    f"Stale build artifact should have been skipped: {sf}",
+                )
+
+            # VCS/cache dirs, nested work_dir, and escaping/cyclic symlinks strictly blocked
+            self.assertFalse(os.path.exists(os.path.join(src_dir, ".git")))
+            self.assertFalse(os.path.exists(os.path.join(src_dir, "__pycache__")))
+            self.assertFalse(os.path.exists(os.path.join(src_dir, "_nested_build_work")))
+            self.assertFalse(os.path.exists(os.path.join(src_dir, "evil_escape.tex")))
+            self.assertFalse(os.path.exists(os.path.join(src_dir, "evil_dir")))
+            self.assertFalse(os.path.exists(os.path.join(src_dir, "sections", "loop_parent")))
+
+            # Live end-to-end compile check when native TeX is available on this host
+            live_engines = discover_tex_engines()
+            if live_engines.get("latexmk") or live_engines.get("pdflatex"):
+                live_pdf = os.path.join(outer, "live_paper.pdf")
+                live_res = compile_overleaf_pdf(paper_tex, live_pdf, timeout_sec=60)
+                self.assertTrue(live_res["passed"], f"Live file-path TeX compile failed: {live_res}")
+                self.assertEqual(live_res["latex_errors"], 0)
+                self.assertEqual(live_res["undefined_cites"], 0)
+                self.assertTrue(os.path.isfile(live_pdf))
+                pdf_text = "\n".join((p.extract_text() or "") for p in PdfReader(live_pdf).pages)
+                self.assertIn("exome cnv consensus", pdf_text.lower())
+                self.assertIn("jane smith", pdf_text.lower())
+
+    def test_python_module_cli_entrypoint_help(self):
+        """Regression (#211/#214): `python3 -m multiwriter --help` exits 0 and lists all 4 subcommands."""
+        env = os.environ.copy()
+        prev_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{REPO_ROOT}{os.pathsep}{prev_pp}" if prev_pp else str(REPO_ROOT)
+        proc = subprocess.run(
+            [sys.executable, "-m", "multiwriter", "--help"],
+            cwd=str(REPO_ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, f"`python3 -m multiwriter --help` failed: {proc.stderr}")
+        for subcmd in ("build", "dual", "audit", "parity"):
+            self.assertIn(subcmd, proc.stdout, f"Missing subcommand {subcmd!r} in CLI help output")
+
     def test_zero_silent_except_pass_in_all_waveC_owned_files(self):
         owned = [
+            "multiwriter/__main__.py",
             "multiwriter/parser/latex_ast.py",
             "multiwriter/parser/overleaf_project.py",
             "multiwriter/parser/tikz_renderer.py",

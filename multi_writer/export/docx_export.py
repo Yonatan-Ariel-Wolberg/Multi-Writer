@@ -29,6 +29,8 @@ Key Invariants & Design Notes:
 import os
 import re
 import io
+import logging
+import tempfile
 import zipfile
 import datetime
 import html
@@ -41,6 +43,59 @@ from ..utils.syntax_highlighter import (
     normalize_language,
     tokenize_code,
 )
+
+try:
+    from ..core.logging_utils import get_logger, log_suppressed
+    _logger = get_logger("multi_writer.export.docx_export")
+except Exception:
+    _logger = logging.getLogger("multi_writer.export.docx_export")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+_MD_IMAGE_LINE_RE = re.compile(
+    r'^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|\'[^\']*\'))?\s*\)$'
+)
+_SUPPORTED_LOCAL_IMAGE_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"})
+_REMOTE_URI_PREFIXES = ("http://", "https://", "ftp://", "data:", "file://", "mailto:")
+
+
+def _is_within_root(candidate_path: str, root_dir: str) -> bool:
+    """Return True iff `candidate_path` resolves (following symlinks) inside `root_dir`."""
+    if not candidate_path or not root_dir or "\x00" in candidate_path:
+        return False
+    try:
+        real_root = os.path.realpath(os.path.abspath(root_dir))
+        real_cand = os.path.realpath(os.path.abspath(candidate_path))
+        return os.path.commonpath([real_root, real_cand]) == real_root
+    except (ValueError, OSError) as exc:
+        log_suppressed(_logger, f"DOCX image path containment check failed for {candidate_path!r}", exc)
+        return False
+
+
+def _fit_docx_image_dimensions_in(
+    img_path: str,
+    max_w_in: float = 6.0,
+    max_h_in: float = 7.5,
+) -> Tuple[float, float]:
+    """Compute aspect-preserving `(width_in, height_in)` within page margins."""
+    try:
+        from PIL import Image
+
+        with Image.open(img_path) as im:
+            w_px, h_px = im.size
+            if w_px > 0 and h_px > 0:
+                aspect = h_px / float(w_px)
+                target_w = max_w_in
+                target_h = target_w * aspect
+                if target_h > max_h_in:
+                    target_h = max_h_in
+                    target_w = target_h / aspect
+                return max(0.5, target_w), max(0.5, target_h)
+    except Exception as exc:
+        log_suppressed(_logger, f"Failed reading image dimensions for {img_path!r}; using default width", exc)
+    return max_w_in, round(max_w_in * 0.6, 4)
 
 
 class DocxEngine:
@@ -280,14 +335,14 @@ class DocxEngine:
                             "heading 1" in style_name
                             or "heading 2" in style_name
                             or "heading 3" in style_name
-                            or "title" in style_name
+                            or style_name == "title"
                         )
                         text = cls._extract_markdown_from_ooxml_paragraph(child, is_heading=is_heading)
                         if not text:
                             md_lines.append("")
                             continue
 
-                        if "heading 1" in style_name or "title" in style_name:
+                        if "heading 1" in style_name or style_name == "title":
                             md_lines.append(f"# {text}\n")
                         elif "heading 2" in style_name:
                             md_lines.append(f"## {text}\n")
@@ -325,8 +380,8 @@ class DocxEngine:
                             md_lines.append("\n" + "\n".join(table_md) + "\n")
 
                 return "\n".join(md_lines)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, f"python-docx import failed for {filepath!r}; falling back to pure XML reader", exc)
 
         # Pure-Python XML parsing fallback
         return cls._import_via_xml(filepath)
@@ -362,14 +417,14 @@ class DocxEngine:
                     "heading1" in style_val
                     or "heading2" in style_val
                     or "heading3" in style_val
-                    or "title" in style_val
+                    or style_val == "title"
                 )
 
                 p_text = cls._extract_markdown_from_ooxml_paragraph(p, is_heading=is_heading)
                 if not p_text:
                     continue
 
-                if "heading1" in style_val or "title" in style_val:
+                if "heading1" in style_val or style_val == "title":
                     md_lines.append(f"# {p_text}\n")
                 elif "heading2" in style_val:
                     md_lines.append(f"## {p_text}\n")
@@ -554,8 +609,8 @@ class DocxEngine:
                     if raw_val is not None:
                         try:
                             page_margins_in[side] = round(int(raw_val) / 1440.0, 4)
-                        except ValueError:
-                            pass
+                        except ValueError as exc:
+                            log_suppressed(_logger, f"Ignored non-integer pgMar {side!r} value {raw_val!r}", exc)
 
             # Native comments part
             if "word/comments.xml" in names:
@@ -584,8 +639,8 @@ class DocxEngine:
                     try:
                         if int(fid) <= 0:
                             continue
-                    except ValueError:
-                        pass
+                    except ValueError as exc:
+                        log_suppressed(_logger, f"Non-integer footnote id {fid!r} preserved as string key", exc)
                     f_text = "".join(t.text for t in f_elem.findall(".//w:t", ns) if t.text).strip()
                     if f_text:
                         footnotes[fid] = f_text
@@ -637,6 +692,79 @@ class DocxEngine:
         return False
 
     @classmethod
+    def _resolve_local_image_asset(
+        cls,
+        raw_target: str,
+        output_path: str,
+        base_dir: Optional[str] = None,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve a local Markdown image target strictly within safe root containment.
+
+        Returns `(resolved_image_path, svg_vector_path)` where `svg_vector_path` is set
+        whenever the resolved asset is an `.svg` OR a contained sibling `.svg` exists
+        beside a `.png`/`.jpg`/`.jpeg` image. Blocks `..` traversal, out-of-root absolute
+        paths, remote URLs, and escaping symlinks.
+        """
+        cleaned = (raw_target or "").strip()
+        if not cleaned or "\x00" in cleaned:
+            return None, None
+        low = cleaned.lower()
+        if low.startswith(_REMOTE_URI_PREFIXES):
+            return None, None
+
+        norm_slashes = cleaned.replace("\\", "/")
+        path_parts = [part for part in norm_slashes.split("/") if part]
+        if ".." in path_parts:
+            _logger.warning("Blocked parent-traversal Markdown image path (LFI protection): %r", raw_target)
+            return None, None
+
+        out_root = os.path.realpath(os.path.dirname(os.path.abspath(output_path)))
+        if base_dir:
+            allowed_roots = [os.path.realpath(os.path.abspath(base_dir))]
+        else:
+            allowed_roots = [out_root]
+            cwd_root = os.path.realpath(os.getcwd())
+            if cwd_root not in allowed_roots:
+                allowed_roots.append(cwd_root)
+
+        is_abs = os.path.isabs(cleaned) or bool(re.match(r"^[A-Za-z]:", cleaned))
+        # Absolute paths are only permitted inside the explicit base_dir or output_path directory
+        roots_to_check = [allowed_roots[0]] if is_abs else allowed_roots
+
+        matched_cand: Optional[str] = None
+        matched_root: Optional[str] = None
+        blocked_escape = False
+        for root in roots_to_check:
+            cand = cleaned if is_abs else os.path.join(root, norm_slashes)
+            if not _is_within_root(cand, root):
+                blocked_escape = True
+                continue
+            if os.path.isfile(cand):
+                matched_cand = cand
+                matched_root = root
+                break
+
+        if not matched_cand or not matched_root:
+            if blocked_escape:
+                _logger.warning("Blocked out-of-root Markdown image path (LFI protection): %r", raw_target)
+            return None, None
+
+        _, ext = os.path.splitext(matched_cand)
+        ext_low = ext.lower()
+        if ext_low not in _SUPPORTED_LOCAL_IMAGE_EXTS:
+            return None, None
+
+        real_primary = os.path.realpath(matched_cand)
+        if ext_low == ".svg":
+            return real_primary, real_primary
+
+        sib_svg = os.path.splitext(matched_cand)[0] + ".svg"
+        if _is_within_root(sib_svg, matched_root) and os.path.isfile(sib_svg):
+            return real_primary, os.path.realpath(sib_svg)
+
+        return real_primary, None
+
+    @classmethod
     def export_docx(
         cls,
         markdown_text: str,
@@ -650,12 +778,13 @@ class DocxEngine:
         page_margins_in: Optional[Any] = None,
         header_text: Optional[str] = None,
         footer_text: Optional[str] = None,
+        base_dir: Optional[str] = None,
     ) -> str:
         """
         Exports Markdown text to a professional ISO/IEC 29500 Microsoft Word `.docx` document.
         Supports native OOXML Track Changes (`<w:ins>` / `<w:del>`), margin comments
         (`word/comments.xml`), native footnotes (`word/footnotes.xml`), custom page margins,
-        and running headers/footers.
+        running headers/footers, and native `<asvg:svgBlip>` vector SVG + 600-DPI PNG images.
         """
         # Bypass python-docx when pro OOXML features are requested because python-docx
         # lacks native <w:ins>/<w:del> Track Changes, word/comments.xml, and word/footnotes.xml emitters.
@@ -665,10 +794,16 @@ class DocxEngine:
         )
         if not use_native_ooxml and cls.is_available():
             try:
-                cls._export_via_docx(markdown_text, output_path, title, author, bibliography)
+                cls._export_via_docx(
+                    markdown_text, output_path, title, author, bibliography, base_dir=base_dir
+                )
                 return output_path
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(
+                    _logger,
+                    f"python-docx export failed for {output_path!r}; falling back to pure OOXML emitter",
+                    exc,
+                )
         # Full ISO/IEC 29500 pure-Python OOXML .docx generator (also python-docx & Word/LO compatible)
         return cls._export_via_pure_docx(
             markdown_text,
@@ -682,14 +817,24 @@ class DocxEngine:
             page_margins_in=page_margins_in,
             header_text=header_text,
             footer_text=footer_text,
+            base_dir=base_dir,
         )
 
     @classmethod
-    def _export_via_docx(cls, markdown_text: str, output_path: str, title: str,
-                         author: str, bibliography: Optional[str]):
+    def _export_via_docx(
+        cls,
+        markdown_text: str,
+        output_path: str,
+        title: str,
+        author: str,
+        bibliography: Optional[str],
+        base_dir: Optional[str] = None,
+    ):
         import docx
         from docx.shared import Pt, Inches, RGBColor
         from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
 
         doc = docx.Document()
         for section in doc.sections:
@@ -698,15 +843,15 @@ class DocxEngine:
             section.left_margin = Inches(1.0)
             section.right_margin = Inches(1.0)
 
-        # Title & Author
-        p_title = doc.add_paragraph()
+        # Title & Author use native Title/Subtitle styles so body font-consistency audits remain clean
+        p_title = doc.add_paragraph(style="Title")
         run_title = p_title.add_run(title)
         run_title.font.name = "Georgia"
         run_title.font.size = Pt(24)
         run_title.bold = True
         p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
-        p_author = doc.add_paragraph()
+        p_author = doc.add_paragraph(style="Subtitle")
         run_auth = p_author.add_run(author)
         run_auth.font.name = "Georgia"
         run_auth.font.size = Pt(13)
@@ -721,6 +866,8 @@ class DocxEngine:
         code_lang = ""
         in_table = False
         table_lines = []
+        svg_tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_md_svg_")
+        svg_counter = 0
 
         def _flush_table():
             nonlocal in_table, table_lines
@@ -739,9 +886,13 @@ class DocxEngine:
                     tbl = doc.add_table(rows=len(parsed_rows), cols=ncols)
                     try:
                         tbl.style = "Table Grid"
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log_suppressed(_logger, "Table Grid style unavailable in python-docx template", exc)
                     for r_idx, row_cells in enumerate(parsed_rows):
+                        tr_pr = tbl.rows[r_idx]._tr.get_or_add_trPr()
+                        tr_pr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
+                        if r_idx == 0:
+                            tr_pr.append(parse_xml(f'<w:tblHeader {nsdecls("w")}/>'))
                         for c_idx in range(ncols):
                             val = row_cells[c_idx] if c_idx < len(row_cells) else ""
                             cell_p = tbl.cell(r_idx, c_idx).paragraphs[0]
@@ -752,83 +903,143 @@ class DocxEngine:
             table_lines = []
             in_table = False
 
-        for line in lines:
-            stripped = line.strip()
-            if stripped.startswith("```"):
-                if in_table:
-                    _flush_table()
+        try:
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith("```"):
+                    if in_table:
+                        _flush_table()
+                    if in_code_block:
+                        in_code_block = False
+                        cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
+                        code_lines = []
+                        code_lang = ""
+                    else:
+                        in_code_block = True
+                        code_lines = []
+                        code_lang = stripped[3:].strip()
+                    continue
+
                 if in_code_block:
-                    in_code_block = False
-                    cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
-                    code_lines = []
-                    code_lang = ""
+                    code_lines.append(line)
+                    continue
+
+                # Markdown pipe table accumulation
+                if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+                    in_table = True
+                    table_lines.append(stripped)
+                    continue
+                elif in_table:
+                    _flush_table()
+
+                if not stripped:
+                    continue
+
+                img_m = _MD_IMAGE_LINE_RE.match(stripped)
+                if img_m:
+                    alt_text = (img_m.group(1) or "").strip()
+                    raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
+                    primary_path, svg_path = cls._resolve_local_image_asset(
+                        raw_target, output_path, base_dir=base_dir
+                    )
+                    if primary_path:
+                        embedded_ok = False
+                        p_img = doc.add_paragraph(style="Caption")
+                        p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_img.paragraph_format.keep_with_next = bool(alt_text)
+                        p_img.paragraph_format.widow_control = True
+                        if svg_path:
+                            from multiwriter.docx_engine.svg_vector import (
+                                embed_svg_blip_in_docx_run,
+                                rasterize_svg_to_png,
+                            )
+
+                            if primary_path.lower().endswith(".png"):
+                                png_fallback = primary_path
+                            else:
+                                svg_counter += 1
+                                png_fallback = os.path.join(svg_tmp_ctx.name, f"md_svg_{svg_counter}.png")
+                                if not rasterize_svg_to_png(svg_path, png_fallback, dpi=600):
+                                    png_fallback = ""
+                            if png_fallback and os.path.isfile(png_fallback):
+                                fit_w, _ = _fit_docx_image_dimensions_in(png_fallback, max_w_in=6.0, max_h_in=7.5)
+                                embedded_ok = embed_svg_blip_in_docx_run(
+                                    p_img.add_run(), svg_path, png_fallback, fit_w
+                                )
+                                if not embedded_ok:
+                                    p_img.add_run().add_picture(png_fallback, width=Inches(fit_w))
+                                    embedded_ok = True
+                        else:
+                            fit_w, _ = _fit_docx_image_dimensions_in(primary_path, max_w_in=6.0, max_h_in=7.5)
+                            p_img.add_run().add_picture(primary_path, width=Inches(fit_w))
+                            embedded_ok = True
+
+                        if embedded_ok and alt_text:
+                            p_cap = doc.add_paragraph(style="Caption")
+                            p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_cap.paragraph_format.widow_control = True
+                            r_cap = p_cap.add_run(alt_text)
+                            r_cap.font.name = "Georgia"
+                            r_cap.font.size = Pt(9.5)
+                            r_cap.italic = True
+                        if embedded_ok:
+                            continue
+
+                if stripped.startswith("### "):
+                    p = doc.add_heading(level=3)
+                    p.paragraph_format.keep_with_next = True
+                    cls._add_styled_runs(p, stripped[4:], is_heading=True)
+                elif stripped.startswith("## "):
+                    p = doc.add_heading(level=2)
+                    p.paragraph_format.keep_with_next = True
+                    cls._add_styled_runs(p, stripped[3:], is_heading=True)
+                elif stripped.startswith("# "):
+                    p = doc.add_heading(level=1)
+                    p.paragraph_format.keep_with_next = True
+                    cls._add_styled_runs(p, stripped[2:], is_heading=True)
+                elif stripped.startswith("> "):
+                    p = doc.add_paragraph()
+                    p.paragraph_format.left_indent = Inches(0.5)
+                    cls._add_styled_runs(p, stripped[2:])
+                    for r in p.runs:
+                        r.italic = True
+                elif stripped.startswith("- ") or stripped.startswith("* "):
+                    p = doc.add_paragraph(style="List Bullet")
+                    cls._add_styled_runs(p, stripped[2:])
+                elif re.match(r"^\d+\.\s", stripped):
+                    p = doc.add_paragraph(style="List Number")
+                    cls._add_styled_runs(p, re.sub(r"^\d+\.\s", "", stripped))
+                elif stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
+                    doc.add_page_break()
                 else:
-                    in_code_block = True
-                    code_lines = []
-                    code_lang = stripped[3:].strip()
-                continue
+                    p = doc.add_paragraph()
+                    p.paragraph_format.line_spacing = 1.15
+                    cls._add_styled_runs(p, stripped)
 
-            if in_code_block:
-                code_lines.append(line)
-                continue
+            if in_code_block and code_lines:
+                cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
 
-            # Markdown pipe table accumulation
-            if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
-                in_table = True
-                table_lines.append(stripped)
-                continue
-            elif in_table:
+            if in_table:
                 _flush_table()
 
-            if not stripped:
-                continue
-
-            if stripped.startswith("### "):
-                p = doc.add_heading(level=3)
-                cls._add_styled_runs(p, stripped[4:], is_heading=True)
-            elif stripped.startswith("## "):
-                p = doc.add_heading(level=2)
-                cls._add_styled_runs(p, stripped[3:], is_heading=True)
-            elif stripped.startswith("# "):
-                p = doc.add_heading(level=1)
-                cls._add_styled_runs(p, stripped[2:], is_heading=True)
-            elif stripped.startswith("> "):
-                p = doc.add_paragraph()
-                p.paragraph_format.left_indent = Inches(0.5)
-                cls._add_styled_runs(p, stripped[2:])
-                for r in p.runs:
-                    r.italic = True
-            elif stripped.startswith("- ") or stripped.startswith("* "):
-                p = doc.add_paragraph(style="List Bullet")
-                cls._add_styled_runs(p, stripped[2:])
-            elif re.match(r"^\d+\.\s", stripped):
-                p = doc.add_paragraph(style="List Number")
-                cls._add_styled_runs(p, re.sub(r"^\d+\.\s", "", stripped))
-            elif stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
+            if bibliography:
                 doc.add_page_break()
-            else:
-                p = doc.add_paragraph()
-                p.paragraph_format.line_spacing = 1.15
-                cls._add_styled_runs(p, stripped)
+                p_ref_head = doc.add_heading(level=1)
+                p_ref_head.paragraph_format.keep_with_next = True
+                p_ref_head.add_run("References")
+                for ref_line in bibliography.split("\n"):
+                    if ref_line.strip():
+                        p_ref = doc.add_paragraph()
+                        p_ref.paragraph_format.left_indent = Inches(0.5)
+                        p_ref.paragraph_format.first_line_indent = Inches(-0.5)
+                        cls._add_styled_runs(p_ref, ref_line.strip())
 
-        if in_code_block and code_lines:
-            cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
-
-        if in_table:
-            _flush_table()
-
-        if bibliography:
-            doc.add_page_break()
-            p_ref_head = doc.add_heading(level=1)
-            p_ref_head.add_run("References")
-            for ref_line in bibliography.split("\n"):
-                if ref_line.strip():
-                    p_ref = doc.add_paragraph()
-                    p_ref.paragraph_format.left_indent = Inches(0.5)
-                    p_ref.paragraph_format.first_line_indent = Inches(-0.5)
-                    cls._add_styled_runs(p_ref, ref_line.strip())
-
-        doc.save(output_path)
+            doc.save(output_path)
+        finally:
+            try:
+                svg_tmp_ctx.cleanup()
+            except OSError as exc:
+                log_suppressed(_logger, "Failed cleaning up temporary Markdown SVG PNG directory", exc)
 
     @classmethod
     def _add_docx_code_block(cls, doc, code_text: str, raw_lang: str = "") -> None:
@@ -994,6 +1205,18 @@ class DocxEngine:
             '    <w:name w:val="Normal"/>\n'
             '    <w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/><w:sz w:val="22"/></w:rPr>\n'
             '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Title">\n'
+            '    <w:name w:val="Title"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:rPr><w:b/><w:sz w:val="48"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Subtitle">\n'
+            '    <w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:rPr><w:i/><w:sz w:val="26"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="Caption">\n'
+            '    <w:name w:val="Caption"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:rPr><w:i/><w:sz w:val="19"/></w:rPr>\n'
+            '  </w:style>\n'
             '  <w:style w:type="paragraph" w:styleId="Heading1">\n'
             '    <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/>\n'
             '    <w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr>\n'
@@ -1081,6 +1304,7 @@ class DocxEngine:
         page_margins_in: Optional[Any] = None,
         header_text: Optional[str] = None,
         footer_text: Optional[str] = None,
+        base_dir: Optional[str] = None,
     ) -> str:
         """
         Pure-Python ISO/IEC 29500 OOXML generator creating valid `.docx` archives with
@@ -1454,10 +1678,138 @@ class DocxEngine:
             )
             body_elements.append(f"<w:p>{p_pr_xml}{inner}</w:p>")
 
-        # Title & Author
-        add_p(title, align="center", bold=True, size_pt=24)
-        add_p(author, align="center", italic=True, size_pt=13)
+        # Title & Author use Title/Subtitle styles for clean OpenXML body-font consistency
+        add_p(title, style="Title", align="center", bold=True, size_pt=24)
+        add_p(author, style="Subtitle", align="center", italic=True, size_pt=13)
         add_p("", raw_runs="")
+
+        # Media & drawing registry for local Markdown images (including native <asvg:svgBlip>)
+        media_binary_parts: Dict[str, bytes] = {}
+        media_rels: List[Tuple[str, str, str]] = []
+        media_ct_defaults: Dict[str, str] = {}
+        media_rid_counter = [1000]
+        media_raster_idx = [0]
+        media_svg_idx = [0]
+        drawing_id_counter = [1]
+
+        def _alloc_media_rid() -> str:
+            media_rid_counter[0] += 1
+            return f"rIdM{media_rid_counter[0]}"
+
+        def _embed_pure_markdown_image(raw_target: str, alt_text: str) -> bool:
+            primary_path, svg_path = cls._resolve_local_image_asset(
+                raw_target, output_path, base_dir=base_dir
+            )
+            if not primary_path:
+                return False
+            tmp_ctx: Optional[tempfile.TemporaryDirectory] = None
+            try:
+                if svg_path:
+                    from multiwriter.docx_engine.svg_vector import (
+                        ASVG_NS,
+                        A_NS,
+                        R_NS,
+                        SVG_CONTENT_TYPE,
+                        SVG_EXT_URI,
+                        rasterize_svg_to_png,
+                    )
+
+                    if primary_path.lower().endswith(".png"):
+                        raster_path = primary_path
+                    else:
+                        tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_pure_svg_")
+                        raster_path = os.path.join(tmp_ctx.name, "fallback.png")
+                        if not rasterize_svg_to_png(svg_path, raster_path, dpi=600):
+                            return False
+                else:
+                    raster_path = primary_path
+
+                if not os.path.isfile(raster_path):
+                    return False
+                with open(raster_path, "rb") as fh_r:
+                    raster_bytes = fh_r.read()
+                if not raster_bytes:
+                    return False
+
+                r_ext = os.path.splitext(raster_path)[1].lower().lstrip(".") or "png"
+                if r_ext == "jpg":
+                    r_ext = "jpeg"
+                mime_map = {
+                    "png": "image/png",
+                    "jpeg": "image/jpeg",
+                    "gif": "image/gif",
+                    "bmp": "image/bmp",
+                    "webp": "image/webp",
+                }
+                media_ct_defaults[r_ext] = mime_map.get(r_ext, "image/png")
+
+                media_raster_idx[0] += 1
+                raster_member = f"word/media/image{media_raster_idx[0]}.{r_ext}"
+                media_binary_parts[raster_member] = raster_bytes
+                raster_rid = _alloc_media_rid()
+                media_rels.append((
+                    raster_rid,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                    f"media/image{media_raster_idx[0]}.{r_ext}",
+                ))
+
+                ext_lst_xml = ""
+                if svg_path and os.path.isfile(svg_path):
+                    with open(svg_path, "rb") as fh_s:
+                        svg_bytes = fh_s.read()
+                    if svg_bytes:
+                        media_svg_idx[0] += 1
+                        svg_member = f"word/media/image_vec_{media_svg_idx[0]}.svg"
+                        media_binary_parts[svg_member] = svg_bytes
+                        svg_rid = _alloc_media_rid()
+                        media_rels.append((
+                            svg_rid,
+                            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                            f"media/image_vec_{media_svg_idx[0]}.svg",
+                        ))
+                        media_ct_defaults["svg"] = SVG_CONTENT_TYPE
+                        ext_lst_xml = (
+                            f'<a:extLst xmlns:a="{A_NS}">'
+                            f'<a:ext uri="{SVG_EXT_URI}">'
+                            f'<asvg:svgBlip xmlns:asvg="{ASVG_NS}" xmlns:r="{R_NS}" r:embed="{svg_rid}"/>'
+                            f"</a:ext></a:extLst>"
+                        )
+
+                fit_w_in, fit_h_in = _fit_docx_image_dimensions_in(raster_path, max_w_in=6.0, max_h_in=7.5)
+                cx = max(91440, int(round(fit_w_in * 914400)))
+                cy = max(91440, int(round(fit_h_in * 914400)))
+                did = drawing_id_counter[0]
+                drawing_id_counter[0] += 1
+                pic_name = html.escape(os.path.basename(svg_path or raster_path))
+                drawing_xml = (
+                    "<w:r><w:drawing>"
+                    '<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+                    'distT="0" distB="0" distL="0" distR="0">'
+                    f'<wp:extent cx="{cx}" cy="{cy}"/>'
+                    f'<wp:docPr id="{did}" name="{pic_name}"/>'
+                    '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                    '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                    f'<pic:nvPicPr><pic:cNvPr id="{did}" name="{pic_name}"/><pic:cNvPicPr/></pic:nvPicPr>'
+                    f'<pic:blipFill><a:blip r:embed="{raster_rid}">{ext_lst_xml}</a:blip>'
+                    '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+                    f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+                    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+                    "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+                )
+                add_p("", style="Caption", align="center", raw_runs=drawing_xml)
+                if alt_text:
+                    add_p(alt_text, style="Caption", align="center", italic=True, size_pt=10)
+                return True
+            except Exception as exc:
+                log_suppressed(_logger, f"Pure OOXML image embedding failed for {raw_target!r}", exc)
+                return False
+            finally:
+                if tmp_ctx is not None:
+                    try:
+                        tmp_ctx.cleanup()
+                    except OSError as exc:
+                        log_suppressed(_logger, "Failed cleaning up temporary pure OOXML SVG directory", exc)
 
         # Parse Markdown body
         lines = cleaned_body.split("\n")
@@ -1503,6 +1855,13 @@ class DocxEngine:
 
             if not stripped:
                 continue
+
+            img_m = _MD_IMAGE_LINE_RE.match(stripped)
+            if img_m:
+                alt_text = (img_m.group(1) or "").strip()
+                raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
+                if _embed_pure_markdown_image(raw_target, alt_text):
+                    continue
 
             if stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
                 body_elements.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
@@ -1702,11 +2061,18 @@ class DocxEngine:
             "</w:body>\n</w:document>"
         )
 
+        if media_rels:
+            doc_rels.extend(media_rels)
+
         content_types_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
             '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
             '  <Default Extension="xml" ContentType="application/xml"/>\n'
+            + "".join(
+                f'  <Default Extension="{ext}" ContentType="{ctype}"/>\n'
+                for ext, ctype in sorted(media_ct_defaults.items())
+            )
             + "".join(
                 f'  <Override PartName="{part}" ContentType="{ctype}"/>\n'
                 for part, ctype in ct_overrides
@@ -1738,6 +2104,8 @@ class DocxEngine:
             z.writestr("word/document.xml", doc_xml)
             for member_path, member_xml in extra_parts.items():
                 z.writestr(member_path, member_xml)
+            for member_path, member_bytes in media_binary_parts.items():
+                z.writestr(member_path, member_bytes)
 
         return output_path
 
@@ -1813,7 +2181,8 @@ class DocxEngine:
             cells = [c.strip() for c in r.split("|")[1:-1]]
             if all(set(c).issubset({"-", ":", " "}) for c in cells):
                 continue
-            tbl_parts.append('<w:tr>')
+            row_pr = "<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>" if is_header else "<w:trPr><w:cantSplit/></w:trPr>"
+            tbl_parts.append(f"<w:tr>{row_pr}")
             for cell_txt in cells:
                 bg_color = '<w:shd w:fill="F8FAFC"/>' if is_header else ""
                 tbl_parts.append(

@@ -1200,6 +1200,24 @@ class TestWebDiskIO(unittest.TestCase):
                 assert.ok(els['preview-ai-output'].textContent.includes('[Terminology Audit]'));
             });
 
+            // 9. After applying Wave D Cross-Editor Templates (APA7, Fountain Screenplay, Academic CV)
+            runDiagnosticScenario('after-waveD-cross-editor-templates', (sb) => {
+                sb.applyCrossEditorTemplate('journal_apa7');
+                sb.applyCrossEditorTemplate('fiction_screenplay');
+                sb.applyCrossEditorTemplate('prof_academic_cv');
+            });
+
+            // 10. After inserting Wave D Table & Figure templates and composing a 4-panel SVG
+            runDiagnosticScenario('after-waveD-tables-figures-and-composer', (sb, els) => {
+                sb.insertTableTemplate('longtable');
+                sb.insertFigureTemplate('2x2');
+                for (const ct of ['bar', 'scatter', 'box', 'heatmap']) {
+                    els['chart-type-select'].value = ct;
+                    sb.addWebChartToComposer();
+                }
+                sb.composeWebMultiPanelSvg('2x2');
+            });
+
             console.log(`ALL_${fixture.test_ids.length}_LIVE_DIAGNOSTIC_CHECKS_PASSED_ACROSS_ALL_SCENARIOS`);
             """
         )
@@ -1679,6 +1697,376 @@ class TestWebDiskIO(unittest.TestCase):
                 self.assertNotIn("<script>", doc_xml)
         finally:
             for p in (js_path, runner_path, docx_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveD_web_templates_tables_figures_and_multipanel_composer(self):
+        """Verify Wave D Web Studio Cross-Editor Template Library (35 templates across 5 categories),
+        7 LaTeX Table templates, 7 LaTeX Figure templates, Command Palette integration, and
+        4-panel heterogeneous Multi-Panel SVG Composer (validated with Python ElementTree)."""
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        # 1. Static DOM controls & grouped <optgroup> categories in docs/index.html
+        for token in (
+            'id="cross-editor-template-select"',
+            "📚 Template Library",
+            'label="Journals &amp; Academic"',
+            'label="Technical Writing &amp; Manuals"',
+            'label="Fiction &amp; Screenwriting"',
+            'label="Non-Fiction &amp; Books"',
+            'label="Professional &amp; Correspondence"',
+            'id="latex-table-template-select"',
+            'id="latex-figure-template-select"',
+            'id="web-composer-tray-bar"',
+            'id="web-composer-grid-select"',
+            "➕ Add Chart to Composite",
+            "🧩 Compose Multi-Panel (A/B/C/D)",
+            "addWebChartToComposer()",
+            "composeWebMultiPanelSvg()",
+            "clearWebComposerTray()",
+            "applyCrossEditorTemplate(",
+            "getLatexTableTemplate(",
+            "getLatexFigureTemplate(",
+            "insertTableTemplate(",
+            "insertFigureTemplate(",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave D Web Studio control/symbol: {token}")
+
+        scripts = _extract_inline_scripts(self.html)
+        self.assertGreaterEqual(len(scripts), 1)
+        inline_js = "\n".join(scripts)
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const svgOutPath = process.argv[3];
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    selectionStart: 0,
+                    selectionEnd: 0,
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                    focus() { this.focused = true; },
+                    querySelector() { return null; }
+                };
+            }
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# Initial MD' }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'editor-stats': makeEl('editor-stats', 'span'),
+                'live-latex-input': makeEl('live-latex-input', 'textarea', { value: '\\documentclass{article}\n\\begin{document}\nHello\n\\end{document}' }),
+                'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                'latex-stats': makeEl('latex-stats', 'span'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '# Initial Word' }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                'docx-stats': makeEl('docx-stats', 'span'),
+                'studio-window-doc-title': makeEl('studio-window-doc-title', 'span'),
+                'desktop-breadcrumb-path': makeEl('desktop-breadcrumb-path', 'span'),
+                'cross-editor-template-select': makeEl('cross-editor-template-select', 'select'),
+                'dataset-select': makeEl('dataset-select', 'select', { value: 'financials' }),
+                'chart-type-select': makeEl('chart-type-select', 'select', { value: 'bar' }),
+                'chart-palette-select': makeEl('chart-palette-select', 'select', { value: 'tableau10' }),
+                'tableau-plot-container': makeEl('tableau-plot-container', 'div'),
+                'web-composer-grid-select': makeEl('web-composer-grid-select', 'select', { value: '2x2' }),
+                'web-composer-tray-status': makeEl('web-composer-tray-status', 'span'),
+                'web-composer-tray-chips': makeEl('web-composer-tray-chips', 'span'),
+                'web-cmd-palette-backdrop': makeEl('web-cmd-palette-backdrop', 'div'),
+                'web-cmd-input': makeEl('web-cmd-input', 'input'),
+                'web-cmd-list': makeEl('web-cmd-list', 'div'),
+                'detected-os-label': makeEl('detected-os-label', 'span'),
+                'smart-btn-icon': makeEl('smart-btn-icon', 'span'),
+                'smart-btn-text': makeEl('smart-btn-text', 'span'),
+                'smart-btn-sub': makeEl('smart-btn-sub', 'div'),
+                'smart-download-btn': makeEl('smart-download-btn', 'a'),
+                'terminal-cmd': makeEl('terminal-cmd', 'div'),
+                'copy-terminal-btn': makeEl('copy-terminal-btn', 'button'),
+                'mode-install-btn': makeEl('mode-install-btn', 'button'),
+                'mode-uninstall-btn': makeEl('mode-uninstall-btn', 'button'),
+                'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                'tab-latex': makeEl('tab-latex', 'div', { classes: ['studio-tab-content'] }),
+                'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content'] }),
+                'tab-datastudio': makeEl('tab-datastudio', 'div', { classes: ['studio-tab-content'] })
+            };
+
+            const storageMap = new Map();
+            const listeners = {};
+            const doc = {
+                documentElement: makeEl('html', 'html'),
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => makeEl('', tag),
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                    return [];
+                },
+                addEventListener: (evt, fn) => {
+                    listeners[evt] = listeners[evt] || [];
+                    listeners[evt].push(fn);
+                }
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                },
+                navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = (evt, fn) => {
+                listeners['win:' + evt] = listeners['win:' + evt] || [];
+                listeners['win:' + evt].push(fn);
+            };
+
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+            (listeners['win:DOMContentLoaded'] || []).forEach(fn => fn());
+
+            // 1. Verify all 5 template categories & all 35 templates apply cleanly across LaTeX, Markdown & Word
+            const expectedCategories = [
+                'Journals & Academic',
+                'Technical Writing & Manuals',
+                'Fiction & Screenwriting',
+                'Non-Fiction & Books',
+                'Professional & Correspondence'
+            ];
+            assert.deepStrictEqual(Array.from(sandbox.MULTIWRITER_TEMPLATE_CATEGORIES), expectedCategories);
+
+            const requiredTemplates = [
+                // Journals & Academic (13)
+                'academic_article', 'ieee_transactions', 'acm_conference', 'nature_springer',
+                'springer_lncs', 'journal_apa7', 'journal_elsevier', 'journal_plos',
+                'journal_oxford_bioinformatics', 'journal_cell_ajhg', 'journal_neurips_icml',
+                'beamer_presentation', 'phd_dissertation',
+                // Technical Writing & Manuals (5)
+                'tech_user_manual', 'tech_sop', 'tech_api_reference', 'tech_rfc_adr', 'tech_whitepaper',
+                // Fiction & Screenwriting (5)
+                'fiction_novel', 'fiction_short_story', 'fiction_novella', 'fiction_screenplay', 'fiction_stageplay',
+                // Non-Fiction & Books (5)
+                'nonfiction_book', 'nonfiction_memoir', 'nonfiction_case_study', 'nonfiction_grant_proposal', 'nonfiction_policy_brief',
+                // Professional & Correspondence (7)
+                'prof_academic_cv', 'prof_industry_resume', 'prof_cover_letter', 'prof_motivation_letter',
+                'prof_open_letter', 'prof_newsletter', 'prof_meeting_memo'
+            ];
+            assert.strictEqual(Object.keys(sandbox.MULTIWRITER_TEMPLATES).length, 35);
+
+            for (const tplId of requiredTemplates) {
+                const applied = sandbox.applyCrossEditorTemplate(tplId);
+                assert.ok(applied && applied.id === tplId, `Failed to apply template ${tplId}`);
+                assert.ok(expectedCategories.includes(applied.category), `Unknown category on ${tplId}`);
+                assert.ok(elements['live-markdown-input'].value.trim().length > 40, `Markdown empty for ${tplId}`);
+                assert.ok(elements['live-docx-input'].value.trim().length > 40, `Word empty for ${tplId}`);
+                assert.ok(elements['live-latex-input'].value.includes('\\documentclass'), `LaTeX missing \\documentclass for ${tplId}`);
+                assert.ok(elements['live-latex-input'].value.includes('\\begin{document}'), `LaTeX missing \\begin{document} for ${tplId}`);
+                assert.ok(elements['live-latex-input'].value.includes('\\end{document}'), `LaTeX missing \\end{document} for ${tplId}`);
+                assert.ok(elements['live-rendered-preview'].innerHTML.length > 20, `MD preview empty for ${tplId}`);
+                assert.ok(elements['live-latex-preview'].innerHTML.length > 20, `LaTeX preview empty for ${tplId}`);
+                assert.ok(elements['live-docx-preview'].innerHTML.length > 20, `Word preview empty for ${tplId}`);
+                assert.ok(!elements['live-rendered-preview'].innerHTML.includes('<script'), `XSS in MD preview for ${tplId}`);
+                assert.ok(!elements['live-latex-preview'].innerHTML.includes('<script'), `XSS in LaTeX preview for ${tplId}`);
+                assert.ok(!elements['live-docx-preview'].innerHTML.includes('<script'), `XSS in Word preview for ${tplId}`);
+            }
+
+            // Spot-check domain-specific signatures
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.journal_apa7.latex.includes('{apa7}'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.journal_elsevier.latex.includes('{elsarticle}'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.journal_plos.markdown.includes('Author Summary'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.journal_oxford_bioinformatics.markdown.includes('Motivation:'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.journal_cell_ajhg.markdown.includes('eTOC Blurb'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.fiction_screenplay.markdown.includes('FADE IN:'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.prof_academic_cv.markdown.includes('Curriculum Vitae'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.prof_industry_resume.markdown.includes('Professional Summary'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.prof_cover_letter.markdown.includes('Dear Hiring Committee'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.prof_motivation_letter.markdown.includes('Statement of Purpose'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.prof_open_letter.markdown.includes('FOR IMMEDIATE RELEASE'));
+            assert.ok(sandbox.MULTIWRITER_TEMPLATES.prof_newsletter.markdown.includes('Newsletter') || sandbox.MULTIWRITER_TEMPLATES.prof_newsletter.markdown.includes("Editor's Note"));
+
+            // Legacy alias compatibility & Command Palette execution
+            assert.strictEqual(sandbox.applyCrossEditorTemplate('ieee').id, 'ieee_transactions');
+            assert.strictEqual(sandbox.executeWebCommand('tpl-apa7'), true);
+            assert.ok(elements['live-latex-input'].value.includes('{apa7}'));
+            const tplMatches = sandbox.renderWebCommandPalette('Template Library');
+            assert.ok(tplMatches.length >= 1 && tplMatches[0].id === 'tpl-library-focus');
+
+            // 2. Verify all 7 LaTeX Table templates generate valid LaTeX + preview HTML
+            const tableIds = [
+                'booktabs', 'threeparttable', 'longtable', 'tabularx',
+                'sidewaystable', 'clinical_table1', 'comparison_matrix'
+            ];
+            for (const tid of tableIds) {
+                elements['live-latex-input'].value = '\\documentclass{article}\n\\begin{document}\n\\section{Tables}\n\\end{document}';
+                elements['live-latex-input'].selectionStart = 0;
+                const snippet = sandbox.insertTableTemplate(tid);
+                assert.strictEqual(snippet, sandbox.getLatexTableTemplate(tid));
+                assert.ok(snippet.includes('\\toprule') && snippet.includes('\\bottomrule'), `Table ${tid} missing booktabs rules`);
+                assert.ok(elements['live-latex-input'].value.includes(snippet), `Table ${tid} not inserted`);
+                assert.ok(
+                    elements['live-latex-input'].value.indexOf(snippet) < elements['live-latex-input'].value.indexOf('\\end{document}'),
+                    `Table ${tid} should insert before \\end{document}`
+                );
+                const prevHtml = elements['live-latex-preview'].innerHTML;
+                assert.ok(prevHtml.includes('<table') && prevHtml.includes('<thead>') && prevHtml.includes('<tbody>'), `Table ${tid} failed preview render`);
+                if (tid === 'threeparttable') {
+                    assert.ok(prevHtml.includes('latex-tablenotes'), 'ThreePartTable notes missing in preview');
+                }
+            }
+
+            // 3. Verify all 7 LaTeX Figure templates generate valid LaTeX + preview HTML
+            const figureIds = [
+                'single', '1x2', '1x3', '2x2',
+                'figure*', 'wrapfigure', 'sidewaysfigure'
+            ];
+            for (const fid of figureIds) {
+                elements['live-latex-input'].value = '\\documentclass{article}\n\\begin{document}\n\\section{Figures}\n\\end{document}';
+                elements['live-latex-input'].selectionStart = 0;
+                const snippet = sandbox.insertFigureTemplate(fid);
+                assert.strictEqual(snippet, sandbox.getLatexFigureTemplate(fid));
+                assert.ok(snippet.includes('\\includegraphics'), `Figure ${fid} missing \\includegraphics`);
+                assert.ok(snippet.includes('\\caption{') && snippet.includes('\\label{'), `Figure ${fid} missing caption/label`);
+                const prevHtml = elements['live-latex-preview'].innerHTML;
+                assert.ok(prevHtml.includes('class="latex-figure'), `Figure ${fid} failed preview render`);
+                if (fid === '1x2') assert.ok(prevHtml.includes('(a)') && prevHtml.includes('(b)'));
+                if (fid === '1x3') assert.ok(prevHtml.includes('(a)') && prevHtml.includes('(b)') && prevHtml.includes('(c)'));
+                if (fid === '2x2') assert.ok(prevHtml.includes('(a)') && prevHtml.includes('(b)') && prevHtml.includes('(c)') && prevHtml.includes('(d)'));
+            }
+
+            // 4. Verify Web Multi-Panel Composer mixes 4 heterogeneous charts (Bar + Scatter + Box + Heatmap) into A/B/C/D SVG
+            sandbox.clearWebComposerTray();
+            assert.strictEqual(sandbox.getWebComposerTray().length, 0);
+            const chartSequence = [
+                ['bar', 'tableau10', 'A'],
+                ['scatter', 'viridis', 'B'],
+                ['box', 'sunset', 'C'],
+                ['heatmap', 'emerald', 'D']
+            ];
+            for (const [ct, pal, expectedLbl] of chartSequence) {
+                elements['chart-type-select'].value = ct;
+                elements['chart-palette-select'].value = pal;
+                const added = sandbox.addWebChartToComposer();
+                assert.ok(added && added.label === expectedLbl && added.chartType === ct);
+            }
+            assert.strictEqual(sandbox.getWebComposerTray().length, 4);
+            assert.strictEqual(elements['web-composer-tray-status'].textContent, 'Tray: 4 panels');
+            assert.strictEqual(elements['web-composer-tray-chips'].children.length, 4);
+
+            // Verify 1x2 grid layout calculation as well as 2x2
+            const svg1x2 = sandbox.composeWebMultiPanelSvg('1x2');
+            assert.ok(svg1x2.includes('data-grid="2x2"') || svg1x2.includes('data-panel-count="4"'));
+
+            const compositeSvg = sandbox.composeWebMultiPanelSvg('2x2');
+            assert.ok(compositeSvg.includes('data-chart-type="multi-panel"'));
+            assert.ok(compositeSvg.includes('data-panel-count="4"'));
+            assert.ok(compositeSvg.includes('data-grid="2x2"'));
+            for (const badge of ['>A<', '>B<', '>C<', '>D<']) {
+                assert.ok(compositeSvg.includes(badge), `Composite SVG missing panel badge ${badge}`);
+            }
+            for (const chartTok of ['data-chart="bar"', 'data-chart="scatter"', 'data-chart="box"', 'data-chart="heatmap"']) {
+                assert.ok(compositeSvg.includes(chartTok), `Composite SVG missing heterogeneous chart ${chartTok}`);
+            }
+            assert.strictEqual(elements['tableau-plot-container'].innerHTML, compositeSvg);
+            fs.writeFileSync(svgOutPath, compositeSvg, 'utf8');
+
+            // Verify Clear resets tray and restores single chart view
+            assert.strictEqual(sandbox.clearWebComposerTray(), 0);
+            assert.strictEqual(sandbox.getWebComposerTray().length, 0);
+            assert.strictEqual(elements['web-composer-tray-status'].textContent, 'Tray: 0 panels');
+            assert.ok(!elements['tableau-plot-container'].innerHTML.includes('data-chart-type="multi-panel"'));
+
+            console.log('ALL_WAVED_WEB_TEMPLATES_AND_COMPOSER_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".svg", encoding="utf-8", delete=False) as svg_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            svg_path = svg_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, svg_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave D Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVED_WEB_TEMPLATES_AND_COMPOSER_CHECKS_PASSED", proc.stdout)
+
+            # Parse the generated 4-panel composite SVG as strict XML using Python's ElementTree
+            with open(svg_path, "r", encoding="utf-8") as svg_fh:
+                svg_text = svg_fh.read()
+            root = ET.fromstring(svg_text)
+            self.assertTrue(root.tag.endswith("svg"))
+            self.assertEqual(root.attrib.get("data-chart-type"), "multi-panel")
+            self.assertEqual(root.attrib.get("data-panel-count"), "4")
+            self.assertEqual(root.attrib.get("data-grid"), "2x2")
+            panel_groups = [el for el in root.iter() if el.attrib.get("class") == "composite-panel"]
+            self.assertEqual(len(panel_groups), 4)
+            self.assertEqual([g.attrib.get("data-panel-label") for g in panel_groups], ["A", "B", "C", "D"])
+            self.assertEqual(
+                [g.attrib.get("data-chart-type") for g in panel_groups],
+                ["bar", "scatter", "box", "heatmap"],
+            )
+        finally:
+            for p in (js_path, runner_path, svg_path):
                 if os.path.exists(p):
                     os.unlink(p)
 

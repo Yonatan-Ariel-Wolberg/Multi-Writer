@@ -1374,6 +1374,44 @@
             overflow: hidden;
         }
 
+        .composer-tray-bar {
+            background: var(--bg-surface-alt);
+            padding: 6px 12px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .composer-panel-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            background: var(--primary-soft);
+            color: var(--primary);
+            border: 1px solid var(--primary-border);
+        }
+
+        .template-library-select {
+            max-width: 230px;
+            font-size: 0.76rem;
+            padding: 3px 8px;
+        }
+
+        .latex-tablenotes {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 6px;
+            padding: 4px 8px;
+            border-left: 2px solid var(--border-highlight);
+            text-align: left;
+        }
+
         /* Tab 5: Corkboard View */
         .corkboard-grid {
             display: grid;
@@ -2289,6 +2327,54 @@
                     <div class="desktop-breadcrumb-bar">
                         <span class="desktop-breadcrumb-path" id="desktop-breadcrumb-path">The Quantum Horizon › Manuscript › Ch 1: Geneva Anomaly</span>
                         <div class="desktop-breadcrumb-actions">
+                            <select id="cross-editor-template-select" class="word-select template-library-select" aria-label="Cross-Editor Template Library" title="📚 Template Library — Apply across LaTeX, Markdown &amp; Word" onchange="if (this.value) { applyCrossEditorTemplate(this.value); }">
+                                <option value="">📚 Template Library ▾</option>
+                                <optgroup label="Journals &amp; Academic">
+                                    <option value="academic_article">Standard Article</option>
+                                    <option value="ieee_transactions">IEEE Transactions</option>
+                                    <option value="acm_conference">ACM Conference</option>
+                                    <option value="nature_springer">Nature / Springer</option>
+                                    <option value="springer_lncs">Springer LNCS</option>
+                                    <option value="journal_apa7">APA 7th Edition</option>
+                                    <option value="journal_elsevier">Elsevier (elsarticle)</option>
+                                    <option value="journal_plos">PLOS ONE / Genetics</option>
+                                    <option value="journal_oxford_bioinformatics">Oxford Bioinformatics</option>
+                                    <option value="journal_cell_ajhg">Cell Press / AJHG</option>
+                                    <option value="journal_neurips_icml">NeurIPS / ICML</option>
+                                    <option value="beamer_presentation">Beamer Slides Deck</option>
+                                    <option value="phd_dissertation">PhD Dissertation</option>
+                                </optgroup>
+                                <optgroup label="Technical Writing &amp; Manuals">
+                                    <option value="tech_user_manual">Software User Manual</option>
+                                    <option value="tech_sop">Standard Operating Procedure (SOP)</option>
+                                    <option value="tech_api_reference">API / SDK Reference</option>
+                                    <option value="tech_rfc_adr">Architecture RFC / ADR</option>
+                                    <option value="tech_whitepaper">Engineering Whitepaper</option>
+                                </optgroup>
+                                <optgroup label="Fiction &amp; Screenwriting">
+                                    <option value="fiction_novel">Novel Manuscript</option>
+                                    <option value="fiction_short_story">Short Story</option>
+                                    <option value="fiction_novella">Novella</option>
+                                    <option value="fiction_screenplay">Fountain Screenplay (FADE IN:)</option>
+                                    <option value="fiction_stageplay">Stageplay</option>
+                                </optgroup>
+                                <optgroup label="Non-Fiction &amp; Books">
+                                    <option value="nonfiction_book">Non-Fiction Book</option>
+                                    <option value="nonfiction_memoir">Memoir / Biography</option>
+                                    <option value="nonfiction_case_study">Case Study</option>
+                                    <option value="nonfiction_grant_proposal">Research Grant Proposal</option>
+                                    <option value="nonfiction_policy_brief">Policy Brief</option>
+                                </optgroup>
+                                <optgroup label="Professional &amp; Correspondence">
+                                    <option value="prof_academic_cv">Academic CV</option>
+                                    <option value="prof_industry_resume">Industry Résumé</option>
+                                    <option value="prof_cover_letter">Cover Letter</option>
+                                    <option value="prof_motivation_letter">Letter of Motivation / SoP</option>
+                                    <option value="prof_open_letter">Open Letter / Press Release</option>
+                                    <option value="prof_newsletter">Newsletter</option>
+                                    <option value="prof_meeting_memo">Executive Memo &amp; Minutes</option>
+                                </optgroup>
+                            </select>
                             <span style="font-size:0.72rem; color:var(--emerald); font-weight:600;" id="desktop-sync-pill">● 5-Way Synced</span>
                             <button type="button" class="studio-io-btn" onclick="syncPreviewEditorsFromActive()" title="Propagate active Markdown / LaTeX / Word text across all editors & viewers">⇄ Sync Views</button>
                         </div>
@@ -2362,6 +2448,26 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
+                        <select id="latex-table-template-select" class="word-select" aria-label="Insert LaTeX Table Template" title="Insert publication LaTeX Table template" onchange="if (this.value) { insertTableTemplate(this.value); this.value = ''; }">
+                            <option value="">▦ Table Template ▾</option>
+                            <option value="booktabs">Booktabs</option>
+                            <option value="threeparttable">ThreePartTable</option>
+                            <option value="longtable">Longtable</option>
+                            <option value="tabularx">TabularX</option>
+                            <option value="sidewaystable">SidewaysTable</option>
+                            <option value="clinical_table1">Clinical Table 1</option>
+                            <option value="comparison_matrix">Comparison Matrix</option>
+                        </select>
+                        <select id="latex-figure-template-select" class="word-select" aria-label="Insert LaTeX Figure Template" title="Insert publication LaTeX Figure template" onchange="if (this.value) { insertFigureTemplate(this.value); this.value = ''; }">
+                            <option value="">🖼️ Figure Template ▾</option>
+                            <option value="single">Single Figure</option>
+                            <option value="1x2">1×2 Subfigures</option>
+                            <option value="1x3">1×3 Subfigures</option>
+                            <option value="2x2">2×2 Subfigures</option>
+                            <option value="figure*">figure* Two-Column</option>
+                            <option value="wrapfigure">wrapfigure Inset</option>
+                            <option value="sidewaysfigure">sidewaysfigure Landscape</option>
+                        </select>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--emerald); color:#ffffff; border-color:var(--emerald);" onclick="autoCorrectLatexTable()">⚡ Auto-Correct Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary-light);" onclick="transferLatexToMarkdown()">📝 Send to Markdown</button>
                         <span style="font-size:0.78rem; color:var(--emerald); margin-left:auto; font-weight:600;">✓ Diagnostics: 0 Errors (40+ Packages)</span>
@@ -2584,6 +2690,20 @@ This document outlines the operational deployment of our air-gapped quantum tele
                                     </select>
                                 </div>
                                 <span style="font-size:0.78rem; color:var(--primary); margin-left:auto;">Vector SVG</span>
+                            </div>
+                            <div class="composer-tray-bar" id="web-composer-tray-bar" role="group" aria-label="Multi-Panel Figure Composer">
+                                <button type="button" class="copy-btn" style="padding:3px 9px; font-size:0.76rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary);" onclick="addWebChartToComposer()" title="Add current chart to the multi-panel figure composer tray">➕ Add Chart to Composite</button>
+                                <select id="web-composer-grid-select" class="word-select" style="font-size:0.76rem; padding:3px 6px;" aria-label="Multi-Panel Grid Layout">
+                                    <option value="1x2">1×2 Grid</option>
+                                    <option value="2x2" selected>2×2 Grid</option>
+                                    <option value="1x3">1×3 Strip</option>
+                                    <option value="2x1">2×1 Stacked</option>
+                                    <option value="auto">Auto Grid</option>
+                                </select>
+                                <button type="button" class="copy-btn" style="padding:3px 9px; font-size:0.76rem; background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.42); color:var(--emerald); font-weight:600;" onclick="composeWebMultiPanelSvg()" title="Compose tray charts into one live A/B/C/D multi-panel SVG">🧩 Compose Multi-Panel (A/B/C/D)</button>
+                                <button type="button" class="copy-btn" style="padding:3px 8px; font-size:0.76rem;" onclick="clearWebComposerTray()" title="Clear composite tray and restore single chart">Clear</button>
+                                <span id="web-composer-tray-status" style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">Tray: 0 panels</span>
+                                <span id="web-composer-tray-chips" style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;"></span>
                             </div>
                             <div class="plotter-canvas" id="tableau-plot-container">
                                 <!-- Dynamic SVG chart rendered here -->
@@ -4047,6 +4167,12 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             syncImportedDatasetOption("");
             const sel = document.getElementById("dataset-select");
             if (sel) sel.value = "financials";
+            if (typeof webComposerPanels !== "undefined" && Array.isArray(webComposerPanels)) {
+                webComposerPanels.length = 0;
+                if (typeof updateWebComposerTrayUi === "function") updateWebComposerTrayUi();
+            }
+            const tplSel = document.getElementById("cross-editor-template-select");
+            if (tplSel) tplSel.value = "";
             updateLivePreview();
             updateLiveLatexPreview();
             updateLiveDocxPreview();
@@ -4498,7 +4624,27 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             { id: "io-open", cat: "File", label: "Open Local File from Disk (.md/.tex/.csv/.json)", run: () => openLocalDiskFile() },
             { id: "io-save", cat: "File", label: "Save Active Tab to Local Disk", run: () => saveActiveTabToDisk() },
             { id: "io-export-docx", cat: "Export", label: "Export Genuine Microsoft Word (.docx)", run: () => exportWordDocxToDisk() },
-            { id: "io-reset-demo", cat: "Reset", label: "Reset Demo Content to Defaults", run: () => resetPlaygroundState() }
+            { id: "io-reset-demo", cat: "Reset", label: "Reset Demo Content to Defaults", run: () => resetPlaygroundState() },
+            { id: "tpl-library-focus", cat: "Templates", label: "📚 Template Library — Browse 35 Cross-Editor Templates", run: () => { showStudioTab("editor"); const sel = document.getElementById("cross-editor-template-select"); if (sel && typeof sel.focus === "function") sel.focus(); showStudioToast("Template Library", "Choose from 35 templates across 5 categories in the Template Library dropdown."); } },
+            { id: "tpl-apa7", cat: "Templates", label: "Apply Template: APA 7th Edition (Journals)", run: () => applyCrossEditorTemplate("journal_apa7") },
+            { id: "tpl-elsevier", cat: "Templates", label: "Apply Template: Elsevier elsarticle (Journals)", run: () => applyCrossEditorTemplate("journal_elsevier") },
+            { id: "tpl-plos", cat: "Templates", label: "Apply Template: PLOS ONE / Genetics (Journals)", run: () => applyCrossEditorTemplate("journal_plos") },
+            { id: "tpl-oxford", cat: "Templates", label: "Apply Template: Oxford Bioinformatics (Journals)", run: () => applyCrossEditorTemplate("journal_oxford_bioinformatics") },
+            { id: "tpl-cell", cat: "Templates", label: "Apply Template: Cell Press / AJHG (Journals)", run: () => applyCrossEditorTemplate("journal_cell_ajhg") },
+            { id: "tpl-neurips", cat: "Templates", label: "Apply Template: NeurIPS / ICML (Journals)", run: () => applyCrossEditorTemplate("journal_neurips_icml") },
+            { id: "tpl-manual", cat: "Templates", label: "Apply Template: Software User Manual (Technical)", run: () => applyCrossEditorTemplate("tech_user_manual") },
+            { id: "tpl-sop", cat: "Templates", label: "Apply Template: Standard Operating Procedure / SOP (Technical)", run: () => applyCrossEditorTemplate("tech_sop") },
+            { id: "tpl-rfc", cat: "Templates", label: "Apply Template: Architecture RFC / ADR (Technical)", run: () => applyCrossEditorTemplate("tech_rfc_adr") },
+            { id: "tpl-screenplay", cat: "Templates", label: "Apply Template: Fountain Screenplay (Fiction)", run: () => applyCrossEditorTemplate("fiction_screenplay") },
+            { id: "tpl-grant", cat: "Templates", label: "Apply Template: Research Grant Proposal (Non-Fiction)", run: () => applyCrossEditorTemplate("nonfiction_grant_proposal") },
+            { id: "tpl-cv", cat: "Templates", label: "Apply Template: Academic CV (Professional)", run: () => applyCrossEditorTemplate("prof_academic_cv") },
+            { id: "tpl-resume", cat: "Templates", label: "Apply Template: Industry Résumé (Professional)", run: () => applyCrossEditorTemplate("prof_industry_resume") },
+            { id: "tpl-cover", cat: "Templates", label: "Apply Template: Cover Letter (Professional)", run: () => applyCrossEditorTemplate("prof_cover_letter") },
+            { id: "tpl-motivation", cat: "Templates", label: "Apply Template: Letter of Motivation / SoP (Professional)", run: () => applyCrossEditorTemplate("prof_motivation_letter") },
+            { id: "tpl-openletter", cat: "Templates", label: "Apply Template: Open Letter / Press Release (Professional)", run: () => applyCrossEditorTemplate("prof_open_letter") },
+            { id: "tpl-newsletter", cat: "Templates", label: "Apply Template: Newsletter (Professional)", run: () => applyCrossEditorTemplate("prof_newsletter") },
+            { id: "ds-composer-add", cat: "Data", label: "Multi-Panel Composer: Add Chart to Composite", run: () => { showStudioTab("datastudio"); addWebChartToComposer(); } },
+            { id: "ds-composer-compose", cat: "Data", label: "Multi-Panel Composer: Render Composite (A/B/C/D)", run: () => { showStudioTab("datastudio"); composeWebMultiPanelSvg(); } }
         ];
 
         let webCmdFiltered = WEB_COMMAND_PALETTE_ITEMS.slice();
@@ -4874,7 +5020,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     return stashMath(`<span class="math-inline">${renderMathSafely(p1, false)}</span>`);
                 });
 
-            // 2. Stash LaTeX tabular environments with every caption & cell strictly escaped
+            // 2. Stash LaTeX tabular / tabularx / longtable / sidewaystable / threeparttable environments (XSS-safe)
             const tableTokens = [];
             const stashTable = (tableHtml) => {
                 const token = `@@MWLXTAB${tableTokens.length}@@`;
@@ -4882,30 +5028,69 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 return token;
             };
 
-            body = body.replace(/\\begin\{table\*?\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{table\*?\}/g, (match, inner) => {
-                const tabMatch = inner.match(/\\begin\{tabular\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabular\}/);
+            const buildLatexTablePreviewHtml = (tabbody, caption, notesText, envTag) => {
+                let cleanBody = String(tabbody || "")
+                    .replace(/\\caption(?:\[[^\]]*\])?\{[^}]*\}\s*(?:\\label\{[^}]*\})?\s*(?:\\\\)?/g, "")
+                    .replace(/\\label\{[^}]*\}\s*(?:\\\\)?/g, "")
+                    .replace(/\\cmidrule(?:\([^)]*\))?\{[^}]*\}/g, "")
+                    .replace(/\\(toprule|midrule|bottomrule|hline|endfirsthead|endhead|endfoot|endlastfoot)/g, "")
+                    .replace(/\\multicolumn\{\d+\}\{[^}]*\}\{([^}]*)\}/g, "$1")
+                    .replace(/\\tnote\{([^}]*)\}/g, "[$1]")
+                    .replace(/%[^\n]*/g, "")
+                    .trim();
+                const rows = cleanBody
+                    .split("\\\\")
+                    .map((r) => r.trim())
+                    .filter((r) => r.length > 0 && r.includes("&"));
+                if (rows.length === 0) return "";
+                const badge = envTag ? ` <span style="font-size:0.72rem; font-weight:600; color:var(--primary); background:var(--primary-soft); padding:1px 6px; border-radius:4px;">${escapeHtml(envTag)}</span>` : "";
+                const capHtml = caption
+                    ? `<p style="font-size:0.85rem; font-weight:700; color:var(--text-strong); margin-bottom:6px; text-align:center;">Table: ${escapeHtml(caption)}${badge}</p>`
+                    : (badge ? `<p style="font-size:0.8rem; margin-bottom:6px; text-align:center;">${badge}</p>` : "");
+                let tableHtml = `<div class="latex-table-wrap" style="margin:16px 0; overflow-x:auto;">${capHtml}<table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:center; border-top:2px solid var(--border-highlight); border-bottom:2px solid var(--border-highlight);">`;
+                const headerCells = rows[0].split("&").map((c) => `<th style="padding:8px 12px; border-bottom:1px solid var(--border-highlight); color:var(--text-strong);">${escapeHtml(c.trim())}</th>`).join("");
+                tableHtml += `<thead><tr>${headerCells}</tr></thead><tbody>`;
+                for (let i = 1; i < rows.length; i++) {
+                    const dataCells = rows[i].split("&").map((c) => `<td style="padding:8px 12px; border-bottom:1px solid var(--border); color:var(--text-main);">${escapeHtml(c.trim())}</td>`).join("");
+                    tableHtml += `<tr>${dataCells}</tr>`;
+                }
+                tableHtml += `</tbody></table>`;
+                if (notesText && notesText.trim()) {
+                    const cleanedNotes = notesText
+                        .replace(/\\item\[([^\]]*)\]/g, "[$1] ")
+                        .replace(/\\item/g, "• ")
+                        .replace(/\\small|\\footnotesize/g, "")
+                        .trim();
+                    tableHtml += `<div class="latex-tablenotes">${escapeHtml(cleanedNotes)}</div>`;
+                }
+                tableHtml += `</div>`;
+                return tableHtml;
+            };
+
+            body = body.replace(/\\begin\{(table\*?|sidewaystable\*?)\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{\1\}/g, (match, envName, inner) => {
+                const tabMatch = inner.match(/\\begin\{tabular\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabular\}/)
+                    || inner.match(/\\begin\{tabularx\}\s*\{[^}]+\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabularx\}/);
                 if (!tabMatch) return match;
                 const capMatch = inner.match(/\\caption(?:\[[^\]]*\])?\{([^}]+)\}/);
                 const caption = capMatch ? capMatch[1] : "";
-                const tabbody = tabMatch[2];
-                const cleanBody = tabbody.replace(/\\(toprule|midrule|bottomrule|hline)/g, '').trim();
-                const rows = cleanBody.split('\\\\').filter(r => r.trim().length > 0);
-                if (rows.length === 0) return '';
-                const capHtml = caption
-                    ? `<p style="font-size:0.85rem; font-weight:700; color:var(--text-strong); margin-bottom:6px; text-align:center;">Table: ${escapeHtml(caption)}</p>`
-                    : '';
-                let tableHtml = `<div style="margin:16px 0; overflow-x:auto;">${capHtml}<table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:center; border-top:2px solid var(--border-highlight); border-bottom:2px solid var(--border-highlight);">`;
-                const headerCells = rows[0].split('&').map(c => `<th style="padding:8px 12px; border-bottom:1px solid var(--border-highlight); color:var(--text-strong);">${escapeHtml(c.trim())}</th>`).join('');
-                tableHtml += `<thead><tr>${headerCells}</tr></thead><tbody>`;
-                for (let i = 1; i < rows.length; i++) {
-                    const dataCells = rows[i].split('&').map(c => `<td style="padding:8px 12px; border-bottom:1px solid var(--border); color:var(--text-main);">${escapeHtml(c.trim())}</td>`).join('');
-                    tableHtml += `<tr>${dataCells}</tr>`;
-                }
-                tableHtml += `</tbody></table></div>`;
-                return stashTable(tableHtml);
+                const notesMatch = inner.match(/\\begin\{tablenotes\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{tablenotes\}/);
+                const notesText = notesMatch ? notesMatch[1] : "";
+                const envTag = envName.startsWith("sideways") ? "Landscape" : (notesMatch ? "ThreePartTable" : (inner.includes("\\begin{tabularx}") ? "TabularX" : ""));
+                const built = buildLatexTablePreviewHtml(tabMatch[2], caption, notesText, envTag);
+                return built ? stashTable(built) : match;
             });
 
-            // 2b. Stash Overleaf figure & subcaption composite subfigure environments (XSS-safe + parent/child caption isolation)
+            body = body.replace(/\\begin\{longtable\}(?:\[[^\]]*\])?\s*\{([^}]+)\}([\s\S]*?)\\end\{longtable\}/g, (match, _colSpec, inner) => {
+                const capMatch = inner.match(/\\caption(?:\[[^\]]*\])?\{([^}]+)\}/);
+                const caption = capMatch ? capMatch[1] : "Multi-Page Longtable";
+                // Keep firsthead + body rows, avoiding duplicated \endhead headers
+                let pruned = inner.replace(/\\endfirsthead[\s\S]*?\\endhead/, "");
+                pruned = pruned.replace(/\\endfoot[\s\S]*?\\endlastfoot/, "");
+                const built = buildLatexTablePreviewHtml(pruned, caption, "", "Longtable");
+                return built ? stashTable(built) : match;
+            });
+
+            // 2b. Stash Overleaf figure, figure*, sidewaysfigure, wrapfigure & subcaption composite environments (XSS-safe + parent/child caption isolation)
             const figureTokens = [];
             const stashFigure = (figHtml) => {
                 const token = `@@MWLXFIG${figureTokens.length}@@`;
@@ -4913,7 +5098,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 return token;
             };
 
-            body = body.replace(/\\begin\{figure\*?\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{figure\*?\}/g, (match, figBody) => {
+            body = body.replace(/\\begin\{(figure\*?|sidewaysfigure\*?|wrapfigure)\}(?:\[[^\]]*\])?(?:\{[^}]*\}\{[^}]*\})?([\s\S]*?)\\end\{\1\}/g, (match, envName, figBody) => {
                 const subfigs = [];
                 const subfigRegex = /\\begin\{subfigure\*?\}(?:\[[^\]]*\])?\{([^}]+)\}([\s\S]*?)\\end\{subfigure\*?\}/g;
                 let subMatch;
@@ -4959,9 +5144,13 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 const imgM = parentOnly.match(/\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/);
                 const imgFile = imgM ? imgM[1].trim() : "figure.png";
                 const parentLblBadge = parentLabel ? ` <code style="font-size:0.74rem; color:var(--text-subtle);">[${escapeHtml(parentLabel)}]</code>` : '';
-                const figHtml = `<figure class="latex-figure" style="margin:16px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-surface-alt); text-align:center;">` +
+                const envBadgeMap = { "figure*": "Two-Column", "wrapfigure": "Wrapfigure Inset", "sidewaysfigure": "Landscape", "sidewaysfigure*": "Landscape" };
+                const envBadge = envBadgeMap[envName]
+                    ? ` <span style="font-size:0.72rem; font-weight:600; color:var(--primary); background:var(--primary-soft); padding:1px 6px; border-radius:4px;">${escapeHtml(envBadgeMap[envName])}</span>`
+                    : '';
+                const figHtml = `<figure class="latex-figure" data-fig-env="${escapeHtml(envName)}" style="margin:16px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-surface-alt); text-align:center;">` +
                     `<div style="padding:20px 10px; background:var(--bg-canvas); border:1px dashed var(--border-highlight); border-radius:6px; font-family:'Consolas',monospace; font-size:0.82rem; color:var(--primary-light);">🖼️ ${escapeHtml(imgFile)}</div>` +
-                    `<figcaption style="margin-top:8px; font-size:0.85rem; font-weight:700; color:var(--text-strong);">Figure: ${escapeHtml(parentCaption || imgFile)}${parentLblBadge}</figcaption>` +
+                    `<figcaption style="margin-top:8px; font-size:0.85rem; font-weight:700; color:var(--text-strong);">Figure: ${escapeHtml(parentCaption || imgFile)}${envBadge}${parentLblBadge}</figcaption>` +
                     `</figure>`;
                 return stashFigure(figHtml);
             });
@@ -5266,11 +5455,1509 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
 \\end{document}`
         };
 
+        // 1b. Cross-Editor Template Library (35 Templates across All 5 Categories — Markdown, Word & LaTeX)
+        const MULTIWRITER_TEMPLATE_CATEGORIES = [
+            "Journals & Academic",
+            "Technical Writing & Manuals",
+            "Fiction & Screenwriting",
+            "Non-Fiction & Books",
+            "Professional & Correspondence"
+        ];
+
+        const MULTIWRITER_TEMPLATE_ALIASES = {
+            article: "academic_article",
+            nature: "nature_springer",
+            ieee: "ieee_transactions",
+            acm: "acm_conference",
+            dissertation: "phd_dissertation",
+            beamer: "beamer_presentation"
+        };
+
+        const MULTIWRITER_TEMPLATES = {
+            // === 1. Journals & Academic (13) ===
+            academic_article: {
+                id: "academic_article",
+                name: "Standard Article",
+                category: "Journals & Academic",
+                description: "Clean scholarly manuscript with abstract, equations, and booktabs table.",
+                markdown: `# Thermodynamics of Quantum Singularities\n\n**Authors:** A. Researcher, B. Collaborator\n\n## Abstract\n\nWe present a reproducible analytical framework for boundary-value equilibrium across coupled physical systems.\n\n## 1. Introduction\n\nAs established in theoretical literature [@hawking1974], the equilibrium temperature obeys:\n$$T = \\frac{\\hbar c^3}{8\\pi G M k_B}$$\n\n## 2. Benchmark Results\n\n| Model | Accuracy | Error Rate |\n| :--- | :---: | :---: |\n| Classical | 82.4% | 17.6% |\n| Proposed | 98.9% | 1.1% |\n\n## 3. Discussion\n\nThe proposed formulation improves numerical stability while maintaining full reproducibility.`,
+                latex: latexTemplates.article
+            },
+            ieee_transactions: {
+                id: "ieee_transactions",
+                name: "IEEE Transactions",
+                category: "Journals & Academic",
+                description: "Two-column IEEEtran journal manuscript with abstract, index terms, and architecture section.",
+                markdown: `# Air-Gapped Cryptographic Vault Synchronization Over Local IPC\n\n**Author:** Engineering Author, Senior Member, IEEE\n\n## Abstract\n\nThis paper demonstrates an air-gapped cryptographic synchronization architecture operating strictly without external network dependencies.\n\n**Index Terms:** Air-gapped systems, authenticated encryption, local IPC, reproducibility.\n\n## I. System Architecture\n\nThe message integrity protocol guarantees zero side-channel leaks:\n$$\\text{Tag} = \\text{HMAC-SHA256}(K_{enc}, IV \\parallel C)$$\n\n## II. Experimental Evaluation\n\n| Protocol | Throughput (MB/s) | Overhead (%) |\n| :--- | :---: | :---: |\n| Baseline IPC | 412.0 | 0.0 |\n| Verified Vault IPC | 398.4 | 3.3 |`,
+                latex: latexTemplates.ieee
+            },
+            acm_conference: {
+                id: "acm_conference",
+                name: "ACM Conference",
+                category: "Journals & Academic",
+                description: "ACM SIGPLAN/SIGCHI conference submission with CCS concepts and artifact evaluation.",
+                markdown: `# Multi-Writer: Deterministic Document Compilation Engine\n\n**Author:** Systems Research Group\n\n## Abstract\n\nWe present a local-first authoring engine unifying Markdown, Overleaf-compatible LaTeX, and native OpenXML Word output.\n\n**CCS Concepts:** Software and its engineering; Document preparation.\n\n## 1. Introduction\n\nModern scientific authoring frequently fragments across disconnected tools. Our architecture bridges prose, math, and tables deterministically.\n\n## 2. Evaluation\n\n| Engine | Cold Start (ms) | Parity Score |\n| :--- | :---: | :---: |\n| Legacy Toolchain | 2,450 | 89.2% |\n| Multi-Writer | 185 | 99.6% |`,
+                latex: latexTemplates.acm
+            },
+            nature_springer: {
+                id: "nature_springer",
+                name: "Nature / Springer",
+                category: "Journals & Academic",
+                description: "Nature Portfolio / Springer research manuscript with Main, Results, Methods, and Data Availability.",
+                markdown: `# Observation of Topological Invariance in Acoustic Metamaterials\n\n**Authors:** E. Rostova, M. Vance\n\n## Abstract\n\nWe report experimental verification of topological boundary states protected by acoustic inversion symmetry across modular phononic lattices.\n\n## Main & Results\n\nThe dispersion relation satisfies the Dirac Hamiltonian:\n$$H(k) = v_D (\\sigma_x k_x + \\sigma_y k_y) + m \\sigma_z$$\n\n## Methods\n\nSamples were fabricated via precision lithography and measured under controlled thermal isolation.\n\n## Data Availability\n\nAll processed datasets and analysis notebooks are archived in the accompanying repository.`,
+                latex: latexTemplates.nature
+            },
+            springer_lncs: {
+                id: "springer_lncs",
+                name: "Springer LNCS",
+                category: "Journals & Academic",
+                description: "Lecture Notes in Computer Science (llncs) conference paper with keywords and running heads.",
+                markdown: `# Verifiable Offline Pipelines for Reproducible Scientific Publishing\n\n**Authors:** First Author, Second Author\n\n## Abstract\n\nWe formalize a deterministic compilation pipeline for mixed Markdown and LaTeX corpora with cryptographic integrity checks.\n\n**Keywords:** Reproducible research, LNCS, Document AST, Verification.\n\n## 1. Introduction\n\nReproducibility requires both executable code and bit-exact manuscript assembly.\n\n## 2. Results\n\n| Benchmark Suite | Pass Rate | Latency (ms) |\n| :--- | :---: | :---: |\n| AST Roundtrip | 100.0% | 14.2 |\n| Table Parity | 100.0% | 9.8 |`,
+                latex: `\\documentclass[runningheads]{llncs}
+\\usepackage{amsmath,amssymb}
+\\usepackage{booktabs}
+\\usepackage{graphicx}
+
+\\title{Verifiable Offline Pipelines for Reproducible Scientific Publishing}
+\\titlerunning{Verifiable Offline Publishing}
+\\author{First Author\\inst{1} \\and Second Author\\inst{1}}
+\\institute{Department of Computer Science, Research University}
+
+\\begin{document}
+\\maketitle
+
+\\begin{abstract}
+We formalize a deterministic compilation pipeline for mixed Markdown and LaTeX corpora with cryptographic integrity checks.
+\\keywords{Reproducible research \\and Document AST \\and Verification.}
+\\end{abstract}
+
+\\section{Introduction}
+Reproducibility requires both executable code and bit-exact manuscript assembly.
+
+\\section{Results}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{LNCS Pipeline Verification Benchmarks}
+  \\begin{tabular}{lcc}
+    \\toprule
+    Benchmark Suite & Pass Rate & Latency (ms) \\\\
+    \\midrule
+    AST Roundtrip & 100.0\\% & 14.2 \\\\
+    Table Parity & 100.0\\% & 9.8 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            journal_apa7: {
+                id: "journal_apa7",
+                name: "APA 7th Edition",
+                category: "Journals & Academic",
+                description: "APA 7th edition manuscript with running head, structured Method, Results, and Discussion.",
+                markdown: `# Cognitive Load and Writing Fluency in Local-First Authoring Studios\n\n**Running head:** COGNITIVE LOAD IN LOCAL-FIRST STUDIOS\n\n**Author Note:** Department of Behavioral and Computational Sciences.\n\n## Abstract\n\nThis study examines how minimalist interface chrome influences sustained writing fluency and revision accuracy across graduate researchers (*N* = 120).\n\n*Keywords:* APA 7th, cognitive load, academic writing, interface design\n\n## Method\n\n### Participants\n\nOne hundred twenty participants completed counterbalanced drafting tasks across minimalist and full-chrome workspace modes.\n\n### Measures\n\nSustained output (words per 30-minute block) and revision error rates were recorded offline.\n\n## Results\n\n| Condition | Mean Words | SD | Error Rate (%) |\n| :--- | :---: | :---: | :---: |\n| Full Chrome | 612.4 | 84.1 | 4.8 |\n| Minimalist Chrome | 748.9 | 76.5 | 2.1 |\n\n## Discussion\n\nProgressive disclosure significantly reduced extraneous cognitive load without sacrificing access to advanced formatting tools.`,
+                latex: `\\documentclass[man,12pt]{apa7}
+\\usepackage[utf8]{inputenc}
+\\usepackage{booktabs}
+\\usepackage{amsmath}
+
+\\title{Cognitive Load and Writing Fluency in Local-First Authoring Studios}
+\\shorttitle{COGNITIVE LOAD IN LOCAL-FIRST STUDIOS}
+\\author{Research Author}
+\\affiliation{Department of Behavioral and Computational Sciences}
+
+\\abstract{This study examines how minimalist interface chrome influences sustained writing fluency and revision accuracy across graduate researchers (N = 120).}
+\\keywords{APA 7th, cognitive load, academic writing, interface design}
+
+\\begin{document}
+\\maketitle
+
+\\section{Method}
+\\subsection{Participants}
+One hundred twenty participants completed counterbalanced drafting tasks across minimalist and full-chrome workspace modes.
+
+\\section{Results}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Drafting Fluency Across Workspace Modes}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Condition & Mean Words & SD & Error Rate (\\%) \\\\
+    \\midrule
+    Full Chrome & 612.4 & 84.1 & 4.8 \\\\
+    Minimalist Chrome & 748.9 & 76.5 & 2.1 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section{Discussion}
+Progressive disclosure reduced extraneous cognitive load while preserving full scholarly formatting parity.
+
+\\end{document}`
+            },
+            journal_elsevier: {
+                id: "journal_elsevier",
+                name: "Elsevier (elsarticle)",
+                category: "Journals & Academic",
+                description: "Elsevier elsarticle manuscript with Highlights, Graphical Abstract placeholder, and Keywords.",
+                markdown: `# Multi-Modal Feature Calibration for Structured Scientific Datasets\n\n**Journal:** Elsevier Preprint (` + "`elsarticle`" + `)\n\n## Highlights\n\n- Introduces a calibrated ensemble framework for imbalanced tabular benchmarks.\n- Eliminates covariate-shift drift with closed-form prior adjustment.\n- Provides deterministic air-gapped verification across three cohorts.\n\n## Abstract\n\nStructured biomedical datasets exhibit pronounced heterogeneity across acquisition sites. We evaluate a calibrated scoring model that maintains precision across domains.\n\n**Keywords:** Elsevier, calibration, reproducibility, ensemble modeling\n\n## 1. Introduction\n\nCross-site generalization remains a central bottleneck in translational data science.\n\n## 2. Materials and Methods\n\nCalibration error is evaluated via Expected Calibration Error (ECE) and Brier Score:\n$$\\text{BS} = \\frac{1}{N}\\sum_{i=1}^{N}(p_i - y_i)^2$$\n\n## 3. Results\n\n| Cohort | AUROC | Brier Score | ECE |\n| :--- | :---: | :---: | :---: |\n| Validation A | 0.942 | 0.048 | 0.019 |\n| External B | 0.918 | 0.061 | 0.024 |`,
+                latex: `\\documentclass[preprint,12pt]{elsarticle}
+\\usepackage{amsmath,amssymb}
+\\usepackage{booktabs}
+\\usepackage{graphicx}
+
+\\journal{Journal of Biomedical Informatics}
+
+\\begin{document}
+\\begin{frontmatter}
+
+\\title{Multi-Modal Feature Calibration for Structured Scientific Datasets}
+\\author[inst1]{Corresponding Author}
+\\affiliation[inst1]{organization={Division of Computational Sciences}, city={Johannesburg}, country={South Africa}}
+
+\\begin{abstract}
+Structured biomedical datasets exhibit pronounced heterogeneity across acquisition sites. We evaluate a calibrated scoring model that maintains precision across domains.
+\\end{abstract}
+
+\\begin{highlights}
+\\item Introduces a calibrated ensemble framework for imbalanced tabular benchmarks.
+\\item Eliminates covariate-shift drift with closed-form prior adjustment.
+\\item Provides deterministic air-gapped verification across three cohorts.
+\\end{highlights}
+
+\\begin{keyword}
+calibration \\sep reproducibility \\sep ensemble modeling
+\\end{keyword}
+
+\\end{frontmatter}
+
+\\section{Introduction}
+Cross-site generalization remains a central bottleneck in translational data science.
+
+\\section{Materials and Methods}
+Calibration quality is quantified via the Brier Score:
+\\begin{equation}
+  \\text{BS} = \\frac{1}{N}\\sum_{i=1}^{N}(p_i - y_i)^2
+\\end{equation}
+
+\\section{Results}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Cross-Cohort Calibration Performance}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Cohort & AUROC & Brier Score & ECE \\\\
+    \\midrule
+    Validation A & 0.942 & 0.048 & 0.019 \\\\
+    External B & 0.918 & 0.061 & 0.024 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            journal_plos: {
+                id: "journal_plos",
+                name: "PLOS ONE / Genetics",
+                category: "Journals & Academic",
+                description: "PLOS manuscript with Author Summary, Materials and Methods, Results, and Supporting Information.",
+                markdown: `# Open-Source Ensemble Calling for Exome Structural Variants\n\n**Target Journal:** PLOS Computational Biology / PLOS ONE\n\n## Abstract\n\nAccurate detection of rare structural variants from capture-based sequencing requires reconciling divergent statistical callers without inflating false positives.\n\n## Author Summary\n\nIn plain language, combining multiple complementary algorithms—and filtering candidates using transparent quality criteria—doubles diagnostic precision while preserving sensitivity.\n\n## Introduction\n\nCapture-based exome panels introduce uneven coverage profiles that challenge single-algorithm detectors.\n\n## Materials and Methods\n\nAll experiments were executed in pinned software containers with deterministic random seeds.\n\n## Results\n\n| Strategy | Recall (%) | Precision (%) | F1 Score |\n| :--- | :---: | :---: | :---: |\n| Single Caller Best | 79.2 | 64.5 | 0.711 |\n| Consensus Ensemble | 91.4 | 88.7 | 0.900 |\n\n## Supporting Information\n\n- **S1 Table.** Per-sample quality control metrics.`,
+                latex: `\\documentclass[10pt,letterpaper]{article}
+\\usepackage[top=0.85in,left=1.25in,footskip=0.75in]{geometry}
+\\usepackage{amsmath,amssymb,booktabs,graphicx}
+
+\\title{Open-Source Ensemble Calling for Exome Structural Variants}
+\\author{First Author$^{1*}$, Senior Author$^{1}$}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Abstract}
+Accurate detection of rare structural variants from capture-based sequencing requires reconciling divergent statistical callers without inflating false positives.
+
+\\section*{Author Summary}
+Combining complementary algorithms with transparent quality calibration improves diagnostic precision while preserving high sensitivity.
+
+\\section{Introduction}
+Capture-based exome panels introduce uneven coverage profiles that challenge single-algorithm detectors.
+
+\\section{Materials and Methods}
+All experiments were executed in pinned software containers with deterministic random seeds.
+
+\\section{Results}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{PLOS Benchmark Summary}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Strategy & Recall (\\%) & Precision (\\%) & F1 Score \\\\
+    \\midrule
+    Single Caller Best & 79.2 & 64.5 & 0.711 \\\\
+    Consensus Ensemble & 91.4 & 88.7 & 0.900 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section*{Supporting Information}
+S1 Table: Per-sample quality control metrics.
+
+\\end{document}`
+            },
+            journal_oxford_bioinformatics: {
+                id: "journal_oxford_bioinformatics",
+                name: "Oxford Bioinformatics",
+                category: "Journals & Academic",
+                description: "Oxford Bioinformatics structured Application Note (Motivation, Results, Availability, Contact).",
+                markdown: `# CNV-Combiner: Reproducible Multi-Caller Exome CNV Prioritization\n\n**Category:** Genome Analysis · Application Note (Oxford Bioinformatics)\n\n## Abstract\n\n**Motivation:** Individual exome copy number variation (CNV) callers suffer from high false-discovery rates and poor cross-cohort portability.\n\n**Results:** We present a modular Nextflow DSL2 workflow integrating multi-caller geometric consensus, cohort-internal allele frequency filtering, and calibrated gradient-boosted prioritization.\n\n**Availability and Implementation:** Source code and container definitions are released under the MIT license.\n\n**Contact:** author@institution.edu\n\n**Supplementary Information:** Supplementary tables and validation logs are available online.\n\n## 1. Introduction\n\nExome sequencing remains the primary clinical assay in resource-constrained genomics centres.\n\n## 2. Implementation & Benchmarks\n\n| Metric | Baseline | CNV-Combiner |\n| :--- | :---: | :---: |\n| Probe-Level F1 | 0.72 | 0.91 |\n| Runtime / Sample (min) | 18.4 | 6.2 |`,
+                latex: `\\documentclass[10pt,twocolumn]{article}
+\\usepackage[margin=0.75in]{geometry}
+\\usepackage{amsmath,amssymb,booktabs,graphicx}
+
+\\title{CNV-Combiner: Reproducible Multi-Caller Exome CNV Prioritization}
+\\author{A. Bioinformatician$^{1*}$ and B. Geneticist$^{1}$}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Abstract}
+\\textbf{Motivation:} Individual exome copy number variation (CNV) callers suffer from high false-discovery rates and poor cross-cohort portability.
+
+\\textbf{Results:} We present a modular workflow integrating multi-caller consensus, internal allele frequency filtering, and calibrated machine-learning prioritization.
+
+\\textbf{Availability and Implementation:} Source code and pinned container definitions are freely available under an MIT license.
+
+\\textbf{Contact:} author@institution.edu
+
+\\section{Introduction}
+Exome sequencing remains the primary clinical assay in resource-constrained genomics centres.
+
+\\section{Implementation}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Oxford Bioinformatics Application Note Benchmarks}
+  \\begin{tabular}{lcc}
+    \\toprule
+    Metric & Baseline & Proposed \\\\
+    \\midrule
+    Probe-Level F1 & 0.72 & 0.91 \\\\
+    Runtime / Sample (min) & 18.4 & 6.2 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            journal_cell_ajhg: {
+                id: "journal_cell_ajhg",
+                name: "Cell Press / AJHG",
+                category: "Journals & Academic",
+                description: "Cell Press / American Journal of Human Genetics format with eTOC Blurb, Summary, and Subjects & Methods.",
+                markdown: `# Equitable Clinical CNV Interpretation Across Underrepresented Pediatric Cohorts\n\n**Journal:** The American Journal of Human Genetics (Cell Press)\n\n## eTOC Blurb\n\nCohort-internal frequency calibration removes population-database ascertainment bias and uncovers previously missed pathogenic exome CNVs in pediatric developmental cohorts.\n\n## Summary\n\nReference population CNV catalogues underrepresent African ancestry, causing benign ancestral polymorphisms to mimic rare pathogenic events. Here we validate a cohort-internal allele frequency and consensus prioritization strategy.\n\n## Introduction\n\nDiagnostic exome sequencing yields clinically actionable structural variants when appropriately calibrated.\n\n## Subjects and Methods\n\nAll analyses were conducted under institutional ethics oversight using pseudonymized cohort identifiers.\n\n## Results\n\n| Cohort Tier | Candidate Calls / Proband | Confirmed Pathogenic (%) |\n| :--- | :---: | :---: |\n| Unfiltered Consensus | 42.6 | 14.1 |\n| Calibrated Prioritization | 3.4 | 82.5 |\n\n## Data and Code Availability\n\nWorkflow containers and anonymized summary statistics are deposited under controlled access.`,
+                latex: `\\documentclass[11pt]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{amsmath,amssymb,booktabs,graphicx}
+
+\\title{Equitable Clinical CNV Interpretation Across Underrepresented Pediatric Cohorts}
+\\author{First Author$^{1}$, Senior Author$^{1*}$}
+\\date{Division of Human Genetics}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Summary}
+Reference population CNV catalogues underrepresent African ancestry, causing benign ancestral polymorphisms to mimic rare pathogenic events. We validate a cohort-internal allele frequency and consensus prioritization strategy.
+
+\\section{Introduction}
+Diagnostic exome sequencing yields clinically actionable structural variants when appropriately calibrated.
+
+\\section{Subjects and Methods}
+All analyses were conducted under institutional ethics oversight using pseudonymized cohort identifiers.
+
+\\section{Results}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{AJHG Clinical Prioritization Summary}
+  \\begin{tabular}{lcc}
+    \\toprule
+    Cohort Tier & Calls / Proband & Confirmed (\\%) \\\\
+    \\midrule
+    Unfiltered Consensus & 42.6 & 14.1 \\\\
+    Calibrated Prioritization & 3.4 & 82.5 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section*{Data and Code Availability}
+Workflow definitions and anonymized summary tables are archived in open repositories.
+
+\\end{document}`
+            },
+            journal_neurips_icml: {
+                id: "journal_neurips_icml",
+                name: "NeurIPS / ICML",
+                category: "Journals & Academic",
+                description: "Machine learning conference submission with Problem Formulation, Ablations, Limitations, and Broader Impact.",
+                markdown: `# Prior-Shift-Resilient Gradient Boosting Under Severe Class Imbalance\n\n**Venue:** NeurIPS / ICML Conference Submission\n\n## Abstract\n\nExpectation-maximization prior-shift estimators can collapse toward zero prevalence when deployed on ultra-rare biomedical targets. We derive a bounded damping update with provable stability.\n\n## 1. Problem Formulation\n\nGiven calibrated source posteriors $p_S(y=1\\mid x)$, target posteriors follow:\n$$p_T(y=1\\mid x) = \\frac{\\frac{\\pi_T}{\\pi_S} p_S(y=1\\mid x)}{\\frac{\\pi_T}{\\pi_S} p_S(y=1\\mid x) + \\frac{1-\\pi_T}{1-\\pi_S} (1 - p_S(y=1\\mid x))}$$\n\n## 2. Experiments & Ablations\n\n| Estimator | Target ECE | Collapse Rate (%) |\n| :--- | :---: | :---: |\n| Unbounded EM | 0.142 | 28.0 |\n| Damped Prior-Guard | 0.021 | 0.0 |\n\n## 3. Limitations & Broader Impact\n\nEstimator bounds require specifying a domain-plausible prevalence floor during clinical deployment.`,
+                latex: `\\documentclass[10pt]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{amsmath,amssymb,booktabs,graphicx}
+
+\\title{Prior-Shift-Resilient Gradient Boosting Under Severe Class Imbalance}
+\\author{Anonymous Authors}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\begin{abstract}
+Expectation-maximization prior-shift estimators can collapse toward zero prevalence under severe class imbalance. We derive a bounded damping update with provable stability.
+\\end{abstract}
+
+\\section{Problem Formulation}
+Given source posteriors $p_S(y=1\\mid x)$, the shifted target posterior satisfies:
+\\begin{equation}
+  p_T(y=1\\mid x) = \\frac{r \\cdot p_S(y=1\\mid x)}{r \\cdot p_S(y=1\\mid x) + (1 - p_S(y=1\\mid x))}
+\\end{equation}
+
+\\section{Experiments and Ablations}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Prior-Shift Calibration Ablation Study}
+  \\begin{tabular}{lcc}
+    \\toprule
+    Estimator & Target ECE & Collapse Rate (\\%) \\\\
+    \\midrule
+    Unbounded EM & 0.142 & 28.0 \\\\
+    Damped Prior-Guard & 0.021 & 0.0 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section{Limitations}
+Estimator bounds require specifying a domain-plausible prevalence floor during deployment.
+
+\\end{document}`
+            },
+            beamer_presentation: {
+                id: "beamer_presentation",
+                name: "Beamer Slides Deck",
+                category: "Journals & Academic",
+                description: "Academic slide deck in Beamer (Madrid theme) with slide-paginated Markdown/Word equivalent.",
+                markdown: `# Multi-Writer Architecture\n\n**Offline Academic Studio** · Slide 1: Title\n\n---pagebreak---\n\n## Slide 2: Core Pillars\n\n- **100% Air-Gapped Security:** Zero telemetry and deterministic local execution.\n- **Overleaf LaTeX Parity:** Instant KaTeX preview, booktabs tables, and subfigures.\n- **Vector Analytics:** Multi-panel SVG figure composition directly from spreadsheets.\n\n---pagebreak---\n\n## Slide 3: Key Metrics\n\n| Dimension | Metric |\n| :--- | :--- |\n| Outbound Network | 0 Bytes |\n| Format Parity | Markdown · LaTeX · Word |`,
+                latex: latexTemplates.beamer
+            },
+            phd_dissertation: {
+                id: "phd_dissertation",
+                name: "PhD Dissertation",
+                category: "Journals & Academic",
+                description: "Full doctoral thesis scaffold with chapters, equations, declaration, and abstract.",
+                markdown: `# Quantum Information Dynamics in Gravitational Horizons\n\n**Doctoral Dissertation** · Department of Mathematical Physics\n\n## Abstract\n\nThis thesis investigates information-theoretic bounds across curved spacetime horizons using reproducible computational proofs.\n\n---pagebreak---\n\n## Chapter 1: Foundations of Horizon Thermodynamics\n\n### 1.1 The Bekenstein-Hawking Entropy\n\n$$S_{BH} = \\frac{k_B c^3 A}{4 G \\hbar}$$\n\n### 1.2 Research Objectives\n\n1. Formulate numerically stable discretization schemes.\n2. Benchmark convergence across three independent datasets.\n3. Deliver open-source, self-contained verification artifacts.`,
+                latex: latexTemplates.dissertation
+            },
+
+            // === 2. Technical Writing & Manuals (5) ===
+            tech_user_manual: {
+                id: "tech_user_manual",
+                name: "Software User Manual",
+                category: "Technical Writing & Manuals",
+                description: "End-user product manual with installation, core workflows, shortcuts, and troubleshooting.",
+                markdown: `# Product User Manual\n\n**Edition:** Release Manual · **Audience:** End Users & Administrators\n\n## 1. Getting Started\n\n### System Requirements\n\n| Platform | Minimum OS | Storage |\n| :--- | :--- | :---: |\n| Windows | Windows 10 (64-bit) | 350 MB |\n| macOS | macOS 13+ (Ventura) | 350 MB |\n| Linux | Ubuntu 22.04 / Fedora 39 | 300 MB |\n\n## 2. Core Workflows\n\n1. Open the Workspace Selector and choose a project template.\n2. Draft in Markdown, LaTeX, or Word with real-time synchronization.\n3. Export verified deliverables via **File → Export**.\n\n## 3. Troubleshooting\n\n- **Checksums fail:** Re-download the official installer and verify against SHA256SUMS.txt.\n- **Missing fonts:** Enable the bundled fallback renderer in Preferences.`,
+                latex: `\\documentclass[11pt,a4paper]{report}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs,hyperref}
+
+\\title{Software User Manual}
+\\author{Documentation Engineering Team}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+\\tableofcontents
+
+\\chapter{Getting Started}
+\\section{System Requirements}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Supported Operating Systems}
+  \\begin{tabular}{llc}
+    \\toprule
+    Platform & Minimum OS & Storage \\\\
+    \\midrule
+    Windows & Windows 10 (64-bit) & 350 MB \\\\
+    macOS & macOS 13+ (Ventura) & 350 MB \\\\
+    Linux & Ubuntu 22.04 LTS & 300 MB \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\chapter{Core Workflows}
+\\section{Exporting Deliverables}
+Use the synchronized export menu to produce PDF, Word, and archival backup bundles.
+
+\\end{document}`
+            },
+            tech_sop: {
+                id: "tech_sop",
+                name: "Standard Operating Procedure (SOP)",
+                category: "Technical Writing & Manuals",
+                description: "Controlled quality-assurance SOP with Document Control table, Roles, Procedure, and Revision Log.",
+                markdown: `# Standard Operating Procedure: Air-Gapped Artifact Verification\n\n| Field | Value |\n| :--- | :--- |\n| **SOP ID** | SOP-QA-042 |\n| **Effective Date** | 2026-01-15 |\n| **Owner** | Quality Engineering |\n| **Review Cycle** | Annual |\n\n## 1. Purpose\n\nDefine mandatory pre-release verification steps ensuring every distributed archive is cryptographically authenticated.\n\n## 2. Scope\n\nApplies to all desktop builds, data bundles, and clinical analysis containers.\n\n## 3. Step-by-Step Procedure\n\n1. Generate SHA-256 digests for every release artifact.\n2. Execute automated unit and regression test suites in an isolated environment.\n3. Archive signed verification logs alongside the release manifest.\n\n## 4. Revision History\n\n| Version | Date | Author | Summary |\n| :--- | :--- | :--- | :--- |\n| 1.0 | 2026-01-15 | QA Lead | Initial controlled release |`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Standard Operating Procedure: Air-Gapped Artifact Verification (SOP-QA-042)}
+\\author{Quality Engineering}
+\\date{Effective: 2026-01-15}
+
+\\begin{document}
+\\maketitle
+
+\\section{Document Control}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{SOP Control Metadata}
+  \\begin{tabular}{ll}
+    \\toprule
+    Field & Value \\\\
+    \\midrule
+    SOP ID & SOP-QA-042 \\\\
+    Owner & Quality Engineering \\\\
+    Review Cycle & Annual \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section{Purpose and Scope}
+This SOP defines mandatory pre-release cryptographic verification steps across all builds and analytical archives.
+
+\\section{Procedure}
+Verify SHA-256 digests, run isolated regression checks, and retain immutable audit logs.
+
+\\end{document}`
+            },
+            tech_api_reference: {
+                id: "tech_api_reference",
+                name: "API / SDK Reference",
+                category: "Technical Writing & Manuals",
+                description: "Developer API reference with authentication, endpoints matrix, payloads, and error codes.",
+                markdown: `# Document Engine SDK & API Reference\n\n**Base Path:** ` + "`/api/v1`" + ` · **Protocol:** Local IPC / JSON-RPC\n\n## 1. Authentication\n\nAll local requests require a per-session bearer token bound to ` + "`127.0.0.1`" + `.\n\n## 2. Endpoints Matrix\n\n| Method | Endpoint | Description | Idempotent |\n| :--- | :--- | :--- | :---: |\n| ` + "`GET`" + ` | ` + "`/projects`" + ` | List local workspace projects | Yes |\n| ` + "`POST`" + ` | ` + "`/projects/compile`" + ` | Trigger deterministic build | No |\n| ` + "`GET`" + ` | ` + "`/health`" + ` | Inspect engine status | Yes |\n\n## 3. Error Codes\n\n| Code | Meaning | Remediation |\n| :--- | :--- | :--- |\n| 400 | Malformed Payload | Validate JSON schema fields |\n| 409 | Lock Conflict | Release active project lock |`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Document Engine SDK \\& API Reference}
+\\author{Platform Engineering}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\section{Authentication}
+All local requests require a per-session bearer token bound strictly to loopback IPC.
+
+\\section{Endpoint Specification}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Core API Endpoints}
+  \\begin{tabular}{lllc}
+    \\toprule
+    Method & Endpoint & Description & Idempotent \\\\
+    \\midrule
+    GET & /projects & List local workspace projects & Yes \\\\
+    POST & /projects/compile & Trigger deterministic build & No \\\\
+    GET & /health & Inspect engine status & Yes \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section{Error Handling}
+Clients must inspect structured status codes and never retry non-idempotent writes without verifying lock state.
+
+\\end{document}`
+            },
+            tech_rfc_adr: {
+                id: "tech_rfc_adr",
+                name: "Architecture RFC / ADR",
+                category: "Technical Writing & Manuals",
+                description: "Architecture Decision Record (ADR) / RFC with Context, Considered Options matrix, and Consequences.",
+                markdown: `# ADR-014: Unified Cross-Editor Document Synchronization\n\n- **Status:** Accepted\n- **Date:** 2026-03-01\n- **Deciders:** Core Architecture Group\n\n## 1. Context\n\nUsers frequently author prose in Markdown, equations in LaTeX, and collaborator reviews in Word (.docx). Manual copy-pasting causes silent drift.\n\n## 2. Considered Options\n\n| Option | Fidelity | Offline Ready | Maintenance Cost |\n| :--- | :---: | :---: | :---: |\n| External Cloud Converter | Medium | No | High |\n| Canonical AST Bridge | High | Yes | Low |\n\n## 3. Decision Outcome\n\nAdopt the **Canonical AST Bridge** with deterministic round-trip validation and zero outbound network calls.\n\n## 4. Consequences\n\n- **Positive:** 100% air-gap compliance and verifiable diff parity.\n- **Trade-off:** Custom macros require explicit fallback mapping.`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{ADR-014: Unified Cross-Editor Document Synchronization}
+\\author{Core Architecture Group}
+\\date{Status: Accepted}
+
+\\begin{document}
+\\maketitle
+
+\\section{Context}
+Authors work simultaneously across Markdown, LaTeX, and Word views. Manual conversion introduces drift and broken citations.
+
+\\section{Considered Options}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Architectural Trade-Off Matrix}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Option & Fidelity & Offline Ready & Maintenance \\\\
+    \\midrule
+    External Cloud Converter & Medium & No & High \\\\
+    Canonical AST Bridge & High & Yes & Low \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section{Decision Outcome}
+Adopt the Canonical AST Bridge with deterministic round-trip tests and zero network calls.
+
+\\end{document}`
+            },
+            tech_whitepaper: {
+                id: "tech_whitepaper",
+                name: "Engineering Whitepaper",
+                category: "Technical Writing & Manuals",
+                description: "Technical whitepaper with Executive Summary, Architecture Overview, Security Posture, and Benchmarks.",
+                markdown: `# Zero-Telemetry Local-First Publishing Systems\n\n**Technical Whitepaper** · Systems Security & Reliability\n\n## Executive Summary\n\nRegulated research laboratories and enterprise engineering teams require modern writing tools that never transmit confidential manuscripts to external servers.\n\n## 1. Threat Model & Air-Gap Design\n\nAll document rendering, statistical plotting, and local AI inference execute strictly inside user-controlled boundaries.\n\n## 2. Performance Benchmarks\n\n| Workload | Memory (MB) | Build Time (s) |\n| :--- | :---: | :---: |\n| 100-Page Technical Manual | 94 | 1.8 |\n| 380-Page Doctoral Thesis | 162 | 4.9 |\n\n## 3. Deployment Roadmap\n\nOrganizations can deploy verified offline bundles with automated SHA-256 checksum pinning.`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs,amsmath}
+
+\\title{Zero-Telemetry Local-First Publishing Systems}
+\\author{Systems Security \\& Reliability Group}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Executive Summary}
+Regulated research laboratories require modern writing environments that never transmit confidential manuscripts to third-party servers.
+
+\\section{Air-Gap Architecture}
+Rendering, data analytics, and local inference execute strictly inside verified local boundaries with zero outbound sockets.
+
+\\section{Performance Benchmarks}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Whitepaper Compilation Benchmarks}
+  \\begin{tabular}{lcc}
+    \\toprule
+    Workload & Memory (MB) & Build Time (s) \\\\
+    \\midrule
+    100-Page Technical Manual & 94 & 1.8 \\\\
+    380-Page Doctoral Thesis & 162 & 4.9 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+
+            // === 3. Fiction & Screenwriting (5) ===
+            fiction_novel: {
+                id: "fiction_novel",
+                name: "Novel Manuscript",
+                category: "Fiction & Screenwriting",
+                description: "Multi-chapter novel manuscript with Part header, Chapter opener, and scene break rhythm.",
+                markdown: `# The Meridian Archive\n\n*A Novel by Author Name*\n\n---pagebreak---\n\n## Part I: The Quiet Signal\n\n### Chapter 1: Lanterns on the Pier\n\nSalt fog clung to the iron pilings long after the ferry bell fell silent. Clara folded the weather-stained chart into her coat pocket and checked the compass housing once more.\n\n"You are twenty minutes early," a voice called from the boathouse threshold.\n\n"Only if the tide keeps its promise," Clara replied.\n\n* * *\n\nInside the chartroom, brass calipers rested beside an unopened ledger dated forty winters earlier.`,
+                latex: `\\documentclass[12pt,oneside]{book}
+\\usepackage[margin=1.25in]{geometry}
+\\usepackage{setspace}
+\\onehalfspacing
+
+\\title{The Meridian Archive}
+\\author{Author Name}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\part{The Quiet Signal}
+\\chapter{Lanterns on the Pier}
+
+Salt fog clung to the iron pilings long after the ferry bell fell silent. Clara folded the weather-stained chart into her coat pocket and checked the compass housing once more.
+
+\`\`You are twenty minutes early,'' a voice called from the boathouse threshold.
+
+\`\`Only if the tide keeps its promise,'' Clara replied.
+
+\\begin{center}*\\quad *\\quad *\\end{center}
+
+Inside the chartroom, brass calipers rested beside an unopened ledger dated forty winters earlier.
+
+\\end{document}`
+            },
+            fiction_short_story: {
+                id: "fiction_short_story",
+                name: "Short Story",
+                category: "Fiction & Screenwriting",
+                description: "Standard Shunn-style short fiction manuscript header with word count and narrative scene.",
+                markdown: `# Clockwork Rain\n\n**By:** Author Name · **Approx. Word Count:** 2,400 words\n\nThe watchmaker kept seven clocks tuned to cities that no longer appeared on railway timetables. Every Thursday at dusk, when the rain drummed against the leaded transom, he wound the smallest brass escapement first.\n\n"Does it ever lose a second?" his apprentice asked.\n\n"Only when someone forgets why they set it," the watchmaker said, adjusting his loupe.`,
+                latex: `\\documentclass[12pt]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{setspace}
+\\doublespacing
+
+\\title{Clockwork Rain}
+\\author{Author Name}
+\\date{Approx. 2,400 words}
+
+\\begin{document}
+\\maketitle
+
+The watchmaker kept seven clocks tuned to cities that no longer appeared on railway timetables. Every Thursday at dusk, when the rain drummed against the leaded transom, he wound the smallest brass escapement first.
+
+\`\`Does it ever lose a second?'' his apprentice asked.
+
+\`\`Only when someone forgets why they set it,'' the watchmaker said, adjusting his loupe.
+
+\\end{document}`
+            },
+            fiction_novella: {
+                id: "fiction_novella",
+                name: "Novella",
+                category: "Fiction & Screenwriting",
+                description: "Structured novella manuscript with Prologue and compact chapter divisions.",
+                markdown: `# Winter at Observatory Seven\n\n*A Novella*\n\n## Prologue\n\nThe radio telescope turned three degrees eastward before the snowstorm cut the valley road.\n\n---pagebreak---\n\n## Chapter 1: First Bearing\n\nBy morning the anemometer had frozen solid, leaving only the steady hum of the basement generators and a printout curled across the telemetry desk.\n\n## Chapter 2: The Second Shift\n\nNadia pinned the spectrum strip beside last winter's calibration trace; the two peaks aligned to the fourth decimal place.`,
+                latex: `\\documentclass[12pt]{report}
+\\usepackage[margin=1.1in]{geometry}
+
+\\title{Winter at Observatory Seven}
+\\author{Author Name}
+\\date{A Novella}
+
+\\begin{document}
+\\maketitle
+
+\\chapter*{Prologue}
+The radio telescope turned three degrees eastward before the snowstorm cut the valley road.
+
+\\chapter{First Bearing}
+By morning the anemometer had frozen solid, leaving only the steady hum of the basement generators and a printout curled across the telemetry desk.
+
+\\chapter{The Second Shift}
+Nadia pinned the spectrum strip beside last winter's calibration trace; the two peaks aligned to the fourth decimal place.
+
+\\end{document}`
+            },
+            fiction_screenplay: {
+                id: "fiction_screenplay",
+                name: "Fountain Screenplay (FADE IN:)",
+                category: "Fiction & Screenwriting",
+                description: "Industry-standard Fountain screenplay format with FADE IN:, sluglines, dialogue, and transitions.",
+                markdown: `Title: THE SILENT RELAY\nCredit: Written by\nAuthor: Screenwriter Name\n\nFADE IN:\n\nINT. OBSERVATORY CONTROL ROOM - NIGHT\n\nRain streaks across tall glass panels. Monitors cast soft amber light over stacks of punched telemetry tape.\n\nDR. MAYA LIN (40s), sharp-eyed and exhausted, leans over an oscilloscope.\n\nMAYA\n(quietly)\nTell me that is atmospheric noise.\n\nSAM (30s) taps a fresh calibration key. The waveform locks steady.\n\nSAM\nAtmospheric noise does not repeat in prime intervals.\n\nCUT TO:\n\nEXT. ANTENNA RIDGE - CONTINUOUS\n\nFloodlights illuminate the massive dish rotating slowly into the storm.\n\nFADE OUT.`,
+                latex: `\\documentclass[12pt]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{courier}
+\\renewcommand{\\familydefault}{\\ttdefault}
+
+\\title{THE SILENT RELAY}
+\\author{Written by Screenwriter Name}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\noindent FADE IN:
+
+\\vspace{1em}
+\\noindent\\textbf{INT. OBSERVATORY CONTROL ROOM - NIGHT}
+
+Rain streaks across tall glass panels. Monitors cast soft amber light over stacks of punched telemetry tape.
+
+\\begin{quote}
+\\textbf{MAYA} \\\\
+\\textit{(quietly)} \\\\
+Tell me that is atmospheric noise.
+\\end{quote}
+
+\\begin{quote}
+\\textbf{SAM} \\\\
+Atmospheric noise does not repeat in prime intervals.
+\\end{quote}
+
+\\begin{flushright}CUT TO:\\end{flushright}
+
+\\noindent\\textbf{EXT. ANTENNA RIDGE - CONTINUOUS}
+
+Floodlights illuminate the dish rotating into the storm.
+
+\\begin{flushright}FADE OUT.\\end{flushright}
+
+\\end{document}`
+            },
+            fiction_stageplay: {
+                id: "fiction_stageplay",
+                name: "Stageplay",
+                category: "Fiction & Screenwriting",
+                description: "Theatrical stageplay with Dramatis Personae, Setting, Act I / Scene 1, and stage directions.",
+                markdown: `# THE GLASS HARBOR\n\n*A Play in Two Acts*\n\n## Characters\n\n- **ELENA:** An archivist in her fifties.\n- **TOMAS:** A harbor surveyor in his thirties.\n\n## Setting\n\nA timber-framed municipal map room overlooking a foggy coastal quay.\n\n## ACT I, SCENE 1\n\n*(Lights rise on a long drafting table piled with rolled linen charts. ELENA uncovers a brass lamp. TOMAS enters, shaking rain from his cap.)*\n\n**TOMAS:** The east breakwater shifted another six inches during the equinox tide.\n\n**ELENA:** *(without looking up)* Then draw it where the sea actually stands, not where the council wishes it stood.\n\n*(Blackout.)*`,
+                latex: `\\documentclass[12pt]{article}
+\\usepackage[margin=1in]{geometry}
+
+\\title{THE GLASS HARBOR}
+\\author{A Play in Two Acts}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Characters}
+\\textbf{ELENA:} An archivist in her fifties. \\\\
+\\textbf{TOMAS:} A harbor surveyor in his thirties.
+
+\\section*{Act I, Scene 1}
+\\textit{(Lights rise on a drafting table piled with linen charts. TOMAS enters from stage left.)}
+
+\\textbf{TOMAS:} The east breakwater shifted another six inches during the equinox tide.
+
+\\textbf{ELENA:} \\textit{(without looking up)} Then draw it where the sea actually stands, not where the council wishes it stood.
+
+\\begin{center}\\textit{(Blackout.)}\\end{center}
+
+\\end{document}`
+            },
+
+            // === 4. Non-Fiction & Books (5) ===
+            nonfiction_book: {
+                id: "nonfiction_book",
+                name: "Non-Fiction Book",
+                category: "Non-Fiction & Books",
+                description: "Trade or scholarly non-fiction book with Preface, thesis chapter, and Key Takeaways.",
+                markdown: `# Instruments of Precision: How Measurement Shaped Modern Science\n\n## Preface\n\nEvery scientific revolution begins not merely with a bold theory, but with an instrument capable of testing it.\n\n---pagebreak---\n\n## Chapter 1: Standards in the Workshop\n\nBefore interchangeable tolerances transformed manufacturing, skilled artisans relied on bespoke gauges that could not travel between cities.\n\n> "Standardization is the quiet grammar of empirical consensus."\n\n### Key Takeaways\n\n- Shared reference artifacts unlock collaborative verification.\n- Transparent uncertainty bounds matter as much as point measurements.`,
+                latex: `\\documentclass[11pt]{book}
+\\usepackage[margin=1.1in]{geometry}
+
+\\title{Instruments of Precision: How Measurement Shaped Modern Science}
+\\author{Author Name}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\chapter*{Preface}
+Every scientific revolution begins not merely with a bold theory, but with an instrument capable of testing it.
+
+\\chapter{Standards in the Workshop}
+Before interchangeable tolerances transformed manufacturing, skilled artisans relied on bespoke gauges that could not travel between cities.
+
+\\section{Key Takeaways}
+Shared reference artifacts unlock collaborative verification and transparent uncertainty reporting.
+
+\\end{document}`
+            },
+            nonfiction_memoir: {
+                id: "nonfiction_memoir",
+                name: "Memoir / Biography",
+                category: "Non-Fiction & Books",
+                description: "Personal memoir or biography layout with Author's Note, Chapter 1, and Chronology table.",
+                markdown: `# Notebooks from the Highveld\n\n*A Memoir*\n\n## Author's Note\n\nThis narrative draws upon field diaries, family correspondence, and public archives assembled over two decades.\n\n## Chapter 1: Red Dust and Radio Dials\n\nOn summer evenings before the thunderstorms broke, my grandfather tuned his shortwave receiver across three continents, logging call signs in neat blue ink.\n\n## Chronology\n\n| Year | Milestone |\n| :--- | :--- |\n| 1998 | First community library card |\n| 2012 | First laboratory apprenticeship |`,
+                latex: `\\documentclass[11pt]{book}
+\\usepackage[margin=1.15in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Notebooks from the Highveld}
+\\author{Author Name}
+\\date{A Memoir}
+
+\\begin{document}
+\\maketitle
+
+\\chapter*{Author's Note}
+This narrative draws upon field diaries, family correspondence, and public archives assembled over two decades.
+
+\\chapter{Red Dust and Radio Dials}
+On summer evenings before the thunderstorms broke, my grandfather tuned his shortwave receiver across three continents, logging call signs in neat blue ink.
+
+\\end{document}`
+            },
+            nonfiction_case_study: {
+                id: "nonfiction_case_study",
+                name: "Case Study",
+                category: "Non-Fiction & Books",
+                description: "Analytical case study with Executive Summary, Challenge, Intervention, and Quantitative Outcomes.",
+                markdown: `# Case Study: Reducing Diagnostic Turnaround in Regional Genomics\n\n## Executive Summary\n\nBy deploying containerized local workflows, a regional clinical laboratory cut variant-review turnaround time by 58% while maintaining strict data sovereignty.\n\n## 1. Organizational Challenge\n\nManual spreadsheet curation introduced version conflicts and delayed multidisciplinary review sign-offs.\n\n## 2. Intervention\n\nStandardized automated QC quarantine, deterministic archiving, and structured reporting templates.\n\n## 3. Quantitative Outcomes\n\n| KPI | Before | After | Change |\n| :--- | :---: | :---: | :---: |\n| Median Turnaround (Days) | 14.5 | 6.1 | -57.9% |\n| Audit Discrepancies | 11 | 0 | -100% |`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Case Study: Reducing Diagnostic Turnaround in Regional Genomics}
+\\author{Clinical Operations Analysis}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\section{Executive Summary}
+By deploying containerized local workflows, a regional clinical laboratory reduced variant-review turnaround time by 58\\% under strict local data governance.
+
+\\section{Quantitative Outcomes}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Pre- and Post-Intervention Performance}
+  \\begin{tabular}{lccc}
+    \\toprule
+    KPI & Before & After & Change \\\\
+    \\midrule
+    Median Turnaround (Days) & 14.5 & 6.1 & -57.9\\% \\\\
+    Audit Discrepancies & 11 & 0 & -100\\% \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            nonfiction_grant_proposal: {
+                id: "nonfiction_grant_proposal",
+                name: "Research Grant Proposal",
+                category: "Non-Fiction & Books",
+                description: "Competitive grant proposal with Specific Aims, Innovation, Timeline, and Budget Justification table.",
+                markdown: `# Research Grant Proposal: Open-Source Diagnostic Genomics Infrastructure\n\n**Principal Investigator:** Dr. Lead Investigator · **Duration:** 36 Months\n\n## 1. Project Summary\n\nThis proposal develops open, reproducible computational infrastructure for equitable rare-disease variant discovery in low- and middle-income clinical settings.\n\n## 2. Specific Aims\n\n- **Aim 1:** Benchmark multi-algorithm consensus accuracy across diverse ancestry cohorts.\n- **Aim 2:** Deploy air-gapped clinical decision-support tooling with automated QC.\n- **Aim 3:** Train 40 regional bioinformatics fellows through open curricula.\n\n## 3. Budget Summary\n\n| Category | Year 1 (USD) | Year 2 (USD) | Year 3 (USD) |\n| :--- | :---: | :---: | :---: |\n| Personnel & Fellowships | 95,000 | 98,000 | 101,000 |\n| Local HPC Compute | 35,000 | 12,000 | 12,000 |\n| Open Dissemination | 8,000 | 10,000 | 12,000 |`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Research Grant Proposal: Open-Source Diagnostic Genomics Infrastructure}
+\\author{Principal Investigator}
+\\date{36-Month Funding Proposal}
+
+\\begin{document}
+\\maketitle
+
+\\section{Project Summary}
+This proposal develops open, reproducible computational infrastructure for equitable rare-disease variant discovery in clinical settings.
+
+\\section{Specific Aims}
+Aim 1 benchmarks multi-algorithm accuracy; Aim 2 deploys air-gapped clinical reporting; Aim 3 expands regional fellowship capacity.
+
+\\section{Budget Justification}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Three-Year Budget Allocation (USD)}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Category & Year 1 & Year 2 & Year 3 \\\\
+    \\midrule
+    Personnel & 95,000 & 98,000 & 101,000 \\\\
+    Local HPC Compute & 35,000 & 12,000 & 12,000 \\\\
+    Dissemination & 8,000 & 10,000 & 12,000 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            nonfiction_policy_brief: {
+                id: "nonfiction_policy_brief",
+                name: "Policy Brief",
+                category: "Non-Fiction & Books",
+                description: "Decision-maker policy brief with Key Messages, Evidence Synthesis, Options Matrix, and Recommendations.",
+                markdown: `# Policy Brief: National Standards for Health Data Sovereignty\n\n**Prepared for:** Parliamentary Portfolio Committee on Health & Science\n\n## Key Messages\n\n- Local processing prevents cross-border exposure of sensitive genomic records.\n- Open-source audit logs lower compliance costs for public hospital laboratories.\n\n## 1. Policy Context\n\nExpanding clinical sequencing programmes require enforceable technical safeguards aligned with statutory privacy protections.\n\n## 2. Policy Options Comparison\n\n| Option | Sovereignty | Implementation Cost | Auditability |\n| :--- | :---: | :---: | :---: |\n| Status Quo Cloud | Low | Medium | Low |\n| Federated Local Nodes | High | Low–Medium | High |\n\n## 3. Recommendations\n\n1. Mandate reproducible, zero-telemetry software certification for public clinical pipelines.\n2. Fund shared academic HPC enclaves with standardized ethics governance.`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Policy Brief: National Standards for Health Data Sovereignty}
+\\author{Science Policy Working Group}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Key Messages}
+Local processing prevents cross-border exposure of sensitive genomic records while lowering audit overhead for public hospitals.
+
+\\section{Policy Options}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Policy Options Evaluation}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Option & Sovereignty & Cost & Auditability \\\\
+    \\midrule
+    Status Quo Cloud & Low & Medium & Low \\\\
+    Federated Local Nodes & High & Low--Medium & High \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\section{Actionable Recommendations}
+Mandate zero-telemetry software certification and sustain national academic HPC enclaves.
+
+\\end{document}`
+            },
+
+            // === 5. Professional & Correspondence (7) ===
+            prof_academic_cv: {
+                id: "prof_academic_cv",
+                name: "Academic CV",
+                category: "Professional & Correspondence",
+                description: "Comprehensive academic Curriculum Vitae with Education, Publications, Grants, and Teaching.",
+                markdown: `# Dr. Researcher Name — Curriculum Vitae\n\n**Email:** researcher@university.edu · **ORCID:** 0000-0000-0000-0000 · **Location:** Johannesburg, South Africa\n\n## Education\n\n- **PhD in Bioinformatics & Human Genetics** — Research University (2023–2027)\n- **MSc in Computational Biology** — Research University (2021–2022, Distinction)\n\n## Selected Peer-Reviewed Publications\n\n1. Researcher, A., & Supervisor, B. (2026). Reproducible Multi-Caller Exome CNV Analysis. *Journal of Computational Genomics*.\n\n## Grants, Awards & Fellowships\n\n| Year | Fellowship / Award | Sponsor |\n| :--- | :--- | :--- |\n| 2025 | Doctoral Innovation Fellowship | National Research Foundation |\n| 2024 | Best Poster Award | International Genetics Congress |\n\n## Teaching & Software\n\n- Graduate Guest Lecturer: Reproducible Workflows & Statistical Genomics.\n- Lead Maintainer: Open-source scientific writing and bioinformatics suites.`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=0.85in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Curriculum Vitae — Dr. Researcher Name}
+\\author{researcher@university.edu \\quad | \\quad ORCID: 0000-0000-0000-0000}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\section{Education}
+\\textbf{PhD in Bioinformatics \\& Human Genetics}, Research University (2023--2027) \\\\
+\\textbf{MSc in Computational Biology}, Research University (2021--2022, Distinction)
+
+\\section{Peer-Reviewed Publications}
+Researcher, A., \\& Supervisor, B. (2026). Reproducible Multi-Caller Exome CNV Analysis. \\textit{Journal of Computational Genomics}.
+
+\\section{Grants and Awards}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Fellowships and Recognition}
+  \\begin{tabular}{lll}
+    \\toprule
+    Year & Award & Sponsor \\\\
+    \\midrule
+    2025 & Doctoral Innovation Fellowship & National Research Foundation \\\\
+    2024 & Best Poster Award & International Genetics Congress \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            prof_industry_resume: {
+                id: "prof_industry_resume",
+                name: "Industry Résumé",
+                category: "Professional & Correspondence",
+                description: "Concise 1-page ATS-friendly industry résumé with quantified engineering outcomes.",
+                markdown: `# Alex Morgan — Senior Software & ML Engineer\n\n**Email:** alex.morgan@example.com · **GitHub:** github.com/alexmorgan · **Location:** Remote / Hybrid\n\n## Professional Summary\n\nSystems-oriented software and machine learning engineer with 6+ years building deterministic desktop applications, data pipelines, and reproducible analytics platforms.\n\n## Core Technical Skills\n\n- **Languages:** Python, TypeScript/JavaScript, Bash, SQL, R\n- **Systems & ML:** PySide6, Nextflow, CatBoost, Docker/Apptainer, GitHub Actions CI/CD\n\n## Professional Experience\n\n### Senior Computational Engineer — BioSystems Labs (2023–Present)\n\n- Architected an air-gapped multi-format authoring studio passing 570+ automated regression tests across Linux, macOS, and Windows.\n- Reduced end-to-end batch processing latency by **62%** through streaming I/O and cache-isolated parallel stages.\n\n### Data Platform Engineer — Meridian Analytics (2020–2023)\n\n- Built automated data-quality gates catching schema drift across 14 production cohorts with zero silent failures.\n\n## Education\n\n- **BSc (Hons) Computer Science** — University of Science & Technology`,
+                latex: `\\documentclass[10pt,a4paper]{article}
+\\usepackage[margin=0.7in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Alex Morgan — Senior Software \\& ML Engineer}
+\\author{alex.morgan@example.com \\quad | \\quad github.com/alexmorgan}
+\\date{}
+
+\\begin{document}
+\\maketitle
+
+\\section{Professional Summary}
+Systems-oriented software and machine learning engineer with 6+ years delivering deterministic desktop tools, CI/CD pipelines, and calibrated analytics platforms.
+
+\\section{Experience}
+\\textbf{Senior Computational Engineer, BioSystems Labs (2023--Present)} \\\\
+Architected an air-gapped authoring and analytics platform passing 570+ cross-platform tests and reducing pipeline runtime by 62\\%.
+
+\\textbf{Data Platform Engineer, Meridian Analytics (2020--2023)} \\\\
+Implemented automated schema-drift and calibration verification gates across 14 production datasets.
+
+\\section{Education}
+BSc (Hons) Computer Science, University of Science \\& Technology.
+
+\\end{document}`
+            },
+            prof_cover_letter: {
+                id: "prof_cover_letter",
+                name: "Cover Letter",
+                category: "Professional & Correspondence",
+                description: "Formal job or fellowship application cover letter with sender block, achievements, and sign-off.",
+                markdown: `# Cover Letter\n\n**From:** Alex Morgan · alex.morgan@example.com  \n**Date:** March 15, 2026  \n**To:** Hiring Committee, Computational Science Division\n\nDear Hiring Committee,\n\nI am writing to apply for the **Senior Bioinformatics & Software Engineer** position. Over the past five years, I have led the design of reproducible analytical workflows and air-gapped scientific publishing systems.\n\nIn my current role, I unified multi-algorithm genomic calling with calibrated machine-learning prioritization, improving precision by over 20 percentage points while maintaining strict auditability and data governance.\n\nI would welcome the opportunity to discuss how my engineering rigour and collaborative experience can accelerate your team's roadmap.\n\nSincerely,\n\n**Alex Morgan**`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+
+\\title{Application for Senior Bioinformatics \\& Software Engineer}
+\\author{Alex Morgan — alex.morgan@example.com}
+\\date{March 15, 2026}
+
+\\begin{document}
+\\maketitle
+
+\\noindent Dear Hiring Committee,
+
+I am writing to apply for the Senior Bioinformatics \\& Software Engineer position. Over the past five years, I have led the design of reproducible analytical workflows and air-gapped scientific publishing systems.
+
+In my current role, I unified multi-algorithm genomic calling with calibrated machine-learning prioritization, improving precision while maintaining strict auditability and data governance.
+
+I would welcome the opportunity to discuss how my engineering rigour can contribute to your division.
+
+\\vspace{1em}
+\\noindent Sincerely, \\\\
+\\textbf{Alex Morgan}
+
+\\end{document}`
+            },
+            prof_motivation_letter: {
+                id: "prof_motivation_letter",
+                name: "Letter of Motivation / Statement of Purpose",
+                category: "Professional & Correspondence",
+                description: "Graduate school, fellowship, or postdoctoral Letter of Motivation / Statement of Purpose.",
+                markdown: `# Letter of Motivation & Statement of Purpose\n\n**Applicant:** Candidate Name · **Programme:** Postdoctoral Research Fellowship in Computational Genomics\n\n## 1. Research Motivation\n\nEquitable genomic medicine depends on computational tools designed explicitly for diverse populations and resource-constrained healthcare environments.\n\n## 2. Academic & Technical Preparation\n\nDuring my doctoral training, I developed containerized multi-caller pipelines, calibrated statistical models, and publication-ready open-source tooling verified across multi-ancestry benchmarks.\n\n## 3. Alignment & Proposed Contribution\n\nYour research group's focus on clinical translation aligns directly with my goal of bridging algorithmic rigour with frontline diagnostic utility.\n\n## 4. Long-Term Vision\n\nI aim to lead an independent research programme advancing open, reproducible clinical genomics infrastructure.\n\nRespectfully submitted,\n\n**Candidate Name**`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+
+\\title{Letter of Motivation \\& Statement of Purpose}
+\\author{Candidate Name}
+\\date{\\today}
+
+\\begin{document}
+\\maketitle
+
+\\section{Research Motivation}
+Equitable genomic medicine depends on computational tools designed explicitly for diverse populations and resource-constrained clinical settings.
+
+\\section{Preparation and Alignment}
+My doctoral work unified containerized multi-caller analysis, calibrated machine learning, and verifiable open-source software engineering.
+
+\\section{Proposed Contribution}
+I aim to expand reproducible clinical genomics methods in close collaboration with multidisciplinary clinical geneticists.
+
+\\end{document}`
+            },
+            prof_open_letter: {
+                id: "prof_open_letter",
+                name: "Open Letter / Press Release",
+                category: "Professional & Correspondence",
+                description: "Public open letter or formal press release with dateline, key statement, and signatories.",
+                markdown: `# FOR IMMEDIATE RELEASE — Open Science Reproducibility Pledge\n\n**JOHANNESBURG — March 2026** — An international coalition of researchers and software engineers today published an open letter calling for verifiable, zero-telemetry authoring standards in publicly funded research.\n\n## Core Principles\n\n1. **Transparent Provenance:** Published figures and tables must trace deterministically to archived analytical scripts.\n2. **Data Sovereignty:** Clinical and sensitive datasets must never be routed through opaque third-party services.\n3. **Open Standards:** Manuscripts should remain portable across Markdown, LaTeX, and OpenXML.\n\n## Media Contact & Signatories\n\n- **Press Office:** media@openscience-coalition.org\n- **Signatories:** Steering Committee for Reproducible Scholarship`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+
+\\title{Open Letter: Verifiable Standards for Reproducible Scientific Publishing}
+\\author{Steering Committee for Reproducible Scholarship}
+\\date{March 2026 — For Immediate Release}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Statement}
+An international coalition of researchers and software engineers calls for deterministic provenance, strict data sovereignty, and open portable formats across publicly funded scholarship.
+
+\\section*{Core Commitments}
+Published display items should trace reproducibly to archived scripts while keeping sensitive clinical data strictly within institutional boundaries.
+
+\\section*{Contact}
+Media inquiries: media@openscience-coalition.org
+
+\\end{document}`
+            },
+            prof_newsletter: {
+                id: "prof_newsletter",
+                name: "Newsletter",
+                category: "Professional & Correspondence",
+                description: "Periodic lab, community, or product newsletter with Editor's Note, Highlights, and Events table.",
+                markdown: `# The Reproducible Research Dispatch — Issue #12\n\n**Date:** Q1 2026 · **Audience:** Lab Members & Open-Source Community\n\n## Editor's Note\n\nWelcome to our quarterly update! This edition highlights our new cross-editor template library, multi-panel SVG figure composition, and upcoming workshop dates.\n\n## Featured Highlights\n\n- **35 Ready-to-Use Templates:** Draft journals, technical manuals, fiction, and CVs across Markdown, LaTeX, and Word.\n- **Multi-Panel Composer:** Combine heterogeneous charts into crisp A/B/C/D publication layouts.\n\n## Upcoming Events\n\n| Date | Event | Location |\n| :--- | :--- | :--- |\n| April 18 | Open-Source LaTeX Workshop | Seminar Room B / Hybrid |\n| May 09 | Reproducibility Hackathon | Main Auditorium |`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=0.9in]{geometry}
+\\usepackage{booktabs}
+
+\\title{The Reproducible Research Dispatch — Issue 12}
+\\author{Community Editorial Team}
+\\date{Q1 2026}
+
+\\begin{document}
+\\maketitle
+
+\\section*{Editor's Note}
+Welcome to our quarterly community newsletter featuring new cross-editor templates, multi-panel figure tools, and upcoming training workshops.
+
+\\section*{Upcoming Events}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Community Workshop Schedule}
+  \\begin{tabular}{lll}
+    \\toprule
+    Date & Event & Location \\\\
+    \\midrule
+    April 18 & Open-Source LaTeX Workshop & Seminar Room B \\\\
+    May 09 & Reproducibility Hackathon & Main Auditorium \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            },
+            prof_meeting_memo: {
+                id: "prof_meeting_memo",
+                name: "Executive Memo & Minutes",
+                category: "Professional & Correspondence",
+                description: "Executive memorandum and structured meeting minutes with Decisions and Action Items table.",
+                markdown: `# Executive Memorandum & Meeting Minutes\n\n- **TO:** Engineering & Research Leadership\n- **FROM:** Programme Coordinator\n- **DATE:** March 20, 2026\n- **SUBJECT:** Quarterly Release Readiness & Governance Sign-Off\n\n## Executive Decisions\n\n1. Approved the cross-editor template catalog and multi-panel figure composer for release.\n2. Confirmed 100% passing unit, security, and mirror-parity gates.\n\n## Action Items\n\n| Action Item | Owner | Due Date | Status |\n| :--- | :--- | :---: | :---: |\n| Finalize release checksums | Release Ops | 2026-03-25 | In Progress |\n| Publish user onboarding guide | Docs Team | 2026-03-28 | Scheduled |\n\n## Next Meeting\n\nApril 3, 2026 at 10:00 SAST.`,
+                latex: `\\documentclass[11pt,a4paper]{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{booktabs}
+
+\\title{Executive Memorandum \\& Meeting Minutes}
+\\author{Programme Coordinator}
+\\date{March 20, 2026}
+
+\\begin{document}
+\\maketitle
+
+\\section{Executive Decisions}
+Leadership approved the cross-editor template library and multi-panel figure composer following 100\\% regression and security verification.
+
+\\section{Action Items}
+\\begin{table}[htbp]
+  \\centering
+  \\caption{Tracked Action Items}
+  \\begin{tabular}{llcc}
+    \\toprule
+    Action Item & Owner & Due Date & Status \\\\
+    \\midrule
+    Finalize release checksums & Release Ops & 2026-03-25 & In Progress \\\\
+    Publish user onboarding guide & Docs Team & 2026-03-28 & Scheduled \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}
+
+\\end{document}`
+            }
+        };
+
+        // Ensure every template exposes an explicit Word variant aligned with Markdown/Word Studio
+        Object.keys(MULTIWRITER_TEMPLATES).forEach((k) => {
+            if (!MULTIWRITER_TEMPLATES[k].word) {
+                MULTIWRITER_TEMPLATES[k].word = MULTIWRITER_TEMPLATES[k].markdown;
+            }
+        });
+        window.MULTIWRITER_TEMPLATE_CATEGORIES = MULTIWRITER_TEMPLATE_CATEGORIES;
+        window.MULTIWRITER_TEMPLATES = MULTIWRITER_TEMPLATES;
+
+        function getCrossEditorTemplate(id) {
+            const key = String(id || "").trim();
+            if (!key) return null;
+            if (MULTIWRITER_TEMPLATES[key]) return MULTIWRITER_TEMPLATES[key];
+            const mapped = MULTIWRITER_TEMPLATE_ALIASES[key];
+            return mapped && MULTIWRITER_TEMPLATES[mapped] ? MULTIWRITER_TEMPLATES[mapped] : null;
+        }
+
+        function getTemplatesByCategory(category) {
+            return Object.values(MULTIWRITER_TEMPLATES).filter((t) => t.category === category);
+        }
+
+        function applyCrossEditorTemplate(id) {
+            const tpl = getCrossEditorTemplate(id);
+            if (!tpl) return null;
+            if (playgroundHydrated && activeBinderDocKey) {
+                saveCurrentBinderDocState();
+            }
+            const mdEl = document.getElementById("live-markdown-input");
+            const texEl = document.getElementById("live-latex-input");
+            const docxEl = document.getElementById("live-docx-input");
+            if (mdEl) mdEl.value = tpl.markdown;
+            if (texEl) texEl.value = tpl.latex;
+            if (docxEl) docxEl.value = tpl.word || tpl.markdown;
+
+            const winTitle = document.getElementById("studio-window-doc-title");
+            if (winTitle) winTitle.textContent = tpl.name;
+            const crumbEl = document.getElementById("desktop-breadcrumb-path");
+            if (crumbEl) crumbEl.textContent = `Template Library › ${tpl.category} › ${tpl.name}`;
+            const selEl = document.getElementById("cross-editor-template-select");
+            if (selEl) selEl.value = tpl.id;
+
+            updateLivePreview();
+            updateLiveLatexPreview();
+            updateLiveDocxPreview();
+            showStudioToast("Template Applied", `Loaded "${tpl.name}" (${tpl.category}) across Markdown, LaTeX, and Word editors.`);
+            return tpl;
+        }
+
         function loadLatexTemplate(tmpl) {
+            const el = document.getElementById("live-latex-input");
+            if (!el) return;
             if (latexTemplates[tmpl]) {
-                document.getElementById("live-latex-input").value = latexTemplates[tmpl];
+                el.value = latexTemplates[tmpl];
+                updateLiveLatexPreview();
+                return;
+            }
+            const crossTpl = getCrossEditorTemplate(tmpl);
+            if (crossTpl && crossTpl.latex) {
+                el.value = crossTpl.latex;
                 updateLiveLatexPreview();
             }
+        }
+
+        // 1c. Publication LaTeX Table & Figure Template Pickers (7 Tables + 7 Figures)
+        const LATEX_TABLE_TEMPLATE_ALIASES = {
+            booktabs_results: "booktabs",
+            threeparttable_notes: "threeparttable",
+            longtable_multipage: "longtable",
+            tabularx_fullwidth: "tabularx",
+            sidewaystable_landscape: "sidewaystable"
+        };
+
+        const LATEX_TABLE_TEMPLATES = {
+            booktabs: `\\begin{table}[htbp]
+  \\centering
+  \\caption{Benchmark Performance Summary (Booktabs)}
+  \\label{tab:booktabs_results}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Method & Precision (\\%) & Recall (\\%) & F1 Score \\\\
+    \\midrule
+    Baseline & 74.2 & 79.5 & 0.768 \\\\
+    Ensemble & 91.6 & 89.4 & 0.905 \\\\
+    Calibrated ML & 95.1 & 91.8 & 0.934 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}`,
+            threeparttable: `\\begin{table}[htbp]
+  \\centering
+  \\begin{threeparttable}
+    \\caption{Model Calibration with Explanatory Footnotes}
+    \\label{tab:threepart_notes}
+    \\begin{tabular}{lccc}
+      \\toprule
+      Cohort & AUROC\\tnote{a} & ECE\\tnote{b} & Sample Size \\\\
+      \\midrule
+      Discovery & 0.948 & 0.018 & 1,240 \\\\
+      Validation & 0.927 & 0.024 & 505 \\\\
+      \\bottomrule
+    \\end{tabular}
+    \\begin{tablenotes}
+      \\small
+      \\item[a] Area under the receiver operating characteristic curve.
+      \\item[b] Expected Calibration Error computed across 10 quantile bins.
+    \\end{tablenotes}
+  \\end{threeparttable}
+\\end{table}`,
+            longtable: `\\begin{longtable}{llcc}
+  \\caption{Multi-Page Supplementary Variant Catalogue} \\label{tab:longtable_catalogue} \\\\
+  \\toprule
+  Locus & Gene & Type & Confidence \\\\
+  \\midrule
+  \\endfirsthead
+  \\toprule
+  Locus & Gene & Type & Confidence \\\\
+  \\midrule
+  \\endhead
+  \\midrule
+  \\multicolumn{4}{r}{Continued on next page} \\\\
+  \\endfoot
+  \\bottomrule
+  \\endlastfoot
+  chr1:120400-145200 & GENE1 & DEL & 0.98 \\\\
+  chr7:72744000-74142000 & ELN & DEL & 0.99 \\\\
+  chr22:18912000-21465000 & TBX1 & DUP & 0.96 \\\\
+\\end{longtable}`,
+            tabularx: `\\begin{table}[htbp]
+  \\centering
+  \\caption{Full-Width Pipeline Stage Specification (TabularX)}
+  \\label{tab:tabularx_spec}
+  \\begin{tabularx}{\\textwidth}{l X r}
+    \\toprule
+    Stage & Description & Runtime \\\\
+    \\midrule
+    QC Gate & Computes depth uniformity and quarantines degraded libraries. & 1.4 min \\\\
+    Consensus & Merges overlapping structural calls with reciprocal overlap rules. & 0.8 min \\\\
+    Annotation & Applies clinical tiering and internal allele frequency filters. & 1.1 min \\\\
+    \\bottomrule
+  \\end{tabularx}
+\\end{table}`,
+            sidewaystable: `\\begin{sidewaystable}[htbp]
+  \\centering
+  \\caption{Landscape Multi-Cohort Comparison (SidewaysTable)}
+  \\label{tab:sideways_cohorts}
+  \\begin{tabular}{lccccc}
+    \\toprule
+    Cohort & Samples & Platform & Sensitivity (\\%) & Precision (\\%) & F1 Score \\\\
+    \\midrule
+    Cohort A & 1,144 & Exome Capture V1 & 92.1 & 94.3 & 0.932 \\\\
+    Cohort B & 505 & Exome Capture V2 & 89.8 & 91.5 & 0.906 \\\\
+    Cohort C & 320 & Reference Panel & 94.0 & 95.8 & 0.949 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{sidewaystable}`,
+            clinical_table1: `\\begin{table}[htbp]
+  \\centering
+  \\caption{Baseline Cohort Characteristics (Clinical Table 1)}
+  \\label{tab:clinical_table1}
+  \\begin{tabular}{lccc}
+    \\toprule
+    Characteristic & Overall (N=505) & Solved (n=118) & Unsolved (n=387) \\\\
+    \\midrule
+    Age at Enrollment, median (IQR) & 4.2 (2.1--7.8) & 3.8 (1.9--7.1) & 4.4 (2.3--8.0) \\\\
+    Female Sex, n (\\%) & 238 (47.1\\%) & 56 (47.5\\%) & 182 (47.0\\%) \\\\
+    Trio Sequencing Available, n (\\%) & 372 (73.7\\%) & 94 (79.7\\%) & 278 (71.8\\%) \\\\
+    Mean Target Depth (X) & 88.4 & 90.2 & 87.9 \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table}`,
+            comparison_matrix: `\\begin{table*}[htbp]
+  \\centering
+  \\caption{Cross-Method Architectural Comparison Matrix}
+  \\label{tab:comparison_matrix}
+  \\begin{tabular}{lcccc}
+    \\toprule
+    Tool / Framework & Air-Gapped & Native Word & Overleaf LaTeX & Multi-Panel SVG \\\\
+    \\midrule
+    Cloud LaTeX Editor & No & Partial & Yes & No \\\\
+    Desktop Word Processor & Yes & Yes & No & No \\\\
+    Multi-Writer Studio & Yes & Yes & Yes & Yes \\\\
+    \\bottomrule
+  \\end{tabular}
+\\end{table*}`
+        };
+
+        const LATEX_FIGURE_TEMPLATE_ALIASES = {
+            single_figure: "single",
+            subfigures_1x2: "1x2",
+            subfigures_1x3: "1x3",
+            subfigures_2x2: "2x2",
+            figure_star: "figure*",
+            figure_star_twocol: "figure*",
+            wrapfigure_inset: "wrapfigure",
+            sidewaysfigure_landscape: "sidewaysfigure"
+        };
+
+        const LATEX_FIGURE_TEMPLATES = {
+            single: `\\begin{figure}[htbp]
+  \\centering
+  \\includegraphics[width=0.82\\linewidth]{figures/main_result.pdf}
+  \\caption{Primary Experimental Outcome Across Evaluation Benchmarks.}
+  \\label{fig:single_result}
+\\end{figure}`,
+            "1x2": `\\begin{figure}[htbp]
+  \\centering
+  \\begin{subfigure}{0.48\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_a.pdf}
+    \\caption{Precision-Recall Curve}
+    \\label{fig:panel_a}
+  \\end{subfigure}\\hfill
+  \\begin{subfigure}{0.48\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_b.pdf}
+    \\caption{Calibration Reliability Diagram}
+    \\label{fig:panel_b}
+  \\end{subfigure}
+  \\caption{Side-by-Side 1x2 Diagnostic Evaluation.}
+  \\label{fig:subfigures_1x2}
+\\end{figure}`,
+            "1x3": `\\begin{figure}[htbp]
+  \\centering
+  \\begin{subfigure}{0.31\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_a.pdf}
+    \\caption{Discovery Cohort}
+    \\label{fig:strip_a}
+  \\end{subfigure}\\hfill
+  \\begin{subfigure}{0.31\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_b.pdf}
+    \\caption{Replication Cohort}
+    \\label{fig:strip_b}
+  \\end{subfigure}\\hfill
+  \\begin{subfigure}{0.31\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_c.pdf}
+    \\caption{Clinical Cohort}
+    \\label{fig:strip_c}
+  \\end{subfigure}
+  \\caption{Three-Panel 1x3 Cross-Cohort Comparison.}
+  \\label{fig:subfigures_1x3}
+\\end{figure}`,
+            "2x2": `\\begin{figure}[htbp]
+  \\centering
+  \\begin{subfigure}{0.48\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_a.pdf}
+    \\caption{Distribution Overview}
+    \\label{fig:grid_a}
+  \\end{subfigure}\\hfill
+  \\begin{subfigure}{0.48\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_b.pdf}
+    \\caption{Scatter Correlation}
+    \\label{fig:grid_b}
+  \\end{subfigure}\\par\\medskip
+  \\begin{subfigure}{0.48\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_c.pdf}
+    \\caption{Box-and-Whisker Dispersion}
+    \\label{fig:grid_c}
+  \\end{subfigure}\\hfill
+  \\begin{subfigure}{0.48\\linewidth}
+    \\centering
+    \\includegraphics[width=\\linewidth]{figures/panel_d.pdf}
+    \\caption{Normalized Matrix Heatmap}
+    \\label{fig:grid_d}
+  \\end{subfigure}
+  \\caption{Four-Panel 2x2 Multi-Modal Composite Figure.}
+  \\label{fig:subfigures_2x2}
+\\end{figure}`,
+            "figure*": `\\begin{figure*}[t]
+  \\centering
+  \\includegraphics[width=0.95\\textwidth]{figures/wide_architecture.pdf}
+  \\caption{Full Two-Column System Architecture Overview.}
+  \\label{fig:twocol_arch}
+\\end{figure*}`,
+            wrapfigure: `\\begin{wrapfigure}{r}{0.45\\textwidth}
+  \\centering
+  \\includegraphics[width=0.42\\textwidth]{figures/inset_diagram.pdf}
+  \\caption{Wrapped Inset Mechanism Schematic.}
+  \\label{fig:wrap_inset}
+\\end{wrapfigure}`,
+            sidewaysfigure: `\\begin{sidewaysfigure}[p]
+  \\centering
+  \\includegraphics[width=0.92\\textheight]{figures/landscape_overview.pdf}
+  \\caption{Full-Page Landscape Pipeline Topology.}
+  \\label{fig:landscape_topology}
+\\end{sidewaysfigure}`
+        };
+
+        function getLatexTableTemplate(id) {
+            const raw = String(id || "").trim();
+            const key = LATEX_TABLE_TEMPLATES[raw] ? raw : (LATEX_TABLE_TEMPLATE_ALIASES[raw] || "");
+            return key ? LATEX_TABLE_TEMPLATES[key] : "";
+        }
+
+        function getLatexFigureTemplate(id) {
+            const raw = String(id || "").trim();
+            const key = LATEX_FIGURE_TEMPLATES[raw] ? raw : (LATEX_FIGURE_TEMPLATE_ALIASES[raw] || "");
+            return key ? LATEX_FIGURE_TEMPLATES[key] : "";
+        }
+        window.LATEX_TABLE_TEMPLATES = LATEX_TABLE_TEMPLATES;
+        window.LATEX_FIGURE_TEMPLATES = LATEX_FIGURE_TEMPLATES;
+
+        function insertLatexBlockSafely(snippet) {
+            const ta = document.getElementById("live-latex-input");
+            if (!ta || !snippet) return snippet || "";
+            const val = ta.value || "";
+            const endDocIdx = val.lastIndexOf("\\end{document}");
+            const start = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+            const insertion = `\n${snippet}\n`;
+            if (endDocIdx !== -1 && (start === 0 || start >= endDocIdx)) {
+                ta.value = val.slice(0, endDocIdx) + insertion + "\n" + val.slice(endDocIdx);
+            } else {
+                ta.value = val.slice(0, start) + insertion + val.slice(start);
+            }
+            updateLiveLatexPreview();
+            return snippet;
+        }
+
+        function insertTableTemplate(id) {
+            const snippet = getLatexTableTemplate(id);
+            if (!snippet) return "";
+            insertLatexBlockSafely(snippet);
+            showStudioToast("Table Template Inserted", `Inserted LaTeX table template "${id}" into Overleaf Studio.`);
+            return snippet;
+        }
+
+        function insertFigureTemplate(id) {
+            const snippet = getLatexFigureTemplate(id);
+            if (!snippet) return "";
+            insertLatexBlockSafely(snippet);
+            showStudioToast("Figure Template Inserted", `Inserted LaTeX figure template "${id}" into Overleaf Studio.`);
+            return snippet;
         }
 
         function transferLatexToMarkdown() {
@@ -6397,6 +8084,159 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             const ds = getActiveDataset();
             if (!ds) return;
             container.innerHTML = buildTableauChartSvg(elType.value, ds, elPal.value);
+        }
+
+        // Web Data Studio Multi-Panel Figure Composer (Mix Heterogeneous Charts into A/B/C/D SVG)
+        const webComposerPanels = [];
+
+        function getWebComposerTray() {
+            return webComposerPanels.slice();
+        }
+
+        function updateWebComposerTrayUi() {
+            const statusEl = document.getElementById("web-composer-tray-status");
+            const chipsEl = document.getElementById("web-composer-tray-chips");
+            if (statusEl) {
+                const n = webComposerPanels.length;
+                statusEl.textContent = `Tray: ${n} panel${n === 1 ? "" : "s"}`;
+            }
+            if (chipsEl) {
+                chipsEl.innerHTML = "";
+                if (Array.isArray(chipsEl.children)) chipsEl.children.length = 0;
+                webComposerPanels.forEach((p) => {
+                    const chip = document.createElement("span");
+                    chip.className = "composer-panel-chip";
+                    chip.textContent = `${p.label}: ${p.chartType}`;
+                    chipsEl.appendChild(chip);
+                });
+            }
+        }
+
+        function addWebChartToComposer(customLabel) {
+            const elType = document.getElementById("chart-type-select");
+            const elPal = document.getElementById("chart-palette-select");
+            const ds = getActiveDataset();
+            if (!ds) return null;
+            const chartType = elType ? elType.value : "bar";
+            const palette = elPal ? elPal.value : "tableau10";
+            const svg = buildTableauChartSvg(chartType, ds, palette);
+            const label = customLabel ? String(customLabel) : String.fromCharCode(65 + (webComposerPanels.length % 26));
+            const entry = {
+                label,
+                chartType,
+                palette,
+                datasetName: ds.name || "Dataset",
+                title: `${ds.name || "Dataset"} — ${chartType}`,
+                svg
+            };
+            webComposerPanels.push(entry);
+            updateWebComposerTrayUi();
+            showStudioToast(
+                `Panel ${label} Added`,
+                `Added ${chartType} chart ("${entry.datasetName}") to Multi-Panel Composer (${webComposerPanels.length} panel${webComposerPanels.length === 1 ? "" : "s"} queued).`
+            );
+            return entry;
+        }
+
+        function resolveWebComposerCols(colsArg, panelCount) {
+            let spec = colsArg;
+            if (spec === undefined || spec === null || spec === "") {
+                const gridSel = document.getElementById("web-composer-grid-select");
+                spec = gridSel ? gridSel.value : "auto";
+            }
+            if (typeof spec === "number" && Number.isFinite(spec)) {
+                return Math.max(1, Math.min(4, Math.floor(spec)));
+            }
+            const s = String(spec).trim().toLowerCase();
+            if (s === "1x2") return 2;
+            if (s === "1x3") return 3;
+            if (s === "2x1") return 1;
+            if (s === "2x2") return 2;
+            if (s === "2x3") return 3;
+            if (s === "3x2") return 2;
+            const parsedNum = parseInt(s, 10);
+            if (Number.isFinite(parsedNum) && parsedNum > 0) {
+                return Math.max(1, Math.min(4, parsedNum));
+            }
+            if (panelCount <= 1) return 1;
+            if (panelCount === 3) return 3;
+            return 2;
+        }
+
+        function extractInnerSvgContent(svgMarkup) {
+            const raw = String(svgMarkup || "").trim();
+            const openEnd = raw.indexOf(">");
+            const closeStart = raw.lastIndexOf("</svg>");
+            if (openEnd === -1 || closeStart === -1 || closeStart <= openEnd) {
+                return raw;
+            }
+            return raw.slice(openEnd + 1, closeStart);
+        }
+
+        function composeWebMultiPanelSvg(cols) {
+            if (webComposerPanels.length === 0) {
+                showStudioToast("Multi-Panel Composer", "Tray is empty — click '➕ Add Chart to Composite' to queue charts first.");
+                return "";
+            }
+            const panelCount = webComposerPanels.length;
+            const numCols = resolveWebComposerCols(cols, panelCount);
+            const numRows = Math.ceil(panelCount / numCols);
+            const panelW = 480;
+            const panelH = 320;
+            const pad = 16;
+            const gap = 18;
+            const headerH = 32;
+            const totalW = pad * 2 + numCols * panelW + (numCols - 1) * gap;
+            const totalH = headerH + pad * 2 + numRows * panelH + (numRows - 1) * gap;
+
+            const activeTheme = (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute("data-theme")) || "light";
+            const svgBg = activeTheme === "dark" ? "#11151c" : (activeTheme === "sepia" ? "#f5eedc" : "#f8f7f3");
+            const panelBorder = activeTheme === "dark" ? "#2e3748" : (activeTheme === "sepia" ? "#c9ba9d" : "#d5d8de");
+            const titleFill = activeTheme === "dark" ? "#e5e9f0" : (activeTheme === "sepia" ? "#2f251b" : "#1e222a");
+            const badgeBg = activeTheme === "dark" ? "#3b82f6" : (activeTheme === "sepia" ? "#994c24" : "#2b64a8");
+            const badgeText = "#ffffff";
+
+            let panelsMarkup = "";
+            webComposerPanels.forEach((panel, idx) => {
+                const r = Math.floor(idx / numCols);
+                const c = idx % numCols;
+                const px = pad + c * (panelW + gap);
+                const py = headerH + pad + r * (panelH + gap);
+                const badgeLabel = escapeHtml(panel.label || String.fromCharCode(65 + (idx % 26)));
+                const innerBody = extractInnerSvgContent(panel.svg);
+                panelsMarkup +=
+                    `<g class="composite-panel" data-panel-label="${badgeLabel}" data-chart-type="${escapeHtml(panel.chartType)}" transform="translate(${px}, ${py})">` +
+                    `<rect x="0" y="0" width="${panelW}" height="${panelH}" rx="8" fill="${svgBg}" stroke="${panelBorder}" stroke-width="1.5"></rect>` +
+                    `<svg x="0" y="0" width="${panelW}" height="${panelH}" viewBox="0 0 ${panelW} ${panelH}">${innerBody}</svg>` +
+                    `<rect class="panel-badge-bg" x="8" y="8" width="26" height="24" rx="5" fill="${badgeBg}"></rect>` +
+                    `<text class="panel-badge-label" x="21" y="25" font-size="14" font-weight="800" fill="${badgeText}" text-anchor="middle">${badgeLabel}</text>` +
+                    `</g>`;
+            });
+
+            const compositeTitle = escapeHtml(`Multi-Panel Composite Figure (${panelCount} Panels · ${numRows}×${numCols})`);
+            const compositeSvg =
+                `<svg width="100%" height="100%" viewBox="0 0 ${totalW} ${totalH}" xmlns="http://www.w3.org/2000/svg" data-chart-type="multi-panel" data-panel-count="${panelCount}" data-grid="${numRows}x${numCols}" style="background:${svgBg}; font-family:'Segoe UI', sans-serif;">` +
+                `<text x="${totalW / 2}" y="24" font-size="15" font-weight="700" fill="${titleFill}" text-anchor="middle">${compositeTitle}</text>` +
+                panelsMarkup +
+                `</svg>`;
+
+            const container = document.getElementById("tableau-plot-container");
+            if (container) {
+                container.innerHTML = compositeSvg;
+            }
+            showStudioToast(
+                "Multi-Panel Composite Rendered",
+                `Composed ${panelCount} panels (${webComposerPanels.map(p => `${p.label}:${p.chartType}`).join(", ")}) in a ${numRows}×${numCols} SVG layout.`
+            );
+            return compositeSvg;
+        }
+
+        function clearWebComposerTray() {
+            webComposerPanels.length = 0;
+            updateWebComposerTrayUi();
+            renderTableauChart();
+            setAutosaveStatus("● Multi-Panel Composer Tray Cleared");
+            return 0;
         }
 
         function exportDataToMarkdown() {

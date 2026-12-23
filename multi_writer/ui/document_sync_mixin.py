@@ -26,13 +26,28 @@ Key Invariants & Design Notes:
 
 import hashlib
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import CrashRecoveryJournal
+from ..core.template_library import (
+    FigureTemplateGallery,
+    TableTemplateGallery,
+    TemplateLibrary,
+)
 from ..export.exporter import ManuscriptExporter
-from .headless_qt import PYQT_AVAILABLE, QDesktopServices, QMessageBox, QUrl
+from .headless_qt import (
+    PYQT_AVAILABLE,
+    QDesktopServices,
+    QDialog,
+    QFileDialog,
+    QInputDialog,
+    QMessageBox,
+    QUrl,
+)
 from .studio_dialogs import DualSplitEditorPane
+from .template_gallery_dialog import TemplateGalleryDialog
 from .theme import get_theme_tokens
 
 _logger = get_logger("ui.document_sync_mixin")
@@ -1392,3 +1407,304 @@ class DocumentSyncMixin:
             self.editor_tab.insert_text_at_cursor(snippet)
             self._on_editor_text_changed()
         return "markdown"
+
+    # ------------------------------------------------------------------
+    # Cross-Editor Template Library, Table/Figure Snippets & Scaffolding
+    # ------------------------------------------------------------------
+
+    def _resolve_template_target_mode(self, explicit_mode: Optional[str] = None) -> str:
+        """Return 'latex' when the active write target is LaTeX, else 'markdown'."""
+        if explicit_mode is not None:
+            return "latex" if str(explicit_mode).strip().lower() == "latex" else "markdown"
+        curr = self.tabs.currentWidget() if hasattr(self, "tabs") and hasattr(self.tabs, "currentWidget") else None
+        latex_tab = getattr(self, "latex_editor_tab", None)
+        if curr is latex_tab and latex_tab is not None:
+            return "latex"
+        write_non_latex = (
+            getattr(self, "editor_tab", None),
+            getattr(self, "docx_tab", None),
+            getattr(self, "scrivenings_tab", None),
+        )
+        if curr not in write_non_latex:
+            last_write = getattr(self, "_workspace_last_tab", {}).get("write")
+            doc_mode = (
+                self._get_doc_editor_mode(self.active_doc_id)
+                if hasattr(self, "_get_doc_editor_mode")
+                else "markdown"
+            )
+            if last_write is latex_tab or doc_mode == "latex":
+                return "latex"
+        return "markdown"
+
+    def show_template_gallery(
+        self,
+        initial_tab: int = 0,
+        *,
+        exec_dialog: bool = True,
+    ) -> TemplateGalleryDialog:
+        """Open the 3-tab Cross-Editor Template Library (Documents, Tables & Figures)."""
+        default_fmt = self._resolve_template_target_mode()
+        dlg = TemplateGalleryDialog(
+            initial_tab=initial_tab,
+            default_format=default_fmt,
+            dark=bool(getattr(self, "is_dark_theme", False)),
+            mode=getattr(self, "theme_mode", "light"),
+            parent=self,
+        )
+        self._last_template_gallery_dialog = dlg
+
+        if exec_dialog and PYQT_AVAILABLE and hasattr(dlg, "exec"):
+            res = dlg.exec()
+            accepted_code = getattr(getattr(QDialog, "DialogCode", None), "Accepted", 1)
+            if res == accepted_code and dlg.selected_template_id:
+                action = str(dlg.selected_action or "").strip().lower()
+                if action == "apply":
+                    self.apply_document_template(dlg.selected_template_id)
+                elif action == "new_project":
+                    self.create_project_from_template(dlg.selected_template_id)
+                elif action == "insert_table":
+                    self.insert_snippet_template(
+                        "table",
+                        dlg.selected_template_id,
+                        fmt=dlg.selected_format,
+                    )
+                elif action == "insert_figure":
+                    self.insert_snippet_template(
+                        "figure",
+                        dlg.selected_template_id,
+                        fmt=dlg.selected_format,
+                    )
+        return dlg
+
+    def apply_document_template(
+        self,
+        template_id: str,
+        *,
+        mode: Optional[str] = None,
+    ) -> bool:
+        """
+        Apply a unified `TemplateLibrary` document template to the active document
+        in the appropriate mode (`latex` or `markdown`) and force 5-way sync across
+        Markdown, LaTeX, Word, Scrivenings, Split Pane & Live Preview.
+        """
+        tmpl = TemplateLibrary.get_template(str(template_id or "").strip())
+        if tmpl is None:
+            return False
+
+        target_mode = self._resolve_template_target_mode(explicit_mode=mode)
+        content = TemplateLibrary.render_for_editor(tmpl.id, editor_mode=target_mode)
+        if not content:
+            return False
+
+        # Ensure an active document target exists when a project is open
+        if self.project and (not self.active_doc_id or self.active_doc_id not in self.project.items):
+            next_id = self._find_next_available_doc_id()
+            if next_id is None:
+                folder_id = self._get_default_manuscript_folder_id()
+                created = self.project.add_item(tmpl.name, item_type="text", parent_id=folder_id)
+                next_id = created.id
+                if hasattr(self, "binder") and self.binder is not None:
+                    self.binder.load_project(self.project)
+            self.active_doc_id = next_id
+
+        # Cancel any stale debounced write for the active document before replacing content
+        if self._pending_save_doc_id == self.active_doc_id:
+            tmr = getattr(self, "save_debounce_timer", None)
+            if tmr is not None and hasattr(tmr, "stop"):
+                tmr.stop()
+            self._pending_save_doc_id = None
+            self._pending_save_text = None
+            self._pending_save_from_scrivenings = False
+
+        if self.active_doc_id:
+            self._doc_editor_modes[self.active_doc_id] = target_mode
+            if target_mode == "markdown":
+                self._doc_latex_envelopes.pop(self.active_doc_id, None)
+            if self._docx_dirty_doc_id == self.active_doc_id:
+                self._docx_dirty_doc_id = None
+            self._docx_latest_text.pop(self.active_doc_id, None)
+
+        # Populate primary surface under re-entrancy guard, then force 5-way synchronization
+        self._syncing_document_views = True
+        try:
+            if target_mode == "latex":
+                latex_tab = getattr(self, "latex_editor_tab", None)
+                if latex_tab is not None and hasattr(latex_tab, "set_text"):
+                    latex_tab.set_text(content)
+            else:
+                editor_tab = getattr(self, "editor_tab", None)
+                if editor_tab is not None and hasattr(editor_tab, "set_text"):
+                    editor_tab.set_text(content)
+        finally:
+            self._syncing_document_views = False
+
+        if self.active_doc_id:
+            self.sync_all_document_views(
+                source=target_mode,
+                text=content,
+                doc_id=self.active_doc_id,
+                force=True,
+            )
+            if self.project and self.active_doc_id in self.project.items:
+                self._save_project_text(self.active_doc_id, content)
+        else:
+            # No project bound yet — keep editor views aligned anyway
+            md_text = self._document_to_markdown(content)
+            tex_text = self._document_to_latex(content, title=tmpl.name)
+            self._syncing_document_views = True
+            try:
+                if target_mode != "markdown" and getattr(self, "editor_tab", None) is not None:
+                    self.editor_tab.set_text(md_text)
+                if target_mode != "latex" and getattr(self, "latex_editor_tab", None) is not None:
+                    self.latex_editor_tab.set_text(tex_text)
+                docx_tab = getattr(self, "docx_tab", None)
+                if docx_tab is not None and not self._has_external_docx_filepath(docx_tab):
+                    if hasattr(docx_tab, "set_document_text"):
+                        docx_tab.set_document_text(md_text, title=tmpl.name, binder_item_id=None)
+            finally:
+                self._syncing_document_views = False
+
+        self._mark_modified()
+        if hasattr(self, "_update_document_stats_chip"):
+            self._update_document_stats_chip(content)
+        if hasattr(self, "update_session_goal_chip"):
+            self.update_session_goal_chip()
+        if hasattr(self, "status_lbl") and self.status_lbl is not None:
+            t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
+            self.status_lbl.setText(f"● Applied template: {tmpl.name}")
+            if hasattr(self.status_lbl, "setStyleSheet"):
+                self.status_lbl.setStyleSheet(f"color: {t['success']}; font-weight: 600; padding: 0 10px;")
+        return True
+
+    def insert_snippet_template(
+        self,
+        kind: str,
+        template_id: str,
+        *,
+        fmt: Optional[str] = None,
+    ) -> str:
+        """Insert a publication Table or Figure template snippet into the active editor and sync views."""
+        kind_norm = str(kind or "").strip().lower()
+        tid = str(template_id or "").strip()
+        if kind_norm not in ("table", "figure") or not tid:
+            return ""
+
+        resolved_fmt = (
+            "latex"
+            if (
+                (fmt is not None and str(fmt).strip().lower() == "latex")
+                or (fmt is None and self._resolve_template_target_mode() == "latex")
+            )
+            else "markdown"
+        )
+
+        if kind_norm == "table":
+            snippet = TableTemplateGallery.get_template(tid, fmt=resolved_fmt)
+        else:
+            snippet = FigureTemplateGallery.get_template(tid, fmt=resolved_fmt)
+
+        if not snippet:
+            return ""
+
+        if resolved_fmt == "latex" and getattr(self, "latex_editor_tab", None) is not None:
+            self.latex_editor_tab.insert_text_at_cursor(f"\n{snippet}\n")
+            if hasattr(self, "_on_latex_text_changed"):
+                self._on_latex_text_changed()
+            return snippet
+
+        curr = self.tabs.currentWidget() if hasattr(self, "tabs") and hasattr(self.tabs, "currentWidget") else None
+        docx_tab = getattr(self, "docx_tab", None)
+        if curr is docx_tab and docx_tab is not None and self._has_external_docx_filepath(docx_tab):
+            inserted = False
+            if kind_norm == "table" and hasattr(docx_tab, "insert_table_template"):
+                inserted = bool(docx_tab.insert_table_template(tid))
+            elif kind_norm == "figure" and hasattr(docx_tab, "insert_figure_template"):
+                inserted = bool(docx_tab.insert_figure_template(tid))
+            if not inserted and hasattr(docx_tab, "insert_text_at_cursor"):
+                docx_tab.insert_text_at_cursor(f"\n{snippet}\n")
+            return snippet
+
+        editor_tab = getattr(self, "editor_tab", None)
+        if editor_tab is not None:
+            inserted = False
+            if kind_norm == "table" and hasattr(editor_tab, "insert_table_template"):
+                inserted = bool(editor_tab.insert_table_template(tid))
+            elif kind_norm == "figure" and hasattr(editor_tab, "insert_figure_template"):
+                inserted = bool(editor_tab.insert_figure_template(tid))
+            if not inserted:
+                editor_tab.insert_text_at_cursor(f"\n{snippet}\n")
+            if self.active_doc_id:
+                updated = editor_tab.get_text()
+                self._doc_editor_modes[self.active_doc_id] = "markdown"
+                self.sync_all_document_views(
+                    source="markdown",
+                    text=updated,
+                    doc_id=self.active_doc_id,
+                    force=True,
+                )
+                self._pending_save_doc_id = self.active_doc_id
+                self._pending_save_text = updated
+                self._pending_save_from_scrivenings = False
+                if hasattr(self, "_update_document_stats_chip"):
+                    self._update_document_stats_chip(updated)
+            self._mark_modified()
+        return snippet
+
+    @classmethod
+    def _allocate_template_project_dir(cls, base_dir: str, title: str) -> str:
+        """Choose a safe, non-conflicting directory for scaffolding a new project from a template."""
+        clean_base = os.path.abspath(os.path.expanduser(str(base_dir or "").strip()))
+        # Use clean_base directly only if it does not exist yet or is completely empty
+        if not os.path.exists(clean_base):
+            return clean_base
+        try:
+            entries = os.listdir(clean_base)
+        except OSError as exc:
+            log_suppressed(_logger, f"Could not inspect candidate project dir '{clean_base}'", exc)
+            entries = ["_occupied"]
+        if not entries:
+            return clean_base
+
+        slug = re.sub(r"[^A-Za-z0-9._-]+", "_", (title or "New_Manuscript").strip()).strip("._-")
+        slug = slug[:48] or "New_Manuscript"
+        candidate = os.path.join(clean_base, slug)
+        suffix = 2
+        while os.path.exists(candidate):
+            candidate = os.path.join(clean_base, f"{slug}_{suffix}")
+            suffix += 1
+        return candidate
+
+    def create_project_from_template(
+        self,
+        template_id: str,
+        *,
+        directory: Optional[str] = None,
+        title: Optional[str] = None,
+    ) -> bool:
+        """Scaffold a new Multi-Writer project from any `TemplateLibrary` ID in a safe unique directory."""
+        tid = str(template_id or "").strip()
+        tmpl = TemplateLibrary.get_template(tid)
+        default_title = (title or (tmpl.name if tmpl else "New Manuscript")).strip() or "New Manuscript"
+
+        chosen_dir = directory
+        chosen_title = default_title
+        if chosen_dir is None:
+            chosen_dir = QFileDialog.getExistingDirectory(
+                self,
+                f"Select Parent Directory for New '{default_title}' Project",
+            )
+            if not chosen_dir:
+                return False
+            if title is None:
+                entered, ok = QInputDialog.getText(
+                    self,
+                    "New Project From Template",
+                    "Manuscript Title:",
+                    text=default_title,
+                )
+                if not ok or not str(entered or "").strip():
+                    return False
+                chosen_title = str(entered).strip()
+
+        target_dir = self._allocate_template_project_dir(chosen_dir, chosen_title)
+        return bool(self.create_new_project(target_dir, title=chosen_title, template=tid))

@@ -679,10 +679,113 @@ class MultiWriterProject:
         elif template in ("empty", "none"):
             pass
         else:
-            self._setup_blank_template()
+            from .template_library import TemplateLibrary
+
+            lib_template = TemplateLibrary.get_template(template) if isinstance(template, str) else None
+            if lib_template is not None:
+                self._setup_from_library_template(lib_template)
+            else:
+                self._setup_blank_template()
 
         self.save(force=True)
         self.acquire_lock(force=force_overwrite)
+
+    def _setup_from_library_template(self, doc_template: Any) -> None:
+        """
+        Scaffolds a Scrivener-style binder tree from a `DocumentTemplate.binder_structure`
+        while guaranteeing Wave A core invariants (`Manuscript`/`Draft` root folder,
+        `Research` folder, and `Trash` folder).
+        """
+        valid_types = frozenset({"folder", "text", "character", "location", "research", "trash"})
+        text_bearing_types = frozenset({"text", "character", "location", "research"})
+        max_depth = 12
+
+        def _scaffold_nodes(nodes: Any, parent_id: Optional[str], depth: int) -> None:
+            if depth > max_depth or not isinstance(nodes, list):
+                if depth > max_depth:
+                    _logger.warning(
+                        "Truncating template binder nesting beyond depth %d for template '%s'",
+                        max_depth,
+                        getattr(doc_template, "id", "unknown"),
+                    )
+                return
+            for node in nodes:
+                if not isinstance(node, dict):
+                    _logger.warning(
+                        "Skipping non-dict binder node %r in template '%s'",
+                        type(node).__name__,
+                        getattr(doc_template, "id", "unknown"),
+                    )
+                    continue
+                node_title = str(node.get("title") or "Untitled").strip() or "Untitled"
+                raw_type = str(node.get("type") or "text").strip().lower()
+                node_type = raw_type if raw_type in valid_types else "text"
+
+                if node_type == "trash" and self.get_trash_folder_id() is not None:
+                    continue
+
+                synopsis = str(node.get("synopsis") or "")
+                item = self.add_item(
+                    node_title,
+                    item_type=node_type,
+                    parent_id=parent_id,
+                    synopsis=synopsis,
+                )
+
+                if node_type in text_bearing_types:
+                    content = node.get("content")
+                    if isinstance(content, str) and content.strip():
+                        self.save_text(item.id, content)
+
+                children = node.get("children")
+                if isinstance(children, list) and node_type in ("folder", "trash"):
+                    _scaffold_nodes(children, item.id, depth + 1)
+
+        binder_nodes = getattr(doc_template, "binder_structure", None) or []
+        _scaffold_nodes(binder_nodes, None, 0)
+
+        # Invariant 1: Guarantee a top-level Manuscript or Draft root folder
+        has_primary_root = any(
+            self.items[rid].type == "folder"
+            and self.items[rid].title.strip().lower() in ("manuscript", "draft")
+            for rid in self.root_item_ids
+            if rid in self.items
+        )
+        if not has_primary_root:
+            loose_root_texts = [
+                rid for rid in list(self.root_item_ids)
+                if rid in self.items and self.items[rid].type == "text"
+            ]
+            primary = self.add_item("Manuscript", item_type="folder")
+            # Move newly created primary folder to index 0 of root_item_ids
+            if primary.id in self.root_item_ids:
+                self.root_item_ids.remove(primary.id)
+                self.root_item_ids.insert(0, primary.id)
+            for tid in loose_root_texts:
+                self.move_item(tid, primary.id)
+            if not primary.children:
+                fallback_md = getattr(doc_template, "markdown", "") or ""
+                if isinstance(fallback_md, str) and fallback_md.strip():
+                    starter = self.add_item(
+                        getattr(doc_template, "name", "Main Document") or "Main Document",
+                        item_type="text",
+                        parent_id=primary.id,
+                    )
+                    self.save_text(starter.id, fallback_md)
+
+        # Invariant 2: Guarantee a top-level Research folder
+        has_research = any(
+            self.items[rid].type == "folder"
+            and "research" in self.items[rid].title.strip().lower()
+            for rid in self.root_item_ids
+            if rid in self.items
+        )
+        if not has_research:
+            self.add_item("Research", item_type="folder")
+
+        # Invariant 3: Guarantee a Trash folder so Wave A soft-delete invariants always hold
+        if self.get_trash_folder_id() is None:
+            self.add_item("Trash", item_type="trash")
 
     def _setup_novel_template(self):
         # 1. Manuscript Root

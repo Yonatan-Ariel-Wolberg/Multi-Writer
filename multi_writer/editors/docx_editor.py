@@ -27,7 +27,11 @@ from typing import Optional, Dict, Any, List
 
 from ..export.docx_export import DocxEngine
 from ..core.entity_bible import LocalSystemLanguageManager
+from ..core.logging_utils import get_logger, log_suppressed
+from ..core.template_library import FigureTemplateGallery, TableTemplateGallery
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+
+_logger = get_logger("editors.docx_editor")
 
 from ..ui.qt_compat import (
     QT_AVAILABLE,
@@ -138,7 +142,7 @@ else:
         def __init__(self, *args, **kwargs):
             self._signals = {}
             self._signals_blocked = False
-            self._text = ""
+            self._text = str(args[0]) if (args and isinstance(args[0], str)) else ""
             self._html = ""
             self._font = QFont("Calibri", 11)
             self._visible = True
@@ -205,6 +209,9 @@ else:
             if not self._signals_blocked and "textChanged" in self._signals:
                 self._signals["textChanged"].emit(self._text)
         def text(self): return self._text
+        def click(self):
+            if "clicked" in self._signals:
+                self._signals["clicked"].emit(self._checked)
         def setFont(self, f): self._font = f
         def font(self): return self._font
         def setFontWeight(self, w): self._font_weight = w
@@ -250,10 +257,15 @@ else:
             return _V()
 
         def textCursor(self):
+            owner = self
+
             class _C:
                 def hasSelection(self): return False
                 def selectedText(self): return ""
-                def insertText(self, *a): pass
+                def insertText(self, t=""):
+                    owner._text += str(t)
+                    if not owner._signals_blocked and "textChanged" in owner._signals:
+                        owner._signals["textChanged"].emit()
                 def movePosition(self, *a, **k): pass
             return _C()
 
@@ -1132,6 +1144,7 @@ class DocxEditorTab(QWidget):
     document_edited = pyqtSignal(str, str)
     send_to_latex = pyqtSignal(str)
     send_to_markdown = pyqtSignal(str)
+    template_gallery_requested = pyqtSignal()
 
     DEFAULT_FONT_SIZE = 11
     MIN_FONT_SIZE = 8
@@ -1211,8 +1224,13 @@ class DocxEditorTab(QWidget):
 
         btn_binder = QPushButton("📥 To Binder")
         btn_binder.setToolTip("Import document directly into manuscript Binder tree")
-        btn_binder.clicked.connect(self._import_binder)
+        btn_binder.clicked.connect(lambda _checked=False: self._import_binder())
         file_ribbon.addWidget(btn_binder)
+
+        self.btn_templates = QPushButton("📑 Templates")
+        self.btn_templates.setToolTip("Open Cross-Editor Template Library (Journals, Manuals, CV, Letters, Tables & Figures)")
+        self.btn_templates.clicked.connect(lambda _checked=False: self.template_gallery_requested.emit())
+        file_ribbon.addWidget(self.btn_templates)
 
         file_ribbon.addStretch()
 
@@ -1557,8 +1575,8 @@ class DocxEditorTab(QWidget):
         self._apply_editor_font()
         try:
             self.editor.document().setDocumentMargin(12)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not set DOCX editor document margin", exc)
         self.editor.setPlaceholderText("Write your Word manuscript here or open a .docx file...")
         self.editor.textChanged.connect(self._on_text_modified)
 
@@ -1644,8 +1662,8 @@ class DocxEditorTab(QWidget):
     def _apply_editor_font(self) -> None:
         try:
             self.editor.setFont(QFont(self._font_family, self._font_size))
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not apply DOCX editor font", exc)
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
         """Applies cohesive Dark, Light, or Sepia editorial theme across Word ribbon, editor, find bar, and paper desk."""
@@ -1684,8 +1702,8 @@ class DocxEditorTab(QWidget):
         if hasattr(self.file_ribbon_scroll, "viewport"):
             try:
                 self.file_ribbon_scroll.viewport().setStyleSheet(f"background-color: {bar_bg};")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not theme DOCX file ribbon viewport", exc)
         self.file_ribbon_widget.setStyleSheet(
             f"QWidget#DocxFileRibbon {{ background-color: {bar_bg}; color: {text_fg}; }}"
             f"QWidget#DocxFileRibbon QPushButton {{ background-color: transparent; color: {text_fg}; "
@@ -1763,16 +1781,16 @@ class DocxEditorTab(QWidget):
             if hasattr(sc, "viewport"):
                 try:
                     sc.viewport().setStyleSheet(f"background-color: {pane_bg};")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Could not theme DOCX ribbon tab viewport", exc)
 
         if self._uses_shared_find_bar and hasattr(self.find_bar, "apply_theme"):
             try:
                 self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
             except TypeError:
                 self.find_bar.apply_theme(self._is_dark_theme)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not theme DOCX find bar", exc)
         elif not self._uses_shared_find_bar and hasattr(self, "find_bar"):
             self.find_bar.setStyleSheet(
                 f"QWidget#DocxFallbackFindBar {{ background-color: {bar_bg}; color: {text_fg}; "
@@ -1795,8 +1813,8 @@ class DocxEditorTab(QWidget):
             if hasattr(self.page_setup_scroll, "viewport"):
                 try:
                     self.page_setup_scroll.viewport().setStyleSheet(f"background-color: {bar_bg};")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Could not theme DOCX page setup viewport", exc)
         if hasattr(self, "page_setup_widget"):
             self.page_setup_widget.setStyleSheet(
                 f"QWidget#DocxPageSetupBar {{ background-color: {bar_bg}; color: {text_fg}; }}"
@@ -1978,8 +1996,8 @@ class DocxEditorTab(QWidget):
                     self.find_bar = new_bar
                     self._uses_shared_find_bar = True
                     self._main_layout.insertWidget(2, self.find_bar)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Could not attach shared FindReplaceBar to DOCX editor", exc)
         if self._uses_shared_find_bar and hasattr(self.find_bar, "open_find"):
             self.find_bar.open_find(show_replace=show_replace)
         else:
@@ -2147,8 +2165,8 @@ class DocxEditorTab(QWidget):
             try:
                 cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.MoveAnchor, len(after))
                 self.editor.setTextCursor(cursor)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not reposition cursor after DOCX selection wrap", exc)
 
     def _apply_style(self, style_name: str):
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
@@ -2195,6 +2213,31 @@ class DocxEditorTab(QWidget):
         )
         cursor = self.editor.textCursor()
         cursor.insertText(tbl)
+
+    def insert_text_at_cursor(self, text: str) -> None:
+        """Insert plain/Markdown text cleanly at the active Word editor cursor."""
+        if not text:
+            return
+        cursor = self.editor.textCursor()
+        cursor.insertText(str(text))
+        if hasattr(self.editor, "setTextCursor"):
+            self.editor.setTextCursor(cursor)
+
+    def insert_table_template(self, template_id: str) -> str:
+        """Insert a publication Markdown Table template from TableTemplateGallery at the cursor."""
+        snippet = TableTemplateGallery.get_template(str(template_id or ""), fmt="markdown")
+        if not snippet:
+            return ""
+        self.insert_text_at_cursor(f"\n{snippet}\n")
+        return snippet
+
+    def insert_figure_template(self, template_id: str) -> str:
+        """Insert a publication Markdown Figure template from FigureTemplateGallery at the cursor."""
+        snippet = FigureTemplateGallery.get_template(str(template_id or ""), fmt="markdown")
+        if not snippet:
+            return ""
+        self.insert_text_at_cursor(f"\n{snippet}\n")
+        return snippet
 
     def _insert_page_break(self):
         cursor = self.editor.textCursor()
@@ -2290,8 +2333,8 @@ class DocxEditorTab(QWidget):
                 self.editor.setFontFamily(font_name)
             else:
                 self._apply_editor_font()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not set DOCX font family", exc)
 
     def _set_font_size(self, size_str: str):
         try:
@@ -2301,8 +2344,8 @@ class DocxEditorTab(QWidget):
                 self.editor.setFontPointSize(float(self._font_size))
             else:
                 self._apply_editor_font()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not set DOCX font size", exc)
 
     def _insert_table_grid(self, rows: int, cols: int):
         header_row = "| " + " | ".join(f"Header {c+1}" for c in range(cols)) + " |"

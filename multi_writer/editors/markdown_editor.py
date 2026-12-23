@@ -25,7 +25,11 @@ import os
 import re
 from typing import Optional, Dict, List, Tuple, Any
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..core.template_library import FigureTemplateGallery, TableTemplateGallery
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+
+_logger = get_logger("editors.markdown_editor")
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -138,7 +142,7 @@ if not PYQT_AVAILABLE:
         def __init__(self, *args, **kwargs):
             self._signals = {}
             self._signals_blocked = False
-            self._text = ""
+            self._text = str(args[0]) if (args and isinstance(args[0], str)) else ""
             self._font = QFont("Consolas", 11)
             self._visible = True
             self._stylesheet = ""
@@ -154,7 +158,7 @@ if not PYQT_AVAILABLE:
             if name.endswith("Changed") or name in (
                 "clicked", "toggled", "timeout", "activated",
                 "request_citation_picker", "send_to_latex", "text_changed",
-                "comment_added", "request_add_comment",
+                "comment_added", "request_add_comment", "template_gallery_requested",
             ):
                 if name not in self._signals:
                     self._signals[name] = _BoundSignal()
@@ -196,7 +200,11 @@ if not PYQT_AVAILABLE:
         def toPlainText(self): return self._text
         def setHtml(self, *a, **k): pass
         def setOpenExternalLinks(self, *a, **k): pass
-        def setText(self, *a, **k): pass
+        def setText(self, t): self._text = str(t)
+        def text(self): return self._text
+        def click(self):
+            if "clicked" in self._signals:
+                self._signals["clicked"].emit(self._checked)
         def setVisible(self, v): self._visible = bool(v)
         def isVisible(self): return self._visible
         def hasFocus(self): return False
@@ -239,7 +247,10 @@ if not PYQT_AVAILABLE:
                 def selectedText(self): return ""
                 def position(self): return len(owner._text)
                 def selectionEnd(self): return len(owner._text)
-                def insertText(self, t): owner._text += str(t)
+                def insertText(self, t):
+                    owner._text += str(t)
+                    if not owner._signals_blocked and "textChanged" in owner._signals:
+                        owner._signals["textChanged"].emit()
                 def movePosition(self, *a, **k): pass
             return _Cursor()
 
@@ -851,6 +862,7 @@ class OverleafMarkdownEditor(QWidget):
     send_to_latex = pyqtSignal(str)
     comment_added = pyqtSignal(object)
     request_add_comment = pyqtSignal(str, int)
+    template_gallery_requested = pyqtSignal()
 
     DEFAULT_FONT_SIZE = 11
     MIN_FONT_SIZE = 8
@@ -929,11 +941,15 @@ class OverleafMarkdownEditor(QWidget):
 
         btn_table = QPushButton("▦ Table")
         btn_table.setToolTip("Insert Markdown Table")
-        btn_table.clicked.connect(self._insert_table)
+        btn_table.clicked.connect(lambda _checked=False: self._insert_table())
+
+        self.btn_templates = QPushButton("📑 Templates")
+        self.btn_templates.setToolTip("Open Cross-Editor Template Library (Journals, Manuals, CV, Letters, Tables & Figures)")
+        self.btn_templates.clicked.connect(lambda _checked=False: self.template_gallery_requested.emit())
 
         btn_find = QPushButton("🔍 Find")
         btn_find.setToolTip("Find & Replace (Ctrl+F / Ctrl+H)")
-        btn_find.clicked.connect(lambda: self.open_find(False))
+        btn_find.clicked.connect(lambda _checked=False: self.open_find(False))
 
         self.cb_focus = QComboBox()
         self.cb_focus.setToolTip("Focus Dimming (Off / Sentence / Paragraph)")
@@ -970,6 +986,7 @@ class OverleafMarkdownEditor(QWidget):
         self.toolbar.addWidget(btn_image)
         self.toolbar.addWidget(btn_diagram)
         self.toolbar.addWidget(btn_table)
+        self.toolbar.addWidget(self.btn_templates)
         self.toolbar.addWidget(self._make_divider())
         self.toolbar.addWidget(self.cb_focus)
         self.toolbar.addWidget(self.btn_readability)
@@ -989,8 +1006,8 @@ class OverleafMarkdownEditor(QWidget):
         self._apply_editor_font()
         try:
             self.editor.document().setDocumentMargin(12)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not set Markdown editor document margin", exc)
         self.editor.setPlaceholderText("Write your manuscript, LaTeX math, or type / for slash commands...")
         self.editor.textChanged.connect(self._on_text_modified)
         self.editor.cursorPositionChanged.connect(self._on_cursor_moved)
@@ -1036,8 +1053,8 @@ class OverleafMarkdownEditor(QWidget):
                         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Could not configure WebEngine sandbox attributes", exc)
         else:
             self.preview_view = QTextBrowser()
             self.preview_view.setOpenExternalLinks(True)
@@ -1105,8 +1122,8 @@ class OverleafMarkdownEditor(QWidget):
         if hasattr(self.toolbar_scroll, "viewport"):
             try:
                 self.toolbar_scroll.viewport().setStyleSheet(f"background-color: {bar_bg};")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not theme Markdown toolbar viewport", exc)
         self.toolbar_container.setStyleSheet(
             f"QWidget#MarkdownToolbar {{ background-color: {bar_bg}; color: {text_fg}; }}"
             f"QWidget#MarkdownToolbar QPushButton {{ background-color: transparent; color: {muted_fg}; "
@@ -1131,14 +1148,14 @@ class OverleafMarkdownEditor(QWidget):
                 self.find_bar.apply_theme(self._is_dark_theme, mode=self._theme_mode)
             except TypeError:
                 self.find_bar.apply_theme(self._is_dark_theme)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not theme Markdown find bar", exc)
 
         if QWebEngineView is not None and isinstance(self.preview_view, QWebEngineView):
             try:
                 self.preview_view.page().setBackgroundColor(QColor(preview_bg))
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not set WebEngine preview background color", exc)
         else:
             self.preview_view.setStyleSheet(
                 f"QTextBrowser {{ background-color: {preview_bg}; color: {text_fg}; border: none; }}"
@@ -1262,8 +1279,8 @@ class OverleafMarkdownEditor(QWidget):
                 self.cb_focus.blockSignals(True)
                 self.cb_focus.setCurrentIndex(idx_map[norm])
                 self.cb_focus.blockSignals(False)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not update focus dimming selector", exc)
         self._refresh_editor_decorations()
         return self._focus_dimming_mode
 
@@ -1287,8 +1304,8 @@ class OverleafMarkdownEditor(QWidget):
                 self.btn_readability.blockSignals(True)
                 self.btn_readability.setChecked(self._readability_overlay_enabled)
                 self.btn_readability.blockSignals(False)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not sync readability button state", exc)
         self._refresh_editor_decorations()
         return self._readability_overlay_enabled
 
@@ -1320,8 +1337,8 @@ class OverleafMarkdownEditor(QWidget):
                 self.btn_spellcheck.blockSignals(True)
                 self.btn_spellcheck.setChecked(self._spellcheck_enabled)
                 self.btn_spellcheck.blockSignals(False)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not sync spellcheck button state", exc)
         if hasattr(self, "_spell_highlighter") and self._spell_highlighter is not None:
             self._spell_highlighter.set_enabled(self._spellcheck_enabled)
         return self._spellcheck_enabled
@@ -1413,8 +1430,8 @@ class OverleafMarkdownEditor(QWidget):
                 quote = cursor.selectedText().replace("\u2029", "\n")
             pos = cursor.position() if hasattr(cursor, "position") else len(full_text)
             line_no = full_text[:pos].count("\n") + 1
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not read cursor selection for margin comment", exc)
         self.request_add_comment.emit(quote, line_no)
         if not PYQT_AVAILABLE:
             return
@@ -1426,8 +1443,8 @@ class OverleafMarkdownEditor(QWidget):
             )
             if ok and note.strip():
                 self.add_margin_comment(note.strip(), quote=quote, line_no=line_no)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Margin comment prompt failed", exc)
 
     def _refresh_editor_decorations(self) -> None:
         """Apply unified Focus Dimming + Hemingway Readability ExtraSelections safely."""
@@ -1495,8 +1512,8 @@ class OverleafMarkdownEditor(QWidget):
                     selections.append(sel)
 
             self.editor.setExtraSelections(selections)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Could not apply Markdown editor decorations", exc)
 
     def get_text(self) -> str:
         return self.editor.toPlainText()
@@ -1531,8 +1548,8 @@ class OverleafMarkdownEditor(QWidget):
         if hasattr(self.editor, "setCenterOnScroll"):
             try:
                 self.editor.setCenterOnScroll(self._typewriter_mode)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not set Markdown typewriter center-on-scroll", exc)
         if self._typewriter_mode:
             self._on_typewriter_cursor_moved()
 
@@ -1578,8 +1595,8 @@ class OverleafMarkdownEditor(QWidget):
                     rect = self.editor.cursorRect()
                     rect.setWidth(240)
                     self._completer.complete(rect)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Could not display Markdown autocomplete popup", exc)
         return matches
 
     def apply_completion(self, candidate: str) -> bool:
@@ -1778,6 +1795,22 @@ class OverleafMarkdownEditor(QWidget):
             "| $\\beta$ | Power Factor | 0.80 |\n\n"
         )
         self.insert_text_at_cursor(tbl)
+
+    def insert_table_template(self, template_id: str) -> str:
+        """Insert a publication Markdown Table template from TableTemplateGallery at the cursor."""
+        snippet = TableTemplateGallery.get_template(str(template_id or ""), fmt="markdown")
+        if not snippet:
+            return ""
+        self.insert_text_at_cursor(f"\n{snippet}\n")
+        return snippet
+
+    def insert_figure_template(self, template_id: str) -> str:
+        """Insert a publication Markdown Figure template from FigureTemplateGallery at the cursor."""
+        snippet = FigureTemplateGallery.get_template(str(template_id or ""), fmt="markdown")
+        if not snippet:
+            return ""
+        self.insert_text_at_cursor(f"\n{snippet}\n")
+        return snippet
 
     def _insert_image(self):
         try:

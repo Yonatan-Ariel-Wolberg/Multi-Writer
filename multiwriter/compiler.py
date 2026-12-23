@@ -34,7 +34,7 @@ import tempfile
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from multiwriter.parser.overleaf_project import (
     OverleafProject,
@@ -58,6 +58,7 @@ from multiwriter.parser.latex_ast import (
 from multiwriter.parser.tikz_renderer import extract_tikz_preamble_extras
 from multiwriter.docx_engine.builder import DocxBuilder
 from multiwriter.docx_engine.omml_converter import extract_equation_tag
+from multiwriter.docx_engine.svg_vector import prepare_svg_assets_for_latex
 from multiwriter.auditor.openxml_compliance import audit_openxml_compliance
 from multiwriter.auditor.pdf_docx_parity import audit_pdf_docx_parity
 
@@ -72,6 +73,275 @@ except Exception:
 
 
 _VALID_PDF_ENGINES = ("auto", "latex", "tectonic", "docx-exact", "builtin")
+
+
+_STAGE_SKIP_DIRS = frozenset({
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    "__MACOSX",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".tox",
+})
+
+# Keep local .texmf trees supported by _build_tex_env while skipping other dot-dirs.
+_STAGE_ALLOWED_DOT_DIRS = frozenset({".texmf"})
+
+# Allow .latexmkrc into staging so _strip_untrusted_latexmkrc remains the single
+# authority for allow_trusted_rc enforcement and stripped_rc_files reporting.
+_STAGE_ALLOWED_DOT_FILES = frozenset({".latexmkrc"})
+
+# Always-stale LaTeX build intermediates and exported outputs skipped during staging.
+_STAGE_STALE_EXTENSIONS = frozenset({
+    ".aux",
+    ".bbl",
+    ".blg",
+    ".bcf",
+    ".fls",
+    ".fdb_latexmk",
+    ".log",
+    ".out",
+    ".toc",
+    ".lof",
+    ".lot",
+    ".nav",
+    ".snm",
+    ".vrb",
+    ".idx",
+    ".ilg",
+    ".ind",
+    ".nlo",
+    ".nls",
+    ".dvi",
+    ".xdv",
+    ".docx",
+    ".synctex",
+})
+
+_STAGE_STALE_SUFFIXES = (
+    ".synctex.gz",
+    ".run.xml",
+)
+
+_ROOT_PDF_INCLUDE_RE = re.compile(
+    r"\\(?:includegraphics|includepdf)(?:\[[^\]]*\])?\{([^}]+)\}"
+)
+
+
+def _is_within_root(candidate_path: str, root_dir: str) -> bool:
+    """Return True iff `candidate_path` resolves (following symlinks) inside `root_dir`."""
+    if not candidate_path or not root_dir or "\x00" in candidate_path:
+        return False
+    try:
+        real_root = os.path.realpath(os.path.abspath(root_dir))
+        real_cand = os.path.realpath(os.path.abspath(candidate_path))
+        return os.path.commonpath([real_root, real_cand]) == real_root
+    except (ValueError, OSError) as exc:
+        log_suppressed(_logger, f"Path containment check failed for {candidate_path!r}", exc)
+        return False
+
+
+def _collect_referenced_root_pdfs(
+    real_root: str,
+    entry_tex: Optional[str] = None,
+) -> Set[str]:
+    """Return lowercased root-level PDF filenames/stems explicitly referenced via
+    `\\includegraphics` or `\\includepdf` in the project's `.tex` source.
+    """
+    referenced: Set[str] = set()
+    tex_candidates: List[str] = []
+    if entry_tex and os.path.isfile(entry_tex) and _is_within_root(entry_tex, real_root):
+        tex_candidates.append(os.path.realpath(os.path.abspath(entry_tex)))
+    else:
+        try:
+            main_cand = find_main_tex(real_root)
+            if _is_within_root(main_cand, real_root):
+                tex_candidates.append(os.path.realpath(os.path.abspath(main_cand)))
+        except (FileNotFoundError, OSError) as exc:
+            log_suppressed(_logger, f"No main .tex found while scanning root PDF refs in {real_root!r}", exc)
+
+    try:
+        with os.scandir(real_root) as it:
+            for ent in sorted(it, key=lambda e: e.name):
+                if not ent.name.lower().endswith(".tex"):
+                    continue
+                real_p = os.path.realpath(ent.path)
+                if (
+                    real_p not in tex_candidates
+                    and os.path.isfile(real_p)
+                    and _is_within_root(real_p, real_root)
+                ):
+                    tex_candidates.append(real_p)
+    except OSError as exc:
+        log_suppressed(_logger, f"Failed scanning root .tex files in {real_root!r}", exc)
+
+    for tex_p in tex_candidates:
+        try:
+            with open(tex_p, "r", encoding="utf-8", errors="ignore") as fh:
+                raw_src = fh.read(2 * 1024 * 1024)
+            expanded = expand_tex_inputs(raw_src, os.path.dirname(tex_p), real_root)
+        except OSError as exc:
+            log_suppressed(_logger, f"Failed reading {tex_p!r} for PDF asset scan", exc)
+            continue
+        for m in _ROOT_PDF_INCLUDE_RE.finditer(expanded):
+            raw_arg = m.group(1).strip()
+            while raw_arg.startswith("./") or raw_arg.startswith(".\\"):
+                raw_arg = raw_arg[2:]
+            if not raw_arg or "/" in raw_arg or "\\" in raw_arg:
+                continue
+            low = raw_arg.lower()
+            referenced.add(low)
+            if low.endswith(".pdf"):
+                referenced.add(low[:-4])
+            else:
+                referenced.add(low + ".pdf")
+    return referenced
+
+
+def _stage_project_directory(
+    source_dir: str,
+    dest_dir: str,
+    entry_tex: Optional[str] = None,
+    exclude_dirs: Optional[List[str]] = None,
+    exclude_files: Optional[List[str]] = None,
+) -> str:
+    """Stage a LaTeX project directory cleanly into `dest_dir` with strict path containment.
+
+    Copies sibling `.tex`, `.bib`, `.cls`, `.sty`, `figures/` (including vector `.pdf` figures),
+    and `.texmf/` assets while:
+      - Enforcing `os.path.realpath` containment inside `source_dir` (blocking escaping symlinks
+        and cyclic directory symlinks while safely dereferencing intra-project symlinks).
+      - Ignoring VCS/cache directories (`.git`, `__pycache__`, etc.) and any excluded build dirs
+        so nested `work_dir` paths never recurse infinitely.
+      - Skipping stale build artifacts (`.aux`, `.bbl`, `.blg`, `.fls`, `.fdb_latexmk`, `.log`,
+        `.out`, `.toc`, `.lof`, `.lot`, `.docx`, `.synctex.gz`, and stale root/compiled `.pdf`s).
+    """
+    real_root = os.path.realpath(os.path.abspath(source_dir))
+    if os.path.exists(dest_dir):
+        shutil.rmtree(dest_dir)
+    os.makedirs(dest_dir, exist_ok=True)
+    real_dest = os.path.realpath(os.path.abspath(dest_dir))
+
+    excluded_dir_reals: Set[str] = {real_dest}
+    for ex_d in (exclude_dirs or []):
+        if ex_d:
+            excluded_dir_reals.add(os.path.realpath(os.path.abspath(ex_d)))
+
+    excluded_file_reals: Set[str] = set()
+    for ex_f in (exclude_files or []):
+        if ex_f:
+            excluded_file_reals.add(os.path.realpath(os.path.abspath(ex_f)))
+
+    referenced_root_pdfs: Optional[Set[str]] = None
+
+    def _is_excluded_dir(real_candidate: str) -> bool:
+        for ex_real in excluded_dir_reals:
+            try:
+                if os.path.commonpath([ex_real, real_candidate]) == ex_real:
+                    return True
+            except ValueError as exc:
+                log_suppressed(_logger, f"Failed comparing excluded staging dir {ex_real!r}", exc)
+        return False
+
+    def _walk_stage(cur_src: str, rel_dir: str, ancestor_reals: frozenset) -> None:
+        nonlocal referenced_root_pdfs
+        try:
+            with os.scandir(cur_src) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as exc:
+            log_suppressed(_logger, f"Failed listing directory during TeX staging: {cur_src!r}", exc)
+            return
+
+        # Precompute .tex stems in this directory so compiled <stem>.pdf outputs are always skipped
+        sibling_tex_stems: Set[str] = {
+            os.path.splitext(e.name)[0].lower()
+            for e in entries
+            if e.name.lower().endswith(".tex")
+        }
+
+        for entry in entries:
+            name = entry.name
+            if not name or "\x00" in name:
+                continue
+            cand_path = entry.path
+
+            real_entry = os.path.realpath(os.path.abspath(cand_path))
+            if not _is_within_root(real_entry, real_root):
+                _logger.warning(
+                    "Blocked out-of-root path/symlink during TeX project staging: %r -> %r",
+                    cand_path,
+                    real_entry,
+                )
+                continue
+            if not os.path.exists(real_entry):
+                _logger.warning("Skipped broken symlink during TeX project staging: %r", cand_path)
+                continue
+
+            rel_path = os.path.join(rel_dir, name) if rel_dir else name
+
+            if os.path.isdir(real_entry):
+                if name in _STAGE_SKIP_DIRS or (
+                    name.startswith(".") and name not in _STAGE_ALLOWED_DOT_DIRS
+                ):
+                    continue
+                if _is_excluded_dir(real_entry):
+                    continue
+                if real_entry in ancestor_reals:
+                    _logger.warning(
+                        "Blocked cyclic directory symlink during TeX project staging: %r",
+                        cand_path,
+                    )
+                    continue
+                dest_sub = os.path.join(real_dest, rel_path)
+                if not _is_within_root(dest_sub, real_dest):
+                    continue
+                _walk_stage(cand_path, rel_path, ancestor_reals | {real_entry})
+                continue
+
+            if not os.path.isfile(real_entry):
+                continue
+
+            low_name = name.lower()
+            if name.startswith(".") and low_name not in _STAGE_ALLOWED_DOT_FILES:
+                continue
+            if real_entry in excluded_file_reals:
+                continue
+            if any(low_name.endswith(sfx) for sfx in _STAGE_STALE_SUFFIXES):
+                continue
+
+            stem_low, ext_low = os.path.splitext(low_name)
+            if ext_low in _STAGE_STALE_EXTENSIONS:
+                continue
+
+            if ext_low == ".pdf":
+                # Always skip compiled output PDFs matching a sibling .tex stem (e.g. paper.pdf beside paper.tex)
+                if stem_low in sibling_tex_stems:
+                    continue
+                # At project root, skip stale/unrelated PDFs unless explicitly included as a figure/PDF asset
+                if not rel_dir:
+                    if referenced_root_pdfs is None:
+                        referenced_root_pdfs = _collect_referenced_root_pdfs(
+                            real_root, entry_tex=entry_tex
+                        )
+                    if low_name not in referenced_root_pdfs and stem_low not in referenced_root_pdfs:
+                        continue
+
+            dest_file = os.path.join(real_dest, rel_path)
+            if not _is_within_root(dest_file, real_dest):
+                continue
+            try:
+                os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+                shutil.copy2(real_entry, dest_file)
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed staging project asset {rel_path!r}", exc)
+
+    _walk_stage(real_root, "", frozenset({real_root}))
+    return dest_dir
 
 
 _UNSAFE_TEX_FILENAME_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00/\\]")
@@ -1052,6 +1322,11 @@ def compile_overleaf_pdf(
       - Always sets `openin_any=p` and `openout_any=p` in subprocess env.
       - Automatically invokes `makeindex -s nomencl.ist` when `.nlo` is produced without `.latexmkrc`.
     """
+    source_path = os.fspath(source_path)
+    output_pdf = os.fspath(output_pdf)
+    if work_dir is not None:
+        work_dir = os.fspath(work_dir)
+
     req_engine = (pdf_engine or "auto").strip().lower()
     if req_engine not in _VALID_PDF_ENGINES:
         raise ValueError(f"Unsupported pdf_engine {pdf_engine!r}. Choose from {_VALID_PDF_ENGINES}.")
@@ -1116,23 +1391,40 @@ def compile_overleaf_pdf(
             fb["pdf_engine_requested"] = req_engine
             return fb
 
+        if not os.path.exists(source_path):
+            raise FileNotFoundError(f"Source path not found: {source_path}")
+
         if os.path.isfile(source_path) and source_path.lower().endswith(".zip"):
             proj_dir = safe_extract_zip(source_path, build_root)
             main_tex = find_main_tex(proj_dir)
         elif os.path.isdir(source_path):
             proj_dir = os.path.join(build_root, "src")
-            if os.path.exists(proj_dir):
-                shutil.rmtree(proj_dir)
-            shutil.copytree(source_path, proj_dir)
+            _stage_project_directory(
+                source_dir=source_path,
+                dest_dir=proj_dir,
+                exclude_dirs=[build_root],
+                exclude_files=[output_pdf],
+            )
             main_tex = find_main_tex(proj_dir)
         else:
+            abs_source = os.path.abspath(source_path)
+            parent_dir = os.path.dirname(abs_source)
             proj_dir = os.path.join(build_root, "src")
-            os.makedirs(proj_dir, exist_ok=True)
-            shutil.copy2(source_path, os.path.join(proj_dir, os.path.basename(source_path)))
-            main_tex = os.path.join(proj_dir, os.path.basename(source_path))
+            _stage_project_directory(
+                source_dir=parent_dir,
+                dest_dir=proj_dir,
+                entry_tex=abs_source,
+                exclude_dirs=[build_root],
+                exclude_files=[output_pdf],
+            )
+            main_tex = os.path.join(proj_dir, os.path.basename(abs_source))
+            if not os.path.isfile(main_tex):
+                shutil.copy2(abs_source, main_tex)
 
         if not allow_trusted_rc:
             result["stripped_rc_files"] = _strip_untrusted_latexmkrc(proj_dir)
+
+        result["svg_assets_converted"] = prepare_svg_assets_for_latex(proj_dir)
 
         tex_dir = os.path.dirname(main_tex)
         tex_name = os.path.basename(main_tex)
@@ -1925,6 +2217,9 @@ def dual_compile_and_certify(
     air_gapped: bool = False,
 ) -> Dict[str, Any]:
     """Compile a single Overleaf .zip / LaTeX project into BOTH PDF and DOCX and certify parity."""
+    source_path = os.fspath(source_path)
+    output_dir = os.fspath(output_dir)
+
     req_engine = (pdf_engine or "auto").strip().lower()
     if req_engine not in _VALID_PDF_ENGINES:
         raise ValueError(f"Unsupported pdf_engine {pdf_engine!r}. Choose from {_VALID_PDF_ENGINES}.")

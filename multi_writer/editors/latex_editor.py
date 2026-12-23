@@ -49,6 +49,11 @@ from ..analysis.readability_linter import ReadabilityStyleLinter, HIGHLIGHT_COLO
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.review_comments import ReviewManager, ReviewComment
 from ..core.security import PathSecurity, SecurityError, StrictAirGapPolicy
+from ..core.template_library import (
+    FigureTemplateGallery,
+    TableTemplateGallery,
+    TemplateLibrary,
+)
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
 
 _logger = get_logger("editors.latex_editor")
@@ -1332,11 +1337,53 @@ class LaTeXTemplateLibrary:
 
     @classmethod
     def get_templates(cls) -> List[Dict[str, Any]]:
+        """Return the 7 core built-in Overleaf LaTeX templates (backwards-compatible contract)."""
         return list(cls.TEMPLATES.values())
 
     @classmethod
+    def get_all_templates(cls) -> List[Dict[str, Any]]:
+        """Return all 7 built-in LaTeX templates plus every unified TemplateLibrary LaTeX template."""
+        combined: List[Dict[str, Any]] = list(cls.TEMPLATES.values())
+        seen_ids: Set[str] = set(cls.TEMPLATES.keys())
+        for dt in TemplateLibrary.get_all_templates():
+            if dt.id in seen_ids:
+                continue
+            seen_ids.add(dt.id)
+            combined.append({
+                "id": dt.id,
+                "name": dt.name,
+                "category": dt.category,
+                "subcategory": dt.subcategory,
+                "description": dt.description,
+                "tags": list(dt.tags),
+                "code": dt.latex,
+            })
+        return combined
+
+    @classmethod
+    def get_template(cls, template_id: str) -> Optional[Dict[str, Any]]:
+        """Look up a LaTeX template by ID across both core Overleaf templates and TemplateLibrary."""
+        if not template_id:
+            return None
+        direct = cls.TEMPLATES.get(template_id)
+        if direct is not None:
+            return direct
+        dt = TemplateLibrary.get_template(template_id)
+        if dt is None:
+            return None
+        return {
+            "id": dt.id,
+            "name": dt.name,
+            "category": dt.category,
+            "subcategory": dt.subcategory,
+            "description": dt.description,
+            "tags": list(dt.tags),
+            "code": dt.latex,
+        }
+
+    @classmethod
     def get_template_by_id(cls, template_id: str) -> Optional[Dict[str, Any]]:
-        return cls.TEMPLATES.get(template_id)
+        return cls.get_template(template_id)
 
 
 # ==============================================================================
@@ -3449,8 +3496,9 @@ if PYQT_AVAILABLE:
 
             self.list_widget = QListWidget()
             self.list_widget.currentRowChanged.connect(self._on_template_selected)
-            for t in LaTeXTemplateLibrary.get_templates():
-                item = QListWidgetItem(f"📄 {t['name']}")
+            for t in LaTeXTemplateLibrary.get_all_templates():
+                cat_tag = f" [{t['category']}]" if t.get("category") else ""
+                item = QListWidgetItem(f"📄 {t['name']}{cat_tag}")
                 item.setData(Qt.ItemDataRole.UserRole, t["id"])
                 self.list_widget.addItem(item)
             splitter.addWidget(self.list_widget)
@@ -3474,9 +3522,9 @@ if PYQT_AVAILABLE:
             btn_box = QHBoxLayout()
             self.btn_use = QPushButton("🚀 Use Template in Editor")
             self.btn_use.setStyleSheet("background-color: #10b981; color: white; font-weight: bold; padding: 6px 14px;")
-            self.btn_use.clicked.connect(self._on_use_template)
+            self.btn_use.clicked.connect(lambda _checked=False: self._on_use_template())
             btn_cancel = QPushButton("Cancel")
-            btn_cancel.clicked.connect(self.reject)
+            btn_cancel.clicked.connect(lambda _checked=False: self.reject())
             btn_box.addStretch()
             btn_box.addWidget(btn_cancel)
             btn_box.addWidget(self.btn_use)
@@ -3487,11 +3535,22 @@ if PYQT_AVAILABLE:
             right_layout.addLayout(btn_box)
 
             splitter.addWidget(right_panel)
-            splitter.setSizes([260, 520])
+            splitter.setSizes([280, 500])
             layout.addWidget(splitter)
 
             if self.list_widget.count() > 0:
                 self.list_widget.setCurrentRow(0)
+
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            t = get_theme_tokens(theme_mode == "dark", mode=theme_mode)
+            self.setStyleSheet(
+                f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+                f"QListWidget, QPlainTextEdit {{ background-color: {t['editor_bg']}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 6px; }}"
+            )
+            self.lbl_title.setStyleSheet(f"font-size: 15px; color: {t['accent']};")
+            self.lbl_desc.setStyleSheet(f"color: {t['text_muted']}; font-size: 12px;")
 
         def _on_template_selected(self, row: int):
             item = self.list_widget.item(row)
@@ -3626,14 +3685,27 @@ if PYQT_AVAILABLE:
 
 
     class FigureDialog(QDialog):
-        """Interactive Figure & Subfigure creation dialog with placement, width, and labels."""
+        """Interactive Figure & Subfigure creation dialog with 7 publication template presets."""
 
         def __init__(self, parent=None):
             super().__init__(parent)
             self.setWindowTitle("Insert Overleaf Figure / Subfigures")
-            self.resize(520, 380)
+            self.resize(620, 470)
+            self._active_preset_id: str = ""
 
             layout = QVBoxLayout(self)
+
+            # Publication Figure Template Preset picker (all 7 FigureTemplateGallery presets)
+            preset_row = QHBoxLayout()
+            preset_row.addWidget(QLabel("<b>Figure Template Preset:</b>"))
+            self.cb_figure_preset = QComboBox()
+            self.cb_figure_preset.addItem("Custom (Use Single / Subfigure Tabs Below)", "")
+            for entry in FigureTemplateGallery.get_all():
+                self.cb_figure_preset.addItem(str(entry["name"]), str(entry["id"]))
+            self.cb_figure_preset.currentIndexChanged.connect(self._on_figure_preset_changed)
+            preset_row.addWidget(self.cb_figure_preset, 1)
+            layout.addLayout(preset_row)
+
             self.tab_widget = QTabWidget()
 
             # Single Figure
@@ -3644,7 +3716,7 @@ if PYQT_AVAILABLE:
             self.in_path = QLineEdit()
             self.in_path.setPlaceholderText("image.png or figures/chart.pdf")
             btn_browse = QPushButton("Browse...")
-            btn_browse.clicked.connect(self._browse_image)
+            btn_browse.clicked.connect(lambda _checked=False: self._browse_image())
             path_row.addWidget(self.in_path)
             path_row.addWidget(btn_browse)
             form_single.addRow("Image File:", path_row)
@@ -3694,17 +3766,69 @@ if PYQT_AVAILABLE:
             form_sub.addRow("Subfigure 2 Label:", self.in_sub2_lbl)
 
             self.tab_widget.addTab(tab_sub, "👥 Composite Subfigures")
+
+            # Publication Preset Preview / Customizer tab (Single, 1x2, 1x3, 2x2, figure*, wrapfigure, sidewaysfigure)
+            tab_preset = QWidget()
+            preset_layout = QVBoxLayout(tab_preset)
+            self.lbl_preset_info = QLabel("Select a Figure Template Preset above to preview and customize its LaTeX.")
+            self.lbl_preset_info.setWordWrap(True)
+            preset_layout.addWidget(self.lbl_preset_info)
+            self.txt_preset_preview = QPlainTextEdit()
+            pfont = QFont("Consolas", 10)
+            pfont.setStyleHint(QFont.StyleHint.Monospace)
+            self.txt_preset_preview.setFont(pfont)
+            preset_layout.addWidget(self.txt_preset_preview, 1)
+            self.tab_widget.addTab(tab_preset, "📐 Template Preset")
+
             layout.addWidget(self.tab_widget)
 
             btn_box = QHBoxLayout()
             self.btn_insert = QPushButton("Insert Figure")
-            self.btn_insert.clicked.connect(self.accept)
+            self.btn_insert.clicked.connect(lambda _checked=False: self.accept())
             self.btn_cancel = QPushButton("Cancel")
-            self.btn_cancel.clicked.connect(self.reject)
+            self.btn_cancel.clicked.connect(lambda _checked=False: self.reject())
             btn_box.addStretch()
             btn_box.addWidget(self.btn_cancel)
             btn_box.addWidget(self.btn_insert)
             layout.addLayout(btn_box)
+
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            t = get_theme_tokens(theme_mode == "dark", mode=theme_mode)
+            self.setStyleSheet(
+                f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+                f"QLineEdit, QComboBox, QPlainTextEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+            )
+
+        def _on_figure_preset_changed(self, idx: int) -> None:
+            preset_id = str(self.cb_figure_preset.itemData(idx) or "").strip()
+            if not preset_id:
+                self._active_preset_id = ""
+                return
+            self.apply_figure_preset(preset_id)
+
+        def apply_figure_preset(self, template_id: str) -> str:
+            """Load one of the 7 FigureTemplateGallery presets into the preset preview tab."""
+            tid = str(template_id or "").strip()
+            code = FigureTemplateGallery.get_template(tid, fmt="latex")
+            if not code:
+                return ""
+            self._active_preset_id = tid
+            idx = self.cb_figure_preset.findData(tid)
+            if idx >= 0 and self.cb_figure_preset.currentIndex() != idx:
+                prev = self.cb_figure_preset.blockSignals(True)
+                try:
+                    self.cb_figure_preset.setCurrentIndex(idx)
+                finally:
+                    self.cb_figure_preset.blockSignals(prev)
+            meta = FigureTemplateGallery.FIGURE_TEMPLATES.get(tid, {})
+            pkgs = meta.get("packages", "graphicx")
+            desc = meta.get("description", "")
+            self.lbl_preset_info.setText(f"<b>{meta.get('name', tid)}</b> — {desc} (Packages: {pkgs})")
+            self.txt_preset_preview.setPlainText(code)
+            self.tab_widget.setCurrentIndex(2)
+            return code
 
         def _browse_image(self):
             path, _ = QFileDialog.getOpenFileName(
@@ -3717,7 +3841,14 @@ if PYQT_AVAILABLE:
                 self.in_label.setText(f"fig:{stem.lower()}")
 
         def get_latex_code(self) -> str:
-            if self.tab_widget.currentIndex() == 1:
+            curr_idx = self.tab_widget.currentIndex()
+            if curr_idx == 2:
+                preset_text = self.txt_preset_preview.toPlainText().strip()
+                if preset_text:
+                    return preset_text
+                if self._active_preset_id:
+                    return FigureTemplateGallery.get_template(self._active_preset_id, fmt="latex")
+            if curr_idx == 1:
                 subs = [
                     {
                         "file": self.in_sub1_file.text().strip() or "sub1.png",
@@ -3748,19 +3879,34 @@ if PYQT_AVAILABLE:
                 )
 
 
+    FigureInsertDialog = FigureDialog
+
+
     class TableCorrectionDialog(QDialog):
-        """Interactive Table Creation & Correction Dialog."""
+        """Interactive Table Creation, 7-Preset Gallery & Publication Correction Dialog."""
 
         def __init__(self, initial_text: str = "", parent=None):
             super().__init__(parent)
             self.setWindowTitle("LaTeX Table Tool & Publication Corrector")
-            self.resize(640, 520)
+            self.resize(680, 560)
 
             layout = QVBoxLayout(self)
+
+            # Publication Table Template Preset picker (all 7 TableTemplateGallery presets)
+            preset_row = QHBoxLayout()
+            preset_row.addWidget(QLabel("<b>Table Template Preset:</b>"))
+            self.cb_table_preset = QComboBox()
+            self.cb_table_preset.addItem("— Load Publication Table Preset (7) —", "")
+            for entry in TableTemplateGallery.get_all():
+                self.cb_table_preset.addItem(str(entry["name"]), str(entry["id"]))
+            self.cb_table_preset.currentIndexChanged.connect(self._on_table_preset_changed)
+            preset_row.addWidget(self.cb_table_preset, 1)
+            layout.addLayout(preset_row)
+
             layout.addWidget(QLabel("<b>Input LaTeX, Markdown, or CSV Table:</b>"))
             self.txt_input = QPlainTextEdit()
             self.txt_input.setPlaceholderText(
-                "Paste malformed LaTeX table, Markdown (| a | b |), or CSV to format and standardize..."
+                "Paste malformed LaTeX table, Markdown (| a | b |), CSV, or choose a Publication Table Preset above..."
             )
             if initial_text:
                 self.txt_input.setPlainText(initial_text)
@@ -3779,10 +3925,10 @@ if PYQT_AVAILABLE:
 
             btn_row = QHBoxLayout()
             btn_correct = QPushButton("⚡ Auto-Correct / Standardize Table")
-            btn_correct.clicked.connect(self._run_correction)
+            btn_correct.clicked.connect(lambda _checked=False: self._run_correction())
 
             btn_template = QPushButton("▦ 3x3 Template")
-            btn_template.clicked.connect(self._insert_template)
+            btn_template.clicked.connect(lambda _checked=False: self._insert_template())
 
             lbl_grid = QLabel("New Grid:")
             self.spin_rows = QSpinBox()
@@ -3796,7 +3942,7 @@ if PYQT_AVAILABLE:
             self.spin_cols.setPrefix("Cols: ")
 
             btn_grid = QPushButton("Create Grid")
-            btn_grid.clicked.connect(self._generate_custom_grid)
+            btn_grid.clicked.connect(lambda _checked=False: self._generate_custom_grid())
 
             btn_row.addWidget(btn_correct)
             btn_row.addWidget(btn_template)
@@ -3809,13 +3955,44 @@ if PYQT_AVAILABLE:
 
             btn_box = QHBoxLayout()
             self.btn_insert = QPushButton("Insert Table into Manuscript")
-            self.btn_insert.clicked.connect(self.accept)
+            self.btn_insert.clicked.connect(lambda _checked=False: self.accept())
             self.btn_cancel = QPushButton("Cancel")
-            self.btn_cancel.clicked.connect(self.reject)
+            self.btn_cancel.clicked.connect(lambda _checked=False: self.reject())
             btn_box.addStretch()
             btn_box.addWidget(self.btn_cancel)
             btn_box.addWidget(self.btn_insert)
             layout.addLayout(btn_box)
+
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            t = get_theme_tokens(theme_mode == "dark", mode=theme_mode)
+            self.setStyleSheet(
+                f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+                f"QLineEdit, QComboBox, QPlainTextEdit, QSpinBox {{ background-color: {t['input_bg']}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+            )
+
+        def _on_table_preset_changed(self, idx: int) -> None:
+            preset_id = str(self.cb_table_preset.itemData(idx) or "").strip()
+            if not preset_id:
+                return
+            self.apply_table_preset(preset_id)
+
+        def apply_table_preset(self, template_id: str) -> str:
+            """Insert one of the 7 TableTemplateGallery LaTeX presets cleanly into `txt_input`."""
+            tid = str(template_id or "").strip()
+            code = TableTemplateGallery.get_template(tid, fmt="latex")
+            if not code:
+                return ""
+            idx = self.cb_table_preset.findData(tid)
+            if idx >= 0 and self.cb_table_preset.currentIndex() != idx:
+                prev = self.cb_table_preset.blockSignals(True)
+                try:
+                    self.cb_table_preset.setCurrentIndex(idx)
+                finally:
+                    self.cb_table_preset.blockSignals(prev)
+            self.txt_input.setPlainText(code)
+            return code
 
         def _insert_template(self):
             template = (
@@ -3864,7 +4041,15 @@ if PYQT_AVAILABLE:
 
         def get_latex_code(self) -> str:
             text = self.txt_input.toPlainText().strip()
-            if "\\begin{tabular}" not in text and "\\begin{table}" not in text:
+            table_envs = (
+                "\\begin{tabular}",
+                "\\begin{tabularx}",
+                "\\begin{longtable}",
+                "\\begin{table}",
+                "\\begin{sidewaystable}",
+                "\\begin{threeparttable}",
+            )
+            if not any(env in text for env in table_envs):
                 self._run_correction()
                 return self.txt_input.toPlainText().strip()
             return text
@@ -5291,6 +5476,7 @@ if PYQT_AVAILABLE:
 
         def _show_template_picker(self):
             diag = TemplatePickerDialog(self)
+            diag.apply_theme(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
             diag.template_selected.connect(self._load_template_confirm)
             diag.exec()
 
@@ -5307,6 +5493,7 @@ if PYQT_AVAILABLE:
 
         def _show_figure_dialog(self):
             diag = FigureDialog(self)
+            diag.apply_theme(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
             if diag.exec() == QDialog.DialogCode.Accepted:
                 code = diag.get_latex_code()
                 self.insert_text_at_cursor(f"\n{code}\n")
@@ -5315,6 +5502,7 @@ if PYQT_AVAILABLE:
             cursor = self.editor.textCursor()
             sel = cursor.selectedText().replace("\u2029", "\n")
             diag = TableCorrectionDialog(initial_text=sel, parent=self)
+            diag.apply_theme(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
             if diag.exec() == QDialog.DialogCode.Accepted:
                 code = diag.get_latex_code()
                 if sel:
@@ -5590,6 +5778,288 @@ if PYQT_AVAILABLE:
                 self.preview_container.show()
                 self._update_preview()
 else:
+    from ..ui.headless_qt import (
+        QCheckBox as _HqCheckBox,
+        QComboBox as _HqComboBox,
+        QDialog as _HqDialog,
+        QLabel as _HqLabel,
+        QLineEdit as _HqLineEdit,
+        QListWidget as _HqListWidget,
+        QListWidgetItem as _HqListWidgetItem,
+        QPlainTextEdit as _HqPlainTextEdit,
+        QPushButton as _HqPushButton,
+        QSpinBox as _HqSpinBox,
+        QTabWidget as _HqTabWidget,
+        QWidget as _HqWidget,
+        Qt as _HqQt,
+        _DummySignal as _HqSignal,
+    )
+
+    class TemplatePickerDialog(_HqDialog):
+        """Headless-safe interactive template selector mirroring Qt TemplatePickerDialog."""
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.template_selected = _HqSignal()
+            self.list_widget = _HqListWidget()
+            self.lbl_title = _HqLabel("<b>Select a template</b>")
+            self.lbl_desc = _HqLabel("")
+            self.preview_code = _HqPlainTextEdit()
+            self.preview_code.setReadOnly(True)
+            self.btn_use = _HqPushButton("🚀 Use Template in Editor")
+            self.btn_use.clicked.connect(lambda _checked=False: self._on_use_template())
+            self._templates = LaTeXTemplateLibrary.get_all_templates()
+            for t in self._templates:
+                cat_tag = f" [{t['category']}]" if t.get("category") else ""
+                item = _HqListWidgetItem(f"📄 {t['name']}{cat_tag}")
+                item.setData(_HqQt.ItemDataRole.UserRole, t["id"])
+                self.list_widget.addItem(item)
+            if self.list_widget.count() > 0:
+                self.list_widget.setCurrentRow(0)
+                self._on_template_selected(0)
+
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            t = get_theme_tokens(theme_mode == "dark", mode=theme_mode)
+            self.setStyleSheet(f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}")
+
+        def _on_template_selected(self, row: int):
+            item = self.list_widget.item(row)
+            if not item:
+                return
+            t_id = item.data(_HqQt.ItemDataRole.UserRole)
+            tmpl = LaTeXTemplateLibrary.get_template_by_id(t_id)
+            if tmpl:
+                self.lbl_title.setText(f"<b>{tmpl['name']}</b> ({tmpl['category']})")
+                self.lbl_desc.setText(tmpl["description"])
+                self.preview_code.setPlainText(tmpl["code"])
+
+        def _on_use_template(self):
+            item = self.list_widget.currentItem()
+            if not item:
+                return
+            t_id = item.data(_HqQt.ItemDataRole.UserRole)
+            tmpl = LaTeXTemplateLibrary.get_template_by_id(t_id)
+            if tmpl:
+                self.template_selected.emit(tmpl["code"])
+                self.accept()
+
+    class FigureDialog(_HqDialog):
+        """Headless-safe Figure & Subfigure dialog with all 7 FigureTemplateGallery presets."""
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self._active_preset_id: str = ""
+            self.cb_figure_preset = _HqComboBox()
+            self.cb_figure_preset.addItem("Custom (Use Single / Subfigure Tabs Below)", "")
+            for entry in FigureTemplateGallery.get_all():
+                self.cb_figure_preset.addItem(str(entry["name"]), str(entry["id"]))
+            self.cb_figure_preset.currentIndexChanged.connect(self._on_figure_preset_changed)
+
+            self.tab_widget = _HqTabWidget()
+            self.in_path = _HqLineEdit()
+            self.in_caption = _HqLineEdit()
+            self.in_caption.setText("Experimental results and comparison")
+            self.in_label = _HqLineEdit()
+            self.in_label.setText("fig:results")
+            self.cb_width = _HqComboBox()
+            for w in (r"0.8\linewidth", r"1.0\textwidth", r"0.5\linewidth", "10cm", "6cm"):
+                self.cb_width.addItem(w)
+            self.cb_placement = _HqComboBox()
+            for pl in ("htbp", "h!", "t", "b", "p"):
+                self.cb_placement.addItem(pl)
+            self.chk_center = _HqCheckBox("Center Figure (\\centering)")
+            self.chk_center.setChecked(True)
+            self.tab_widget.addTab(_HqWidget(), "🖼️ Single Figure")
+
+            self.in_sub_cap = _HqLineEdit()
+            self.in_sub_cap.setText("Comparative Analysis Across Systems")
+            self.in_sub_lbl = _HqLineEdit()
+            self.in_sub_lbl.setText("fig:comparison")
+            self.in_sub1_file = _HqLineEdit()
+            self.in_sub1_file.setText("subfig_a.png")
+            self.in_sub1_cap = _HqLineEdit()
+            self.in_sub1_cap.setText("Baseline Model")
+            self.in_sub1_lbl = _HqLineEdit()
+            self.in_sub1_lbl.setText("fig:sub_baseline")
+            self.in_sub2_file = _HqLineEdit()
+            self.in_sub2_file.setText("subfig_b.png")
+            self.in_sub2_cap = _HqLineEdit()
+            self.in_sub2_cap.setText("Proposed Architecture")
+            self.in_sub2_lbl = _HqLineEdit()
+            self.in_sub2_lbl.setText("fig:sub_proposed")
+            self.tab_widget.addTab(_HqWidget(), "👥 Composite Subfigures")
+
+            self.lbl_preset_info = _HqLabel("")
+            self.txt_preset_preview = _HqPlainTextEdit()
+            self.tab_widget.addTab(_HqWidget(), "📐 Template Preset")
+
+            self.btn_insert = _HqPushButton("Insert Figure")
+            self.btn_insert.clicked.connect(lambda _checked=False: self.accept())
+            self.btn_cancel = _HqPushButton("Cancel")
+            self.btn_cancel.clicked.connect(lambda _checked=False: self.reject())
+
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            t = get_theme_tokens(theme_mode == "dark", mode=theme_mode)
+            self.setStyleSheet(f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}")
+
+        def _on_figure_preset_changed(self, idx: int) -> None:
+            preset_id = str(self.cb_figure_preset.itemData(idx) or "").strip()
+            if not preset_id:
+                self._active_preset_id = ""
+                return
+            self.apply_figure_preset(preset_id)
+
+        def apply_figure_preset(self, template_id: str) -> str:
+            tid = str(template_id or "").strip()
+            code = FigureTemplateGallery.get_template(tid, fmt="latex")
+            if not code:
+                return ""
+            self._active_preset_id = tid
+            idx = self.cb_figure_preset.findData(tid)
+            if idx >= 0 and self.cb_figure_preset.currentIndex() != idx:
+                prev = self.cb_figure_preset.blockSignals(True)
+                try:
+                    self.cb_figure_preset.setCurrentIndex(idx)
+                finally:
+                    self.cb_figure_preset.blockSignals(prev)
+            meta = FigureTemplateGallery.FIGURE_TEMPLATES.get(tid, {})
+            self.lbl_preset_info.setText(f"<b>{meta.get('name', tid)}</b>")
+            self.txt_preset_preview.setPlainText(code)
+            self.tab_widget.setCurrentIndex(2)
+            return code
+
+        def get_latex_code(self) -> str:
+            curr_idx = self.tab_widget.currentIndex()
+            if curr_idx == 2:
+                preset_text = self.txt_preset_preview.toPlainText().strip()
+                if preset_text:
+                    return preset_text
+                if self._active_preset_id:
+                    return FigureTemplateGallery.get_template(self._active_preset_id, fmt="latex")
+            if curr_idx == 1:
+                subs = [
+                    {
+                        "file": self.in_sub1_file.text().strip() or "sub1.png",
+                        "caption": self.in_sub1_cap.text().strip() or "Subfigure A",
+                        "label": self.in_sub1_lbl.text().strip() or "fig:sub_a",
+                        "width": r"0.48\linewidth",
+                    },
+                    {
+                        "file": self.in_sub2_file.text().strip() or "sub2.png",
+                        "caption": self.in_sub2_cap.text().strip() or "Subfigure B",
+                        "label": self.in_sub2_lbl.text().strip() or "fig:sub_b",
+                        "width": r"0.48\linewidth",
+                    },
+                ]
+                return FigureGenerator.generate_subfigures(
+                    subfigures=subs,
+                    main_caption=self.in_sub_cap.text().strip() or "Composite Figure",
+                    main_label=self.in_sub_lbl.text().strip() or "fig:composite",
+                )
+            return FigureGenerator.generate_figure(
+                filepath=self.in_path.text().strip() or "image.png",
+                caption=self.in_caption.text().strip() or "Figure description",
+                label=self.in_label.text().strip() or "fig:example",
+                width=self.cb_width.currentText().strip() or r"0.8\linewidth",
+                placement=self.cb_placement.currentText().strip() or "htbp",
+                centering=self.chk_center.isChecked(),
+            )
+
+    FigureInsertDialog = FigureDialog
+
+    class TableCorrectionDialog(_HqDialog):
+        """Headless-safe Table Tool & Corrector with all 7 TableTemplateGallery presets."""
+
+        def __init__(self, initial_text: str = "", parent=None):
+            super().__init__(parent)
+            self.cb_table_preset = _HqComboBox()
+            self.cb_table_preset.addItem("— Load Publication Table Preset (7) —", "")
+            for entry in TableTemplateGallery.get_all():
+                self.cb_table_preset.addItem(str(entry["name"]), str(entry["id"]))
+            self.cb_table_preset.currentIndexChanged.connect(self._on_table_preset_changed)
+
+            self.txt_input = _HqPlainTextEdit()
+            if initial_text:
+                self.txt_input.setPlainText(initial_text)
+            self.in_caption = _HqLineEdit()
+            self.in_caption.setText("Summary of Experimental Results")
+            self.in_label = _HqLineEdit()
+            self.in_label.setText("tab:results")
+            self.chk_booktabs = _HqCheckBox("Booktabs")
+            self.chk_booktabs.setChecked(True)
+            self.spin_rows = _HqSpinBox()
+            self.spin_rows.setValue(3)
+            self.spin_cols = _HqSpinBox()
+            self.spin_cols.setValue(3)
+            self.btn_insert = _HqPushButton("Insert Table into Manuscript")
+            self.btn_insert.clicked.connect(lambda _checked=False: self.accept())
+            self.btn_cancel = _HqPushButton("Cancel")
+            self.btn_cancel.clicked.connect(lambda _checked=False: self.reject())
+
+        def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+            theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+            t = get_theme_tokens(theme_mode == "dark", mode=theme_mode)
+            self.setStyleSheet(f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}")
+
+        def _on_table_preset_changed(self, idx: int) -> None:
+            preset_id = str(self.cb_table_preset.itemData(idx) or "").strip()
+            if not preset_id:
+                return
+            self.apply_table_preset(preset_id)
+
+        def apply_table_preset(self, template_id: str) -> str:
+            tid = str(template_id or "").strip()
+            code = TableTemplateGallery.get_template(tid, fmt="latex")
+            if not code:
+                return ""
+            idx = self.cb_table_preset.findData(tid)
+            if idx >= 0 and self.cb_table_preset.currentIndex() != idx:
+                prev = self.cb_table_preset.blockSignals(True)
+                try:
+                    self.cb_table_preset.setCurrentIndex(idx)
+                finally:
+                    self.cb_table_preset.blockSignals(prev)
+            self.txt_input.setPlainText(code)
+            return code
+
+        def _run_correction(self):
+            raw = self.txt_input.toPlainText().strip()
+            if not raw:
+                return
+            cap = self.in_caption.text().strip() or "Table"
+            lbl = self.in_label.text().strip() or "tab:data"
+            use_bt = self.chk_booktabs.isChecked()
+            if "|" in raw and any(line.strip().startswith("|") for line in raw.split("\n")):
+                corrected = TableCorrectionEngine.convert_markdown_table_to_latex(
+                    raw, use_booktabs=use_bt, caption=cap, label=lbl
+                )
+            elif "," in raw and "\\begin" not in raw and "&" not in raw:
+                corrected = TableCorrectionEngine.convert_csv_to_latex(
+                    raw, delimiter=",", use_booktabs=use_bt, caption=cap, label=lbl
+                )
+            else:
+                corrected = TableCorrectionEngine.correct_table(
+                    raw, use_booktabs=use_bt, caption=cap, label=lbl
+                )
+            self.txt_input.setPlainText(corrected)
+
+        def get_latex_code(self) -> str:
+            text = self.txt_input.toPlainText().strip()
+            table_envs = (
+                "\\begin{tabular}",
+                "\\begin{tabularx}",
+                "\\begin{longtable}",
+                "\\begin{table}",
+                "\\begin{sidewaystable}",
+                "\\begin{threeparttable}",
+            )
+            if not any(env in text for env in table_envs):
+                self._run_correction()
+                return self.txt_input.toPlainText().strip()
+            return text
+
     class _HeadlessLatexTextStub:
         """Minimal editor proxy bound to OverleafLaTeXEditor._text for headless FindReplaceBar compatibility."""
 
