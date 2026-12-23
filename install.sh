@@ -3,8 +3,11 @@
 # Multi-Writer Automated One-Line Installer (macOS & Linux, Rootless, Fail-Closed)
 # Usage:
 #   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
-# Optional override (NOT recommended):
-#   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash -s -- --skip-checksum
+# Optional flags:
+#   --source          Explicitly install from GitHub source into an isolated .venv
+#                     (required for Intel macOS x86_64 or Linux aarch64/ARM64)
+#   --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification
+#                     (NOT recommended)
 # ==============================================================================
 set -euo pipefail
 
@@ -16,20 +19,25 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 SKIP_CHECKSUM=0
+FROM_SOURCE=0
 for arg in "$@"; do
     case "$arg" in
         --skip-checksum)
             SKIP_CHECKSUM=1
             ;;
+        --source)
+            FROM_SOURCE=1
+            ;;
         -h|--help)
             echo "Multi-Writer Automated Installer (Rootless, Fail-Closed SHA-256)"
-            echo "Usage: install.sh [--skip-checksum]"
+            echo "Usage: install.sh [--source] [--skip-checksum]"
+            echo "  --source          Explicitly install from source into an isolated .venv (required on Intel Mac x86_64 or Linux ARM64/aarch64)."
             echo "  --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification (not recommended)."
             exit 0
             ;;
         *)
             echo -e "${RED}ERROR: Unknown argument: ${arg}${NC}" >&2
-            echo "Usage: install.sh [--skip-checksum]" >&2
+            echo "Usage: install.sh [--source] [--skip-checksum]" >&2
             exit 2
             ;;
     esac
@@ -91,6 +99,41 @@ verify_checksum() {
     echo -e "${GREEN}✓ SHA-256 verified (${artifact_name}): ${actual}${NC}"
 }
 
+check_binary_arch_compat() {
+    local os_name="$1"
+    local arch_name="$2"
+    if [ "$os_name" = "Darwin" ]; then
+        if [ "$arch_name" != "arm64" ]; then
+            echo -e "${RED}ERROR: Prebuilt macOS binary (Multi-Writer-macOS.zip) targets Apple Silicon (arm64) only; detected host architecture '${arch_name}'.${NC}" >&2
+            echo -e "${YELLOW}Refusing to download an incompatible binary. Re-run explicitly with '--source' to install in an isolated Python .venv:${NC}" >&2
+            echo -e "  ${CYAN}curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash -s -- --source${NC}" >&2
+            exit 1
+        fi
+    elif [ "$os_name" = "Linux" ]; then
+        if [ "$arch_name" != "x86_64" ] && [ "$arch_name" != "amd64" ]; then
+            echo -e "${RED}ERROR: Prebuilt Linux binary (Multi-Writer-Linux.tar.gz) targets x86_64 only; detected host architecture '${arch_name}'.${NC}" >&2
+            echo -e "${YELLOW}Refusing to download an incompatible binary. Re-run explicitly with '--source' to install in an isolated Python .venv:${NC}" >&2
+            echo -e "  ${CYAN}curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash -s -- --source${NC}" >&2
+            exit 1
+        fi
+    fi
+}
+
+clean_stale_linux_install_dir() {
+    local target_dir="$1"
+    if [ ! -d "$target_dir" ]; then
+        return 0
+    fi
+    # Remove stale source/.venv/binary payload before extracting fresh binary while preserving Projects/
+    for stale_item in \
+        ".venv" ".git" "multi_writer" "multiwriter" "_internal" "Multi-Writer" \
+        "run.py" "pyproject.toml" "setup.py" "requirements.txt" "requirements.lock"; do
+        if [ -e "$target_dir/$stale_item" ] || [ -L "$target_dir/$stale_item" ]; then
+            rm -rf "$target_dir/$stale_item"
+        fi
+    done
+}
+
 prepare_git_clone_target() {
     local target_dir="$1"
     if [ -d "$target_dir" ] && [ ! -d "$target_dir/.git" ]; then
@@ -130,6 +173,20 @@ EOF
     fi
 }
 
+warn_if_local_bin_not_in_path() {
+    local bin_dir="$HOME/.local/bin"
+    case ":${PATH:-}:" in
+        *":${bin_dir}:"*)
+            ;;
+        *)
+            echo -e "${YELLOW}Note: ${bin_dir} is not currently in your PATH.${NC}"
+            echo -e "To invoke 'uninstall-multi-writer' by name from Terminal, add it to ~/.zshrc (or ~/.bash_profile):"
+            echo -e "  ${CYAN}echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc && source ~/.zshrc${NC}"
+            echo -e "Or run directly anytime: ${CYAN}${bin_dir}/uninstall-multi-writer${NC}"
+            ;;
+    esac
+}
+
 echo -e "${CYAN}"
 echo "  __  __       _ _   _      __          __    _ _             "
 echo " |  \/  |     | | | (_)     \ \        / /   (_) |            "
@@ -154,29 +211,8 @@ if [ "$OS" = "Darwin" ]; then
     APPS_DIR="$HOME/Applications"
     mkdir -p "$APPS_DIR" "$INSTALL_DIR" "$HOME/.local/bin"
 
-    ARTIFACT="Multi-Writer-macOS.zip"
-    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
-    TMP_ZIP="$TMP_DIR/${ARTIFACT}"
-
-    echo "Downloading Multi-Writer for macOS..."
-    if curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_ZIP"; then
-        verify_checksum "$TMP_ZIP" "$ARTIFACT" "$SUMS_URL"
-        echo "Extracting Multi-Writer.app to ${APPS_DIR}..."
-        STAGE_DIR="$TMP_DIR/macos-stage"
-        mkdir -p "$STAGE_DIR"
-        unzip -q -o "$TMP_ZIP" -d "$STAGE_DIR"
-        if [ -d "$STAGE_DIR/Multi-Writer.app" ]; then
-            rm -rf "$APPS_DIR/Multi-Writer.app"
-            cp -R "$STAGE_DIR/Multi-Writer.app" "$APPS_DIR/Multi-Writer.app"
-        else
-            unzip -q -o "$TMP_ZIP" -d "$APPS_DIR"
-        fi
-        install_uninstaller "$INSTALL_DIR" "$STAGE_DIR/uninstall.sh"
-        echo -e "${GREEN}✓ Successfully installed Multi-Writer to ${APPS_DIR}/Multi-Writer.app${NC}"
-        echo -e "To cleanly uninstall later, run: ${CYAN}$HOME/.local/bin/uninstall-multi-writer${NC}"
-    else
-        echo -e "${YELLOW}Online release asset not yet available or network unreachable.${NC}"
-        echo "Cloning repository and configuring PEP 668 isolated virtual environment..."
+    if [ "$FROM_SOURCE" -eq 1 ]; then
+        echo "Explicit --source requested: cloning repository into isolated PEP 668 virtual environment..."
         mkdir -p "$DEST_DIR"
         if [ ! -d "$DEST_DIR/.git" ]; then
             prepare_git_clone_target "$DEST_DIR"
@@ -186,8 +222,12 @@ if [ "$OS" = "Darwin" ]; then
         fi
         python3 -m venv "$DEST_DIR/.venv"
         "$DEST_DIR/.venv/bin/pip" install --upgrade pip
-        "$DEST_DIR/.venv/bin/pip" install -r "$DEST_DIR/requirements.txt"
-        "$DEST_DIR/.venv/bin/pip" install -e "$DEST_DIR"
+        if [ -f "$DEST_DIR/requirements.lock" ]; then
+            "$DEST_DIR/.venv/bin/pip" install -r "$DEST_DIR/requirements.lock"
+        else
+            "$DEST_DIR/.venv/bin/pip" install -r "$DEST_DIR/requirements.txt"
+        fi
+        "$DEST_DIR/.venv/bin/pip" install --no-deps -e "$DEST_DIR"
 
         cat << 'EOF' > "$DEST_DIR/launch.sh"
 #!/usr/bin/env bash
@@ -199,6 +239,35 @@ EOF
         install_uninstaller "$INSTALL_DIR" "$DEST_DIR/uninstall.sh"
         echo -e "${GREEN}✓ Ready! Launch using: $DEST_DIR/launch.sh${NC}"
         echo -e "To cleanly uninstall later, run: ${CYAN}$HOME/.local/bin/uninstall-multi-writer${NC}"
+        warn_if_local_bin_not_in_path
+    else
+        check_binary_arch_compat "$OS" "$ARCH"
+
+        ARTIFACT="Multi-Writer-macOS.zip"
+        RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
+        TMP_ZIP="$TMP_DIR/${ARTIFACT}"
+
+        echo "Downloading Multi-Writer for macOS (${ARCH})..."
+        if ! curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_ZIP"; then
+            echo -e "${RED}ERROR: Failed to download verified macOS release archive from ${RELEASE_URL}.${NC}" >&2
+            echo -e "${RED}Refusing automatic unverified git clone fallback. Verify network access or re-run explicitly with '--source'.${NC}" >&2
+            exit 1
+        fi
+        verify_checksum "$TMP_ZIP" "$ARTIFACT" "$SUMS_URL"
+        echo "Extracting Multi-Writer.app to ${APPS_DIR}..."
+        STAGE_DIR="$TMP_DIR/macos-stage"
+        mkdir -p "$STAGE_DIR"
+        unzip -q -o "$TMP_ZIP" -d "$STAGE_DIR"
+        if [ -d "$STAGE_DIR/Multi-Writer.app" ]; then
+            rm -rf "$APPS_DIR/Multi-Writer.app"
+            cp -a "$STAGE_DIR/Multi-Writer.app" "$APPS_DIR/Multi-Writer.app"
+        else
+            unzip -q -o "$TMP_ZIP" -d "$APPS_DIR"
+        fi
+        install_uninstaller "$INSTALL_DIR" "$STAGE_DIR/uninstall.sh"
+        echo -e "${GREEN}✓ Successfully installed Multi-Writer to ${APPS_DIR}/Multi-Writer.app${NC}"
+        echo -e "To cleanly uninstall later, run: ${CYAN}$HOME/.local/bin/uninstall-multi-writer${NC}"
+        warn_if_local_bin_not_in_path
     fi
 
 elif [ "$OS" = "Linux" ]; then
@@ -207,19 +276,8 @@ elif [ "$OS" = "Linux" ]; then
     BIN_DIR="$HOME/.local/bin"
     mkdir -p "$INSTALL_DIR" "$BIN_DIR"
 
-    ARTIFACT="Multi-Writer-Linux.tar.gz"
-    RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
-    TMP_TAR="$TMP_DIR/${ARTIFACT}"
-
-    echo "Downloading Multi-Writer for Linux..."
-    if curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_TAR"; then
-        verify_checksum "$TMP_TAR" "$ARTIFACT" "$SUMS_URL"
-        echo "Extracting application files..."
-        tar -xzf "$TMP_TAR" -C "$INSTALL_DIR" --strip-components=1 2>/dev/null || tar -xzf "$TMP_TAR" -C "$INSTALL_DIR"
-        chmod +x "$INSTALL_DIR/Multi-Writer" 2>/dev/null || true
-    else
-        echo -e "${YELLOW}Online binary package not yet available or network unreachable.${NC}"
-        echo "Configuring source workspace in PEP 668 isolated virtual environment..."
+    if [ "$FROM_SOURCE" -eq 1 ]; then
+        echo "Explicit --source requested: configuring source workspace in PEP 668 isolated virtual environment..."
         if [ ! -d "$INSTALL_DIR/.git" ]; then
             prepare_git_clone_target "$INSTALL_DIR"
             git clone "https://github.com/${REPO}.git" "$INSTALL_DIR"
@@ -228,8 +286,30 @@ elif [ "$OS" = "Linux" ]; then
         fi
         python3 -m venv "$INSTALL_DIR/.venv"
         "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
-        "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
-        "$INSTALL_DIR/.venv/bin/pip" install -e "$INSTALL_DIR"
+        if [ -f "$INSTALL_DIR/requirements.lock" ]; then
+            "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.lock"
+        else
+            "$INSTALL_DIR/.venv/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
+        fi
+        "$INSTALL_DIR/.venv/bin/pip" install --no-deps -e "$INSTALL_DIR"
+    else
+        check_binary_arch_compat "$OS" "$ARCH"
+
+        ARTIFACT="Multi-Writer-Linux.tar.gz"
+        RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
+        TMP_TAR="$TMP_DIR/${ARTIFACT}"
+
+        echo "Downloading Multi-Writer for Linux (${ARCH})..."
+        if ! curl -fsSL --progress-bar "$RELEASE_URL" -o "$TMP_TAR"; then
+            echo -e "${RED}ERROR: Failed to download verified Linux release archive from ${RELEASE_URL}.${NC}" >&2
+            echo -e "${RED}Refusing automatic unverified git clone fallback. Verify network access or re-run explicitly with '--source'.${NC}" >&2
+            exit 1
+        fi
+        verify_checksum "$TMP_TAR" "$ARTIFACT" "$SUMS_URL"
+        echo "Cleaning stale source/.venv files and extracting application binary..."
+        clean_stale_linux_install_dir "$INSTALL_DIR"
+        tar -xzf "$TMP_TAR" -C "$INSTALL_DIR" --strip-components=1 2>/dev/null || tar -xzf "$TMP_TAR" -C "$INSTALL_DIR"
+        chmod +x "$INSTALL_DIR/Multi-Writer" 2>/dev/null || true
     fi
 
     # Install local uninstaller script and ~/.local/bin/uninstall-multi-writer command
