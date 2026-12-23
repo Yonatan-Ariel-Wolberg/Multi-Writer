@@ -403,6 +403,7 @@ else:
 
 COMPILE_FORMATS: List[Tuple[str, str, str]] = [
     ("Word Document (.docx)", "docx", ".docx"),
+    ("LibreOffice OpenDocument (.odt)", "odt", ".odt"),
     ("Overleaf LaTeX Package (.zip)", "overleaf_zip", ".zip"),
     ("Dual-Engine Parity (Overleaf .zip + Audited .docx)", "dual_parity", ""),
     ("LaTeX Source (.tex)", "latex", ".tex"),
@@ -421,6 +422,9 @@ COMPILE_FORMATS: List[Tuple[str, str, str]] = [
 _FORMAT_ALIASES = {
     "docx": "docx",
     "word": "docx",
+    "odt": "odt",
+    "opendocument": "odt",
+    "libreoffice": "odt",
     "latex": "latex",
     "tex": "latex",
     "overleaf_zip": "overleaf_zip",
@@ -988,6 +992,32 @@ def compile_project(
             "summary": (
                 f"Compiled {len(valid_ids)} section(s) ({word_count:,} words, ~{est_pages} pages) "
                 f"to Fountain Screenplay PDF: {pdf_out}"
+            ),
+        }
+
+    if fmt_key == "odt":
+        from ..export.odt_export import OdtExporter
+
+        content_md = _to_markdown_if_latex(assembled)
+        md_resolved, bib_text = _resolve_markdown_citations_and_bibliography(content_md, ref_manager)
+        odt_out = OdtExporter.export_odt(
+            md_resolved,
+            abs_out,
+            title=title,
+            author=author,
+            base_dir=project_root,
+            bibliography=bib_text,
+        )
+        return {
+            **quarto_meta,
+            "format": "odt",
+            "output_path": odt_out,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(odt_out) and zipfile.is_zipfile(odt_out),
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) "
+                f"to LibreOffice OpenDocument (.odt): {odt_out}"
             ),
         }
 
@@ -1813,6 +1843,7 @@ class CompileDialog(QDialog):
             return
         filters = {
             "docx": "Word Documents (*.docx)",
+            "odt": "LibreOffice OpenDocument Text (*.odt)",
             "overleaf_zip": "ZIP Archives (*.zip)",
             "latex": "LaTeX Files (*.tex)",
             "pptx": "PowerPoint Presentations (*.pptx)",

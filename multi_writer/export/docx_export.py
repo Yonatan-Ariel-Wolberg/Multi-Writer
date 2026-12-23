@@ -37,6 +37,8 @@ import html
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple
 
+from ..core.recovery import atomic_write
+from ..core.security import PathSecurity
 from ..utils.syntax_highlighter import (
     LIGHT_PALETTE,
     format_language_badge,
@@ -52,6 +54,43 @@ except Exception:
 
     def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
         logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+_INVALID_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
+_CRITIC_CHANGE_RE = re.compile(
+    r"\{\+\+(?P<ins>.*?)\+\+\}|\{--(?P<del>.*?)--\}|\{~~(?P<sub_old>.*?)~>(?P<sub_new>.*?)~~\}",
+    re.DOTALL,
+)
+_CRITIC_COMMENT_RE = re.compile(r"\{>>(.*?)<<\}", re.DOTALL)
+_FENCED_CODE_SPAN_RE = re.compile(r"```.*?```", re.DOTALL)
+
+
+def _xml_safe_text(val: str) -> str:
+    """Strip XML 1.0 illegal control characters before escaping."""
+    return _INVALID_XML_CTRL_RE.sub("", str(val or ""))
+
+
+def _parse_critic_comment(inner: str, default_author: str = "Reviewer") -> Tuple[str, str]:
+    """Parse `{>>Author: comment text<<}` or `{>>comment text<<}` into `(author, comment_text)`."""
+    cleaned = (inner or "").strip()
+    m = re.match(r"^([^:\n]{1,60}):\s*(.+)$", cleaned, re.DOTALL)
+    if m:
+        cand_author = m.group(1).strip()
+        cand_text = m.group(2).strip()
+        if cand_author and cand_text and not cand_author.lower().startswith(("http", "https", "ftp")):
+            return cand_author, cand_text
+    return (default_author or "Reviewer").strip() or "Reviewer", cleaned
+
+
+def _fenced_code_ranges(text: str) -> List[Tuple[int, int]]:
+    return [(m.start(), m.end()) for m in _FENCED_CODE_SPAN_RE.finditer(text or "")]
+
+
+def _in_ranges(pos: int, ranges: List[Tuple[int, int]]) -> bool:
+    for lo, hi in ranges:
+        if lo <= pos < hi:
+            return True
+    return False
 
 
 _MD_IMAGE_LINE_RE = re.compile(
@@ -184,6 +223,52 @@ class DocxEngine:
         return "".join(parts)
 
     @classmethod
+    def _extract_del_raw_text(cls, del_elem) -> str:
+        w = cls._W_NS
+        parts: List[str] = []
+        for sub in del_elem.iter():
+            if sub.tag == f"{w}delText" and sub.text:
+                parts.append(sub.text)
+            elif sub.tag in (f"{w}br", f"{w}cr"):
+                parts.append("\n")
+            elif sub.tag == f"{w}tab":
+                parts.append("\t")
+        if not parts:
+            for sub in del_elem.iter(f"{w}t"):
+                if sub.text:
+                    parts.append(sub.text)
+        return "".join(parts)
+
+    @classmethod
+    def _load_comments_map_from_docx(cls, filepath: str) -> Dict[str, Dict[str, Any]]:
+        """Read `word/comments.xml` (if present) into `{id: {id, author, initials, date, text}}`."""
+        comments_map: Dict[str, Dict[str, Any]] = {}
+        if not filepath or not os.path.exists(filepath):
+            return comments_map
+        w_uri = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        w_ns = f"{{{w_uri}}}"
+        ns = {"w": w_uri}
+        try:
+            with zipfile.ZipFile(filepath, "r") as zf:
+                if "word/comments.xml" not in zf.namelist():
+                    return comments_map
+                c_root = ET.fromstring(cls._read_zip_member_bounded(zf, "word/comments.xml"))
+            for c_elem in c_root.findall("w:comment", ns):
+                cid = c_elem.get(f"{w_ns}id", "")
+                c_text = "".join(t.text for t in c_elem.findall(".//w:t", ns) if t.text).strip()
+                if cid != "":
+                    comments_map[cid] = {
+                        "id": cid,
+                        "author": c_elem.get(f"{w_ns}author", ""),
+                        "initials": c_elem.get(f"{w_ns}initials", ""),
+                        "date": c_elem.get(f"{w_ns}date", ""),
+                        "text": c_text,
+                    }
+        except Exception as exc:
+            log_suppressed(_logger, f"Could not load word/comments.xml from {filepath!r}", exc)
+        return comments_map
+
+    @classmethod
     def _iter_paragraph_runs(cls, p_elem):
         """Yields active <w:r> elements inside <w:p> (including <w:ins>/<w:hyperlink>, skipping <w:del>)."""
         w = cls._W_NS
@@ -195,32 +280,116 @@ class DocxEngine:
                     yield r
 
     @classmethod
-    def _extract_markdown_from_ooxml_paragraph(cls, p_elem, *, is_heading: bool = False) -> str:
-        """Extracts Markdown preserving bold (**), italic (*), bold+italic (***), strike (~~), and inline `code`."""
+    def _extract_markdown_from_ooxml_paragraph(
+        cls,
+        p_elem,
+        *,
+        is_heading: bool = False,
+        preserve_redlines: bool = True,
+        comments_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> str:
+        """Extracts Markdown preserving bold/italic/strike/code, `<w:ins>`/`<w:del>` redlines, and inline comments."""
         w = cls._W_NS
-        segments: List[Tuple[Tuple[bool, bool, bool, bool], str]] = []
-        for r in cls._iter_paragraph_runs(p_elem):
-            txt = cls._extract_run_raw_text(r)
-            if not txt:
-                continue
-            rpr = r.find(f"{w}rPr")
-            is_code = cls._ooxml_run_is_code(rpr)
-            if is_heading or is_code:
-                is_bold = False
-                is_italic = False
-                is_strike = False
-            else:
-                is_bold = cls._ooxml_flag_enabled(rpr, "b")
-                is_italic = cls._ooxml_flag_enabled(rpr, "i")
-                is_strike = cls._ooxml_flag_enabled(rpr, "strike")
-            style_key = (is_code, is_bold, is_italic, is_strike)
-            if segments and segments[-1][0] == style_key:
-                segments[-1] = (style_key, segments[-1][1] + txt)
-            else:
-                segments.append((style_key, txt))
+        # Pre-scan which comment IDs have an explicit <w:commentReference> inside this paragraph
+        explicit_ref_cids = {
+            cr.get(f"{w}id")
+            for cr in p_elem.iter(f"{w}commentReference")
+            if cr.get(f"{w}id") is not None
+        }
+        emitted_cids = set()
+
+        # Stream entries: ("styled", style_key, text) | ("raw", None, literal_markdown)
+        stream: List[Tuple[str, Any, str]] = []
+
+        def _append_run(r_elem) -> None:
+            txt = cls._extract_run_raw_text(r_elem)
+            if txt:
+                rpr = r_elem.find(f"{w}rPr")
+                is_code = cls._ooxml_run_is_code(rpr)
+                if is_heading or is_code:
+                    is_bold = False
+                    is_italic = False
+                    is_strike = False
+                else:
+                    is_bold = cls._ooxml_flag_enabled(rpr, "b")
+                    is_italic = cls._ooxml_flag_enabled(rpr, "i")
+                    is_strike = cls._ooxml_flag_enabled(rpr, "strike")
+                style_key = (is_code, is_bold, is_italic, is_strike)
+                if stream and stream[-1][0] == "styled" and stream[-1][1] == style_key:
+                    stream[-1] = ("styled", style_key, stream[-1][2] + txt)
+                else:
+                    stream.append(("styled", style_key, txt))
+
+            if preserve_redlines and comments_by_id:
+                for cref in r_elem.findall(f"{w}commentReference"):
+                    cid = cref.get(f"{w}id")
+                    if cid is not None and cid in comments_by_id and cid not in emitted_cids:
+                        emitted_cids.add(cid)
+                        c_info = comments_by_id[cid]
+                        c_auth = (c_info.get("author") or "").strip()
+                        c_txt = (c_info.get("text") or "").strip()
+                        if c_txt:
+                            annot = f"{{>>{c_auth}: {c_txt}<<}}" if c_auth else f"{{>>{c_txt}<<}}"
+                            stream.append(("raw", None, annot))
+
+        def _walk_children(parent) -> None:
+            for sub in parent:
+                tag = sub.tag
+                if tag == f"{w}r":
+                    _append_run(sub)
+                elif tag == f"{w}ins":
+                    if preserve_redlines:
+                        ins_txt = "".join(cls._extract_run_raw_text(r) for r in sub.iter(f"{w}r"))
+                        if ins_txt:
+                            stream.append(("raw", None, f"{{++{ins_txt}++}}"))
+                        if comments_by_id:
+                            for cref in sub.iter(f"{w}commentReference"):
+                                cid = cref.get(f"{w}id")
+                                if cid is not None and cid in comments_by_id and cid not in emitted_cids:
+                                    emitted_cids.add(cid)
+                                    c_info = comments_by_id[cid]
+                                    c_auth = (c_info.get("author") or "").strip()
+                                    c_txt = (c_info.get("text") or "").strip()
+                                    if c_txt:
+                                        annot = f"{{>>{c_auth}: {c_txt}<<}}" if c_auth else f"{{>>{c_txt}<<}}"
+                                        stream.append(("raw", None, annot))
+                    else:
+                        for r in sub.iter(f"{w}r"):
+                            _append_run(r)
+                elif tag == f"{w}del":
+                    if preserve_redlines:
+                        del_txt = cls._extract_del_raw_text(sub)
+                        if del_txt:
+                            stream.append(("raw", None, f"{{--{del_txt}--}}"))
+                elif tag == f"{w}commentRangeEnd":
+                    if preserve_redlines and comments_by_id:
+                        cid = sub.get(f"{w}id")
+                        if (
+                            cid is not None
+                            and cid in comments_by_id
+                            and cid not in emitted_cids
+                            and cid not in explicit_ref_cids
+                        ):
+                            emitted_cids.add(cid)
+                            c_info = comments_by_id[cid]
+                            c_auth = (c_info.get("author") or "").strip()
+                            c_txt = (c_info.get("text") or "").strip()
+                            if c_txt:
+                                annot = f"{{>>{c_auth}: {c_txt}<<}}" if c_auth else f"{{>>{c_txt}<<}}"
+                                stream.append(("raw", None, annot))
+                elif tag in (f"{w}hyperlink", f"{w}smartTag", f"{w}sdt"):
+                    _walk_children(sub)
+                elif tag == f"{w}sdtContent":
+                    _walk_children(sub)
+
+        _walk_children(p_elem)
 
         out: List[str] = []
-        for (is_code, is_bold, is_italic, is_strike), seg in segments:
+        for kind, style_key, seg in stream:
+            if kind == "raw":
+                out.append(seg)
+                continue
+            is_code, is_bold, is_italic, is_strike = style_key
             if is_code:
                 if "`" in seg:
                     out.append(f"`` {seg} ``")
@@ -454,8 +623,9 @@ class DocxEngine:
     # 1. Document Import (.docx & .odt)
     # -------------------------------------------------------------------------
     @classmethod
-    def import_docx(cls, filepath: str) -> str:
-        """Reads a .docx file and returns formatted Markdown text preserving inline runs, code blocks, and Portrait <-> Landscape section breaks."""
+    def import_docx(cls, filepath: str, *, preserve_redlines: bool = True) -> str:
+        """Reads a .docx file and returns formatted Markdown preserving inline runs, Track Changes redlines, comments, code blocks, and Portrait <-> Landscape section breaks."""
+        comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
         if cls.is_available():
             try:
                 import docx
@@ -479,7 +649,12 @@ class DocxEngine:
                                 or "heading 3" in style_name
                                 or style_name == "title"
                             )
-                            text = cls._extract_markdown_from_ooxml_paragraph(child, is_heading=is_heading)
+                            text = cls._extract_markdown_from_ooxml_paragraph(
+                                child,
+                                is_heading=is_heading,
+                                preserve_redlines=preserve_redlines,
+                                comments_by_id=comments_by_id,
+                            )
                             if not text:
                                 if not cls._paragraph_has_sectpr(child):
                                     md_lines.append("")
@@ -510,7 +685,12 @@ class DocxEngine:
                                 row_cells = []
                                 for tc in tr.findall(f"./{w_ns}tc"):
                                     cell_paras = [
-                                        cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
+                                        cls._extract_markdown_from_ooxml_paragraph(
+                                            cp,
+                                            is_heading=(i == 0),
+                                            preserve_redlines=preserve_redlines,
+                                            comments_by_id=comments_by_id,
+                                        )
                                         for cp in tc.findall(f"./{w_ns}p")
                                     ]
                                     cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
@@ -527,13 +707,15 @@ class DocxEngine:
                 log_suppressed(_logger, f"python-docx import failed for {filepath!r}; falling back to pure XML reader", exc)
 
         # Pure-Python XML parsing fallback
-        return cls._import_via_xml(filepath)
+        return cls._import_via_xml(filepath, preserve_redlines=preserve_redlines)
 
     @classmethod
-    def _import_via_xml(cls, filepath: str) -> str:
-        """Extracts text, inline styles, headings, code blocks, tables, and Portrait <-> Landscape section breaks from .docx via zipfile & XML."""
+    def _import_via_xml(cls, filepath: str, *, preserve_redlines: bool = True) -> str:
+        """Extracts text, inline styles, Track Changes, comments, headings, code blocks, tables, and Portrait <-> Landscape section breaks from .docx via zipfile & XML."""
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
+
+        comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
 
         with zipfile.ZipFile(filepath, "r") as z:
             if "word/document.xml" not in z.namelist():
@@ -569,7 +751,12 @@ class DocxEngine:
                         or style_val == "title"
                     )
 
-                    p_text = cls._extract_markdown_from_ooxml_paragraph(p, is_heading=is_heading)
+                    p_text = cls._extract_markdown_from_ooxml_paragraph(
+                        p,
+                        is_heading=is_heading,
+                        preserve_redlines=preserve_redlines,
+                        comments_by_id=comments_by_id,
+                    )
                     if not p_text:
                         continue
 
@@ -598,7 +785,12 @@ class DocxEngine:
                         cells = []
                         for tc in tr.findall("./w:tc", ns):
                             cell_paras = [
-                                cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
+                                cls._extract_markdown_from_ooxml_paragraph(
+                                    cp,
+                                    is_heading=(i == 0),
+                                    preserve_redlines=preserve_redlines,
+                                    comments_by_id=comments_by_id,
+                                )
                                 for cp in tc.findall("./w:p", ns)
                             ]
                             cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
@@ -614,58 +806,10 @@ class DocxEngine:
 
     @classmethod
     def import_odt(cls, filepath: str) -> str:
-        """Reads a LibreOffice Writer (.odt) file and returns formatted Markdown text."""
-        if not os.path.exists(filepath):
-            raise FileNotFoundError(f"ODT file not found: {filepath}")
+        """Reads a LibreOffice Writer (.odt) file via `OdtExporter.import_odt()` and returns Markdown."""
+        from .odt_export import OdtExporter
 
-        with zipfile.ZipFile(filepath, "r") as z:
-            if "content.xml" not in z.namelist():
-                raise ValueError("Invalid ODT format: content.xml missing")
-            xml_bytes = cls._read_zip_member_bounded(z, "content.xml")
-
-        root = ET.fromstring(xml_bytes)
-        ns = {
-            "office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
-            "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
-            "table": "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
-        }
-
-        body_text = root.find(".//office:body/office:text", ns)
-        children = list(body_text) if body_text is not None else list(root.iter())
-
-        md_lines = []
-        for elem in children:
-            tag = elem.tag
-            if tag == f"{{{ns['text']}}}h":
-                level = elem.get(f"{{{ns['text']}}}outline-level", "1")
-                prefix = "#" * max(1, min(6, int(level)))
-                txt = "".join(elem.itertext()).strip()
-                if txt:
-                    md_lines.append(f"{prefix} {txt}\n")
-            elif tag == f"{{{ns['text']}}}p":
-                txt = "".join(elem.itertext()).strip()
-                if txt:
-                    md_lines.append(f"{txt}\n")
-            elif tag == f"{{{ns['text']}}}list":
-                for li in elem.findall(f".//{{{ns['text']}}}list-item"):
-                    txt = "".join(li.itertext()).strip()
-                    if txt:
-                        md_lines.append(f"- {txt}")
-                md_lines.append("")
-            elif tag == f"{{{ns['table']}}}table":
-                rows = elem.findall(f".//{{{ns['table']}}}table-row")
-                for i, row in enumerate(rows):
-                    cells = []
-                    for cell in row.findall(f".//{{{ns['table']}}}table-cell"):
-                        c_txt = "".join(cell.itertext()).strip()
-                        cells.append(c_txt)
-                    if cells:
-                        md_lines.append("| " + " | ".join(cells) + " |")
-                        if i == 0:
-                            md_lines.append("| " + " | ".join(["---"] * len(cells)) + " |")
-                md_lines.append("")
-
-        return "\n".join(md_lines)
+        return OdtExporter.import_odt(filepath)
 
     @classmethod
     def extract_docx_comments_and_revisions(cls, docx_path: str) -> Dict[str, Any]:
@@ -715,7 +859,7 @@ class DocxEngine:
                     cid = elem.get(f"{w_ns}id")
                     if cid in active_comment_ids:
                         active_comment_ids.remove(cid)
-                elif tag == f"{w_ns}t" and elem.text and active_comment_ids:
+                elif tag in (f"{w_ns}t", f"{w_ns}delText") and elem.text and active_comment_ids:
                     for cid in active_comment_ids:
                         anchor_map[cid].append(elem.text)
                 elif tag == f"{w_ns}ins":
@@ -767,13 +911,15 @@ class DocxEngine:
                 for c_elem in c_root.findall("w:comment", ns):
                     cid = c_elem.get(f"{w_ns}id", "")
                     c_text = "".join(t.text for t in c_elem.findall(".//w:t", ns) if t.text).strip()
+                    quoted = "".join(anchor_map.get(cid, [])).strip()
                     comments.append({
                         "id": cid,
                         "author": c_elem.get(f"{w_ns}author", ""),
                         "initials": c_elem.get(f"{w_ns}initials", ""),
                         "date": c_elem.get(f"{w_ns}date", ""),
                         "text": c_text,
-                        "anchor_text": "".join(anchor_map.get(cid, [])).strip(),
+                        "quoted_text": quoted,
+                        "anchor_text": quoted,
                     })
 
             # Native footnotes part
@@ -818,6 +964,12 @@ class DocxEngine:
             "page_margins_in": page_margins_in,
         }
 
+    @classmethod
+    def extract_docx_comments(cls, docx_path: str) -> List[Dict[str, Any]]:
+        """Read `word/comments.xml` from a `.docx` file returning `[{'id', 'author', 'date', 'text', 'quoted_text', ...}]`."""
+        meta = cls.extract_docx_comments_and_revisions(docx_path)
+        return list(meta.get("comments", []))
+
     # -------------------------------------------------------------------------
     # 2. Document Export (.docx, .odt, .rtf)
     # -------------------------------------------------------------------------
@@ -836,7 +988,11 @@ class DocxEngine:
             return True
         if not markdown_text:
             return False
-        if re.search(r"\{\+\+.*?\+\+\}|\{--.*?--\}|\[\^comment:|\[\^[a-zA-Z0-9_\-]+\]:", markdown_text):
+        if re.search(
+            r"\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|\[\^comment:|\[\^[a-zA-Z0-9_\-]+\]:",
+            markdown_text,
+            re.DOTALL,
+        ):
             return True
         return False
 
@@ -970,6 +1126,29 @@ class DocxEngine:
         )
 
     @classmethod
+    def _build_ooxml_comments_xml(cls, comments_registry: List[Dict[str, Any]]) -> str:
+        """Build a valid ISO/IEC 29500 `word/comments.xml` part from registered comment entries."""
+        c_nodes: List[str] = []
+        for c_entry in comments_registry:
+            cid = c_entry["id"]
+            c_auth = html.escape(_xml_safe_text(c_entry.get("author", "Reviewer")), quote=True)
+            c_date = html.escape(_xml_safe_text(c_entry.get("date", "")), quote=True)
+            c_init = html.escape(_xml_safe_text(c_entry.get("initials", "RV")), quote=True)
+            c_txt = html.escape(_xml_safe_text(c_entry.get("text", "")), quote=False)
+            c_nodes.append(
+                f'  <w:comment w:id="{cid}" w:author="{c_auth}" w:date="{c_date}" w:initials="{c_init}">\n'
+                '    <w:p><w:pPr><w:pStyle w:val="CommentText"/></w:pPr>'
+                f'<w:r><w:t xml:space="preserve">{c_txt}</w:t></w:r></w:p>\n'
+                "  </w:comment>"
+            )
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
+            + "\n".join(c_nodes)
+            + "\n</w:comments>"
+        )
+
+    @classmethod
     def _export_via_docx(
         cls,
         markdown_text: str,
@@ -978,6 +1157,8 @@ class DocxEngine:
         author: str,
         bibliography: Optional[str],
         base_dir: Optional[str] = None,
+        comments: Optional[List[Dict[str, Any]]] = None,
+        track_changes: Optional[List[Dict[str, Any]]] = None,
     ):
         import docx
         from docx.shared import Pt, Inches, RGBColor
@@ -987,11 +1168,92 @@ class DocxEngine:
         from docx.oxml.ns import nsdecls
 
         doc = docx.Document()
+        try:
+            normal_style = doc.styles["Normal"]
+            normal_style.font.name = "Georgia"
+            normal_style.font.size = Pt(11)
+        except Exception as exc:
+            log_suppressed(_logger, "Could not set Normal base font in python-docx template", exc)
+
         for section in doc.sections:
             section.top_margin = Inches(1.0)
             section.bottom_margin = Inches(1.0)
             section.left_margin = Inches(1.0)
             section.right_margin = Inches(1.0)
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        default_author = (author or "Author").strip() or "Author"
+        default_initials = "".join(w[0].upper() for w in default_author.split()[:2]) or "AU"
+
+        comments_registry: List[Dict[str, Any]] = []
+        pending_explicit_comments: List[Dict[str, Any]] = []
+
+        def _register_comment(
+            text_val: str,
+            c_author: Optional[str] = None,
+            initials: Optional[str] = None,
+            date_val: Optional[str] = None,
+            anchor: str = "",
+        ) -> int:
+            cid = len(comments_registry)
+            auth = (c_author or default_author or "Reviewer").strip() or "Reviewer"
+            init = (initials or "".join(w[0].upper() for w in auth.split()[:2]) or default_initials)
+            entry = {
+                "id": cid,
+                "author": auth,
+                "initials": init,
+                "date": date_val or now_iso,
+                "text": str(text_val or ""),
+                "anchor": str(anchor or ""),
+                "placed": False,
+            }
+            comments_registry.append(entry)
+            return cid
+
+        for raw_c in (comments or []):
+            if isinstance(raw_c, str):
+                cid = _register_comment(raw_c)
+            elif isinstance(raw_c, dict):
+                anchor_val = (
+                    raw_c.get("anchor")
+                    or raw_c.get("quoted_text")
+                    or raw_c.get("quote")
+                    or ""
+                )
+                cid = _register_comment(
+                    raw_c.get("text", ""),
+                    c_author=raw_c.get("author"),
+                    initials=raw_c.get("initials"),
+                    date_val=raw_c.get("date"),
+                    anchor=str(anchor_val),
+                )
+            else:
+                continue
+            pending_explicit_comments.append(comments_registry[cid])
+
+        pending_revisions: List[Dict[str, Any]] = []
+        for raw_tc in (track_changes or []):
+            if isinstance(raw_tc, dict):
+                pending_revisions.append({
+                    "type": str(raw_tc.get("type", "ins")).lower(),
+                    "text": str(raw_tc.get("text", "")),
+                    "old": str(raw_tc.get("old", "")),
+                    "new": str(raw_tc.get("new", "")),
+                    "author": str(raw_tc.get("author") or default_author),
+                    "date": str(raw_tc.get("date") or now_iso),
+                    "anchor": str(raw_tc.get("anchor") or ""),
+                    "placed": False,
+                })
+
+        rev_state: Dict[str, Any] = {
+            "rev_counter": [0],
+            "author": default_author,
+            "date": now_iso,
+            "comments_registry": comments_registry,
+            "pending_explicit_comments": pending_explicit_comments,
+            "pending_revisions": pending_revisions,
+            "register_comment": _register_comment,
+        }
 
         # Title & Author use native Title/Subtitle styles so body font-consistency audits remain clean
         p_title = doc.add_paragraph(style="Title")
@@ -1049,7 +1311,7 @@ class DocxEngine:
                         for c_idx in range(ncols):
                             val = row_cells[c_idx] if c_idx < len(row_cells) else ""
                             cell_p = tbl.cell(r_idx, c_idx).paragraphs[0]
-                            cls._add_styled_runs(cell_p, val)
+                            cls._add_styled_runs(cell_p, val, rev_state=rev_state)
                             if r_idx == 0:
                                 for run in cell_p.runs:
                                     run.bold = True
@@ -1243,33 +1505,33 @@ class DocxEngine:
                 if stripped.startswith("### "):
                     p = doc.add_heading(level=3)
                     p.paragraph_format.keep_with_next = True
-                    cls._add_styled_runs(p, stripped[4:], is_heading=True)
+                    cls._add_styled_runs(p, stripped[4:], is_heading=True, rev_state=rev_state)
                 elif stripped.startswith("## "):
                     p = doc.add_heading(level=2)
                     p.paragraph_format.keep_with_next = True
-                    cls._add_styled_runs(p, stripped[3:], is_heading=True)
+                    cls._add_styled_runs(p, stripped[3:], is_heading=True, rev_state=rev_state)
                 elif stripped.startswith("# "):
                     p = doc.add_heading(level=1)
                     p.paragraph_format.keep_with_next = True
-                    cls._add_styled_runs(p, stripped[2:], is_heading=True)
+                    cls._add_styled_runs(p, stripped[2:], is_heading=True, rev_state=rev_state)
                 elif stripped.startswith("> "):
                     p = doc.add_paragraph()
                     p.paragraph_format.left_indent = Inches(0.5)
-                    cls._add_styled_runs(p, stripped[2:])
+                    cls._add_styled_runs(p, stripped[2:], rev_state=rev_state)
                     for r in p.runs:
                         r.italic = True
                 elif stripped.startswith("- ") or stripped.startswith("* "):
                     p = doc.add_paragraph(style="List Bullet")
-                    cls._add_styled_runs(p, stripped[2:])
+                    cls._add_styled_runs(p, stripped[2:], rev_state=rev_state)
                 elif re.match(r"^\d+\.\s", stripped):
                     p = doc.add_paragraph(style="List Number")
-                    cls._add_styled_runs(p, re.sub(r"^\d+\.\s", "", stripped))
+                    cls._add_styled_runs(p, re.sub(r"^\d+\.\s", "", stripped), rev_state=rev_state)
                 elif stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
                     doc.add_page_break()
                 else:
                     p = doc.add_paragraph()
                     p.paragraph_format.line_spacing = 1.15
-                    cls._add_styled_runs(p, stripped)
+                    cls._add_styled_runs(p, stripped, rev_state=rev_state)
 
             if in_code_block and code_lines:
                 if code_lang.strip().lower() == "mermaid":
@@ -1279,6 +1541,73 @@ class DocxEngine:
 
             if in_table:
                 _flush_table()
+
+            # Emit any remaining unanchored explicit track_changes as native <w:ins>/<w:del>
+            for tc in pending_revisions:
+                if tc["placed"]:
+                    continue
+                tc["placed"] = True
+                p_tc = doc.add_paragraph()
+                rpr_xml = '<w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/><w:sz w:val="22"/></w:rPr>'
+                ra = html.escape(_xml_safe_text(tc["author"]), quote=True)
+                rd = html.escape(_xml_safe_text(tc["date"]), quote=True)
+                if tc["type"] == "del":
+                    rid = rev_state["rev_counter"][0]
+                    rev_state["rev_counter"][0] += 1
+                    esc = html.escape(_xml_safe_text(tc["text"] or tc["old"]), quote=False)
+                    p_tc._p.append(
+                        parse_xml(
+                            f'<w:del {nsdecls("w")} w:id="{rid}" w:author="{ra}" w:date="{rd}">'
+                            f'<w:r>{rpr_xml}<w:delText xml:space="preserve">{esc}</w:delText></w:r></w:del>'
+                        )
+                    )
+                elif tc["type"] == "replace":
+                    rid1 = rev_state["rev_counter"][0]
+                    rev_state["rev_counter"][0] += 1
+                    rid2 = rev_state["rev_counter"][0]
+                    rev_state["rev_counter"][0] += 1
+                    esc_o = html.escape(_xml_safe_text(tc["old"]), quote=False)
+                    esc_n = html.escape(_xml_safe_text(tc["new"] or tc["text"]), quote=False)
+                    p_tc._p.append(
+                        parse_xml(
+                            f'<w:del {nsdecls("w")} w:id="{rid1}" w:author="{ra}" w:date="{rd}">'
+                            f'<w:r>{rpr_xml}<w:delText xml:space="preserve">{esc_o}</w:delText></w:r></w:del>'
+                        )
+                    )
+                    p_tc._p.append(
+                        parse_xml(
+                            f'<w:ins {nsdecls("w")} w:id="{rid2}" w:author="{ra}" w:date="{rd}">'
+                            f'<w:r>{rpr_xml}<w:t xml:space="preserve">{esc_n}</w:t></w:r></w:ins>'
+                        )
+                    )
+                else:
+                    rid = rev_state["rev_counter"][0]
+                    rev_state["rev_counter"][0] += 1
+                    esc = html.escape(_xml_safe_text(tc["text"] or tc["new"]), quote=False)
+                    p_tc._p.append(
+                        parse_xml(
+                            f'<w:ins {nsdecls("w")} w:id="{rid}" w:author="{ra}" w:date="{rd}">'
+                            f'<w:r>{rpr_xml}<w:t xml:space="preserve">{esc}</w:t></w:r></w:ins>'
+                        )
+                    )
+
+            # Place any unanchored explicit comments cleanly in Caption-styled paragraph so body font stays pure
+            unplaced_comments = [c for c in pending_explicit_comments if not c["placed"]]
+            if unplaced_comments:
+                p_cm = doc.add_paragraph(style="Caption")
+                for c_entry in unplaced_comments:
+                    c_entry["placed"] = True
+                    cid = c_entry["id"]
+                    anchor_lbl = c_entry["anchor"] or title
+                    p_cm._p.append(parse_xml(f'<w:commentRangeStart {nsdecls("w")} w:id="{cid}"/>'))
+                    r_anc = p_cm.add_run(anchor_lbl)
+                    r_anc.font.name = "Georgia"
+                    r_anc.font.size = Pt(10)
+                    r_anc.italic = True
+                    p_cm._p.append(parse_xml(f'<w:commentRangeEnd {nsdecls("w")} w:id="{cid}"/>'))
+                    p_cm._p.append(
+                        parse_xml(f'<w:r {nsdecls("w")}><w:commentReference w:id="{cid}"/></w:r>')
+                    )
 
             if bibliography:
                 doc.add_page_break()
@@ -1290,7 +1619,22 @@ class DocxEngine:
                         p_ref = doc.add_paragraph()
                         p_ref.paragraph_format.left_indent = Inches(0.5)
                         p_ref.paragraph_format.first_line_indent = Inches(-0.5)
-                        cls._add_styled_runs(p_ref, ref_line.strip())
+                        cls._add_styled_runs(p_ref, ref_line.strip(), rev_state=rev_state)
+
+            # Attach genuine word/comments.xml OPC part (auto-wires [Content_Types].xml & word/_rels/document.xml.rels)
+            if comments_registry:
+                from docx.opc.constants import CONTENT_TYPE as CT, RELATIONSHIP_TYPE as RT
+                from docx.opc.packuri import PackURI
+                from docx.opc.part import Part
+
+                comments_bytes = cls._build_ooxml_comments_xml(comments_registry).encode("utf-8")
+                comments_part = Part(
+                    PackURI("/word/comments.xml"),
+                    CT.WML_COMMENTS,
+                    comments_bytes,
+                    doc.part.package,
+                )
+                doc.part.relate_to(comments_part, RT.COMMENTS)
 
             doc.save(output_path)
         finally:
@@ -1382,17 +1726,169 @@ class DocxEngine:
                     p_code.add_run().add_break()
 
     @classmethod
-    def _add_styled_runs(cls, paragraph, text: str, *, is_heading: bool = False):
+    def _add_styled_runs(
+        cls,
+        paragraph,
+        text: str,
+        *,
+        is_heading: bool = False,
+        rev_state: Optional[Dict[str, Any]] = None,
+    ):
         from docx.shared import Pt, RGBColor
         from docx.oxml import parse_xml
         from docx.oxml.ns import nsdecls
-        # Match inline `code` FIRST so *, _, ~ inside code spans are never split into emphasis runs
-        token_pattern = r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
-        tokens = re.split(token_pattern, text)
+
+        work = text or ""
+        tc_placeholders: Dict[str, List[Any]] = {}
+        anchored_comments_in_line: List[Tuple[str, int]] = []
+        w_ns = cls._W_NS
+
+        rpr_body_xml = (
+            '<w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/></w:rPr>'
+            if is_heading
+            else '<w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/><w:sz w:val="22"/></w:rPr>'
+        )
+
+        def _make_ins_el(ins_txt: str, rev_author: Optional[str] = None, rev_date: Optional[str] = None):
+            rid = 0
+            ra = "Author"
+            rd = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if rev_state is not None:
+                rid = rev_state["rev_counter"][0]
+                rev_state["rev_counter"][0] += 1
+                ra = rev_author or rev_state["author"]
+                rd = rev_date or rev_state["date"]
+            esc_a = html.escape(_xml_safe_text(ra), quote=True)
+            esc_d = html.escape(_xml_safe_text(rd), quote=True)
+            esc_t = html.escape(_xml_safe_text(ins_txt), quote=False)
+            return parse_xml(
+                f'<w:ins {nsdecls("w")} w:id="{rid}" w:author="{esc_a}" w:date="{esc_d}">'
+                f'<w:r>{rpr_body_xml}<w:t xml:space="preserve">{esc_t}</w:t></w:r></w:ins>'
+            )
+
+        def _make_del_el(del_txt: str, rev_author: Optional[str] = None, rev_date: Optional[str] = None):
+            rid = 0
+            ra = "Author"
+            rd = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if rev_state is not None:
+                rid = rev_state["rev_counter"][0]
+                rev_state["rev_counter"][0] += 1
+                ra = rev_author or rev_state["author"]
+                rd = rev_date or rev_state["date"]
+            esc_a = html.escape(_xml_safe_text(ra), quote=True)
+            esc_d = html.escape(_xml_safe_text(rd), quote=True)
+            esc_t = html.escape(_xml_safe_text(del_txt), quote=False)
+            return parse_xml(
+                f'<w:del {nsdecls("w")} w:id="{rid}" w:author="{esc_a}" w:date="{esc_d}">'
+                f'<w:r>{rpr_body_xml}<w:delText xml:space="preserve">{esc_t}</w:delText></w:r></w:del>'
+            )
+
+        def _attach_inline_comment(c_author: Optional[str], c_text: str) -> None:
+            if rev_state is None:
+                return
+            cid = rev_state["register_comment"](c_text, c_author=c_author)
+            rev_state["comments_registry"][cid]["placed"] = True
+            p_el = paragraph._p
+            prev_target = None
+            for ch in reversed(list(p_el)):
+                if ch.tag in (f"{w_ns}r", f"{w_ns}ins", f"{w_ns}del"):
+                    prev_target = ch
+                    break
+            c_start = parse_xml(f'<w:commentRangeStart {nsdecls("w")} w:id="{cid}"/>')
+            c_end = parse_xml(f'<w:commentRangeEnd {nsdecls("w")} w:id="{cid}"/>')
+            c_ref = parse_xml(f'<w:r {nsdecls("w")}><w:commentReference w:id="{cid}"/></w:r>')
+            if prev_target is not None:
+                idx_prev = list(p_el).index(prev_target)
+                p_el.insert(idx_prev, c_start)
+                p_el.append(c_end)
+                p_el.append(c_ref)
+            else:
+                p_el.append(c_start)
+                p_el.append(c_end)
+                p_el.append(c_ref)
+
+        if rev_state is not None:
+            for idx_tc, tc in enumerate(rev_state["pending_revisions"]):
+                if not tc["placed"] and tc["anchor"] and tc["anchor"] in work:
+                    tc["placed"] = True
+                    placeholder = f"%%MW_TC_{idx_tc}%%"
+                    if tc["type"] == "del":
+                        tc_placeholders[placeholder] = [
+                            _make_del_el(tc["text"] or tc["anchor"], tc["author"], tc["date"])
+                        ]
+                        work = work.replace(tc["anchor"], placeholder, 1)
+                    elif tc["type"] == "replace":
+                        tc_placeholders[placeholder] = [
+                            _make_del_el(tc["old"] or tc["anchor"], tc["author"], tc["date"]),
+                            _make_ins_el(tc["new"] or tc["text"], tc["author"], tc["date"]),
+                        ]
+                        work = work.replace(tc["anchor"], placeholder, 1)
+                    else:
+                        tc_placeholders[placeholder] = [
+                            _make_ins_el(tc["text"] or tc["new"], tc["author"], tc["date"])
+                        ]
+                        work = work.replace(tc["anchor"], f"{tc['anchor']}{placeholder}", 1)
+
+            for c_entry in rev_state["pending_explicit_comments"]:
+                if not c_entry["placed"] and c_entry["anchor"] and c_entry["anchor"] in work:
+                    c_entry["placed"] = True
+                    anchored_comments_in_line.append((c_entry["anchor"], c_entry["id"]))
+
+        def _emit_plain_run(seg: str) -> None:
+            if not seg:
+                return
+            for anc_txt, cid in list(anchored_comments_in_line):
+                if anc_txt in seg:
+                    before, after = seg.split(anc_txt, 1)
+                    anchored_comments_in_line.remove((anc_txt, cid))
+                    if before:
+                        _emit_plain_run(before)
+                    paragraph._p.append(parse_xml(f'<w:commentRangeStart {nsdecls("w")} w:id="{cid}"/>'))
+                    r_a = paragraph.add_run(anc_txt)
+                    r_a.font.name = "Georgia"
+                    if not is_heading:
+                        r_a.font.size = Pt(11)
+                    paragraph._p.append(parse_xml(f'<w:commentRangeEnd {nsdecls("w")} w:id="{cid}"/>'))
+                    paragraph._p.append(
+                        parse_xml(f'<w:r {nsdecls("w")}><w:commentReference w:id="{cid}"/></w:r>')
+                    )
+                    if after:
+                        _emit_plain_run(after)
+                    return
+            r = paragraph.add_run(seg)
+            r.font.name = "Georgia"
+            if not is_heading:
+                r.font.size = Pt(11)
+
+        # Match CriticMarkup, inline comments, and inline `code` BEFORE emphasis markers
+        token_pattern = (
+            r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
+            r"\[\^comment:\s*[^\]]+\]|"
+            r"`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
+        )
+        tokens = re.split(token_pattern, work)
         for token in tokens:
             if not token:
                 continue
-            if token.startswith("`") and token.endswith("`") and len(token) > 2:
+            if token in tc_placeholders:
+                for el in tc_placeholders[token]:
+                    paragraph._p.append(el)
+            elif token.startswith("{++") and token.endswith("++}"):
+                paragraph._p.append(_make_ins_el(token[3:-3]))
+            elif token.startswith("{--") and token.endswith("--}"):
+                paragraph._p.append(_make_del_el(token[3:-3]))
+            elif token.startswith("{~~") and token.endswith("~~}") and "~>" in token:
+                old_s, new_s = token[3:-3].split("~>", 1)
+                paragraph._p.append(_make_del_el(old_s))
+                paragraph._p.append(_make_ins_el(new_s))
+            elif token.startswith("{>>") and token.endswith("<<}"):
+                def_auth = rev_state["author"] if rev_state is not None else "Reviewer"
+                c_auth, c_txt = _parse_critic_comment(token[3:-3], default_author=def_auth)
+                _attach_inline_comment(c_auth, c_txt)
+            elif token.startswith("[^comment:") and token.endswith("]"):
+                c_txt = token[len("[^comment:") : -1].strip()
+                _attach_inline_comment(None, c_txt)
+            elif token.startswith("`") and token.endswith("`") and len(token) > 2:
                 r = paragraph.add_run(token[1:-1])
                 r.font.name = "Consolas"
                 if not is_heading:
@@ -1433,10 +1929,7 @@ class DocxEngine:
                     r.font.size = Pt(11)
                 r.font.strike = True
             else:
-                r = paragraph.add_run(token)
-                r.font.name = "Georgia"
-                if not is_heading:
-                    r.font.size = Pt(11)
+                _emit_plain_run(token)
 
     @classmethod
     def _normalize_margins_twips(cls, page_margins_in: Optional[Any]) -> Dict[str, int]:
@@ -1626,12 +2119,18 @@ class DocxEngine:
             if isinstance(raw_c, str):
                 cid = _register_comment(raw_c)
             elif isinstance(raw_c, dict):
+                anchor_val = (
+                    raw_c.get("anchor")
+                    or raw_c.get("quoted_text")
+                    or raw_c.get("quote")
+                    or ""
+                )
                 cid = _register_comment(
                     raw_c.get("text", ""),
                     c_author=raw_c.get("author"),
                     initials=raw_c.get("initials"),
                     date_val=raw_c.get("date"),
-                    anchor=raw_c.get("anchor", ""),
+                    anchor=str(anchor_val),
                 )
             else:
                 continue
@@ -1681,7 +2180,7 @@ class DocxEngine:
             return f"<w:rPr>{''.join(parts)}</w:rPr>"
 
         def _run_xml(txt: str, **r_kwargs) -> str:
-            return f'<w:r>{_rpr_xml(**r_kwargs)}<w:t xml:space="preserve">{html.escape(txt)}</w:t></w:r>'
+            return f'<w:r>{_rpr_xml(**r_kwargs)}<w:t xml:space="preserve">{html.escape(_xml_safe_text(txt))}</w:t></w:r>'
 
         def _build_ooxml_code_block(code_text: str, raw_lang: str = "") -> str:
             """Builds a 1x1 OOXML shaded syntax-highlighted code box with <w:cantSplit/>."""
@@ -1750,17 +2249,17 @@ class DocxEngine:
 
         def _ins_xml(txt: str, rev_author: Optional[str] = None, rev_date: Optional[str] = None, **r_kwargs) -> str:
             rid = _next_rev_id()
-            ra = html.escape(rev_author or author or "Author")
-            rd = html.escape(rev_date or now_iso)
+            ra = html.escape(_xml_safe_text(rev_author or author or "Author"), quote=True)
+            rd = html.escape(_xml_safe_text(rev_date or now_iso), quote=True)
             return f'<w:ins w:id="{rid}" w:author="{ra}" w:date="{rd}">{_run_xml(txt, **r_kwargs)}</w:ins>'
 
         def _del_xml(txt: str, rev_author: Optional[str] = None, rev_date: Optional[str] = None, **r_kwargs) -> str:
             rid = _next_rev_id()
-            ra = html.escape(rev_author or author or "Author")
-            rd = html.escape(rev_date or now_iso)
+            ra = html.escape(_xml_safe_text(rev_author or author or "Author"), quote=True)
+            rd = html.escape(_xml_safe_text(rev_date or now_iso), quote=True)
             return (
                 f'<w:del w:id="{rid}" w:author="{ra}" w:date="{rd}">'
-                f'<w:r>{_rpr_xml(**r_kwargs)}<w:delText xml:space="preserve">{html.escape(txt)}</w:delText></w:r>'
+                f'<w:r>{_rpr_xml(**r_kwargs)}<w:delText xml:space="preserve">{html.escape(_xml_safe_text(txt))}</w:delText></w:r>'
                 '</w:del>'
             )
 
@@ -1778,7 +2277,8 @@ class DocxEngine:
             )
 
         inline_token_re = re.compile(
-            r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
+            r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
+            r"\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
             r"`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
 
@@ -1874,6 +2374,24 @@ class DocxEngine:
                     xml_runs.append(_ins_xml(tok[3:-3], bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
                 elif tok.startswith("{--") and tok.endswith("--}"):
                     xml_runs.append(_del_xml(tok[3:-3], bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+                elif tok.startswith("{~~") and tok.endswith("~~}") and "~>" in tok:
+                    old_s, new_s = tok[3:-3].split("~>", 1)
+                    xml_runs.append(_del_xml(old_s, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+                    xml_runs.append(_ins_xml(new_s, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
+                elif tok.startswith("{>>") and tok.endswith("<<}"):
+                    c_auth, c_txt = _parse_critic_comment(tok[3:-3], default_author=author or "Reviewer")
+                    cid = _register_comment(c_txt, c_author=c_auth)
+                    comments_registry[cid]["placed"] = True
+                    if xml_runs:
+                        prev_run = xml_runs.pop()
+                        xml_runs.append(f'<w:commentRangeStart w:id="{cid}"/>')
+                        xml_runs.append(prev_run)
+                        xml_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
+                        xml_runs.append(_comment_ref_run(cid))
+                    else:
+                        xml_runs.append(f'<w:commentRangeStart w:id="{cid}"/>')
+                        xml_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
+                        xml_runs.append(_comment_ref_run(cid))
                 elif tok.startswith("[^comment:") and tok.endswith("]"):
                     c_txt = tok[len("[^comment:"):-1].strip()
                     cid = _register_comment(c_txt)
@@ -2262,7 +2780,7 @@ class DocxEngine:
                 runs = _ins_xml(tc["text"] or tc["new"], rev_author=tc["author"], rev_date=tc["date"])
             add_p("", raw_runs=runs)
 
-        # Place any unanchored explicit comments cleanly so comments.xml has 0 orphaned entries
+        # Place any unanchored explicit comments cleanly in Caption-styled paragraph so body font stays pure
         unplaced_comments = [c for c in pending_explicit_comments if not c["placed"]]
         if unplaced_comments:
             c_runs = []
@@ -2274,7 +2792,7 @@ class DocxEngine:
                 c_runs.append(_run_xml(anchor_lbl, italic=True, size_pt=10, color="475569"))
                 c_runs.append(f'<w:commentRangeEnd w:id="{cid}"/>')
                 c_runs.append(_comment_ref_run(cid))
-            add_p("", raw_runs="".join(c_runs))
+            add_p("", style="Caption", raw_runs="".join(c_runs))
 
         # Place any unreferenced explicit footnotes cleanly so footnotes.xml has 0 orphaned entries
         unreferenced_fns = [fid for fid in sorted(fn_id_to_text) if fid not in referenced_fn_ids]
@@ -2319,23 +2837,7 @@ class DocxEngine:
                 "/word/comments.xml",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
             ))
-            c_nodes = []
-            for c_entry in comments_registry:
-                c_nodes.append(
-                    f'  <w:comment w:id="{c_entry["id"]}" '
-                    f'w:author="{html.escape(c_entry["author"])}" '
-                    f'w:date="{html.escape(c_entry["date"])}" '
-                    f'w:initials="{html.escape(c_entry["initials"])}">\n'
-                    '    <w:p><w:pPr><w:pStyle w:val="CommentText"/></w:pPr>'
-                    f'<w:r><w:t xml:space="preserve">{html.escape(c_entry["text"])}</w:t></w:r></w:p>\n'
-                    '  </w:comment>'
-                )
-            extra_parts["word/comments.xml"] = (
-                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-                '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n'
-                + "\n".join(c_nodes) + "\n"
-                "</w:comments>"
-            )
+            extra_parts["word/comments.xml"] = cls._build_ooxml_comments_xml(comments_registry)
 
         # Footnotes part
         if fn_id_to_text:
@@ -2596,89 +3098,26 @@ class DocxEngine:
         return "\n".join(tbl_parts)
 
     @classmethod
-    def export_odt(cls, markdown_text: str, output_path: str, title: str = "Manuscript",
-                   author: str = "Author", bibliography: Optional[str] = None) -> str:
-        """Exports Markdown text to a valid LibreOffice Writer (.odt) file via pure Python zip/XML."""
-        if not output_path.lower().endswith(".odt"):
-            output_path += ".odt"
+    def export_odt(
+        cls,
+        markdown_text: str,
+        output_path: str,
+        title: str = "Manuscript",
+        author: str = "Author",
+        bibliography: Optional[str] = None,
+        base_dir: Optional[str] = None,
+    ) -> str:
+        """Exports Markdown text to a valid OASIS ODF 1.2 `.odt` archive via `OdtExporter.export_odt()`."""
+        from .odt_export import OdtExporter
 
-        body_elements = []
-        body_elements.append(f'<text:h text:outline-level="1">{html.escape(title)}</text:h>')
-        body_elements.append(f'<text:p><text:span text:style-name="Italic">{html.escape(author)}</text:span></text:p>')
-
-        lines = markdown_text.split("\n")
-        in_table = False
-        table_rows = []
-
-        for line in lines:
-            stripped = line.strip()
-            if stripped.startswith("|") and stripped.endswith("|"):
-                if not in_table:
-                    in_table = True
-                    table_rows = []
-                table_rows.append(stripped)
-                continue
-            elif in_table:
-                in_table = False
-                body_elements.append(cls._build_odt_table(table_rows))
-                table_rows = []
-
-            if not stripped:
-                continue
-
-            if stripped.startswith("### "):
-                body_elements.append(f'<text:h text:outline-level="3">{html.escape(stripped[4:])}</text:h>')
-            elif stripped.startswith("## "):
-                body_elements.append(f'<text:h text:outline-level="2">{html.escape(stripped[3:])}</text:h>')
-            elif stripped.startswith("# "):
-                body_elements.append(f'<text:h text:outline-level="1">{html.escape(stripped[2:])}</text:h>')
-            elif stripped.startswith("> "):
-                body_elements.append(f'<text:p><text:span text:style-name="Italic">{html.escape(stripped[2:])}</text:span></text:p>')
-            elif stripped.startswith("- ") or stripped.startswith("* "):
-                body_elements.append(f'<text:list><text:list-item><text:p>{html.escape(stripped[2:])}</text:p></text:list-item></text:list>')
-            elif re.match(r"^\d+\.\s", stripped):
-                body_elements.append(f'<text:p>{html.escape(stripped)}</text:p>')
-            else:
-                body_elements.append(f'<text:p>{html.escape(stripped)}</text:p>')
-
-        if in_table and table_rows:
-            body_elements.append(cls._build_odt_table(table_rows))
-
-        if bibliography:
-            body_elements.append('<text:h text:outline-level="1">References</text:h>')
-            for ref_line in bibliography.split("\n"):
-                if ref_line.strip():
-                    body_elements.append(f'<text:p>{html.escape(ref_line.strip())}</text:p>')
-
-        content_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
-            'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
-            'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
-            'office:version="1.2">\n'
-            '  <office:body>\n'
-            '    <office:text>\n'
-            + "\n".join(body_elements) + "\n"
-            '    </office:text>\n'
-            '  </office:body>\n'
-            '</office:document-content>'
+        return OdtExporter.export_odt(
+            markdown_text,
+            output_path,
+            title=title,
+            author=author,
+            base_dir=base_dir,
+            bibliography=bibliography,
         )
-
-        manifest_xml = (
-            '<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">\n'
-            '  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>\n'
-            '  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>\n'
-            '</manifest:manifest>'
-        )
-
-        with zipfile.ZipFile(output_path, "w") as z:
-            # mimetype must be first and uncompressed
-            z.writestr("mimetype", "application/vnd.oasis.opendocument.text", compress_type=zipfile.ZIP_STORED)
-            z.writestr("META-INF/manifest.xml", manifest_xml, compress_type=zipfile.ZIP_DEFLATED)
-            z.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
-
-        return output_path
 
     @classmethod
     def _build_odt_table(cls, rows: List[str]) -> str:
@@ -2890,29 +3329,64 @@ class DocxEngine:
         Processes Track Changes markup:
         - Insertions: {++inserted text++}
         - Deletions: {--deleted text--}
-        - Comments: [^comment: reviewer note] or <!-- comment: note -->
+        - Substitutions: {~~old text~>new text~~}
+        - Comments: {>>Author: note<<}, [^comment: reviewer note], or <!-- comment: note -->
 
         Modes:
         - 'show': Retains markup with formatting tags
-        - 'accept_all': Accepts all insertions, removes deleted text, strips comments
-        - 'reject_all': Removes insertions, restores deleted text, strips comments
+        - 'accept_all': Accepts all insertions/substitutions, removes deleted text, strips comments
+        - 'reject_all': Removes insertions, restores deleted/original text, strips comments
         """
         if mode == "accept_all":
-            # Keep text in {++...++}, remove {--...--}
-            res = re.sub(r"\{\+\+(.*?)\+\+\}", r"\1", text)
-            res = re.sub(r"\{--(.*?)--\}", "", res)
+            res = accept_all_changes(text)
+            res = _CRITIC_COMMENT_RE.sub("", res)
             res = re.sub(r"\[\^comment:[^\]]+\]", "", res)
             res = re.sub(r"<!--\s*comment:[^>]+-->", "", res)
             return res
         elif mode == "reject_all":
-            # Discard {++...++}, restore text in {--...--}
-            res = re.sub(r"\{\+\+(.*?)\+\+\}", "", text)
-            res = re.sub(r"\{--(.*?)--\}", r"\1", res)
+            res = reject_all_changes(text)
+            res = _CRITIC_COMMENT_RE.sub("", res)
             res = re.sub(r"\[\^comment:[^\]]+\]", "", res)
             res = re.sub(r"<!--\s*comment:[^>]+-->", "", res)
             return res
         else:
             return text
+
+    @staticmethod
+    def list_tracked_changes(md_text: str) -> List[Dict[str, Any]]:
+        return list_tracked_changes(md_text)
+
+    @staticmethod
+    def accept_all_changes(md_text: str) -> str:
+        return accept_all_changes(md_text)
+
+    @staticmethod
+    def reject_all_changes(md_text: str) -> str:
+        return reject_all_changes(md_text)
+
+    @staticmethod
+    def resolve_change_at(md_text: str, index: int, accept: bool = True) -> str:
+        return resolve_change_at(md_text, index, accept=accept)
+
+    @staticmethod
+    def render_mail_merge(
+        template_md: str,
+        records: List[Dict[str, Any]],
+        output_dir: str,
+        fmt: str = "docx",
+        filename_field: Optional[str] = None,
+        title: str = "Document",
+        author: str = "",
+    ) -> List[str]:
+        return render_mail_merge(
+            template_md,
+            records,
+            output_dir,
+            fmt=fmt,
+            filename_field=filename_field,
+            title=title,
+            author=author,
+        )
 
     @classmethod
     def find_and_replace(cls, text: str, search_str: str, replace_str: str,
@@ -3026,8 +3500,8 @@ class DocxEngine:
                 doc = doc.replace(f"<<{key}>>", val_str)
                 # Replace {{Key}}
                 doc = doc.replace(f"{{{{{key}}}}}", val_str)
-                # Replace {Key} if standalone
-                doc = re.sub(rf"\{{{key}\}}", val_str, doc)
+                # Replace {Key} safely (lambda prevents backslash-escape errors in val_str)
+                doc = re.sub(rf"\{{{re.escape(str(key))}\}}", lambda _m, _v=val_str: _v, doc)
 
             merged_documents.append(doc)
 
@@ -3043,35 +3517,201 @@ class DocxEngine:
         format_type: str = "docx"
     ) -> List[str]:
         """
-        Executes mail merge and exports each merged document to disk as .docx or .odt.
+        Executes mail merge and exports each merged document to disk as .docx, .odt, or .md.
         """
         os.makedirs(output_dir, exist_ok=True)
         out_real = os.path.realpath(output_dir)
         merged_texts = cls.mail_merge(template_text, data_records)
         created_files = []
+        norm_fmt = (format_type or "docx").strip().lower()
+        ext = "odt" if norm_fmt == "odt" else ("md" if norm_fmt in ("md", "markdown") else "docx")
 
         for idx, (m_text, rec) in enumerate(zip(merged_texts, data_records), 1):
             # Sanitize interpolated record values so path separators / traversal cannot escape output_dir
             safe_rec = {
-                k: re.sub(r'[^a-zA-Z0-9._\- ]', '_', str(v))
+                k: PathSecurity.sanitize_filename(str(v))
                 for k, v in rec.items()
             }
             raw_fname = filename_pattern.format(i=idx, **safe_rec)
-            # Strip any directory components and disallow '.' / '..' / leading dots
-            fname = os.path.basename(raw_fname.replace("\\", "/")).strip()
-            fname = re.sub(r'[^a-zA-Z0-9._\- ]', '_', fname).lstrip(".")
-            if not fname or fname in (".", ".."):
-                ext = "odt" if format_type.lower() == "odt" else "docx"
+            fname = PathSecurity.sanitize_filename(raw_fname)
+            if not fname or fname == "untitled":
                 fname = f"merged_{idx}.{ext}"
-            # Containment guard: verify resolved path stays strictly inside output_dir after symlink normalization
-            fpath = os.path.realpath(os.path.join(out_real, fname))
-            if not (fpath == out_real or fpath.startswith(out_real + os.sep)):
-                raise ValueError(f"Unsafe mail merge filename outside output directory: {raw_fname!r}")
-            if format_type.lower() == "odt":
+            fpath = PathSecurity.safe_join(out_real, fname)
+            if norm_fmt == "odt":
                 cls.export_odt(m_text, fpath)
+            elif norm_fmt in ("md", "markdown"):
+                atomic_write(fpath, m_text)
             else:
                 cls.export_docx(m_text, fpath)
             created_files.append(fpath)
 
         return created_files
+
+
+# ==============================================================================
+# Pure Module-Level Track Changes, Comments & Mail Merge Helpers
+# ==============================================================================
+
+
+def list_tracked_changes(md_text: str) -> List[Dict[str, Any]]:
+    """List every CriticMarkup redline (`{++...++}`, `{--...--}`, `{~~old~>new~~}`) outside fenced code blocks."""
+    src = md_text or ""
+    code_ranges = _fenced_code_ranges(src)
+    changes: List[Dict[str, Any]] = []
+    idx = 0
+    for m in _CRITIC_CHANGE_RE.finditer(src):
+        if _in_ranges(m.start(), code_ranges):
+            continue
+        if m.group("ins") is not None:
+            ctype = "ins"
+            old_t = ""
+            new_t = m.group("ins")
+            summary = new_t
+        elif m.group("del") is not None:
+            ctype = "del"
+            old_t = m.group("del")
+            new_t = ""
+            summary = old_t
+        else:
+            ctype = "sub"
+            old_t = m.group("sub_old") or ""
+            new_t = m.group("sub_new") or ""
+            summary = f"{old_t} -> {new_t}"
+        line_no = src.count("\n", 0, m.start()) + 1
+        ctx_lo = max(0, m.start() - 25)
+        ctx_hi = min(len(src), m.end() + 25)
+        context = src[ctx_lo:ctx_hi].replace("\n", " ").strip()
+        changes.append({
+            "index": idx,
+            "type": ctype,
+            "old_text": old_t,
+            "new_text": new_t,
+            "text": summary,
+            "raw": m.group(0),
+            "start": m.start(),
+            "end": m.end(),
+            "line": line_no,
+            "context": context,
+        })
+        idx += 1
+    return changes
+
+
+def accept_all_changes(md_text: str) -> str:
+    """Accept all CriticMarkup insertions (`{++...++}`), deletions (`{--...--}`), and substitutions (`{~~old~>new~~}`)."""
+    src = md_text or ""
+    code_ranges = _fenced_code_ranges(src)
+
+    def _repl(m: re.Match) -> str:
+        if _in_ranges(m.start(), code_ranges):
+            return m.group(0)
+        if m.group("ins") is not None:
+            return m.group("ins")
+        if m.group("del") is not None:
+            return ""
+        return m.group("sub_new") or ""
+
+    return _CRITIC_CHANGE_RE.sub(_repl, src)
+
+
+def reject_all_changes(md_text: str) -> str:
+    """Reject all CriticMarkup insertions, restoring deleted and original substituted text."""
+    src = md_text or ""
+    code_ranges = _fenced_code_ranges(src)
+
+    def _repl(m: re.Match) -> str:
+        if _in_ranges(m.start(), code_ranges):
+            return m.group(0)
+        if m.group("ins") is not None:
+            return ""
+        if m.group("del") is not None:
+            return m.group("del")
+        return m.group("sub_old") or ""
+
+    return _CRITIC_CHANGE_RE.sub(_repl, src)
+
+
+def resolve_change_at(md_text: str, index: int, accept: bool = True) -> str:
+    """Resolve ONLY the `index`-th (0-based) CriticMarkup redline in `md_text`."""
+    src = md_text or ""
+    changes = list_tracked_changes(src)
+    if index < 0 or index >= len(changes):
+        raise IndexError(f"Tracked change index {index} out of range (found {len(changes)} change(s)).")
+    ch = changes[index]
+    if accept:
+        replacement = ch["new_text"] if ch["type"] in ("ins", "sub") else ""
+    else:
+        replacement = ch["old_text"] if ch["type"] in ("del", "sub") else ""
+    return src[: ch["start"]] + replacement + src[ch["end"] :]
+
+
+def extract_docx_comments(docx_path: str) -> List[Dict[str, Any]]:
+    """Read `word/comments.xml` from `docx_path` returning dicts with `id`, `author`, `date`, `text`, `quoted_text`."""
+    return DocxEngine.extract_docx_comments(docx_path)
+
+
+def render_mail_merge(
+    template_md: str,
+    records: List[Dict[str, Any]],
+    output_dir: str,
+    fmt: str = "docx",
+    filename_field: Optional[str] = None,
+    title: str = "Document",
+    author: str = "",
+) -> List[str]:
+    """Batch-render a Mail Merge template across `records` to `.docx`, `.odt`, or `.md`.
+
+    Strictly enforces `PathSecurity.sanitize_filename` and `PathSecurity.safe_join` so no
+    record value (e.g. `../../etc/passwd`, Windows device names, or symlinks) can escape `output_dir`.
+    """
+    norm_fmt = (fmt or "docx").strip().lower()
+    if norm_fmt == "markdown":
+        norm_fmt = "md"
+    if norm_fmt not in ("docx", "odt", "md"):
+        raise ValueError(f"Unsupported mail merge format: {fmt!r} (expected 'docx', 'odt', or 'md').")
+    if not output_dir or not str(output_dir).strip():
+        raise ValueError("output_dir must not be empty.")
+
+    os.makedirs(output_dir, exist_ok=True)
+    out_real = os.path.realpath(os.path.abspath(output_dir))
+    merged_docs = DocxEngine.mail_merge(template_md or "", list(records or []))
+    created: List[str] = []
+    used_names = set()
+
+    for idx, (merged_md, rec) in enumerate(zip(merged_docs, records or []), 1):
+        raw_stem = ""
+        if filename_field and isinstance(rec, dict):
+            raw_val = rec.get(filename_field)
+            if raw_val is not None and str(raw_val).strip():
+                raw_stem = str(raw_val).strip()
+        if not raw_stem:
+            raw_stem = f"record_{idx:03d}"
+
+        # Strip duplicate target extension before strict filename sanitization
+        low_ext = f".{norm_fmt}"
+        if raw_stem.lower().endswith(low_ext):
+            raw_stem = raw_stem[: -len(low_ext)]
+
+        safe_stem = PathSecurity.sanitize_filename(raw_stem)
+        # Defuse any embedded '..' tokens inside filename stems
+        safe_stem = re.sub(r"\.{2,}", "_", safe_stem).strip(" ._") or f"record_{idx:03d}"
+        fname = PathSecurity.sanitize_filename(f"{safe_stem}.{norm_fmt}")
+        if fname.lower() in used_names:
+            fname = PathSecurity.sanitize_filename(f"{safe_stem}_{idx:03d}.{norm_fmt}")
+        used_names.add(fname.lower())
+
+        fpath = PathSecurity.safe_join(out_real, fname)
+        rec_title = str(rec.get(filename_field) or title) if (filename_field and isinstance(rec, dict)) else title
+        if norm_fmt == "md":
+            atomic_write(fpath, merged_md)
+        elif norm_fmt == "odt":
+            from .odt_export import OdtExporter
+
+            OdtExporter.export_odt(merged_md, fpath, title=rec_title, author=author)
+        else:
+            DocxEngine.export_docx(merged_md, fpath, title=rec_title, author=author or "Author")
+        created.append(fpath)
+
+    return created
+
 

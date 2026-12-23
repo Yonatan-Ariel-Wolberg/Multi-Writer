@@ -19,13 +19,24 @@ Key Invariants & Design Notes:
       insert) and safely handles empty documents in readability statistics.
 """
 
+import csv
+import datetime
 import os
 import re
 import html
 from html.parser import HTMLParser
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
-from ..export.docx_export import DocxEngine
+from ..export.docx_export import (
+    DocxEngine,
+    accept_all_changes,
+    extract_docx_comments,
+    list_tracked_changes,
+    reject_all_changes,
+    render_mail_merge,
+    resolve_change_at,
+)
+from ..export.odt_export import OdtExporter
 from ..core.entity_bible import LocalSystemLanguageManager
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.template_library import FigureTemplateGallery, TableTemplateGallery
@@ -64,6 +75,8 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QGroupBox = QtWidgets.QGroupBox
     QLineEdit = QtWidgets.QLineEdit
     QCheckBox = QtWidgets.QCheckBox
+    QListWidget = QtWidgets.QListWidget
+    QListWidgetItem = QtWidgets.QListWidgetItem
     QScrollArea = QtWidgets.QScrollArea
     QFrame = QtWidgets.QFrame
     QSizePolicy = QtWidgets.QSizePolicy
@@ -210,6 +223,8 @@ else:
                 self._signals["textChanged"].emit(self._text)
         def text(self): return self._text
         def click(self):
+            if getattr(self, "_checkable", False):
+                self._checked = not self._checked
             if "clicked" in self._signals:
                 self._signals["clicked"].emit(self._checked)
         def setFont(self, f): self._font = f
@@ -278,6 +293,120 @@ else:
             return _C()
 
         def setTextCursor(self, *a): pass
+        def setCheckable(self, v): self._checkable = bool(v)
+        def isCheckable(self): return bool(getattr(self, "_checkable", False))
+        def setEnabled(self, v): self._enabled = bool(v)
+        def isEnabled(self): return bool(getattr(self, "_enabled", True))
+        def setWindowTitle(self, t): self._window_title = str(t)
+        def resize(self, *a): pass
+        def accept(self): self._accepted = True
+        def reject(self): self._accepted = False
+        def exec(self): return 0
+
+    class _DummyListWidgetItem:
+        def __init__(self, text: str = ""):
+            self._text = str(text)
+            self._data: Dict[Any, Any] = {}
+
+        def text(self) -> str:
+            return self._text
+
+        def setText(self, t: str):
+            self._text = str(t)
+
+        def setData(self, role: Any, val: Any):
+            self._data[role] = val
+
+        def data(self, role: Any) -> Any:
+            return self._data.get(role)
+
+    class _DummyListWidget(_DummyWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._items: List[_DummyListWidgetItem] = []
+            self._row: int = -1
+
+        def clear(self):
+            self._items.clear()
+            self._row = -1
+
+        def addItem(self, item):
+            if isinstance(item, str):
+                item = _DummyListWidgetItem(item)
+            self._items.append(item)
+            if self._row == -1:
+                self._row = 0
+
+        def count(self) -> int:
+            return len(self._items)
+
+        def item(self, row: int):
+            if 0 <= row < len(self._items):
+                return self._items[row]
+            return None
+
+        def currentRow(self) -> int:
+            return self._row
+
+        def setCurrentRow(self, row: int):
+            if -1 <= row < len(self._items):
+                self._row = row
+
+    class _DummyComboBox(_DummyWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._entries: List[Tuple[str, Any]] = []
+            self._idx: int = -1
+
+        def clear(self):
+            self._entries.clear()
+            self._idx = -1
+            self._current_text = ""
+
+        def addItems(self, items):
+            for it in items:
+                self.addItem(str(it), it)
+
+        def addItem(self, text, userData=None):
+            self._entries.append((str(text), userData))
+            if self._idx == -1:
+                self._idx = 0
+                self._current_text = str(text)
+
+        def count(self) -> int:
+            return len(self._entries)
+
+        def currentIndex(self) -> int:
+            return self._idx
+
+        def setCurrentIndex(self, idx: int):
+            if 0 <= idx < len(self._entries):
+                self._idx = idx
+                self._current_text = self._entries[idx][0]
+
+        def setCurrentText(self, t):
+            t_str = str(t)
+            for i, (lbl, _d) in enumerate(self._entries):
+                if lbl == t_str:
+                    self._idx = i
+                    break
+            super().setCurrentText(t_str)
+
+        def currentData(self):
+            if 0 <= self._idx < len(self._entries):
+                return self._entries[self._idx][1]
+            return None
+
+        def itemData(self, idx: int):
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][1]
+            return None
+
+        def findData(self, val) -> int:
+            for i, (_lbl, d) in enumerate(self._entries):
+                if d == val:
+                    return i
+            return -1
 
     QWidget = _DummyWidget
     QVBoxLayout = _DummyWidget
@@ -286,13 +415,16 @@ else:
     QLabel = _DummyWidget
     QTextEdit = _DummyWidget
     QSplitter = _DummyWidget
-    QComboBox = _DummyWidget
+    QComboBox = _DummyComboBox
     class QFileDialog(_DummyWidget):
         @staticmethod
         def getOpenFileName(*a, **k): return "", ""
 
         @staticmethod
         def getSaveFileName(*a, **k): return "", ""
+
+        @staticmethod
+        def getExistingDirectory(*a, **k): return ""
 
     class QMessageBox(_DummyWidget):
         @staticmethod
@@ -316,6 +448,8 @@ else:
     QGroupBox = _DummyWidget
     QLineEdit = _DummyWidget
     QCheckBox = _DummyWidget
+    QListWidget = _DummyListWidget
+    QListWidgetItem = _DummyListWidgetItem
     QScrollArea = _DummyWidget
 
     class QFrame(_DummyWidget):
@@ -433,6 +567,64 @@ _SECTION_BREAK_BANNER_RE = re.compile(
 )
 
 
+def _review_theme_colors(theme_mode: Optional[str]) -> Dict[str, str]:
+    """Return high-contrast Track Changes (green-underline ins / red-strikethrough del) & comment palette for Light, Dark, and Book Sepia."""
+    mode = normalize_theme_mode(mode=theme_mode, dark=(str(theme_mode or "").strip().lower() == "dark"))
+    if mode == "sepia":
+        return {
+            "ins_bg": "#e6f2e1",
+            "ins_fg": "#1e5631",
+            "ins_border": "#86b88e",
+            "del_bg": "#f8e4dc",
+            "del_fg": "#8b2c1d",
+            "del_border": "#d89b89",
+            "cmt_bg": "#f6eccb",
+            "cmt_fg": "#7c4a12",
+            "cmt_border": "#d6b972",
+            "drawer_ins_bg": "#e6f2e1",
+            "drawer_ins_fg": "#1e5631",
+            "drawer_del_bg": "#f8e4dc",
+            "drawer_del_fg": "#8b2c1d",
+            "drawer_cmt_bg": "#f6eccb",
+            "drawer_cmt_fg": "#7c4a12",
+        }
+    if mode == "dark":
+        return {
+            "ins_bg": "#dcfce7",
+            "ins_fg": "#15803d",
+            "ins_border": "#4ade80",
+            "del_bg": "#fee2e2",
+            "del_fg": "#b91c1c",
+            "del_border": "#f87171",
+            "cmt_bg": "#fef3c7",
+            "cmt_fg": "#92400e",
+            "cmt_border": "#f59e0b",
+            "drawer_ins_bg": "#14532d",
+            "drawer_ins_fg": "#86efac",
+            "drawer_del_bg": "#7f1d1d",
+            "drawer_del_fg": "#fca5a5",
+            "drawer_cmt_bg": "#78350f",
+            "drawer_cmt_fg": "#fde68a",
+        }
+    return {
+        "ins_bg": "#dcfce7",
+        "ins_fg": "#166534",
+        "ins_border": "#86efac",
+        "del_bg": "#fee2e2",
+        "del_fg": "#991b1b",
+        "del_border": "#fca5a5",
+        "cmt_bg": "#fef3c7",
+        "cmt_fg": "#92400e",
+        "cmt_border": "#fde68a",
+        "drawer_ins_bg": "#dcfce7",
+        "drawer_ins_fg": "#166534",
+        "drawer_del_bg": "#fee2e2",
+        "drawer_del_fg": "#991b1b",
+        "drawer_cmt_bg": "#fef3c7",
+        "drawer_cmt_fg": "#92400e",
+    }
+
+
 def _section_break_theme_colors(theme_mode: Optional[str], orientation: str) -> Dict[str, str]:
     """Return high-contrast section-break banner colors for Light, Dark, and Book Sepia themes."""
     mode = normalize_theme_mode(mode=theme_mode, dark=(str(theme_mode or "").strip().lower() == "dark"))
@@ -497,7 +689,7 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
     def _emit(self, txt: str):
         if self._skip_section_break_depth > 0:
             return
-        if self._span_stack and self._span_stack[-1][0] in ("comment", "bookmark"):
+        if self._span_stack and self._span_stack[-1][0] in ("comment", "critic_comment", "bookmark"):
             self._span_stack[-1][2].append(txt)
             return
         if self._in_cell:
@@ -653,12 +845,17 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
             else:
                 self._href_stack.append(None)
         elif t == "span":
-            # Parse review comment / bookmark spans cleanly before Qt inline CSS formatting
+            # Parse review comment / bookmark / tracked-change spans cleanly before Qt inline CSS formatting
             compact_style = style.replace(" ", "")
+            is_critic_comment_span = (
+                "mw-critic-comment" in cls_name
+                or "data-mw-critic-comment" in attr_map
+            )
             is_comment_span = (
                 "mw-comment" in cls_name
                 or "data-mw-comment" in attr_map
                 or ("#fef3c7" in compact_style and "#92400e" in compact_style)
+                or ("#f6eccb" in compact_style and "#7c4a12" in compact_style)
                 or "rgb(254,243,199)" in compact_style
             )
             is_bookmark_span = (
@@ -667,11 +864,36 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
                 or "#6366f1" in compact_style
                 or "rgb(99,102,241)" in compact_style
             )
+            is_tracked_ins_span = (
+                "mw-ins" in cls_name
+                or (
+                    "text-decoration:underline" in compact_style
+                    and any(c in compact_style for c in ("#166534", "#15803d", "#1e5631", "#dcfce7", "#e6f2e1", "rgb(22,101,52)"))
+                )
+            )
+            is_tracked_del_span = (
+                "mw-del" in cls_name
+                or (
+                    "text-decoration:line-through" in compact_style
+                    and any(c in compact_style for c in ("#991b1b", "#b91c1c", "#8b2c1d", "#fee2e2", "#f8e4dc", "rgb(153,27,27)"))
+                )
+            )
+            if is_critic_comment_span:
+                self._span_stack.append(("critic_comment", "", []))
+                return
             if is_comment_span:
                 self._span_stack.append(("comment", "", []))
                 return
             if is_bookmark_span:
                 self._span_stack.append(("bookmark", attr_map.get("id", "").strip(), []))
+                return
+            if is_tracked_ins_span:
+                self._emit("{++")
+                self._span_stack.append(("normal", "++}", []))
+                return
+            if is_tracked_del_span:
+                self._emit("{--")
+                self._span_stack.append(("normal", "--}", []))
                 return
             # Parse Qt QTextEdit inline CSS formatting on regular <span>
             markers = []
@@ -747,7 +969,12 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         elif t == "span":
             if self._span_stack:
                 kind, meta_val, buf = self._span_stack.pop()
-                if kind == "comment":
+                if kind == "critic_comment":
+                    inner = "".join(buf).strip()
+                    inner = re.sub(r"^💬\s*", "", inner).strip()
+                    if inner:
+                        self._emit(f"{{>>{inner}<<}}")
+                elif kind == "comment":
                     inner = "".join(buf).strip()
                     inner = re.sub(r"^💬\s*", "", inner).strip()
                     if inner:
@@ -827,6 +1054,7 @@ def markdown_to_wysiwyg_html(markdown_text: str, theme_mode: Optional[str] = "li
     h1_fg = "#7c3a18" if norm_theme == "sepia" else "#1e3a8a"
     h2_fg = "#994c24" if norm_theme == "sepia" else "#1e40af"
     h3_fg = "#b45309" if norm_theme == "sepia" else "#3b82f6"
+    rv = _review_theme_colors(norm_theme)
     return (
         '<html><head><meta charset="utf-8"><style>'
         f'body {{ font-family: "Calibri", "Segoe UI", Arial, sans-serif; font-size: 11pt; color: {body_fg}; background-color: {body_bg}; line-height: 1.5; }}'
@@ -836,6 +1064,8 @@ def markdown_to_wysiwyg_html(markdown_text: str, theme_mode: Optional[str] = "li
         'blockquote { margin-left: 24px; color: #475569; font-style: italic; }'
         'table { border-collapse: collapse; width: 100%; }'
         'th, td { border: 1px solid #cbd5e1; padding: 6px 8px; }'
+        f'ins, .mw-ins {{ background-color: {rv["ins_bg"]}; color: {rv["ins_fg"]}; text-decoration: underline; padding: 1px 3px; border-radius: 2px; }}'
+        f'del, .mw-del {{ background-color: {rv["del_bg"]}; color: {rv["del_fg"]}; text-decoration: line-through; padding: 1px 3px; border-radius: 2px; }}'
         '</style></head><body>'
         + body_html
         + "</body></html>"
@@ -1060,6 +1290,20 @@ class WordPreviewRenderer:
             border-top: 2px dashed {sb_port['border']};
             border-bottom: 2px dashed {sb_port['border']};
         }}
+        ins, .mw-ins {{
+            background-color: {_review_theme_colors(norm_theme)['ins_bg']};
+            color: {_review_theme_colors(norm_theme)['ins_fg']};
+            text-decoration: underline;
+            padding: 1px 3px;
+            border-radius: 2px;
+        }}
+        del, .mw-del {{
+            background-color: {_review_theme_colors(norm_theme)['del_bg']};
+            color: {_review_theme_colors(norm_theme)['del_fg']};
+            text-decoration: line-through;
+            padding: 1px 3px;
+            border-radius: 2px;
+        }}
     </style>
 </head>
 <body>
@@ -1120,7 +1364,7 @@ class WordPreviewRenderer:
                 continue
             elif in_table:
                 in_table = False
-                out.append(cls._render_html_table(table_rows))
+                out.append(cls._render_html_table(table_rows, theme_mode=theme_mode))
                 table_rows = []
 
             # Multi-column block
@@ -1155,7 +1399,7 @@ class WordPreviewRenderer:
                 if not in_ul:
                     in_ul = True
                     out.append("<ul>")
-                out.append(f"<li>{cls._format_inline(s[2:])}</li>")
+                out.append(f"<li>{cls._format_inline(s[2:], theme_mode=theme_mode)}</li>")
                 continue
             elif in_ul:
                 in_ul = False
@@ -1166,7 +1410,7 @@ class WordPreviewRenderer:
                     in_ol = True
                     out.append("<ol>")
                 item_txt = re.sub(r'^\d+\.\s', '', s)
-                out.append(f"<li>{cls._format_inline(item_txt)}</li>")
+                out.append(f"<li>{cls._format_inline(item_txt, theme_mode=theme_mode)}</li>")
                 continue
             elif in_ol:
                 in_ol = False
@@ -1174,20 +1418,20 @@ class WordPreviewRenderer:
 
             # Headings
             if s.startswith("### "):
-                out.append(f"<h3>{cls._format_inline(s[4:])}</h3>")
+                out.append(f"<h3>{cls._format_inline(s[4:], theme_mode=theme_mode)}</h3>")
             elif s.startswith("## "):
-                out.append(f"<h2>{cls._format_inline(s[3:])}</h2>")
+                out.append(f"<h2>{cls._format_inline(s[3:], theme_mode=theme_mode)}</h2>")
             elif s.startswith("# "):
-                out.append(f"<h1>{cls._format_inline(s[2:])}</h1>")
+                out.append(f"<h1>{cls._format_inline(s[2:], theme_mode=theme_mode)}</h1>")
             elif s.startswith("> "):
-                out.append(f"<blockquote>{cls._format_inline(s[2:])}</blockquote>")
+                out.append(f"<blockquote>{cls._format_inline(s[2:], theme_mode=theme_mode)}</blockquote>")
             elif s:
-                out.append(f"<p>{cls._format_inline(s)}</p>")
+                out.append(f"<p>{cls._format_inline(s, theme_mode=theme_mode)}</p>")
 
         if in_code:
             out.append(_render_code_html(code_buf, code_lang))
         if in_table and table_rows:
-            out.append(cls._render_html_table(table_rows))
+            out.append(cls._render_html_table(table_rows, theme_mode=theme_mode))
         if in_ul:
             out.append("</ul>")
         if in_ol:
@@ -1196,7 +1440,7 @@ class WordPreviewRenderer:
         return "\n".join(out)
 
     @classmethod
-    def _render_html_table(cls, rows: List[str]) -> str:
+    def _render_html_table(cls, rows: List[str], theme_mode: Optional[str] = "light") -> str:
         if not rows:
             return ""
         html_tbl = ["<table>"]
@@ -1206,16 +1450,17 @@ class WordPreviewRenderer:
             if all(set(c).issubset({'-', ':', ' '}) for c in cells):
                 continue  # Divider line
             tag = "th" if is_first else "td"
-            row_html = "".join(f"<{tag}>{cls._format_inline(c)}</{tag}>" for c in cells)
+            row_html = "".join(f"<{tag}>{cls._format_inline(c, theme_mode=theme_mode)}</{tag}>" for c in cells)
             html_tbl.append(f"<tr>{row_html}</tr>")
             is_first = False
         html_tbl.append("</table>")
         return "\n".join(html_tbl)
 
     @classmethod
-    def _format_inline(cls, text: str) -> str:
+    def _format_inline(cls, text: str, theme_mode: Optional[str] = "light") -> str:
+        rv = _review_theme_colors(theme_mode)
         s = html.escape(text)
-        # Protect inline code, math, comments, and bookmarks BEFORE inline Markdown regexes
+        # Protect inline code, math, CriticMarkup redlines/comments, and bookmarks BEFORE emphasis regexes
         protected: List[str] = []
 
         def _stash(html_fragment: str) -> str:
@@ -1228,12 +1473,53 @@ class WordPreviewRenderer:
         # Inline math ($...$ and \(...\)) so *, _, ^ inside math stay untouched
         s = re.sub(r'(?<![\\\$])\$[^\$\n]+?(?<!\\)\$(?!\$)', lambda m: _stash(m.group(0)), s)
         s = re.sub(r'\\\(.*?\\\)', lambda m: _stash(m.group(0)), s)
+        # CriticMarkup inline comments {>>Author: comment<<}
+        s = re.sub(
+            r'\{&gt;&gt;(.*?)&lt;&lt;\}',
+            lambda m: _stash(
+                '<span class="mw-critic-comment" data-mw-critic-comment="1" '
+                f'style="background-color: {rv["cmt_bg"]}; color: {rv["cmt_fg"]}; '
+                f'border: 1px solid {rv["cmt_border"]}; padding: 1px 6px; border-radius: 4px; '
+                f'font-size: 8.5pt;">💬 {m.group(1)}</span>'
+            ),
+            s,
+        )
+        # CriticMarkup substitutions {~~old~>new~~} (must run before ~~strike~~!)
+        s = re.sub(
+            r'\{~~(.*?)~&gt;(.*?)~~\}',
+            lambda m: _stash(
+                f'<del class="mw-del" style="background-color: {rv["del_bg"]}; color: {rv["del_fg"]}; '
+                f'text-decoration: line-through; padding: 1px 3px; border-radius: 2px;">{m.group(1)}</del>'
+                f'<ins class="mw-ins" style="background-color: {rv["ins_bg"]}; color: {rv["ins_fg"]}; '
+                f'text-decoration: underline; padding: 1px 3px; border-radius: 2px;">{m.group(2)}</ins>'
+            ),
+            s,
+        )
+        # Track changes additions {++text++}
+        s = re.sub(
+            r'\{\+\+(.*?)\+\+\}',
+            lambda m: _stash(
+                f'<ins class="mw-ins" style="background-color: {rv["ins_bg"]}; color: {rv["ins_fg"]}; '
+                f'text-decoration: underline; padding: 1px 3px; border-radius: 2px;">{m.group(1)}</ins>'
+            ),
+            s,
+        )
+        # Track changes deletions {--text--}
+        s = re.sub(
+            r'\{--(.*?)--\}',
+            lambda m: _stash(
+                f'<del class="mw-del" style="background-color: {rv["del_bg"]}; color: {rv["del_fg"]}; '
+                f'text-decoration: line-through; padding: 1px 3px; border-radius: 2px;">{m.group(1)}</del>'
+            ),
+            s,
+        )
         # Review comments [^comment: text] with machine-readable class/data attrs for lossless WYSIWYG round-trip
         s = re.sub(
             r'\[\^comment:\s*(.*?)\]',
             lambda m: _stash(
                 '<span class="mw-comment" data-mw-comment="1" '
-                'style="background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; '
+                f'style="background-color: {rv["cmt_bg"]}; color: {rv["cmt_fg"]}; '
+                f'border: 1px solid {rv["cmt_border"]}; '
                 f'padding: 1px 6px; border-radius: 4px; font-size: 8.5pt;">💬 {m.group(1)}</span>'
             ),
             s,
@@ -1263,14 +1549,279 @@ class WordPreviewRenderer:
         s = re.sub(r'\^([a-zA-Z0-9]+)\^', r'<sup>\1</sup>', s)
         # Footnotes [^1]
         s = re.sub(r'\[\^([0-9]+)\]', r'<sup style="color: #2563eb; font-weight: bold;">[\1]</sup>', s)
-        # Track changes additions {++text++}
-        s = re.sub(r'\{\+\+(.*?)\+\+\}', r'<ins style="background-color: #dcfce7; color: #166534; text-decoration: underline; padding: 1px 3px; border-radius: 2px;">\1</ins>', s)
-        # Track changes deletions {--text--}
-        s = re.sub(r'\{--(.*?)--\}', r'<del style="background-color: #fee2e2; color: #991b1b; text-decoration: line-through; padding: 1px 3px; border-radius: 2px;">\1</del>', s)
 
         for idx, frag in enumerate(protected):
             s = s.replace(f"\uE000MWWPINL{idx}\uE001", frag)
         return s
+
+
+class MailMergeDialog(QDialog):
+    """Offline Mail Merge dialog supporting CSV/TSV loading, live {{field}} preview, and batch .docx/.odt/.md export."""
+
+    def __init__(
+        self,
+        template_md: str = "",
+        records: Optional[List[Dict[str, Any]]] = None,
+        parent=None,
+        dark: bool = True,
+        mode: Optional[str] = None,
+    ):
+        super().__init__(parent)
+        self.template_md: str = str(template_md or "")
+        self._records: List[Dict[str, Any]] = []
+        self._current_index: int = 0
+        self.exported_files: List[str] = []
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = self._theme_mode == "dark"
+
+        self.setWindowTitle("Mail Merge — Batch Document Generator")
+        self.resize(680, 560)
+        self._init_ui()
+        if records:
+            self.set_records(records)
+        else:
+            self._update_preview_ui()
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+
+    def _init_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        # Row 1: CSV/TSV source loader
+        src_row = QHBoxLayout()
+        src_row.setSpacing(6)
+        self.btn_load_csv = QPushButton("📂 Load CSV / TSV...")
+        self.btn_load_csv.clicked.connect(lambda _c=False: self._browse_csv())
+        src_row.addWidget(self.btn_load_csv)
+        self.lbl_source_info = QLabel("No records loaded.")
+        src_row.addWidget(self.lbl_source_info, 1)
+        layout.addLayout(src_row)
+
+        # Row 2: Record preview navigation
+        nav_row = QHBoxLayout()
+        nav_row.setSpacing(6)
+        self.btn_prev_record = QPushButton("◀ Prev")
+        self.btn_prev_record.clicked.connect(lambda _c=False: self.prev_record())
+        nav_row.addWidget(self.btn_prev_record)
+
+        self.lbl_record_nav = QLabel("Record 0 of 0")
+        nav_row.addWidget(self.lbl_record_nav)
+
+        self.btn_next_record = QPushButton("Next ▶")
+        self.btn_next_record.clicked.connect(lambda _c=False: self.next_record())
+        nav_row.addWidget(self.btn_next_record)
+        nav_row.addStretch()
+        layout.addLayout(nav_row)
+
+        # Live substituted preview
+        layout.addWidget(QLabel("<b>Live {{field}} Substitution Preview:</b>"))
+        self.preview_edit = QTextEdit()
+        self.preview_edit.setReadOnly(True)
+        layout.addWidget(self.preview_edit, 1)
+
+        # Export options row
+        opt_row = QHBoxLayout()
+        opt_row.setSpacing(6)
+        opt_row.addWidget(QLabel("Format:"))
+        self.cb_format = QComboBox()
+        self.cb_format.addItem("Word Document (.docx)", "docx")
+        self.cb_format.addItem("LibreOffice OpenDocument (.odt)", "odt")
+        self.cb_format.addItem("Markdown (.md)", "md")
+        opt_row.addWidget(self.cb_format)
+
+        opt_row.addWidget(QLabel("Filename Field:"))
+        self.cb_filename_field = QComboBox()
+        self.cb_filename_field.addItem("(Auto: record_001)", None)
+        opt_row.addWidget(self.cb_filename_field, 1)
+        layout.addLayout(opt_row)
+
+        # Output directory row
+        out_row = QHBoxLayout()
+        out_row.setSpacing(6)
+        out_row.addWidget(QLabel("Output Folder:"))
+        self.ed_output_dir = QLineEdit()
+        self.ed_output_dir.setPlaceholderText("Choose destination folder for batch export...")
+        out_row.addWidget(self.ed_output_dir, 1)
+        self.btn_browse_out = QPushButton("Browse...")
+        self.btn_browse_out.clicked.connect(lambda _c=False: self._browse_output_dir())
+        out_row.addWidget(self.btn_browse_out)
+        layout.addLayout(out_row)
+
+        self.lbl_status = QLabel("Load a CSV/TSV or provide records to preview & batch export.")
+        layout.addWidget(self.lbl_status)
+
+        # Action buttons
+        act_row = QHBoxLayout()
+        act_row.addStretch()
+        self.btn_export_batch = QPushButton("🚀 Batch Export")
+        self.btn_export_batch.clicked.connect(lambda _c=False: self._on_export_clicked())
+        act_row.addWidget(self.btn_export_batch)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.clicked.connect(lambda _c=False: self.close())
+        act_row.addWidget(self.btn_close)
+        layout.addLayout(act_row)
+
+    def _browse_csv(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load Mail Merge Data", "", "CSV/TSV Files (*.csv *.tsv);;All Files (*)"
+        )
+        if not path:
+            return
+        try:
+            count = self.load_csv_file(path)
+            self.lbl_status.setText(f"Loaded {count} record(s) from {os.path.basename(path)}.")
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed loading mail merge CSV/TSV {path!r}", exc)
+            self.lbl_status.setText(f"Error loading data: {exc}")
+
+    def _browse_output_dir(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Select Output Directory")
+        if chosen:
+            self.ed_output_dir.setText(chosen)
+
+    def load_csv_file(self, filepath: str) -> int:
+        """Load Mail Merge records from a local CSV or TSV file."""
+        if not filepath or not os.path.isfile(filepath):
+            raise FileNotFoundError(f"Mail merge data file not found: {filepath}")
+        with open(filepath, "r", encoding="utf-8-sig", newline="") as fh:
+            sample = fh.read(4096)
+            fh.seek(0)
+            if filepath.lower().endswith(".tsv"):
+                delimiter = "\t"
+            else:
+                delimiter = "\t" if ("\t" in sample and sample.count("\t") >= sample.count(",")) else ","
+                try:
+                    dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+                    delimiter = dialect.delimiter
+                except csv.Error as exc:
+                    log_suppressed(_logger, f"CSV sniffer fallback to {delimiter!r} for {filepath!r}", exc)
+            reader = csv.DictReader(fh, delimiter=delimiter)
+            records = [
+                {str(k).strip(): ("" if v is None else str(v)) for k, v in row.items() if k is not None}
+                for row in reader
+            ]
+        count = self.set_records(records)
+        self.lbl_source_info.setText(f"{os.path.basename(filepath)} ({count} record(s))")
+        return count
+
+    def set_records(self, records: List[Dict[str, Any]]) -> int:
+        """Load a list of record dicts into the dialog, refreshing field options and live preview."""
+        self._records = [dict(r) for r in (records or []) if isinstance(r, dict)]
+        self._current_index = 0
+        self.cb_filename_field.clear()
+        self.cb_filename_field.addItem("(Auto: record_001)", None)
+        seen_keys: List[str] = []
+        for rec in self._records:
+            for k in rec.keys():
+                ks = str(k)
+                if ks not in seen_keys:
+                    seen_keys.append(ks)
+                    self.cb_filename_field.addItem(ks, ks)
+        self.lbl_source_info.setText(f"{len(self._records)} record(s) ready")
+        self._update_preview_ui()
+        return len(self._records)
+
+    def get_records(self) -> List[Dict[str, Any]]:
+        return [dict(r) for r in self._records]
+
+    def preview_record(self, index: int) -> str:
+        """Render and display live `{{field}}` substitution for record `index` (0-based)."""
+        if not self._records:
+            self._current_index = 0
+            self.lbl_record_nav.setText("Record 0 of 0")
+            self.preview_edit.setPlainText(self.template_md)
+            return self.template_md
+        clamped = max(0, min(len(self._records) - 1, int(index)))
+        self._current_index = clamped
+        rendered = DocxEngine.mail_merge(self.template_md, [self._records[clamped]])[0]
+        self.lbl_record_nav.setText(f"Record {clamped + 1} of {len(self._records)}")
+        self.preview_edit.setPlainText(rendered)
+        return rendered
+
+    def _update_preview_ui(self) -> None:
+        self.preview_record(self._current_index)
+
+    def next_record(self) -> str:
+        return self.preview_record(self._current_index + 1)
+
+    def prev_record(self) -> str:
+        return self.preview_record(self._current_index - 1)
+
+    def get_selected_format(self) -> str:
+        data = self.cb_format.currentData() if hasattr(self.cb_format, "currentData") else None
+        if data:
+            return str(data)
+        txt = (self.cb_format.currentText() or "docx").lower()
+        if ".odt" in txt:
+            return "odt"
+        if ".md" in txt:
+            return "md"
+        return "docx"
+
+    def set_selected_format(self, fmt: str) -> None:
+        norm = (fmt or "docx").strip().lower()
+        if hasattr(self.cb_format, "findData"):
+            idx = self.cb_format.findData(norm)
+            if idx >= 0:
+                self.cb_format.setCurrentIndex(idx)
+
+    def get_filename_field(self) -> Optional[str]:
+        val = self.cb_filename_field.currentData() if hasattr(self.cb_filename_field, "currentData") else None
+        return str(val) if val else None
+
+    def set_filename_field(self, field_name: Optional[str]) -> None:
+        if hasattr(self.cb_filename_field, "findData"):
+            idx = self.cb_filename_field.findData(field_name)
+            if idx >= 0:
+                self.cb_filename_field.setCurrentIndex(idx)
+
+    def run_batch_export(
+        self,
+        output_dir: Optional[str] = None,
+        fmt: Optional[str] = None,
+        filename_field: Optional[str] = None,
+    ) -> List[str]:
+        """Batch-export all loaded records to `.docx`, `.odt`, or `.md` using `render_mail_merge`."""
+        target_dir = (output_dir if output_dir is not None else self.ed_output_dir.text()).strip()
+        if not target_dir:
+            raise ValueError("Please choose an output folder before exporting.")
+        if not self._records:
+            raise ValueError("No records loaded for Mail Merge.")
+        target_fmt = fmt or self.get_selected_format()
+        fn_field = filename_field if filename_field is not None else self.get_filename_field()
+        created = render_mail_merge(
+            self.template_md,
+            self._records,
+            target_dir,
+            fmt=target_fmt,
+            filename_field=fn_field,
+        )
+        self.exported_files = created
+        self.lbl_status.setText(f"Exported {len(created)} {target_fmt.upper()} file(s) to {target_dir}")
+        return created
+
+    def _on_export_clicked(self) -> None:
+        try:
+            self.run_batch_export()
+        except Exception as exc:
+            log_suppressed(_logger, "Mail Merge batch export failed", exc)
+            self.lbl_status.setText(f"Export error: {exc}")
+
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = self._theme_mode == "dark"
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QLineEdit, QComboBox, QTextEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px; }}"
+            f"QPushButton {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 10px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; }}"
+        )
 
 
 class DocxEditorTab(QWidget):
@@ -1308,6 +1859,9 @@ class DocxEditorTab(QWidget):
         self._page_margins_in: Dict[str, float] = {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0}
         self._header_text: str = ""
         self._footer_text: str = ""
+        self._track_changes_enabled: bool = False
+        self._margin_comments: List[Dict[str, Any]] = []
+        self._review_drawer_visible: bool = False
         self.loaded_review_metadata: Dict[str, Any] = {
             "comments": [], "insertions": [], "deletions": [], "revisions": [], "footnotes": {}
         }
@@ -1355,10 +1909,15 @@ class DocxEditorTab(QWidget):
         btn_save_as.clicked.connect(self._save_as_docx)
         file_ribbon.addWidget(btn_save_as)
 
-        btn_odt = QPushButton("📄 .odt")
-        btn_odt.setToolTip("Export as LibreOffice Writer OpenDocument Text")
-        btn_odt.clicked.connect(self._export_odt)
-        file_ribbon.addWidget(btn_odt)
+        self.btn_export_odt = QPushButton("📄 .odt")
+        self.btn_export_odt.setToolTip("Export as LibreOffice Writer OpenDocument Text (.odt)")
+        self.btn_export_odt.clicked.connect(self._export_odt)
+        file_ribbon.addWidget(self.btn_export_odt)
+
+        self.btn_open_odt = QPushButton("📂 Open .odt")
+        self.btn_open_odt.setToolTip("Import LibreOffice Writer OpenDocument Text (.odt)")
+        self.btn_open_odt.clicked.connect(self._open_odt)
+        file_ribbon.addWidget(self.btn_open_odt)
 
         btn_rtf = QPushButton("📄 .rtf")
         btn_rtf.setToolTip("Export as Rich Text Format")
@@ -1648,25 +2207,43 @@ class DocxEditorTab(QWidget):
         review_layout.addWidget(lbl_lang)
         review_layout.addWidget(self.cb_languages)
 
-        btn_track = QPushButton("⚡ Track Changes")
-        btn_track.setToolTip("Toggle Track Changes Mode")
-        btn_track.clicked.connect(self._toggle_track_changes)
-        review_layout.addWidget(btn_track)
+        self.btn_track_changes = QPushButton("⚡ Track Changes")
+        self.btn_track_changes.setObjectName("DocxTrackChangesBtn")
+        if hasattr(self.btn_track_changes, "setCheckable"):
+            self.btn_track_changes.setCheckable(True)
+        self.btn_track_changes.setToolTip("Toggle Track Changes Mode & Review Drawer")
+        self.btn_track_changes.clicked.connect(lambda checked=False: self._toggle_track_changes(checked))
+        review_layout.addWidget(self.btn_track_changes)
 
-        btn_accept = QPushButton("✓ Accept")
-        btn_accept.setToolTip("Accept all tracked changes")
-        btn_accept.clicked.connect(self._accept_track_changes)
-        review_layout.addWidget(btn_accept)
+        self.btn_mark_ins = QPushButton("+ Track Ins")
+        self.btn_mark_ins.setToolTip("Wrap selection as tracked insertion {++text++}")
+        self.btn_mark_ins.clicked.connect(lambda _c=False: self.mark_selection_insertion())
+        review_layout.addWidget(self.btn_mark_ins)
 
-        btn_reject = QPushButton("✗ Reject")
-        btn_reject.setToolTip("Reject all tracked changes")
-        btn_reject.clicked.connect(self._reject_track_changes)
-        review_layout.addWidget(btn_reject)
+        self.btn_mark_del = QPushButton("- Track Del")
+        self.btn_mark_del.setToolTip("Wrap selection as tracked deletion {--text--}")
+        self.btn_mark_del.clicked.connect(lambda _c=False: self.mark_selection_deletion())
+        review_layout.addWidget(self.btn_mark_del)
 
-        btn_comment = QPushButton("💬 Comment")
-        btn_comment.setToolTip("Insert Reviewer Comment")
-        btn_comment.clicked.connect(self._insert_comment)
-        review_layout.addWidget(btn_comment)
+        self.btn_accept_all = QPushButton("✓ Accept All")
+        self.btn_accept_all.setToolTip("Accept all tracked changes")
+        self.btn_accept_all.clicked.connect(lambda _c=False: self._accept_track_changes())
+        review_layout.addWidget(self.btn_accept_all)
+
+        self.btn_reject_all = QPushButton("✗ Reject All")
+        self.btn_reject_all.setToolTip("Reject all tracked changes")
+        self.btn_reject_all.clicked.connect(lambda _c=False: self._reject_track_changes())
+        review_layout.addWidget(self.btn_reject_all)
+
+        self.btn_add_comment = QPushButton("💬 Comment")
+        self.btn_add_comment.setToolTip("Insert Margin Comment synced to word/comments.xml")
+        self.btn_add_comment.clicked.connect(lambda _c=False: self._insert_comment())
+        review_layout.addWidget(self.btn_add_comment)
+
+        self.btn_review_drawer = QPushButton("📋 Review Drawer")
+        self.btn_review_drawer.setToolTip("Show/hide Redlines & Margin Comments Review Drawer")
+        self.btn_review_drawer.clicked.connect(lambda _c=False: self.toggle_review_drawer())
+        review_layout.addWidget(self.btn_review_drawer)
 
         btn_readability = QPushButton("📖 Readability")
         btn_readability.setToolTip("Open Document Readability & Formula Inspector")
@@ -1681,6 +2258,34 @@ class DocxEditorTab(QWidget):
         scroll_review = self._wrap_in_hscroll(tab_review, "DocxRibbonTabScroll", fixed_height=36)
         self._ribbon_tab_scrolls.append(scroll_review)
         self.ribbon_tabs.addTab(scroll_review, "🔍 Review & Language")
+
+        # Tab 5: Mailings Ribbon (Mail Merge)
+        tab_mailings = QWidget()
+        tab_mailings.setObjectName("DocxRibbonTabContent")
+        mail_layout = QHBoxLayout(tab_mailings)
+        mail_layout.setContentsMargins(6, 2, 6, 2)
+        mail_layout.setSpacing(5)
+
+        self.btn_mail_merge = QPushButton("✉ Mail Merge...")
+        self.btn_mail_merge.setToolTip("Open Mail Merge Dialog to load CSV/TSV records and batch-export .docx/.odt/.md")
+        self.btn_mail_merge.clicked.connect(lambda _c=False: self._open_mail_merge_modal())
+        mail_layout.addWidget(self.btn_mail_merge)
+
+        mail_layout.addWidget(QLabel("Field:"))
+        self.ed_merge_field = QLineEdit()
+        self.ed_merge_field.setPlaceholderText("RecipientName")
+        self.ed_merge_field.setMaximumWidth(140)
+        mail_layout.addWidget(self.ed_merge_field)
+
+        self.btn_insert_merge_field = QPushButton("+ Insert {{Field}}")
+        self.btn_insert_merge_field.setToolTip("Insert Mail Merge placeholder at cursor")
+        self.btn_insert_merge_field.clicked.connect(lambda _c=False: self._insert_merge_field_placeholder())
+        mail_layout.addWidget(self.btn_insert_merge_field)
+
+        mail_layout.addStretch()
+        scroll_mail = self._wrap_in_hscroll(tab_mailings, "DocxRibbonTabScroll", fixed_height=36)
+        self._ribbon_tab_scrolls.append(scroll_mail)
+        self.ribbon_tabs.addTab(scroll_mail, "✉ Mailings")
 
         self._main_layout.addWidget(self.ribbon_tabs)
 
@@ -1786,7 +2391,12 @@ class DocxEditorTab(QWidget):
         self.preview.setReadOnly(True)
         self.splitter.addWidget(self.preview)
 
-        self.splitter.setSizes([600, 600])
+        # Far-right collapsible Redlines & Margin Comments Review Drawer
+        self.review_drawer = self._build_review_drawer()
+        self.review_drawer.setVisible(False)
+        self.splitter.addWidget(self.review_drawer)
+
+        self.splitter.setSizes([600, 600, 0])
         self._main_layout.addWidget(self.splitter)
 
         # 4. Status & Word Metrics Bar
@@ -1806,6 +2416,92 @@ class DocxEditorTab(QWidget):
         self.preview_timer.timeout.connect(self._update_preview)
 
         self.apply_theme(self._is_dark_theme)
+
+    def _build_review_drawer(self) -> QWidget:
+        """Build the collapsible side Redlines & Margin Comments Review Drawer."""
+        drawer = QWidget()
+        drawer.setObjectName("DocxReviewDrawer")
+        drawer.setMinimumWidth(240)
+        d_layout = QVBoxLayout(drawer)
+        d_layout.setContentsMargins(8, 8, 8, 8)
+        d_layout.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        self.lbl_review_drawer_title = QLabel("<b>Redlines & Comments</b>")
+        hdr.addWidget(self.lbl_review_drawer_title)
+        hdr.addStretch()
+        self.lbl_review_drawer_summary = QLabel("0 changes | 0 comments")
+        hdr.addWidget(self.lbl_review_drawer_summary)
+        btn_close_drawer = QPushButton("✕")
+        btn_close_drawer.setMaximumWidth(24)
+        btn_close_drawer.setToolTip("Hide Review Drawer")
+        btn_close_drawer.clicked.connect(lambda _c=False: self.toggle_review_drawer(False))
+        hdr.addWidget(btn_close_drawer)
+        d_layout.addLayout(hdr)
+
+        # Tracked Changes list & Accept/Reject buttons
+        d_layout.addWidget(QLabel("<b>Tracked Changes ({++ins++} / {--del--} / {~~sub~~}):</b>"))
+        self.changes_list = QListWidget()
+        self.changes_list.setObjectName("DocxChangesList")
+        d_layout.addWidget(self.changes_list, 1)
+
+        ch_btns = QHBoxLayout()
+        ch_btns.setSpacing(4)
+        self.btn_drawer_accept = QPushButton("✓ Accept")
+        self.btn_drawer_accept.clicked.connect(lambda _c=False: self._accept_selected_change())
+        ch_btns.addWidget(self.btn_drawer_accept)
+
+        self.btn_drawer_reject = QPushButton("✗ Reject")
+        self.btn_drawer_reject.clicked.connect(lambda _c=False: self._reject_selected_change())
+        ch_btns.addWidget(self.btn_drawer_reject)
+        d_layout.addLayout(ch_btns)
+
+        ch_bulk = QHBoxLayout()
+        ch_bulk.setSpacing(4)
+        self.btn_drawer_accept_all = QPushButton("✓ Accept All")
+        self.btn_drawer_accept_all.clicked.connect(lambda _c=False: self.accept_all_tracked_changes())
+        ch_bulk.addWidget(self.btn_drawer_accept_all)
+
+        self.btn_drawer_reject_all = QPushButton("✗ Reject All")
+        self.btn_drawer_reject_all.clicked.connect(lambda _c=False: self.reject_all_tracked_changes())
+        ch_bulk.addWidget(self.btn_drawer_reject_all)
+        d_layout.addLayout(ch_bulk)
+
+        # Threaded Margin Comments list & Add / Reply / Resolve controls
+        d_layout.addWidget(QLabel("<b>Margin Comments (synced to word/comments.xml):</b>"))
+        self.comments_list = QListWidget()
+        self.comments_list.setObjectName("DocxCommentsList")
+        d_layout.addWidget(self.comments_list, 1)
+
+        cmt_in_row = QHBoxLayout()
+        cmt_in_row.setSpacing(4)
+        self.ed_comment_author = QLineEdit()
+        self.ed_comment_author.setText("Reviewer")
+        self.ed_comment_author.setPlaceholderText("Author")
+        self.ed_comment_author.setMaximumWidth(95)
+        cmt_in_row.addWidget(self.ed_comment_author)
+
+        self.ed_comment_text = QLineEdit()
+        self.ed_comment_text.setPlaceholderText("Comment or reply text...")
+        cmt_in_row.addWidget(self.ed_comment_text, 1)
+        d_layout.addLayout(cmt_in_row)
+
+        cmt_btns = QHBoxLayout()
+        cmt_btns.setSpacing(4)
+        self.btn_drawer_add_comment = QPushButton("💬 Add Comment")
+        self.btn_drawer_add_comment.clicked.connect(lambda _c=False: self._on_drawer_add_comment())
+        cmt_btns.addWidget(self.btn_drawer_add_comment)
+
+        self.btn_drawer_reply_comment = QPushButton("↩ Reply")
+        self.btn_drawer_reply_comment.clicked.connect(lambda _c=False: self._on_drawer_reply_comment())
+        cmt_btns.addWidget(self.btn_drawer_reply_comment)
+
+        self.btn_drawer_resolve_comment = QPushButton("✔ Resolve")
+        self.btn_drawer_resolve_comment.clicked.connect(lambda _c=False: self._on_drawer_resolve_comment())
+        cmt_btns.addWidget(self.btn_drawer_resolve_comment)
+        d_layout.addLayout(cmt_btns)
+
+        return drawer
 
     def _build_fallback_find_bar(self):
         self.find_bar = QWidget()
@@ -2034,6 +2730,35 @@ class DocxEditorTab(QWidget):
                 self._loading_document = False
         # Desk surround around crisp Word paper sheet
         self.preview.setStyleSheet(f"QTextEdit {{ background-color: {desk_bg}; border: none; }}")
+
+        if hasattr(self, "review_drawer"):
+            rv = _review_theme_colors(self._theme_mode)
+            self.review_drawer.setStyleSheet(
+                f"QWidget#DocxReviewDrawer {{ background-color: {pane_bg}; color: {text_fg}; "
+                f"border-left: 1px solid {bar_border}; }}"
+                f"QWidget#DocxReviewDrawer QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
+                f"QWidget#DocxReviewDrawer QListWidget {{ background-color: {btn_bg}; color: {text_fg}; "
+                f"border: 1px solid {btn_border}; border-radius: 5px; font-size: 11px; }}"
+                f"QWidget#DocxReviewDrawer QLineEdit {{ background-color: {btn_bg}; color: {text_fg}; "
+                f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 6px; font-size: 11px; }}"
+                f"QWidget#DocxReviewDrawer QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
+                f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 7px; font-size: 11px; }}"
+                f"QWidget#DocxReviewDrawer QPushButton:hover {{ background-color: {btn_hover}; }}"
+            )
+            if hasattr(self, "lbl_review_drawer_summary"):
+                self.lbl_review_drawer_summary.setStyleSheet(
+                    f"color: {rv['drawer_ins_fg']}; background-color: {rv['drawer_ins_bg']}; "
+                    f"padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;"
+                )
+            if hasattr(self, "btn_track_changes"):
+                if getattr(self, "_track_changes_enabled", False):
+                    self.btn_track_changes.setStyleSheet(
+                        f"background-color: {rv['drawer_ins_bg']}; color: {rv['drawer_ins_fg']}; "
+                        f"border: 1px solid {rv['ins_border']}; font-weight: 600; border-radius: 5px; padding: 3px 8px;"
+                    )
+                else:
+                    self.btn_track_changes.setStyleSheet("")
+
         self.status_bar_widget.setStyleSheet(
             f"QWidget#DocxStatsBar {{ background-color: {bar_bg}; border-top: 1px solid {bar_border}; }}"
         )
@@ -2314,6 +3039,8 @@ class DocxEditorTab(QWidget):
         if hasattr(self, "lbl_footnotes_badge"):
             _, fts, ends = DocxEngine.extract_footnotes_and_endnotes(txt or "")
             self.lbl_footnotes_badge.setText(f"Notes: {len(fts) + len(ends)}")
+        if hasattr(self, "changes_list") and hasattr(self, "comments_list"):
+            self.refresh_review_drawer()
 
     def _update_preview(self):
         txt = self.get_text()
@@ -2333,16 +3060,19 @@ class DocxEditorTab(QWidget):
         vbar.setValue(old_val)
 
     def _on_view_changed(self, mode: str):
+        drawer_w = 280 if getattr(self, "_review_drawer_visible", False) else 0
         if "Split" in mode:
             self.editor.setVisible(True)
             self.preview.setVisible(True)
-            self.splitter.setSizes([600, 600])
+            self.splitter.setSizes([520 if drawer_w else 600, 520 if drawer_w else 600, drawer_w])
         elif "Editor" in mode:
             self.editor.setVisible(True)
             self.preview.setVisible(False)
+            self.splitter.setSizes([900, 0, drawer_w])
         elif "Preview" in mode:
             self.editor.setVisible(False)
             self.preview.setVisible(True)
+            self.splitter.setSizes([0, 900, drawer_w])
 
     def _wrap_selection(self, before: str, after: str):
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
@@ -2489,6 +3219,42 @@ class DocxEditorTab(QWidget):
         """Insert a mid-document Portrait section break synced to `<!-- section:portrait -->`."""
         return self.insert_section_break("portrait")
 
+    def import_docx(self, path: str, *, preserve_redlines: bool = True) -> str:
+        """Import a `.docx` file preserving Track Changes, margin comments (`word/comments.xml`), and section breaks."""
+        content = DocxEngine.import_docx(path, preserve_redlines=preserve_redlines)
+        meta = DocxEngine.extract_docx_comments_and_revisions(path)
+        self._loading_document = True
+        try:
+            self._bound_binder_item_id = None
+            self.loaded_review_metadata = meta
+            self._margin_comments = [
+                {
+                    "id": str(c.get("id", idx)),
+                    "author": str(c.get("author") or "Reviewer"),
+                    "date": str(c.get("date") or ""),
+                    "text": str(c.get("text") or ""),
+                    "quoted_text": str(c.get("quoted_text") or c.get("anchor_text") or ""),
+                    "resolved": False,
+                    "replies": [],
+                }
+                for idx, c in enumerate(meta.get("comments", []))
+            ]
+            if meta.get("headers"):
+                self.set_header_text(meta["headers"][0])
+            if meta.get("footers"):
+                self.set_footer_text(meta["footers"][0])
+            if meta.get("page_margins_in"):
+                self.set_page_margins(meta["page_margins_in"])
+            self.set_text(content)
+            self.current_filepath = path
+            self.current_filename = os.path.basename(path)
+            self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
+            self._is_dirty = False
+            self.refresh_review_drawer()
+        finally:
+            self._loading_document = False
+        return content
+
     def _open_docx(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Open Word Document", "", "Word Documents (*.docx *.doc);;All Files (*)"
@@ -2497,30 +3263,9 @@ class DocxEditorTab(QWidget):
             return
 
         try:
-            content = DocxEngine.import_docx(path)
-            meta = DocxEngine.extract_docx_comments_and_revisions(path)
-            self._loading_document = True
-            try:
-                self._bound_binder_item_id = None
-                self.loaded_review_metadata = meta
-                if meta.get("headers"):
-                    self.set_header_text(meta["headers"][0])
-                if meta.get("footers"):
-                    self.set_footer_text(meta["footers"][0])
-                if meta.get("page_margins_in"):
-                    self.set_page_margins(meta["page_margins_in"])
-                if hasattr(self, "lbl_review_badge"):
-                    n_c = len(meta.get("comments", []))
-                    n_r = len(meta.get("revisions", []))
-                    self.lbl_review_badge.setText(f"Review: {n_c}c / {n_r}r")
-                self.set_text(content)
-                self.current_filepath = path
-                self.current_filename = os.path.basename(path)
-                self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
-                self._is_dirty = False
-            finally:
-                self._loading_document = False
-            QMessageBox.information(self, "Loaded", f"Loaded {self.current_filename} with full formatting!")
+            self.import_docx(path, preserve_redlines=True)
+            if hasattr(self, "isVisible") and self.isVisible():
+                QMessageBox.information(self, "Loaded", f"Loaded {self.current_filename} with full formatting!")
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to open DOCX:\n{e}")
 
@@ -2540,25 +3285,77 @@ class DocxEditorTab(QWidget):
             path += ".docx"
         self._write_docx(path)
 
-    def _write_docx(self, target_path: str):
+    def _collect_export_comments(self, md_text: str) -> Optional[List[Dict[str, Any]]]:
+        """Collect unresolved structured margin comments not already embedded inline in `md_text`."""
+        inline_texts = set()
+        for m in re.finditer(r"\{>>(.*?)<<\}", md_text or "", re.DOTALL):
+            inner = m.group(1).strip()
+            if ":" in inner:
+                inner = inner.split(":", 1)[1].strip()
+            inline_texts.add(inner)
+        for m in re.finditer(r"\[\^comment:\s*(.*?)\]", md_text or ""):
+            inline_texts.add(m.group(1).strip())
+
+        export_list: List[Dict[str, Any]] = []
+        for c in getattr(self, "_margin_comments", []):
+            if c.get("resolved"):
+                continue
+            base_txt = str(c.get("text") or "").strip()
+            if not base_txt:
+                continue
+            replies = c.get("replies") or []
+            if base_txt in inline_texts and not replies:
+                continue
+            full_txt = base_txt
+            if replies:
+                reply_chunks = [
+                    f"[Reply — {r.get('author', 'Reviewer')}: {r.get('text', '')}]"
+                    for r in replies
+                    if str(r.get("text") or "").strip()
+                ]
+                if reply_chunks:
+                    full_txt = f"{base_txt} " + " ".join(reply_chunks)
+            export_list.append({
+                "author": str(c.get("author") or "Reviewer"),
+                "date": str(c.get("date") or ""),
+                "text": full_txt,
+                "anchor": str(c.get("quoted_text") or c.get("anchor") or ""),
+            })
+        return export_list or None
+
+    def export_docx(
+        self,
+        target_path: str,
+        *,
+        title: Optional[str] = None,
+        author: str = "Author",
+    ) -> str:
+        """Export current document with Track Changes & margin comments (`word/comments.xml`) to `.docx`."""
         text = self.get_text()
+        doc_title = title or os.path.splitext(os.path.basename(target_path))[0]
+        extra_comments = self._collect_export_comments(text)
+        saved = DocxEngine.export_docx(
+            text,
+            target_path,
+            title=doc_title,
+            author=author,
+            comments=extra_comments,
+            page_margins_in=self.get_page_margins(),
+            header_text=self.get_header_text() or None,
+            footer_text=self.get_footer_text() or None,
+        )
+        self.current_filepath = saved
+        # Detach from any previously bound Binder chapter so edits to this external standalone .docx
+        # never emit document_edited back into the Binder.
+        self._bound_binder_item_id = None
+        self.current_filename = os.path.basename(saved)
+        self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
+        self._is_dirty = False
+        return saved
+
+    def _write_docx(self, target_path: str):
         try:
-            title = os.path.splitext(os.path.basename(target_path))[0]
-            saved = DocxEngine.export_docx(
-                text,
-                target_path,
-                title=title,
-                page_margins_in=self.get_page_margins(),
-                header_text=self.get_header_text() or None,
-                footer_text=self.get_footer_text() or None,
-            )
-            self.current_filepath = saved
-            # Detach from any previously bound Binder chapter so edits to this external standalone .docx
-            # never emit document_edited back into the Binder.
-            self._bound_binder_item_id = None
-            self.current_filename = os.path.basename(saved)
-            self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
-            self._is_dirty = False
+            saved = self.export_docx(target_path)
             QMessageBox.information(self, "Saved", f"Document saved successfully to:\n{saved}")
         except Exception as e:
             QMessageBox.critical(self, "Save Error", f"Failed to save DOCX:\n{e}")
@@ -2655,6 +3452,54 @@ class DocxEditorTab(QWidget):
         if hasattr(self, "isVisible") and self.isVisible():
             QMessageBox.information(self, "Word Count & Proofing", msg)
 
+    def export_odt(
+        self,
+        output_path: str,
+        *,
+        title: Optional[str] = None,
+        author: str = "",
+        base_dir: Optional[str] = None,
+    ) -> str:
+        """Export current document to a native OASIS ODF 1.2 `.odt` file via `OdtExporter`."""
+        doc_title = title or os.path.splitext(self.current_filename)[0] or "Document"
+        return OdtExporter.export_odt(
+            self.get_text(),
+            output_path,
+            title=doc_title,
+            author=author,
+            base_dir=base_dir,
+        )
+
+    def import_odt(self, odt_path: str) -> str:
+        """Import an OASIS ODF 1.2 `.odt` file into the Word editor safely."""
+        content = OdtExporter.import_odt(odt_path)
+        self._loading_document = True
+        try:
+            self._bound_binder_item_id = None
+            self._margin_comments = []
+            self.set_text(content)
+            self.current_filepath = odt_path
+            self.current_filename = os.path.basename(odt_path)
+            self.lbl_title.setText(f"<b>ODT: {html.escape(self.current_filename)}</b>")
+            self._is_dirty = False
+            self.refresh_review_drawer()
+        finally:
+            self._loading_document = False
+        return content
+
+    def _open_odt(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open LibreOffice OpenDocument", "", "ODF Text (*.odt);;All Files (*)"
+        )
+        if not path:
+            return
+        try:
+            self.import_odt(path)
+            if hasattr(self, "isVisible") and self.isVisible():
+                QMessageBox.information(self, "Loaded", f"Loaded {self.current_filename} cleanly!")
+        except Exception as e:
+            QMessageBox.critical(self, "Import Error", f"Failed to open .odt:\n{e}")
+
     def _export_odt(self):
         default_name = self.current_filename.rsplit(".", 1)[0] + ".odt"
         path, _ = QFileDialog.getSaveFileName(self, "Export LibreOffice Document", default_name, "ODF Text (*.odt)")
@@ -2663,7 +3508,7 @@ class DocxEditorTab(QWidget):
         if not path.endswith(".odt"):
             path += ".odt"
         try:
-            saved = DocxEngine.export_odt(self.get_text(), path, title=self.current_filename.replace(".docx", ""))
+            saved = self.export_odt(path)
             QMessageBox.information(self, "Exported", f"Successfully exported LibreOffice Writer document to:\n{saved}")
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Failed to export .odt:\n{e}")
@@ -2759,29 +3604,345 @@ class DocxEditorTab(QWidget):
         self.set_text(new_txt)
         self.lbl_find_status.setText(f"Replaced {count} occurrence{'s' if count != 1 else ''}")
 
-    def _toggle_track_changes(self):
+    # -------------------------------------------------------------------------
+    # Track Changes, Redlines & Margin Comments Review Drawer + Mail Merge
+    # -------------------------------------------------------------------------
+    def is_track_changes_enabled(self) -> bool:
+        return bool(getattr(self, "_track_changes_enabled", False))
+
+    def set_track_changes_enabled(self, enabled: bool) -> bool:
+        """Toggle Track Changes mode on/off, updating ribbon visuals and Review Drawer visibility."""
+        self._track_changes_enabled = bool(enabled)
+        if hasattr(self, "btn_track_changes"):
+            self.btn_track_changes.blockSignals(True)
+            self.btn_track_changes.setChecked(self._track_changes_enabled)
+            self.btn_track_changes.setText(
+                "⚡ Track Changes: ON" if self._track_changes_enabled else "⚡ Track Changes"
+            )
+            self.btn_track_changes.blockSignals(False)
+            rv = _review_theme_colors(getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light"))
+            if self._track_changes_enabled:
+                self.btn_track_changes.setStyleSheet(
+                    f"background-color: {rv['drawer_ins_bg']}; color: {rv['drawer_ins_fg']}; "
+                    f"border: 1px solid {rv['ins_border']}; font-weight: 600; border-radius: 5px; padding: 3px 8px;"
+                )
+            else:
+                self.btn_track_changes.setStyleSheet("")
+        if self._track_changes_enabled:
+            self.toggle_review_drawer(True)
+        return self._track_changes_enabled
+
+    def toggle_review_drawer(self, visible: Optional[bool] = None) -> bool:
+        """Show or hide the Redlines & Margin Comments Review Drawer."""
+        target = (not getattr(self, "_review_drawer_visible", False)) if visible is None else bool(visible)
+        self._review_drawer_visible = target
+        if hasattr(self, "review_drawer"):
+            self.review_drawer.setVisible(target)
+        if hasattr(self, "splitter"):
+            self.splitter.setSizes([520, 520, 280] if target else [600, 600, 0])
+        if target:
+            self.refresh_review_drawer()
+        return self._review_drawer_visible
+
+    def get_tracked_changes(self) -> List[Dict[str, Any]]:
+        """Return all CriticMarkup redlines (`{++ins++}`, `{--del--}`, `{~~old~>new~~}`) in current text."""
+        return list_tracked_changes(self.get_text())
+
+    def get_margin_comments(self) -> List[Dict[str, Any]]:
+        """Return combined list of structured margin comments + inline `{>>...<<}` / `[^comment: ...]` annotations."""
+        combined: List[Dict[str, Any]] = [dict(c) for c in getattr(self, "_margin_comments", [])]
+        seen = {
+            (str(c.get("author", "")).strip().lower(), str(c.get("text", "")).strip())
+            for c in combined
+        }
+        txt = self.get_text()
+        for m in re.finditer(r"\{>>(.*?)<<\}", txt or "", re.DOTALL):
+            raw = m.group(1).strip()
+            if ":" in raw and not raw.lower().startswith(("http", "https")):
+                c_auth, c_txt = [part.strip() for part in raw.split(":", 1)]
+            else:
+                c_auth, c_txt = "Reviewer", raw
+            key = (c_auth.lower(), c_txt)
+            if c_txt and key not in seen:
+                seen.add(key)
+                combined.append({
+                    "id": f"inline_{len(combined)}",
+                    "author": c_auth,
+                    "date": "",
+                    "text": c_txt,
+                    "quoted_text": "",
+                    "resolved": False,
+                    "replies": [],
+                    "inline": True,
+                })
+        for m in re.finditer(r"\[\^comment:\s*(.*?)\]", txt or ""):
+            c_txt = m.group(1).strip()
+            key = ("reviewer", c_txt)
+            if c_txt and key not in seen:
+                seen.add(key)
+                combined.append({
+                    "id": f"inline_{len(combined)}",
+                    "author": "Reviewer",
+                    "date": "",
+                    "text": c_txt,
+                    "quoted_text": "",
+                    "resolved": False,
+                    "replies": [],
+                    "inline": True,
+                })
+        return combined
+
+    def refresh_review_drawer(self) -> Dict[str, int]:
+        """Refresh the Redlines & Margin Comments Review Drawer lists and status counters."""
+        changes = self.get_tracked_changes()
+        comments = self.get_margin_comments()
+
+        if hasattr(self, "changes_list"):
+            self.changes_list.clear()
+            for ch in changes:
+                tag = {"ins": "[+INS]", "del": "[-DEL]", "sub": "[~SUB]"}.get(ch["type"], "[CHG]")
+                snippet = (ch["text"] or "").replace("\n", " ")[:48]
+                self.changes_list.addItem(f"{tag} L{ch['line']}: {snippet}")
+
+        if hasattr(self, "comments_list"):
+            self.comments_list.clear()
+            for c in comments:
+                status_tag = "[Resolved]" if c.get("resolved") else "[Open]"
+                n_rep = len(c.get("replies") or [])
+                rep_tag = f" ({n_rep} repl{'y' if n_rep == 1 else 'ies'})" if n_rep else ""
+                quote_bit = f' on "{c["quoted_text"][:22]}"' if c.get("quoted_text") else ""
+                body_snip = str(c.get("text") or "").replace("\n", " ")[:52]
+                self.comments_list.addItem(f"{status_tag} {c.get('author', 'Reviewer')}{quote_bit}: {body_snip}{rep_tag}")
+
+        n_ch = len(changes)
+        n_cm = len(comments)
+        if hasattr(self, "lbl_review_drawer_summary"):
+            self.lbl_review_drawer_summary.setText(f"{n_ch} change{'s' if n_ch != 1 else ''} | {n_cm} comment{'s' if n_cm != 1 else ''}")
+        if hasattr(self, "lbl_review_badge"):
+            self.lbl_review_badge.setText(f"Review: {n_cm}c / {n_ch}r")
+        return {"changes": n_ch, "comments": n_cm}
+
+    def mark_selection_insertion(self, fallback_text: str = "added text") -> str:
+        """Wrap current selection (or insert fallback) as a tracked insertion `{++...++}`."""
         cursor = self.editor.textCursor()
         sel = cursor.selectedText()
-        if sel:
-            cursor.insertText(f"{{++{sel}++}}")
-        else:
-            cursor.insertText("{++added text++}")
+        payload = f"{{++{sel or fallback_text}++}}"
+        cursor.insertText(payload)
+        self._update_preview()
+        self.refresh_review_drawer()
+        return payload
+
+    def mark_selection_deletion(self, fallback_text: str = "deleted text") -> str:
+        """Wrap current selection (or insert fallback) as a tracked deletion `{--...--}`."""
+        cursor = self.editor.textCursor()
+        sel = cursor.selectedText()
+        payload = f"{{--{sel or fallback_text}--}}"
+        cursor.insertText(payload)
+        self._update_preview()
+        self.refresh_review_drawer()
+        return payload
+
+    def mark_selection_substitution(self, old_text: str, new_text: str) -> str:
+        """Insert a CriticMarkup substitution `{~~old~>new~~}` at the active cursor."""
+        payload = f"{{~~{old_text}~>{new_text}~~}}"
+        cursor = self.editor.textCursor()
+        cursor.insertText(payload)
+        self._update_preview()
+        self.refresh_review_drawer()
+        return payload
+
+    def accept_change_at(self, index: int) -> str:
+        """Accept ONLY the tracked change at 0-based `index` and refresh preview & drawer."""
+        updated = resolve_change_at(self.get_text(), index, accept=True)
+        self.set_text(updated)
+        self.refresh_review_drawer()
+        bound_id = getattr(self, "_bound_binder_item_id", None)
+        if bound_id and not getattr(self, "current_filepath", None):
+            self.document_edited.emit(bound_id, self._extract_clean_markdown(updated))
+        return updated
+
+    def reject_change_at(self, index: int) -> str:
+        """Reject ONLY the tracked change at 0-based `index` and refresh preview & drawer."""
+        updated = resolve_change_at(self.get_text(), index, accept=False)
+        self.set_text(updated)
+        self.refresh_review_drawer()
+        bound_id = getattr(self, "_bound_binder_item_id", None)
+        if bound_id and not getattr(self, "current_filepath", None):
+            self.document_edited.emit(bound_id, self._extract_clean_markdown(updated))
+        return updated
+
+    def accept_all_tracked_changes(self) -> str:
+        """Accept all tracked insertions, deletions, and substitutions in the editor."""
+        updated = accept_all_changes(self.get_text())
+        self.set_text(updated)
+        self.refresh_review_drawer()
+        bound_id = getattr(self, "_bound_binder_item_id", None)
+        if bound_id and not getattr(self, "current_filepath", None):
+            self.document_edited.emit(bound_id, self._extract_clean_markdown(updated))
+        return updated
+
+    def reject_all_tracked_changes(self) -> str:
+        """Reject all tracked changes in the editor, restoring original prose."""
+        updated = reject_all_changes(self.get_text())
+        self.set_text(updated)
+        self.refresh_review_drawer()
+        bound_id = getattr(self, "_bound_binder_item_id", None)
+        if bound_id and not getattr(self, "current_filepath", None):
+            self.document_edited.emit(bound_id, self._extract_clean_markdown(updated))
+        return updated
+
+    def _accept_selected_change(self) -> None:
+        if not hasattr(self, "changes_list"):
+            return
+        row = self.changes_list.currentRow()
+        if row < 0 and self.changes_list.count() > 0:
+            row = 0
+        if row >= 0:
+            try:
+                self.accept_change_at(row)
+            except IndexError as exc:
+                log_suppressed(_logger, "Tracked change index out of bounds on accept", exc)
+
+    def _reject_selected_change(self) -> None:
+        if not hasattr(self, "changes_list"):
+            return
+        row = self.changes_list.currentRow()
+        if row < 0 and self.changes_list.count() > 0:
+            row = 0
+        if row >= 0:
+            try:
+                self.reject_change_at(row)
+            except IndexError as exc:
+                log_suppressed(_logger, "Tracked change index out of bounds on reject", exc)
+
+    def add_margin_comment(
+        self,
+        text: str,
+        author: str = "Reviewer",
+        quoted_text: str = "",
+        insert_inline: bool = False,
+    ) -> Dict[str, Any]:
+        """Add a threaded margin comment synced to `word/comments.xml` on `.docx` export."""
+        clean_txt = str(text or "").strip()
+        clean_author = str(author or "Reviewer").strip() or "Reviewer"
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        entry = {
+            "id": str(len(self._margin_comments)),
+            "author": clean_author,
+            "date": now_iso,
+            "text": clean_txt,
+            "quoted_text": str(quoted_text or "").strip(),
+            "resolved": False,
+            "replies": [],
+        }
+        self._margin_comments.append(entry)
+        if insert_inline and clean_txt:
+            cursor = self.editor.textCursor()
+            cursor.insertText(f" {{>>{clean_author}: {clean_txt}<<}} ")
+        self.refresh_review_drawer()
+        self._update_preview()
+        return entry
+
+    def reply_to_comment(self, index: int, text: str, author: str = "Reviewer") -> Dict[str, Any]:
+        """Append a threaded reply to margin comment at `index`."""
+        if index < 0 or index >= len(self._margin_comments):
+            raise IndexError(f"Margin comment index {index} out of range.")
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        reply = {
+            "author": str(author or "Reviewer").strip() or "Reviewer",
+            "text": str(text or "").strip(),
+            "date": now_iso,
+        }
+        self._margin_comments[index].setdefault("replies", []).append(reply)
+        self.refresh_review_drawer()
+        return self._margin_comments[index]
+
+    def resolve_comment(self, index: int, resolved: Optional[bool] = True) -> Dict[str, Any]:
+        """Mark (or toggle) a margin comment as resolved."""
+        if index < 0 or index >= len(self._margin_comments):
+            raise IndexError(f"Margin comment index {index} out of range.")
+        cur = bool(self._margin_comments[index].get("resolved", False))
+        self._margin_comments[index]["resolved"] = (not cur) if resolved is None else bool(resolved)
+        self.refresh_review_drawer()
+        return self._margin_comments[index]
+
+    def _on_drawer_add_comment(self) -> None:
+        author = self.ed_comment_author.text().strip() if hasattr(self, "ed_comment_author") else "Reviewer"
+        text = self.ed_comment_text.text().strip() if hasattr(self, "ed_comment_text") else ""
+        if not text:
+            return
+        cursor = self.editor.textCursor()
+        quoted = cursor.selectedText().strip() if hasattr(cursor, "selectedText") else ""
+        self.add_margin_comment(text, author=author or "Reviewer", quoted_text=quoted, insert_inline=False)
+        if hasattr(self, "ed_comment_text"):
+            self.ed_comment_text.setText("")
+
+    def _on_drawer_reply_comment(self) -> None:
+        if not hasattr(self, "comments_list"):
+            return
+        row = self.comments_list.currentRow()
+        if row < 0 and self._margin_comments:
+            row = 0
+        text = self.ed_comment_text.text().strip() if hasattr(self, "ed_comment_text") else ""
+        author = self.ed_comment_author.text().strip() if hasattr(self, "ed_comment_author") else "Reviewer"
+        if text and 0 <= row < len(self._margin_comments):
+            self.reply_to_comment(row, text, author=author or "Reviewer")
+            if hasattr(self, "ed_comment_text"):
+                self.ed_comment_text.setText("")
+
+    def _on_drawer_resolve_comment(self) -> None:
+        if not hasattr(self, "comments_list"):
+            return
+        row = self.comments_list.currentRow()
+        if row < 0 and self._margin_comments:
+            row = 0
+        if 0 <= row < len(self._margin_comments):
+            self.resolve_comment(row, resolved=None)
+
+    def _toggle_track_changes(self, checked: Optional[bool] = None):
+        target = (not self._track_changes_enabled) if checked is None else bool(checked)
+        self.set_track_changes_enabled(target)
 
     def _accept_track_changes(self):
-        txt = self.get_text()
-        cleaned = DocxEngine.apply_track_changes(txt, mode="accept_all")
-        self.set_text(cleaned)
-        QMessageBox.information(self, "Track Changes", "All tracked insertions accepted and deletions removed.")
+        self.accept_all_tracked_changes()
+        if hasattr(self, "isVisible") and self.isVisible():
+            QMessageBox.information(self, "Track Changes", "All tracked insertions accepted and deletions removed.")
 
     def _reject_track_changes(self):
-        txt = self.get_text()
-        cleaned = DocxEngine.apply_track_changes(txt, mode="reject_all")
-        self.set_text(cleaned)
-        QMessageBox.information(self, "Track Changes", "All tracked changes reverted.")
+        self.reject_all_tracked_changes()
+        if hasattr(self, "isVisible") and self.isVisible():
+            QMessageBox.information(self, "Track Changes", "All tracked changes reverted.")
 
     def _insert_comment(self):
-        cursor = self.editor.textCursor()
-        cursor.insertText(" [^comment: Reviewer feedback here] ")
+        author = self.ed_comment_author.text().strip() if hasattr(self, "ed_comment_author") else "Reviewer"
+        self.add_margin_comment("Reviewer feedback here", author=author or "Reviewer", insert_inline=True)
+        self.toggle_review_drawer(True)
+
+    def _insert_merge_field_placeholder(self) -> str:
+        field_name = self.ed_merge_field.text().strip() if hasattr(self, "ed_merge_field") else ""
+        field_name = re.sub(r"[^A-Za-z0-9_]", "", field_name) or "Field"
+        token = f"{{{{{field_name}}}}}"
+        self.insert_text_at_cursor(token)
+        return token
+
+    def open_mail_merge_dialog(
+        self,
+        records: Optional[List[Dict[str, Any]]] = None,
+    ) -> MailMergeDialog:
+        """Create and return a themed `MailMergeDialog` initialized with the active document template."""
+        dlg = MailMergeDialog(
+            template_md=self.get_text(),
+            records=records,
+            parent=self,
+            dark=self._is_dark_theme,
+            mode=getattr(self, "_theme_mode", None),
+        )
+        return dlg
+
+    def _open_mail_merge_modal(self) -> None:
+        dlg = self.open_mail_merge_dialog()
+        if hasattr(dlg, "exec"):
+            dlg.exec()
 
     def _show_readability_dialog(self):
         stats = DocxEngine.calculate_readability(self.get_text())

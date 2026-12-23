@@ -3160,6 +3160,556 @@ class TestWebDiskIO(unittest.TestCase):
             finally:
                 cleanup_mainwindow(win)
 
+    def test_waveG_ci_yml_registers_all_waveG_suites_and_valid_yaml(self):
+        """Verify .github/workflows/ci.yml parses via yaml.safe_load and registers all 3
+        Wave G test suites in BOTH pyside6-gui-smoke and the standalone Anti-SIGABRT loop."""
+        import yaml
+
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        self.assertTrue(os.path.isfile(ci_path), "Missing .github/workflows/ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            ci_data = yaml.safe_load(fh)
+        self.assertIsInstance(ci_data, dict)
+        self.assertIn("jobs", ci_data)
+        self.assertIn("pyside6-gui-smoke", ci_data["jobs"])
+
+        steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
+        combined_step = next(
+            (s.get("run", "") for s in steps if "Run Offscreen PySide6" in s.get("name", "")),
+            "",
+        )
+        isolation_step = next(
+            (s.get("run", "") for s in steps if "Anti-SIGABRT" in s.get("name", "")),
+            "",
+        )
+        self.assertTrue(combined_step, "Could not locate pyside6-gui-smoke unittest step")
+        self.assertTrue(isolation_step, "Could not locate standalone Anti-SIGABRT isolation step")
+
+        for suite_path in (
+            "tests/test_waveG_word_odt_track.py",
+            "tests/test_waveG_zotero_mendeley.py",
+            "tests/test_waveG_scrivener_io.py",
+        ):
+            self.assertIn(suite_path, combined_step, f"Missing {suite_path} in pyside6-gui-smoke")
+            self.assertIn(suite_path, isolation_step, f"Missing {suite_path} in Anti-SIGABRT loop")
+
+    def test_waveG_web_studio_odt_track_changes_mail_merge_zotero_and_parity(self):
+        """Verify Wave G Web Studio offline capabilities end-to-end:
+        1. Byte-identical SHA-256 parity between docs/index.html and index.html + zero eval/new Function.
+        2. Pure-JS ODF 1.2 .odt ZIP with uncompressed mimetype as entry 0, manifest, meta, styles,
+           content.xml (headings, tables, landscape section, CriticMarkup, annotations & XSS safety).
+        3. Word Track Changes (toggle, CriticMarkup redline rendering, individual & bulk Accept/Reject,
+           Margin Comments) synced to OOXML <w:ins>/<w:del>/<w:delText> + word/comments.xml.
+        4. Offline Mail Merge Modal (loaded CSV/TSV + sample dataset, {{field}} substitution, stepper
+           preview, path-traversal sanitization & multi-document .zip batch of .docx/.odt/.md).
+        5. Zotero/Mendeley upgrades (Collections & Tags filter chips, Duplicate Finder & Merger,
+           Mendeley BibTeX corruption cleaner & import, 1-click RIS & CSL-JSON exports).
+        6. #test-suite contains all 40/40 checks (including Wave G #37-#40) and theme parity CSS.
+        """
+        # 1. Byte-identical SHA-256 mirror parity
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be 100% byte-identical SHA-256",
+        )
+
+        # 2. Required Wave G UI controls, CSS Light/Dark/Sepia overrides & #test-suite 40/40 rows
+        for token in (
+            'id="btn-docx-track-changes"',
+            'id="btn-docx-accept-all"',
+            'id="btn-docx-reject-all"',
+            'id="btn-export-web-odt"',
+            'id="docx-review-panel"',
+            'id="web-mail-merge-backdrop"',
+            'id="mm-template-input"',
+            'id="mm-live-preview"',
+            'id="mm-record-counter"',
+            'id="btn-mm-export-zip"',
+            'id="zotero-collection-chips"',
+            'id="zotero-tag-chips"',
+            'id="zotero-duplicates-panel"',
+            'id="zotero-mendeley-panel"',
+            'id="btn-zotero-export-ris"',
+            'id="btn-zotero-export-csljson"',
+            'id="test-row-37"',
+            'id="test-row-38"',
+            'id="test-row-39"',
+            'id="test-row-40"',
+            "Ready to run 40 comprehensive architectural verification tests",
+            'html[data-theme="dark"] .tc-ins',
+            'html[data-theme="sepia"] .tc-ins',
+            "function buildWebOdtBytes(",
+            "function parseCriticMarkupChanges(",
+            "function acceptAllTrackChangesText(",
+            "function rejectAllTrackChangesText(",
+            "function substituteMailMergeTemplate(",
+            "function buildMailMergeBatchZipBytes(",
+            "function cleanMendeleyBibtex(",
+            "function findDuplicateReferences(",
+            "function mergeAllDuplicateReferences(",
+            "function exportReferencesToRis(",
+            "function exportReferencesToCslJson(",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave G Web Studio token in docs/index.html: {token}")
+
+        # Verify all 40 diagnostic rows exist in #test-suite
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertEqual(test_row_ids, list(range(1, 41)), "Expected exactly 40 #test-suite rows (1..40)")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
+        self.assertNotRegex(inline_js, r"\bnew\s+Function\s*\(", "new Function() is forbidden in Web Studio inline JS")
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const odtOutPath = process.argv[3];
+            const docxTcOutPath = process.argv[4];
+            const mmZipDocxOutPath = process.argv[5];
+            const mmZipOdtOutPath = process.argv[6];
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    selectionStart: extra.selectionStart || 0,
+                    selectionEnd: extra.selectionEnd || 0,
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                    querySelector() { return null; }
+                };
+            }
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# MD Draft' }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'editor-stats': makeEl('editor-stats', 'span'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', {
+                    value: '# Tracked Study\n\nAlpha {++inserted++} {--removed--} {~~beta~>gamma~~} text {>>Prof. Lombard: Confirm FDR cutoff<<}.\n'
+                }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                'docx-stats': makeEl('docx-stats', 'span'),
+                'btn-docx-track-changes': makeEl('btn-docx-track-changes', 'button'),
+                'docx-tc-summary': makeEl('docx-tc-summary', 'span'),
+                'docx-tc-list': makeEl('docx-tc-list', 'div'),
+                'web-mail-merge-backdrop': makeEl('web-mail-merge-backdrop', 'div'),
+                'mm-dataset-select': makeEl('mm-dataset-select', 'select', { value: 'custom' }),
+                'mm-custom-csv-wrap': makeEl('mm-custom-csv-wrap', 'div'),
+                'mm-csv-input': makeEl('mm-csv-input', 'textarea', {
+                    value: 'Recipient\tCohort\tRecall\n../../etc/passwd\tAFR\t97.8\nDr. Sipho\tEUR\t95.4'
+                }),
+                'mm-field-chips': makeEl('mm-field-chips', 'div'),
+                'mm-template-input': makeEl('mm-template-input', 'textarea', {
+                    value: '# Report for {{Recipient}}\n\nCohort: **{{cohort}}** | Recall: **{{Recall}}%** | Missing: {{NoSuchCol}}'
+                }),
+                'mm-live-preview': makeEl('mm-live-preview', 'div'),
+                'mm-record-counter': makeEl('mm-record-counter', 'span'),
+                'mm-merge-status': makeEl('mm-merge-status', 'div'),
+                'mm-export-format': makeEl('mm-export-format', 'select', { value: 'docx' }),
+                'ref-search-input': makeEl('ref-search-input', 'input', { value: '' }),
+                'zotero-collection-chips': makeEl('zotero-collection-chips', 'div'),
+                'zotero-tag-chips': makeEl('zotero-tag-chips', 'div'),
+                'zotero-lib-stats': makeEl('zotero-lib-stats', 'span'),
+                'zotero-duplicates-panel': makeEl('zotero-duplicates-panel', 'div'),
+                'zotero-mendeley-panel': makeEl('zotero-mendeley-panel', 'div'),
+                'zotero-mendeley-input': makeEl('zotero-mendeley-input', 'textarea', {
+                    value: '@article{Plagnol 2012:cnv,\n  title = {{{ExomeDepth {\\_} Read Count {\\&} CNV Model}}},\n  author = {Plagnol, Vincent and Curtis, James},\n  journal = {Bioinformatics},\n  year = {2012},\n  volume = {28},\n  pages = {2747-2754},\n  doi = {https://doi.org/10.1093/bioinformatics/bts526\\_v1},\n  url = {https://example.org/cnv\\_model\\%20v1},\n  file = {:C\\:/Users/demo/Plagnol2012.pdf:pdf},\n  mendeley-groups = {Genomics & CNV, Methods},\n  mendeley-tags = {exomedepth, cnv},\n}'
+                }),
+                'zotero-mendeley-report': makeEl('zotero-mendeley-report', 'div'),
+                'ref-list-container': makeEl('ref-list-container', 'div'),
+                'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content'] }),
+                'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content', 'active'] }),
+                'tab-zotero': makeEl('tab-zotero', 'div', { classes: ['studio-tab-content'] })
+            };
+
+            const downloads = [];
+            const blobPayloads = new Map();
+            let blobSeq = 0;
+            const storageMap = new Map();
+            const doc = {
+                documentElement: makeEl('html', 'html'),
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => {
+                    const n = makeEl('', tag);
+                    if (tag.toLowerCase() === 'a') {
+                        n.click = () => downloads.push({ download: n.download, href: n.href });
+                    }
+                    return n;
+                },
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                    return [];
+                },
+                addEventListener: () => {}
+            };
+
+            class MockBlob {
+                constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ''; }
+            }
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                },
+                Blob: MockBlob,
+                URL: {
+                    createObjectURL: (b) => { const u = 'blob:wg/' + (++blobSeq); blobPayloads.set(u, b); return u; },
+                    revokeObjectURL: () => {}
+                },
+                navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+
+            (async () => {
+                // 1. Track Changes & Margin Comments: visual rendering, toggle, interactive keydown, single/bulk accept & reject
+                assert.strictEqual(sandbox.toggleWordTrackChanges(true), true);
+                assert.ok(elements['btn-docx-track-changes'].classList.contains('tc-toggle-active'));
+
+                // Interactive keydown in Track Changes mode wraps typing in {++...++} and Backspace selection in {--...--}
+                const mockTa = makeEl('mock-ta', 'textarea', { value: 'Hello world', selectionStart: 6, selectionEnd: 11 });
+                let prevKey = false;
+                assert.strictEqual(sandbox.handleDocxTrackChangesKeydown({ key: 'Backspace', preventDefault: () => { prevKey = true; } }, mockTa), true);
+                assert.strictEqual(prevKey, true);
+                assert.strictEqual(mockTa.value, 'Hello {--world--}');
+                assert.strictEqual(sandbox.toggleWordTrackChanges(false), false);
+
+                // Preview renders visual CriticMarkup + review panel + blocks XSS
+                sandbox.updateLiveDocxPreview();
+                const pvHtml = elements['live-docx-preview'].innerHTML;
+                assert.ok(pvHtml.includes('class="tc-ins"'));
+                assert.ok(pvHtml.includes('class="tc-del"'));
+                assert.ok(pvHtml.includes('class="tc-sub"'));
+                assert.ok(pvHtml.includes('class="tc-comment-chip"'));
+                assert.ok(pvHtml.includes('Prof. Lombard'));
+                assert.ok(elements['docx-tc-summary'].textContent.includes('3 edit(s)'));
+                assert.ok(elements['docx-tc-summary'].textContent.includes('1 margin comment(s)'));
+                assert.ok(elements['docx-tc-list'].innerHTML.includes('acceptSingleWordTrackChange(0)'));
+                assert.ok(elements['docx-tc-list'].innerHTML.includes('rejectSingleWordTrackChange(1)'));
+
+                const xssTcPreview = sandbox.renderDocxPreviewHtml('{++<script>alert(1)<\/script>++} {>><img src=x>: <b>note</b><<}');
+                assert.ok(!xssTcPreview.includes('<script'));
+                assert.ok(!xssTcPreview.includes('<img'));
+
+                // Export .docx with Track Changes (<w:ins>, <w:del>, <w:delText>) + word/comments.xml
+                const tcDocxSrc = [
+                    '# Clinical Tracked Draft',
+                    '',
+                    'Keep {++validated++} and drop {--legacy--} and swap {~~v1~>v2~~} with <xml>&"chars" {>>Prof. Lombard: Confirm FDR < 0.01<<}.',
+                    '',
+                    '<!-- section:landscape -->',
+                    '',
+                    '| Tool | Status |',
+                    '| :--- | :--- |',
+                    '| Ensemble | {++Certified++} |'
+                ].join('\n');
+                const tcDocxBytes = sandbox.buildWordExportDocxBytes(tcDocxSrc, { author: 'Dr. Reviewer' });
+                fs.writeFileSync(docxTcOutPath, Buffer.from(Uint8Array.from(tcDocxBytes)));
+
+                // Individual Accept/Reject & Bulk Accept/Reject
+                const baseTc = 'A {++B++} {--C--} {~~D~>E~~} {>>Auth: Note<<}';
+                assert.strictEqual(sandbox.acceptSingleTrackChangeText(baseTc, 0), 'A B {--C--} {~~D~>E~~} {>>Auth: Note<<}');
+                assert.strictEqual(sandbox.rejectSingleTrackChangeText(baseTc, 1), 'A {++B++} C {~~D~>E~~} {>>Auth: Note<<}');
+                assert.strictEqual(sandbox.acceptSingleTrackChangeText(baseTc, 2), 'A {++B++} {--C--} E {>>Auth: Note<<}');
+                assert.strictEqual(sandbox.rejectSingleTrackChangeText(baseTc, 2), 'A {++B++} {--C--} D {>>Auth: Note<<}');
+                assert.strictEqual(sandbox.resolveMarginCommentText(baseTc, 0).trim(), 'A {++B++} {--C--} {~~D~>E~~}');
+                assert.strictEqual(sandbox.acceptAllTrackChangesText(baseTc, true).replace(/\s+/g, ' ').trim(), 'A B E');
+                assert.strictEqual(sandbox.rejectAllTrackChangesText(baseTc, true).replace(/\s+/g, ' ').trim(), 'A C D');
+
+                // 2. Pure-JS Native ODF 1.2 (.odt) Exporter (headings, tables, landscape section, CriticMarkup, XML escaping)
+                const odtSrc = [
+                    '# Multi-Writer ODT Verification',
+                    '',
+                    'Intro with **bold**, *italic*, __underline__, {++added++}, {--cut--}, <script>&"safe" {>>Dr. Editor: Check table<<}.',
+                    '',
+                    '## Portrait Summary',
+                    '',
+                    '- Item one',
+                    '- Item two',
+                    '',
+                    '<!-- section:landscape -->',
+                    '',
+                    '| Sample | Recall | Precision |',
+                    '| :--- | :---: | :---: |',
+                    '| AFR-01 | 0.96 | 0.95 |',
+                    '| EUR-02 | 0.94 | 0.97 |',
+                    '',
+                    '<!-- section:portrait -->',
+                    '',
+                    '> Portrait closing quote.'
+                ].join('\n');
+                const odtBytes = sandbox.buildWebOdtBytes(odtSrc, { title: 'Wave G ODT Test', author: 'Dr. Tester' });
+                fs.writeFileSync(odtOutPath, Buffer.from(Uint8Array.from(odtBytes)));
+
+                // Also verify exportWordOdtToDisk triggers manuscript.odt download
+                await sandbox.exportWordOdtToDisk();
+                assert.strictEqual(downloads[downloads.length - 1].download, 'manuscript.odt');
+
+                // 3. Offline Mail Merge Modal: TSV loading, {{field}} substitution, stepper preview, path safety & batch .zip
+                sandbox.openMailMergeModal();
+                assert.strictEqual(elements['web-mail-merge-backdrop'].classList.contains('open'), true);
+                sandbox.applyMailMergeCsvInput();
+                assert.strictEqual(elements['mm-record-counter'].textContent, 'Record 1 / 2');
+                assert.ok(elements['mm-live-preview'].textContent.includes('Cohort: **AFR**'));
+                assert.ok(elements['mm-live-preview'].textContent.includes('Recall: **97.8%**'));
+                assert.ok(elements['mm-merge-status'].textContent.includes('NoSuchCol'));
+
+                sandbox.stepMailMergeRecord(1);
+                assert.strictEqual(elements['mm-record-counter'].textContent, 'Record 2 / 2');
+                assert.ok(elements['mm-live-preview'].textContent.includes('Report for Dr. Sipho'));
+                assert.ok(elements['mm-live-preview'].textContent.includes('Cohort: **EUR**'));
+
+                const tsvRaw = elements['mm-csv-input'].value;
+                const tplRaw = elements['mm-template-input'].value;
+                const mmDocxZip = sandbox.buildMailMergeBatchZipBytes(tplRaw, tsvRaw, 'docx');
+                const mmOdtZip = sandbox.buildMailMergeBatchZipBytes(tplRaw, tsvRaw, 'odt');
+                fs.writeFileSync(mmZipDocxOutPath, Buffer.from(Uint8Array.from(mmDocxZip)));
+                fs.writeFileSync(mmZipOdtOutPath, Buffer.from(Uint8Array.from(mmOdtZip)));
+                sandbox.closeMailMergeModal();
+                assert.strictEqual(elements['web-mail-merge-backdrop'].classList.contains('open'), false);
+
+                // 4. Zotero/Mendeley Upgrades: Collections & Tags chips, Duplicates & Merger, Mendeley Cleaner, RIS & CSL-JSON
+                sandbox.renderZoteroStudio();
+                assert.ok(elements['zotero-collection-chips'].innerHTML.includes('Genomics &amp; CNV'));
+                assert.ok(elements['zotero-tag-chips'].innerHTML.includes('#cnv'));
+
+                sandbox.setZoteroCollectionFilter('Physics');
+                assert.ok(elements['ref-list-container'].innerHTML.includes('hawking1988'));
+                assert.ok(elements['ref-list-container'].innerHTML.includes('einstein1905'));
+                assert.ok(!elements['ref-list-container'].innerHTML.includes('krumm2012'));
+
+                sandbox.setZoteroCollectionFilter('All');
+                sandbox.setZoteroTagFilter('xhmm');
+                assert.ok(elements['ref-list-container'].innerHTML.includes('fromer2012'));
+                assert.ok(!elements['ref-list-container'].innerHTML.includes('hawking1988'));
+                sandbox.setZoteroTagFilter('All');
+
+                // Duplicate Finder & Merger on built-in library (krumm2012 + krumm2012_mendeley)
+                const initClusters = sandbox.scanZoteroDuplicates();
+                assert.strictEqual(initClusters.length, 1);
+                assert.ok(initClusters[0].keys.includes('krumm2012'));
+                assert.ok(initClusters[0].keys.includes('krumm2012_mendeley'));
+                const mergeRes = sandbox.mergeAllZoteroDuplicatesUi();
+                assert.strictEqual(mergeRes.mergedCount, 1);
+                assert.strictEqual(sandbox.scanZoteroDuplicates().length, 0);
+                const mergedKrumm = mergeRes.refs.find(r => r.key === 'krumm2012');
+                assert.ok(mergedKrumm && mergedKrumm.tags.includes('benchmarking') && mergedKrumm.collections.includes('Review'));
+
+                // Mendeley BibTeX corruption cleaner & import
+                const cleanRes = sandbox.importCleanedMendeleyUi();
+                assert.ok(cleanRes.fixCount >= 6, `Expected >=6 Mendeley repairs, got ${cleanRes.fixCount}`);
+                assert.strictEqual(cleanRes.added, 1);
+                const cleanedBib = elements['zotero-mendeley-input'].value;
+                assert.ok(cleanedBib.includes('@article{Plagnol2012cnv,'));
+                assert.ok(cleanedBib.includes('10.1093/bioinformatics/bts526_v1'));
+                assert.ok(cleanedBib.includes('https://example.org/cnv_model%20v1'));
+                assert.ok(cleanedBib.includes('2747--2754'));
+                assert.ok(!cleanedBib.includes('C\\:/Users'));
+                assert.ok(!cleanedBib.includes('mendeley-groups'));
+
+                // 1-click RIS & CSL-JSON export downloads
+                await sandbox.exportZoteroRisToDisk();
+                const risDl = downloads[downloads.length - 1];
+                assert.strictEqual(risDl.download, 'references.ris');
+                const risText = blobPayloads.get(risDl.href).parts[0];
+                assert.ok(risText.includes('TY  - JOUR'));
+                assert.ok(risText.includes('TY  - BOOK'));
+                assert.ok(risText.includes('ID  - Plagnol2012cnv'));
+                assert.ok(risText.includes('DO  - 10.1093/bioinformatics/bts526_v1'));
+                assert.ok(risText.includes('AU  - Plagnol, Vincent'));
+                assert.ok(risText.includes('AU  - Curtis, James'));
+                assert.ok(risText.includes('ER  - '));
+
+                await sandbox.exportZoteroCslJsonToDisk();
+                const cslDl = downloads[downloads.length - 1];
+                assert.strictEqual(cslDl.download, 'references.csl.json');
+                const cslArr = JSON.parse(blobPayloads.get(cslDl.href).parts[0]);
+                assert.ok(Array.isArray(cslArr) && cslArr.length === 6);
+                const plagnolCsl = cslArr.find(x => x.id === 'Plagnol2012cnv');
+                assert.ok(plagnolCsl && plagnolCsl.type === 'article-journal');
+                assert.strictEqual(plagnolCsl.DOI, '10.1093/bioinformatics/bts526_v1');
+                assert.deepStrictEqual(plagnolCsl.issued['date-parts'], [[2012]]);
+                assert.strictEqual(plagnolCsl.author[0].family, 'Plagnol');
+                assert.strictEqual(plagnolCsl.author[0].given, 'Vincent');
+
+                console.log('ALL_WAVEG_WEB_STUDIO_CHECKS_PASSED');
+            })().catch(err => {
+                console.error(err);
+                process.exit(1);
+            });
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".odt", delete=False) as odt_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".docx", delete=False) as docx_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".zip", delete=False) as mm_docx_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".zip", delete=False) as mm_odt_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            odt_path = odt_tmp.name
+            docx_path = docx_tmp.name
+            mm_docx_path = mm_docx_tmp.name
+            mm_odt_path = mm_odt_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, odt_path, docx_path, mm_docx_path, mm_odt_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave G Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEG_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
+
+            # A. Strictly validate exported ODF 1.2 .odt ZIP via Python zipfile + ElementTree
+            self.assertTrue(zipfile.is_zipfile(odt_path), "Exported .odt is not a valid ZIP")
+            with zipfile.ZipFile(odt_path, "r") as zf:
+                self.assertIsNone(zf.testzip(), "Exported .odt failed CRC-32 check")
+                infos = zf.infolist()
+                self.assertGreaterEqual(len(infos), 5)
+                self.assertEqual(infos[0].filename, "mimetype", "ODF 1.2 requires mimetype as entry 0")
+                self.assertEqual(infos[0].compress_type, zipfile.ZIP_STORED, "ODF 1.2 requires mimetype ZIP_STORED")
+                self.assertEqual(infos[0].extra, b"", "ODF 1.2 requires zero extra field on mimetype")
+                self.assertEqual(zf.read("mimetype"), b"application/vnd.oasis.opendocument.text")
+                names = set(zf.namelist())
+                for req in ("META-INF/manifest.xml", "meta.xml", "styles.xml", "content.xml"):
+                    self.assertIn(req, names, f"Exported .odt missing {req}")
+                    ET.fromstring(zf.read(req))
+                styles_xml = zf.read("styles.xml").decode("utf-8")
+                self.assertIn('style:print-orientation="landscape"', styles_xml)
+                self.assertIn('style:name="Landscape"', styles_xml)
+                content_xml = zf.read("content.xml").decode("utf-8")
+                self.assertIn("Multi-Writer ODT Verification", content_xml)
+                self.assertIn("<table:table ", content_xml)
+                self.assertIn("MWTable_Landscape", content_xml)
+                self.assertIn("<office:annotation>", content_xml)
+                self.assertIn("Dr. Editor", content_xml)
+                self.assertIn("&lt;script&gt;&amp;&quot;safe&quot;", content_xml)
+                self.assertNotIn("<script>", content_xml)
+
+            # B. Strictly validate exported OOXML .docx with Track Changes & word/comments.xml
+            self.assertTrue(zipfile.is_zipfile(docx_path), "Exported Track Changes .docx is not a valid ZIP")
+            with zipfile.ZipFile(docx_path, "r") as zf:
+                self.assertIsNone(zf.testzip(), "Exported Track Changes .docx failed CRC-32 check")
+                names = set(zf.namelist())
+                for req in (
+                    "[Content_Types].xml",
+                    "_rels/.rels",
+                    "word/_rels/document.xml.rels",
+                    "word/styles.xml",
+                    "word/document.xml",
+                    "word/comments.xml",
+                ):
+                    self.assertIn(req, names, f"Track Changes .docx missing {req}")
+                    ET.fromstring(zf.read(req))
+                ct_xml = zf.read("[Content_Types].xml").decode("utf-8")
+                self.assertIn("/word/comments.xml", ct_xml)
+                rels_xml = zf.read("word/_rels/document.xml.rels").decode("utf-8")
+                self.assertIn("comments.xml", rels_xml)
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                self.assertIn('<w:ins ', doc_xml)
+                self.assertIn('w:author="Dr. Reviewer"', doc_xml)
+                self.assertIn('<w:del ', doc_xml)
+                self.assertIn('<w:delText ', doc_xml)
+                self.assertIn('<w:commentRangeStart w:id="0"/>', doc_xml)
+                self.assertIn('<w:commentReference w:id="0"/>', doc_xml)
+                self.assertIn('w:orient="landscape"', doc_xml)
+                comments_xml = zf.read("word/comments.xml").decode("utf-8")
+                self.assertIn('w:author="Prof. Lombard"', comments_xml)
+                self.assertIn("Confirm FDR &lt; 0.01", comments_xml)
+
+            # C. Strictly validate Mail Merge Multi-Document Batch ZIPs (.docx and .odt) + Path-Traversal Hygiene
+            for batch_zip, expected_ext in ((mm_docx_path, ".docx"), (mm_odt_path, ".odt")):
+                self.assertTrue(zipfile.is_zipfile(batch_zip))
+                with zipfile.ZipFile(batch_zip, "r") as bzf:
+                    self.assertIsNone(bzf.testzip())
+                    members = bzf.namelist()
+                    self.assertEqual(len(members), 2)
+                    for mname in members:
+                        self.assertTrue(mname.endswith(expected_ext))
+                        self.assertNotIn("..", mname)
+                        self.assertNotIn("/", mname)
+                        self.assertNotIn("\\", mname)
+                        # Validate each nested exported document inside the batch ZIP!
+                        import io
+                        nested_bytes = bzf.read(mname)
+                        with zipfile.ZipFile(io.BytesIO(nested_bytes), "r") as nzf:
+                            self.assertIsNone(nzf.testzip())
+                            if expected_ext == ".odt":
+                                ninfos = nzf.infolist()
+                                self.assertEqual(ninfos[0].filename, "mimetype")
+                                self.assertEqual(ninfos[0].compress_type, zipfile.ZIP_STORED)
+                                ET.fromstring(nzf.read("content.xml"))
+                            else:
+                                ET.fromstring(nzf.read("word/document.xml"))
+        finally:
+            for p in (js_path, runner_path, odt_path, docx_path, mm_docx_path, mm_odt_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
 
 if __name__ == "__main__":
     unittest.main()

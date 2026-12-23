@@ -24,9 +24,12 @@ Key Invariants & Design Notes:
       entries are never silently overwritten.
 """
 
+import difflib
 import os
 import re
 import json
+import uuid
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Any, Sequence, Tuple
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
@@ -123,6 +126,45 @@ _RIS_TYPE_MAP: Dict[str, str] = {
     "PAT": "misc",
     "STAT": "misc",
 }
+
+_BIBTEX_TO_RIS_TYPE: Dict[str, str] = {
+    "article": "JOUR",
+    "inproceedings": "CONF",
+    "conference": "CONF",
+    "incollection": "CHAP",
+    "inbook": "CHAP",
+    "book": "BOOK",
+    "booklet": "BOOK",
+    "proceedings": "BOOK",
+    "phdthesis": "THES",
+    "mastersthesis": "THES",
+    "techreport": "RPRT",
+    "manual": "RPRT",
+    "unpublished": "UNPB",
+    "misc": "GEN",
+}
+
+_BIBTEX_TO_CSL_TYPE: Dict[str, str] = {
+    "article": "article-journal",
+    "inproceedings": "paper-conference",
+    "conference": "paper-conference",
+    "incollection": "chapter",
+    "inbook": "chapter",
+    "book": "book",
+    "booklet": "book",
+    "proceedings": "book",
+    "phdthesis": "thesis",
+    "mastersthesis": "thesis",
+    "techreport": "report",
+    "manual": "report",
+    "unpublished": "manuscript",
+    "misc": "document",
+}
+
+_MENDELEY_ESCAPED_RE = re.compile(r"\{\\?\\([_&%$#~])\}|\\\\([_&%$#~])")
+_MENDELEY_UNWRAP_FIELDS = frozenset({
+    "year", "pages", "volume", "number", "month", "doi", "url", "issn", "isbn", "pmid", "arxiv",
+})
 
 _STANDARD_BIBTEX_MONTHS: Dict[str, str] = {
     "jan": "January", "feb": "February", "mar": "March", "apr": "April",
@@ -280,6 +322,279 @@ def _split_bibtex_authors(authors_str: str) -> List[str]:
     return cleaned
 
 
+@dataclass
+class CollectionNode:
+    """Represents a Zotero/Mendeley-style nested reference library collection."""
+    id: str
+    name: str
+    parent_id: Optional[str] = None
+    item_keys: List[str] = field(default_factory=list)
+    children: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "parent_id": self.parent_id,
+            "item_keys": list(self.item_keys),
+            "children": list(self.children),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "CollectionNode":
+        raw_parent = data.get("parent_id")
+        return cls(
+            id=str(data.get("id", "")).strip(),
+            name=str(data.get("name", "")).strip(),
+            parent_id=str(raw_parent).strip() if raw_parent else None,
+            item_keys=list(dict.fromkeys(str(k).strip() for k in (data.get("item_keys") or []) if str(k).strip())),
+            children=list(dict.fromkeys(str(c).strip() for c in (data.get("children") or []) if str(c).strip())),
+        )
+
+
+def _strip_outer_balanced_braces(text: str) -> Tuple[str, int]:
+    """Strips redundant outer `{...}` wrappers that span the entire string; returns (unwrapped, layers_removed)."""
+    s = (text or "").strip()
+    removed = 0
+    while len(s) >= 2 and s[0] == "{" and s[-1] == "}":
+        depth = 0
+        wraps_all = True
+        i = 0
+        n = len(s)
+        while i < n:
+            ch = s[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0 and i < n - 1:
+                    wraps_all = False
+                    break
+            i += 1
+        if wraps_all and depth == 0:
+            s = s[1:-1].strip()
+            removed += 1
+        else:
+            break
+    return s, removed
+
+
+def clean_mendeley_bibtex(raw_bib: str) -> Tuple[str, Dict[str, int]]:
+    """
+    Repairs Mendeley's classic BibTeX export corruptions while preserving `@string` macros:
+      - Double-escaped specials (`{\\_}`, `{\\&}`, `{\\%}`, `{\\_}` / `{\\&}` / `{\\%}`)
+      - Mangled DOI prefixes (`http://dx.doi.org/`, `https://doi.org/`, `doi:`, stray spaces)
+      - Double-braced broken numeric/identifier fields (`year = {{2023}}`, `pages = {{10--20}}`)
+      - Empty fields (`annote = {}`, `file = {}`) and duplicate fields inside an entry
+      - Duplicate citekeys across entries (disambiguated via bijective base-26 suffixes)
+
+    Returns ``(cleaned_bibtex_str, repair_counts_dict)``.
+    """
+    content = (raw_bib or "").lstrip("\ufeff")
+    stats: Dict[str, int] = {
+        "escaped_chars_fixed": 0,
+        "mangled_dois_fixed": 0,
+        "double_braced_fields_fixed": 0,
+        "empty_fields_removed": 0,
+        "duplicate_fields_removed": 0,
+        "duplicate_citekeys_fixed": 0,
+        "total_repairs": 0,
+    }
+    if not content.strip():
+        return "", stats
+
+    out_blocks: List[str] = []
+    seen_keys_lower: set = set()
+    i = 0
+    n = len(content)
+
+    while i < n:
+        at_idx = content.find("@", i)
+        if at_idx < 0:
+            break
+        m_hdr = re.match(r"@([A-Za-z]+)\s*([{(])", content[at_idx:])
+        if not m_hdr:
+            i = at_idx + 1
+            continue
+        etype = m_hdr.group(1).lower()
+        open_ch = m_hdr.group(2)
+        close_ch = "}" if open_ch == "{" else ")"
+        body_start = at_idx + m_hdr.end()
+
+        depth = 1
+        j = body_start
+        while j < n and depth > 0:
+            ch = content[j]
+            if ch == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if ch == open_ch:
+                depth += 1
+            elif ch == close_ch:
+                depth -= 1
+            j += 1
+
+        raw_entry = content[body_start:j - 1] if depth == 0 else content[body_start:]
+        full_entry = content[at_idx:j]
+        i = j
+
+        if etype in ("string", "preamble", "comment"):
+            out_blocks.append(full_entry.strip())
+            continue
+
+        comma_idx = raw_entry.find(",")
+        if comma_idx < 0:
+            continue
+        raw_key = raw_entry[:comma_idx].strip()
+        body = raw_entry[comma_idx + 1:]
+
+        clean_key = re.sub(r"[^a-zA-Z0-9_\-:.]+", "", raw_key) or "ref"
+        if clean_key.lower() in seen_keys_lower:
+            idx = 1
+            while True:
+                cand = f"{clean_key}{ReferenceManager._alpha_suffix(idx)}"
+                if cand.lower() not in seen_keys_lower:
+                    clean_key = cand
+                    break
+                idx += 1
+            stats["duplicate_citekeys_fixed"] += 1
+        seen_keys_lower.add(clean_key.lower())
+
+        # Parse every field occurrence sequentially so empty & duplicate fields are cleanly detected
+        entry_fields: Dict[str, Tuple[str, bool]] = {}
+        field_order: List[str] = []
+        k = 0
+        blen = len(body)
+        while k < blen:
+            while k < blen and body[k] in " \t\r\n,":
+                k += 1
+            if k >= blen:
+                break
+            m_fld = re.match(r"([A-Za-z0-9_\-]+)\s*=\s*", body[k:])
+            if not m_fld:
+                k += 1
+                continue
+            fname = m_fld.group(1).lower()
+            k += m_fld.end()
+            if k >= blen:
+                break
+
+            val_start_pos = k
+            is_bare_macro = False
+            raw_val = ""
+            if body[k] == "{":
+                fdepth = 1
+                k += 1
+                inner_start = k
+                while k < blen and fdepth > 0:
+                    if body[k] == "\\" and k + 1 < blen:
+                        k += 2
+                        continue
+                    if body[k] == "{":
+                        fdepth += 1
+                    elif body[k] == "}":
+                        fdepth -= 1
+                    k += 1
+                raw_val = body[inner_start:k - 1] if fdepth == 0 else body[inner_start:]
+            elif body[k] == '"':
+                k += 1
+                inner_start = k
+                qdepth = 0
+                while k < blen:
+                    if body[k] == "\\" and k + 1 < blen:
+                        k += 2
+                        continue
+                    if body[k] == "{":
+                        qdepth += 1
+                    elif body[k] == "}":
+                        qdepth = max(0, qdepth - 1)
+                    elif body[k] == '"' and qdepth == 0:
+                        break
+                    k += 1
+                raw_val = body[inner_start:k]
+                if k < blen and body[k] == '"':
+                    k += 1
+            else:
+                inner_start = k
+                while k < blen and body[k] not in ",\r\n}":
+                    k += 1
+                raw_val = body[inner_start:k].strip()
+                is_bare_macro = bool(raw_val) and not raw_val.isdigit() and "#" not in raw_val
+
+            val = raw_val.strip()
+
+            # 1. Unwrap broken double-braced numeric/identifier fields (year = {{2023}}, pages = {{10--20}})
+            if not is_bare_macro and fname in _MENDELEY_UNWRAP_FIELDS:
+                unwrapped, layers = _strip_outer_balanced_braces(val)
+                if layers > 0:
+                    val = unwrapped
+                    stats["double_braced_fields_fixed"] += 1
+                if fname == "pages" and val:
+                    norm_pages = re.sub(r"\s*[\u2013\u2014]\s*", "--", val)
+                    norm_pages = re.sub(r"(\d)\s*-\s*(\d)", r"\1--\2", norm_pages)
+                    if norm_pages != val:
+                        val = norm_pages
+                        stats["double_braced_fields_fixed"] += 1
+
+            # 2. Remove empty fields (including `{}` or whitespace-only)
+            empty_check, _ = _strip_outer_balanced_braces(val)
+            if not empty_check.strip():
+                stats["empty_fields_removed"] += 1
+                continue
+
+            # 3. Repair double-escaped / braced Mendeley specials ({\\_}, {\\&}, {\\%}, {\_}, {\&}, {\%})
+            if not is_bare_macro:
+                val, n_esc = _MENDELEY_ESCAPED_RE.subn(lambda m: m.group(1) or m.group(2) or "", val)
+                if n_esc:
+                    stats["escaped_chars_fixed"] += n_esc
+
+            # 4. Repair mangled DOIs & URLs
+            if fname == "doi" and not is_bare_macro:
+                orig_doi = val
+                cleaned_doi = re.sub(r"\\([_&%$#~])", r"\1", val)
+                cleaned_doi = re.sub(
+                    r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)",
+                    "",
+                    cleaned_doi.strip(),
+                    flags=re.IGNORECASE,
+                )
+                cleaned_doi = re.sub(r"\s+", "", cleaned_doi)
+                if cleaned_doi != orig_doi:
+                    val = cleaned_doi
+                    stats["mangled_dois_fixed"] += 1
+            elif fname == "url" and not is_bare_macro:
+                orig_url = val
+                cleaned_url = re.sub(r"\\([_&%$#~])", r"\1", val).strip()
+                cleaned_url = re.sub(r"\s+", "", cleaned_url)
+                if cleaned_url != orig_url:
+                    val = cleaned_url
+                    stats["escaped_chars_fixed"] += 1
+
+            # 5. Drop duplicate fields inside the same entry (keep first non-empty value)
+            if fname in entry_fields:
+                stats["duplicate_fields_removed"] += 1
+                continue
+
+            entry_fields[fname] = (val, is_bare_macro)
+            field_order.append(fname)
+
+        lines = [f"@{_normalize_bibtex_entry_type(etype)}{{{clean_key},"]
+        for fname in field_order:
+            val, is_bare_macro = entry_fields[fname]
+            if is_bare_macro:
+                lines.append(f"  {fname} = {val},")
+            else:
+                lines.append(f"  {fname} = {{{_sanitize_bibtex_value(val)}}},")
+        lines.append("}")
+        out_blocks.append("\n".join(lines))
+
+    stats["total_repairs"] = sum(v for k_name, v in stats.items() if k_name != "total_repairs")
+    return ("\n\n".join(out_blocks) + ("\n" if out_blocks else "")), stats
+
+
 class ReferenceItem:
     def __init__(self, citekey: str, entry_type: str = "article",
                  title: str = "", authors: Optional[List[str]] = None,
@@ -288,7 +603,9 @@ class ReferenceItem:
                  pages: str = "", doi: str = "", url: str = "",
                  abstract: str = "", tags: Optional[List[str]] = None,
                  pdf_path: str = "", notes: str = "",
-                 editors: Optional[List[str]] = None):
+                 editors: Optional[List[str]] = None,
+                 collections: Optional[List[str]] = None,
+                 highlights: Optional[List[Dict[str, Any]]] = None):
         self.citekey = citekey
         self.entry_type = entry_type.lower()
         self.title = title
@@ -304,9 +621,13 @@ class ReferenceItem:
         self.doi = doi
         self.url = url
         self.abstract = abstract
-        self.tags = list(tags) if tags else []
-        self.pdf_path = pdf_path
+        self.collections: List[str] = list(dict.fromkeys(str(c) for c in (collections or []) if c))
+        self.tags: List[str] = list(dict.fromkeys(str(t) for t in (tags or []) if t))
+        self.pdf_path: str = str(pdf_path or "")
         self.notes = notes
+        self.highlights: List[Dict[str, Any]] = [
+            dict(h) for h in (highlights or []) if isinstance(h, dict)
+        ]
 
     @property
     def authors_display(self) -> str:
@@ -334,9 +655,11 @@ class ReferenceItem:
             "doi": self.doi,
             "url": self.url,
             "abstract": self.abstract,
-            "tags": self.tags,
+            "collections": list(self.collections),
+            "tags": list(self.tags),
             "pdf_path": self.pdf_path,
             "notes": self.notes,
+            "highlights": [dict(h) for h in self.highlights],
         }
         if self.editors:
             data["editors"] = self.editors
@@ -344,6 +667,9 @@ class ReferenceItem:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ReferenceItem":
+        raw_collections = data.get("collections", [])
+        raw_tags = data.get("tags", [])
+        raw_highlights = data.get("highlights", [])
         return cls(
             citekey=data.get("citekey", ""),
             entry_type=data.get("entry_type", "article"),
@@ -360,9 +686,11 @@ class ReferenceItem:
             doi=data.get("doi", ""),
             url=data.get("url", ""),
             abstract=data.get("abstract", ""),
-            tags=data.get("tags", []),
-            pdf_path=data.get("pdf_path", ""),
+            tags=raw_tags if isinstance(raw_tags, list) else [],
+            pdf_path=str(data.get("pdf_path", "") or ""),
             notes=data.get("notes", ""),
+            collections=raw_collections if isinstance(raw_collections, list) else [],
+            highlights=raw_highlights if isinstance(raw_highlights, list) else [],
         )
 
     def to_bibtex(self) -> str:
@@ -411,6 +739,7 @@ class ReferenceManager:
     def __init__(self, filepath: Optional[str] = None):
         self.filepath = filepath
         self.references: Dict[str, ReferenceItem] = {}
+        self.collections_tree: Dict[str, CollectionNode] = {}
         self._token_index: Dict[str, set] = {}
         if filepath and os.path.exists(filepath):
             self.load()
@@ -543,6 +872,176 @@ class ReferenceManager:
             if hasattr(self, "_token_index"):
                 for s in self._token_index.values():
                     s.discard(citekey)
+            for node in self.collections_tree.values():
+                if citekey in node.item_keys:
+                    node.item_keys = [k for k in node.item_keys if k != citekey]
+
+    # ------------------------------------------------------------------
+    # Nested Collections & Tags CRUD
+    # ------------------------------------------------------------------
+
+    def create_collection(
+        self,
+        name: str,
+        parent_id: Optional[str] = None,
+        collection_id: Optional[str] = None,
+    ) -> CollectionNode:
+        """Creates a new collection (root or nested child under `parent_id`)."""
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            raise ValueError("Collection name cannot be empty.")
+        if parent_id is not None and parent_id not in self.collections_tree:
+            raise ValueError(f"Parent collection not found: {parent_id!r}")
+
+        cid = str(collection_id).strip() if collection_id else f"col_{uuid.uuid4().hex[:10]}"
+        while cid in self.collections_tree:
+            cid = f"col_{uuid.uuid4().hex[:10]}"
+
+        node = CollectionNode(id=cid, name=clean_name, parent_id=parent_id)
+        self.collections_tree[cid] = node
+        if parent_id is not None:
+            parent_node = self.collections_tree[parent_id]
+            if cid not in parent_node.children:
+                parent_node.children.append(cid)
+        return node
+
+    def rename_collection(self, cid: str, new_name: str) -> Optional[CollectionNode]:
+        """Renames an existing collection node."""
+        clean_name = str(new_name or "").strip()
+        if not clean_name:
+            raise ValueError("Collection name cannot be empty.")
+        node = self.collections_tree.get(cid)
+        if node is None:
+            return None
+        node.name = clean_name
+        return node
+
+    def delete_collection(self, cid: str, recursive: bool = True) -> bool:
+        """Deletes a collection (and descendants when `recursive=True`), unlinking items safely."""
+        node = self.collections_tree.get(cid)
+        if node is None:
+            return False
+
+        to_delete: List[str] = []
+        if recursive:
+            stack = [cid]
+            visited: set = set()
+            while stack:
+                cur_id = stack.pop()
+                if cur_id in visited or cur_id not in self.collections_tree:
+                    continue
+                visited.add(cur_id)
+                to_delete.append(cur_id)
+                stack.extend(self.collections_tree[cur_id].children)
+        else:
+            to_delete = [cid]
+            for child_id in list(node.children):
+                child = self.collections_tree.get(child_id)
+                if child is not None:
+                    child.parent_id = node.parent_id
+                    if node.parent_id and node.parent_id in self.collections_tree:
+                        p_children = self.collections_tree[node.parent_id].children
+                        if child_id not in p_children:
+                            p_children.append(child_id)
+
+        if node.parent_id and node.parent_id in self.collections_tree:
+            parent = self.collections_tree[node.parent_id]
+            parent.children = [c for c in parent.children if c != cid]
+
+        deleted_set = set(to_delete)
+        for del_id in deleted_set:
+            self.collections_tree.pop(del_id, None)
+
+        for ref in self.references.values():
+            if ref.collections:
+                ref.collections = [c for c in ref.collections if c not in deleted_set]
+        return True
+
+    def assign_to_collection(self, citekey: str, cid: str) -> bool:
+        """Assigns a reference item to a collection node (keeping both sides in sync)."""
+        ref = self.references.get(citekey)
+        node = self.collections_tree.get(cid)
+        if ref is None or node is None:
+            return False
+        if cid not in ref.collections:
+            ref.collections.append(cid)
+        if citekey not in node.item_keys:
+            node.item_keys.append(citekey)
+        return True
+
+    def remove_from_collection(self, citekey: str, cid: str) -> bool:
+        """Unassigns a reference item from a collection node."""
+        ref = self.references.get(citekey)
+        node = self.collections_tree.get(cid)
+        if ref is None or node is None:
+            return False
+        ref.collections = [c for c in ref.collections if c != cid]
+        node.item_keys = [k for k in node.item_keys if k != citekey]
+        return True
+
+    def get_collection_items(self, cid: str, recursive: bool = True) -> List[ReferenceItem]:
+        """Returns all references belonging to `cid` (and all nested child collections when `recursive=True`)."""
+        if cid not in self.collections_tree:
+            return []
+        target_ids: List[str] = []
+        visited: set = set()
+        stack = [cid]
+        while stack:
+            cur_id = stack.pop(0)
+            if cur_id in visited or cur_id not in self.collections_tree:
+                continue
+            visited.add(cur_id)
+            target_ids.append(cur_id)
+            if recursive:
+                stack.extend(self.collections_tree[cur_id].children)
+
+        target_set = set(target_ids)
+        matched_keys: List[str] = []
+        seen_keys: set = set()
+        for tid in target_ids:
+            for key in self.collections_tree[tid].item_keys:
+                if key in self.references and key not in seen_keys:
+                    seen_keys.add(key)
+                    matched_keys.append(key)
+        for key, ref in self.references.items():
+            if key not in seen_keys and any(c in target_set for c in ref.collections):
+                seen_keys.add(key)
+                matched_keys.append(key)
+        return [self.references[k] for k in matched_keys]
+
+    def get_unfiled_items(self) -> List[ReferenceItem]:
+        """Returns references that do not belong to any active collection."""
+        valid_cids = set(self.collections_tree.keys())
+        filed_keys: set = set()
+        for node in self.collections_tree.values():
+            filed_keys.update(node.item_keys)
+        out: List[ReferenceItem] = []
+        for key, ref in self.references.items():
+            has_valid_col = any(c in valid_cids for c in ref.collections)
+            if not has_valid_col and key not in filed_keys:
+                out.append(ref)
+        return out
+
+    def list_all_tags(self) -> List[str]:
+        """Returns sorted unique tags across the entire reference library."""
+        tags_map: Dict[str, str] = {}
+        for ref in self.references.values():
+            for raw_tag in ref.tags:
+                t = str(raw_tag or "").strip()
+                if t and t.lower() not in tags_map:
+                    tags_map[t.lower()] = t
+        return sorted(tags_map.values(), key=lambda s: s.lower())
+
+    def filter_by_tag(self, tag: str) -> List[ReferenceItem]:
+        """Returns all references carrying `tag` (case-insensitive match)."""
+        needle = str(tag or "").strip().lower()
+        if not needle:
+            return []
+        return [
+            ref
+            for ref in self.references.values()
+            if any(str(t or "").strip().lower() == needle for t in ref.tags)
+        ]
 
     def get(self, citekey: str) -> Optional[ReferenceItem]:
         return self.references.get(citekey)
@@ -761,7 +1260,11 @@ class ReferenceManager:
         same_work = (bool(ex_doi) and ex_doi == in_doi) or (bool(ex_title) and ex_title == in_title)
         if same_work:
             merged_tags = list(dict.fromkeys(list(existing.tags) + list(item.tags)))
+            merged_collections = list(dict.fromkeys(list(existing.collections) + list(item.collections)))
+            merged_highlights = self._merge_highlight_lists(existing.highlights, item.highlights, item.citekey)
             item.tags = merged_tags
+            item.collections = merged_collections
+            item.highlights = merged_highlights
             item.notes = existing.notes or item.notes
             item.pdf_path = existing.pdf_path or item.pdf_path
             if not item.abstract and existing.abstract:
@@ -973,12 +1476,28 @@ class ReferenceManager:
                 elif isinstance(author, str):
                     authors.append(author)
 
+            editors = []
+            for editor in entry.get("editor", []):
+                if isinstance(editor, dict):
+                    given = editor.get("given", "")
+                    family = editor.get("family", "")
+                    if family and given:
+                        editors.append(f"{family}, {given}")
+                    elif family:
+                        editors.append(family)
+                    elif editor.get("literal"):
+                        editors.append(editor["literal"])
+                elif isinstance(editor, str):
+                    editors.append(editor)
+
             year = ""
             issued = entry.get("issued", {})
             if isinstance(issued, dict):
                 date_parts = issued.get("date-parts", [[]])
                 if date_parts and date_parts[0]:
                     year = str(date_parts[0][0])
+                elif issued.get("raw"):
+                    year = str(issued.get("raw"))
             elif isinstance(issued, (str, int)):
                 year = str(issued)
 
@@ -989,14 +1508,24 @@ class ReferenceManager:
 
             # Always disambiguate collisions so existing references are never silently overwritten
             citekey = self._make_unique_citekey(raw_id)
+            norm_type = _normalize_bibtex_entry_type(str(entry.get("type", "article")))
+            container = str(entry.get("container-title", ""))
+            if norm_type in ("inproceedings", "incollection", "inbook"):
+                journal = ""
+                booktitle = container
+            else:
+                journal = container
+                booktitle = ""
 
             item = ReferenceItem(
                 citekey=citekey,
-                entry_type=str(entry.get("type", "article")),
+                entry_type=norm_type,
                 title=str(entry.get("title", "")),
                 authors=authors,
+                editors=editors,
                 year=year,
-                journal=str(entry.get("container-title", "")),
+                journal=journal,
+                booktitle=booktitle,
                 publisher=str(entry.get("publisher", "")),
                 volume=str(entry.get("volume", "")),
                 number=str(entry.get("issue", "")),
@@ -1021,10 +1550,53 @@ class ReferenceManager:
         except sqlite3.Error:
             return sqlite3.connect(base_uri + "?mode=ro&immutable=1", uri=True)
 
+    @staticmethod
+    def _resolve_zotero_pdf_attachment(zotero_dir: str, att_key: str, raw_path: str) -> str:
+        """
+        Safely resolves a Zotero ``storage:<filename>`` PDF attachment inside
+        ``<zotero_dir>/storage/<att_key>/<filename>`` using strict ``os.path.realpath``
+        containment to prevent LFI / path traversal / symlink escape attacks.
+        """
+        if not raw_path or not att_key or not zotero_dir:
+            return ""
+        path_str = str(raw_path).strip()
+        if not path_str.lower().startswith("storage:"):
+            return ""
+        rel_name = path_str[len("storage:"):].strip()
+        if not rel_name or "\x00" in rel_name or "\x00" in att_key:
+            return ""
+        if "/" in att_key or "\\" in att_key or att_key in (".", "..") or ".." in att_key:
+            return ""
+        norm_rel = rel_name.replace("\\", "/")
+        if norm_rel.startswith("/") or any(part in ("", ".", "..") for part in norm_rel.split("/")):
+            return ""
+        if not norm_rel.lower().endswith(".pdf"):
+            return ""
+
+        storage_root = os.path.realpath(os.path.join(zotero_dir, "storage"))
+        if not os.path.isdir(storage_root):
+            return ""
+        candidate = os.path.realpath(os.path.join(storage_root, att_key, *norm_rel.split("/")))
+        try:
+            if os.path.commonpath([storage_root, candidate]) != storage_root or candidate == storage_root:
+                return ""
+        except ValueError as exc:
+            log_suppressed(logger, f"Blocked Zotero attachment outside storage root: {raw_path!r}", exc)
+            return ""
+        if not os.path.isfile(candidate):
+            return ""
+        return candidate
+
     def import_zotero_sqlite(self, sqlite_path: str) -> int:
-        """Directly imports libraries from Zotero local sqlite database in read-only mode, excluding deletedItems."""
+        """
+        Directly imports libraries from a local Zotero SQLite database strictly in
+        read-only mode (`?mode=ro` / `?mode=ro&immutable=1`), excluding `deletedItems`,
+        and importing nested `collections` + `collectionItems`, `tags` + `itemTags`,
+        and safely contained `itemAttachments` local PDFs.
+        """
         if not os.path.isfile(sqlite_path):
             return 0
+        zotero_dir = os.path.dirname(os.path.abspath(sqlite_path))
         conn = self._connect_sqlite_ro(sqlite_path)
         cursor = conn.cursor()
         count = 0
@@ -1033,6 +1605,95 @@ class ReferenceManager:
             tables = {row[0] for row in cursor.fetchall()}
             if "items" not in tables:
                 return 0
+
+            # 1. Import nested Zotero collections (if table exists)
+            zot_col_to_cid: Dict[int, str] = {}
+            if "collections" in tables:
+                del_col_clause = (
+                    "WHERE collectionID NOT IN (SELECT collectionID FROM deletedCollections)"
+                    if "deletedCollections" in tables else ""
+                )
+                cursor.execute(f"""
+                    SELECT collectionID, collectionName, parentCollectionID
+                    FROM collections
+                    {del_col_clause}
+                """)
+                raw_cols = cursor.fetchall()
+                pending = {
+                    int(cid): (str(cname or "").strip(), int(pid) if pid is not None else None)
+                    for cid, cname, pid in raw_cols
+                    if str(cname or "").strip()
+                }
+                # Resolve parent collections before children (handles arbitrary row order safely)
+                progressed = True
+                while pending and progressed:
+                    progressed = False
+                    for z_cid in list(pending.keys()):
+                        cname, z_pid = pending[z_cid]
+                        if z_pid is None or z_pid in zot_col_to_cid or z_pid not in pending:
+                            parent_local_id = zot_col_to_cid.get(z_pid) if z_pid is not None else None
+                            # Reuse existing collection with same (name, parent_id) to stay idempotent
+                            existing_cid = None
+                            for ex_cid, ex_node in self.collections_tree.items():
+                                if ex_node.name == cname and ex_node.parent_id == parent_local_id:
+                                    existing_cid = ex_cid
+                                    break
+                            if existing_cid is not None:
+                                zot_col_to_cid[z_cid] = existing_cid
+                            else:
+                                created = self.create_collection(cname, parent_id=parent_local_id)
+                                zot_col_to_cid[z_cid] = created.id
+                            pending.pop(z_cid)
+                            progressed = True
+
+            # Preload collection membership map: itemID -> [local_cid, ...]
+            item_to_cids: Dict[int, List[str]] = {}
+            if "collectionItems" in tables and zot_col_to_cid:
+                cursor.execute("SELECT collectionID, itemID FROM collectionItems")
+                for z_cid, z_iid in cursor.fetchall():
+                    local_cid = zot_col_to_cid.get(int(z_cid))
+                    if local_cid:
+                        item_to_cids.setdefault(int(z_iid), []).append(local_cid)
+
+            # Preload item tags map: itemID -> [tag_name, ...]
+            item_to_tags: Dict[int, List[str]] = {}
+            if "tags" in tables and "itemTags" in tables:
+                cursor.execute("""
+                    SELECT it.itemID, t.name
+                    FROM itemTags it
+                    JOIN tags t ON it.tagID = t.tagID
+                """)
+                for z_iid, tag_name in cursor.fetchall():
+                    t_clean = str(tag_name or "").strip()
+                    if t_clean:
+                        bucket = item_to_tags.setdefault(int(z_iid), [])
+                        if t_clean not in bucket:
+                            bucket.append(t_clean)
+
+            # Preload local PDF attachments map: parentItemID -> resolved local PDF path
+            item_to_pdf: Dict[int, str] = {}
+            if "itemAttachments" in tables:
+                del_att_clause = (
+                    "AND ia.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                    if "deletedItems" in tables else ""
+                )
+                cursor.execute(f"""
+                    SELECT ia.parentItemID, att_i.key, ia.contentType, ia.path
+                    FROM itemAttachments ia
+                    JOIN items att_i ON ia.itemID = att_i.itemID
+                    WHERE ia.parentItemID IS NOT NULL
+                    {del_att_clause}
+                """)
+                for parent_iid, att_key, content_type, raw_path in cursor.fetchall():
+                    if parent_iid is None or int(parent_iid) in item_to_pdf:
+                        continue
+                    ct_low = str(content_type or "").lower()
+                    rp_str = str(raw_path or "")
+                    if ("pdf" not in ct_low) and (not rp_str.lower().endswith(".pdf")):
+                        continue
+                    resolved = self._resolve_zotero_pdf_attachment(zotero_dir, str(att_key or ""), rp_str)
+                    if resolved:
+                        item_to_pdf[int(parent_iid)] = resolved
 
             deleted_clause = (
                 "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
@@ -1130,6 +1791,7 @@ class ReferenceManager:
                     or ""
                 )
 
+                iid_int = int(item_id)
                 ref_item = ReferenceItem(
                     citekey=citekey,
                     entry_type=_normalize_bibtex_entry_type(type_name),
@@ -1146,8 +1808,12 @@ class ReferenceManager:
                     doi=fields_dict.get("DOI", ""),
                     url=fields_dict.get("url", ""),
                     abstract=fields_dict.get("abstractNote", ""),
+                    tags=item_to_tags.get(iid_int, []),
+                    pdf_path=item_to_pdf.get(iid_int, ""),
                 )
                 self.add(ref_item)
+                for cid in item_to_cids.get(iid_int, []):
+                    self.assign_to_collection(ref_item.citekey, cid)
                 count += 1
         except Exception as exc:
             logger.warning("Zotero SQLite import encountered error: %s", exc)
@@ -1523,14 +2189,28 @@ class ReferenceManager:
 
         return "\n\n".join(entries)
 
+    def _collections_filepath(self) -> Optional[str]:
+        if not self.filepath:
+            return None
+        stem, _ext = os.path.splitext(self.filepath)
+        return f"{stem}_collections.json"
+
     def save(self):
         if not self.filepath:
             return
         data = {k: v.to_dict() for k, v in self.references.items()}
         atomic_write(self.filepath, json.dumps(data, indent=2))
+        col_path = self._collections_filepath()
+        if col_path and (self.collections_tree or os.path.exists(col_path)):
+            col_payload = {
+                "version": 1,
+                "collections": {cid: node.to_dict() for cid, node in self.collections_tree.items()},
+            }
+            atomic_write(col_path, json.dumps(col_payload, indent=2))
 
     def load(self):
         self.references = {}
+        self.collections_tree = {}
         self._token_index = {}
         if not self.filepath or not os.path.exists(self.filepath):
             return
@@ -1541,11 +2221,440 @@ class ReferenceManager:
             with open(self.filepath, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if isinstance(data, dict):
-                self.references = {k: ReferenceItem.from_dict(v) for k, v in data.items()}
+                self.references = {k: ReferenceItem.from_dict(v) for k, v in data.items() if isinstance(v, dict)}
             self._build_index()
         except Exception as exc:
             logger.warning("Failed to load references from %s: %s", self.filepath, exc)
             self._build_index()
+
+        col_path = self._collections_filepath()
+        if col_path and os.path.isfile(col_path) and os.path.getsize(col_path) > 0:
+            try:
+                with open(col_path, "r", encoding="utf-8") as cf:
+                    raw_col = json.load(cf)
+                cols_map = raw_col.get("collections", {}) if isinstance(raw_col, dict) else {}
+                if isinstance(cols_map, dict):
+                    for cid, cdict in cols_map.items():
+                        if isinstance(cdict, dict):
+                            node = CollectionNode.from_dict(cdict)
+                            if not node.id:
+                                node.id = str(cid)
+                            self.collections_tree[node.id] = node
+                    # Reconcile parent -> children and item_keys <-> ref.collections links
+                    for cid, node in self.collections_tree.items():
+                        node.children = [c for c in node.children if c in self.collections_tree]
+                        node.item_keys = [k for k in node.item_keys if k in self.references]
+                        if node.parent_id and node.parent_id in self.collections_tree:
+                            p_children = self.collections_tree[node.parent_id].children
+                            if cid not in p_children:
+                                p_children.append(cid)
+                        elif node.parent_id and node.parent_id not in self.collections_tree:
+                            node.parent_id = None
+                    for key, ref in self.references.items():
+                        for cid in list(ref.collections):
+                            if cid in self.collections_tree and key not in self.collections_tree[cid].item_keys:
+                                self.collections_tree[cid].item_keys.append(key)
+                    for cid, node in self.collections_tree.items():
+                        for key in node.item_keys:
+                            ref = self.references.get(key)
+                            if ref is not None and cid not in ref.collections:
+                                ref.collections.append(cid)
+            except Exception as exc:
+                logger.warning("Failed to load reference collections from %s: %s", col_path, exc)
+
+    # ------------------------------------------------------------------
+    # Mendeley BibTeX Cleaner, Duplicate Finder/Merger & RIS/CSL Exports
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def clean_mendeley_bibtex(raw_bib: str) -> Tuple[str, Dict[str, int]]:
+        """Repairs Mendeley BibTeX export corruptions and returns `(cleaned_bib, repair_counts)`."""
+        return clean_mendeley_bibtex(raw_bib)
+
+    def import_mendeley_bibtex(self, filepath_or_content: str) -> Tuple[int, Dict[str, int]]:
+        """
+        Cleans Mendeley BibTeX export corruptions automatically and imports the
+        repaired entries into the library. Returns `(imported_count, repair_counts)`.
+        """
+        content = filepath_or_content
+        if os.path.isfile(filepath_or_content):
+            with open(filepath_or_content, "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        cleaned_bib, stats = clean_mendeley_bibtex(content)
+        parsed = self._parse_bibtex_fallback(cleaned_bib)
+        self.import_bibtex(cleaned_bib)
+        return len(parsed), stats
+
+    @staticmethod
+    def _normalize_title_for_dedup(title: str) -> str:
+        plain = _strip_bibtex_braces(title or "").lower()
+        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", plain)).strip()
+
+    @staticmethod
+    def _metadata_completeness_score(ref: ReferenceItem) -> int:
+        score = 0
+        for val in (
+            ref.title, ref.year, ref.journal, ref.booktitle, ref.publisher,
+            ref.volume, ref.number, ref.pages, ref.doi, ref.url, ref.abstract,
+        ):
+            if str(val or "").strip():
+                score += 1
+        if ref.authors:
+            score += 2
+        if ref.pdf_path:
+            score += 3
+        if ref.notes:
+            score += 2
+        if ref.highlights:
+            score += 2
+        if ref.tags:
+            score += 1
+        return score
+
+    @staticmethod
+    def _merge_highlight_lists(
+        primary_hl: List[Dict[str, Any]],
+        dup_hl: List[Dict[str, Any]],
+        target_citekey: str,
+    ) -> List[Dict[str, Any]]:
+        merged: List[Dict[str, Any]] = []
+        seen_ids: set = set()
+        seen_sigs: set = set()
+        for raw in list(primary_hl or []) + list(dup_hl or []):
+            if not isinstance(raw, dict):
+                continue
+            hl = dict(raw)
+            hl_id = str(hl.get("id") or "").strip()
+            sig = (int(hl.get("page") or 1), str(hl.get("quote") or "").strip().lower())
+            if (hl_id and hl_id in seen_ids) or (sig[1] and sig in seen_sigs):
+                continue
+            if hl_id:
+                seen_ids.add(hl_id)
+            if sig[1]:
+                seen_sigs.add(sig)
+            hl["citekey"] = target_citekey
+            merged.append(hl)
+        return merged
+
+    def find_duplicates(self, title_threshold: float = 0.88) -> List[Dict[str, Any]]:
+        """
+        Clusters candidate duplicate references by:
+          1. Exact normalized DOI match (`reason="exact_doi"`, `confidence=1.0`), OR
+          2. High-similarity normalized title (`>= title_threshold`) + matching year
+             (`reason="title_year_similarity"`).
+        """
+        keys = list(self.references.keys())
+        n = len(keys)
+        if n < 2:
+            return []
+
+        parent = list(range(n))
+
+        def _find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def _union(a: int, b: int) -> None:
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        norm_dois = [self._clean_doi(self.references[k].doi).lower() for k in keys]
+        norm_titles = [self._normalize_title_for_dedup(self.references[k].title) for k in keys]
+        years = [str(self.references[k].year or "").strip() for k in keys]
+
+        edge_info: Dict[Tuple[int, int], Tuple[str, float]] = {}
+
+        # Fast O(N) pass for exact DOI collisions
+        doi_buckets: Dict[str, List[int]] = {}
+        for idx, d in enumerate(norm_dois):
+            if d:
+                doi_buckets.setdefault(d, []).append(idx)
+        for bucket in doi_buckets.values():
+            if len(bucket) > 1:
+                head = bucket[0]
+                for other in bucket[1:]:
+                    _union(head, other)
+                    edge_info[(min(head, other), max(head, other))] = ("exact_doi", 1.0)
+
+        # Pairwise normalized title + matching year comparison (bucketed by year for speed)
+        year_buckets: Dict[str, List[int]] = {}
+        for idx, yr in enumerate(years):
+            if yr and len(norm_titles[idx]) >= 6:
+                year_buckets.setdefault(yr, []).append(idx)
+
+        for bucket in year_buckets.values():
+            blen = len(bucket)
+            for bi in range(blen):
+                idx_a = bucket[bi]
+                ta = norm_titles[idx_a]
+                for bj in range(bi + 1, blen):
+                    idx_b = bucket[bj]
+                    pair_key = (min(idx_a, idx_b), max(idx_a, idx_b))
+                    if pair_key in edge_info:
+                        continue
+                    tb = norm_titles[idx_b]
+                    sim = 1.0 if ta == tb else difflib.SequenceMatcher(None, ta, tb).ratio()
+                    if sim >= title_threshold:
+                        _union(idx_a, idx_b)
+                        edge_info[pair_key] = ("title_year_similarity", round(float(sim), 4))
+
+        clusters: Dict[int, List[int]] = {}
+        for idx in range(n):
+            root = _find(idx)
+            clusters.setdefault(root, []).append(idx)
+
+        groups: List[Dict[str, Any]] = []
+        for member_idxs in clusters.values():
+            if len(member_idxs) < 2:
+                continue
+            # Rank members by metadata completeness (tie-break by original insertion order)
+            ranked = sorted(
+                member_idxs,
+                key=lambda idx: (-self._metadata_completeness_score(self.references[keys[idx]]), idx),
+            )
+            best_reason = "title_year_similarity"
+            best_conf = 0.0
+            member_set = set(member_idxs)
+            for (ea, eb), (r_name, conf) in edge_info.items():
+                if ea in member_set and eb in member_set:
+                    if r_name == "exact_doi":
+                        best_reason = "exact_doi"
+                        best_conf = 1.0
+                    elif best_reason != "exact_doi" and conf > best_conf:
+                        best_conf = conf
+
+            ordered_keys = [keys[idx] for idx in ranked]
+            groups.append(
+                {
+                    "primary_key": ordered_keys[0],
+                    "duplicate_keys": ordered_keys[1:],
+                    "keys": ordered_keys,
+                    "reason": best_reason,
+                    "confidence": best_conf,
+                }
+            )
+        return groups
+
+    def merge_duplicates(self, primary_key: str, duplicate_keys: List[str]) -> Optional[ReferenceItem]:
+        """
+        Merges `duplicate_keys` into `primary_key`, filling missing metadata fields,
+        unioning collections/tags/highlights, preserving `pdf_path` and `notes`,
+        removing merged duplicates, and persisting atomically.
+        """
+        primary = self.get(primary_key)
+        if primary is None:
+            return None
+
+        scalar_fields = (
+            "title", "year", "journal", "booktitle", "publisher",
+            "volume", "number", "pages", "doi", "url", "abstract", "pdf_path",
+        )
+        valid_dups = [k for k in duplicate_keys if k != primary_key and k in self.references]
+        if not valid_dups:
+            return primary
+
+        for dup_key in valid_dups:
+            dup = self.references[dup_key]
+            if primary.entry_type == "misc" and dup.entry_type and dup.entry_type != "misc":
+                primary.entry_type = dup.entry_type
+            for fld in scalar_fields:
+                if not str(getattr(primary, fld, "") or "").strip():
+                    dup_val = str(getattr(dup, fld, "") or "").strip()
+                    if dup_val:
+                        setattr(primary, fld, dup_val)
+            if not primary.authors and dup.authors:
+                primary.authors = list(dup.authors)
+            if not primary.editors and dup.editors:
+                primary.editors = list(dup.editors)
+
+            dup_notes = str(dup.notes or "").strip()
+            if dup_notes:
+                if not str(primary.notes or "").strip():
+                    primary.notes = dup_notes
+                elif dup_notes not in primary.notes:
+                    primary.notes = f"{primary.notes.rstrip()}\n\n{dup_notes}"
+
+            primary.tags = list(dict.fromkeys(list(primary.tags) + list(dup.tags)))
+            primary.collections = list(dict.fromkeys(list(primary.collections) + list(dup.collections)))
+            primary.highlights = self._merge_highlight_lists(primary.highlights, dup.highlights, primary_key)
+
+            # Re-link collection nodes from dup_key -> primary_key before deleting dup_key
+            for cid, node in self.collections_tree.items():
+                if dup_key in node.item_keys or cid in dup.collections:
+                    if primary_key not in node.item_keys:
+                        node.item_keys.append(primary_key)
+                    if cid not in primary.collections:
+                        primary.collections.append(cid)
+
+            self.remove(dup_key)
+
+        for cid in primary.collections:
+            node = self.collections_tree.get(cid)
+            if node is not None and primary_key not in node.item_keys:
+                node.item_keys.append(primary_key)
+
+        self.add(primary)
+        self.save()
+        return primary
+
+    def export_ris(
+        self,
+        keys: Optional[Sequence[str]] = None,
+        output_path: Optional[str] = None,
+    ) -> str:
+        """
+        Exports references to standard RIS format (`TY`, `TI`, `AU`, `A2`, `JO`/`T2`,
+        `PB`, `PY`, `VL`, `IS`, `SP`, `EP`, `DO`, `UR`, `AB`, `KW`, `ER`).
+        Writes atomically when `output_path` is provided.
+        """
+        items = (
+            list(self.references.values())
+            if keys is None
+            else [self.references[k] for k in keys if k in self.references]
+        )
+
+        def _ris_line(tag: str, val: str) -> str:
+            clean = re.sub(r"[\r\n]+", " ", str(val or "")).strip()
+            return f"{tag}  - {clean}"
+
+        records: List[str] = []
+        for ref in items:
+            norm_type = _normalize_bibtex_entry_type(ref.entry_type)
+            ris_ty = _BIBTEX_TO_RIS_TYPE.get(norm_type, "GEN")
+            lines = [_ris_line("TY", ris_ty)]
+            if ref.title:
+                lines.append(_ris_line("TI", _strip_bibtex_braces(ref.title)))
+            for author in ref.authors:
+                if author and author.strip():
+                    lines.append(_ris_line("AU", _strip_bibtex_braces(author)))
+            for editor in ref.editors:
+                if editor and editor.strip():
+                    lines.append(_ris_line("A2", _strip_bibtex_braces(editor)))
+            if ris_ty in ("CONF", "CHAP"):
+                venue = ref.booktitle or ref.journal
+                if venue:
+                    lines.append(_ris_line("T2", _strip_bibtex_braces(venue)))
+            else:
+                if ref.journal:
+                    lines.append(_ris_line("JO", _strip_bibtex_braces(ref.journal)))
+                elif ref.booktitle:
+                    lines.append(_ris_line("T2", _strip_bibtex_braces(ref.booktitle)))
+            if ref.publisher:
+                lines.append(_ris_line("PB", _strip_bibtex_braces(ref.publisher)))
+            if ref.year:
+                lines.append(_ris_line("PY", str(ref.year).strip()))
+            if ref.volume:
+                lines.append(_ris_line("VL", str(ref.volume).strip()))
+            if ref.number:
+                lines.append(_ris_line("IS", str(ref.number).strip()))
+            if ref.pages:
+                pg = str(ref.pages).strip()
+                parts = re.split(r"\s*(?:--|\u2013|\u2014|-)\s*", pg, maxsplit=1)
+                if parts and parts[0]:
+                    lines.append(_ris_line("SP", parts[0]))
+                if len(parts) > 1 and parts[1]:
+                    lines.append(_ris_line("EP", parts[1]))
+            bare_doi = self._clean_doi(ref.doi)
+            if bare_doi:
+                lines.append(_ris_line("DO", bare_doi))
+            if ref.url:
+                lines.append(_ris_line("UR", str(ref.url).strip()))
+            if ref.abstract:
+                lines.append(_ris_line("AB", _strip_bibtex_braces(ref.abstract)))
+            for kw in ref.tags:
+                if kw and str(kw).strip():
+                    lines.append(_ris_line("KW", str(kw).strip()))
+            lines.append("ER  -")
+            records.append("\n".join(lines))
+
+        content = "\n\n".join(records) + ("\n" if records else "")
+        if output_path:
+            atomic_write(output_path, content)
+        return content
+
+    @classmethod
+    def _author_to_csl_object(cls, author: str) -> Dict[str, str]:
+        clean = _strip_bibtex_braces(author or "").strip()
+        if not clean:
+            return {"literal": "Unknown"}
+        if "," in clean:
+            fam, giv = [p.strip() for p in clean.split(",", 1)]
+            obj: Dict[str, str] = {"family": fam}
+            if giv:
+                obj["given"] = giv
+            return obj
+        parts = clean.split()
+        if len(parts) == 1:
+            return {"family": clean}
+        lower_tokens = {p.lower().strip(".,;:") for p in parts}
+        if len(parts) >= 3 and (
+            bool(lower_tokens & _CORPORATE_AUTHOR_KEYWORDS)
+            or bool(lower_tokens & {"of", "and", "for"})
+        ):
+            return {"literal": clean}
+        return {"family": parts[-1], "given": " ".join(parts[:-1])}
+
+    def export_csl_json(
+        self,
+        keys: Optional[Sequence[str]] = None,
+        output_path: Optional[str] = None,
+    ) -> str:
+        """
+        Exports references as a valid CSL-JSON array with `id`, `type`, `title`,
+        `author` (`family`/`given` objects), `issued.date-parts`, `container-title`,
+        `DOI`, `URL`, and `abstract`. Writes atomically when `output_path` is provided.
+        """
+        items = (
+            list(self.references.values())
+            if keys is None
+            else [self.references[k] for k in keys if k in self.references]
+        )
+
+        csl_entries: List[Dict[str, Any]] = []
+        for ref in items:
+            norm_type = _normalize_bibtex_entry_type(ref.entry_type)
+            entry: Dict[str, Any] = {
+                "id": ref.citekey,
+                "type": _BIBTEX_TO_CSL_TYPE.get(norm_type, "document"),
+                "title": _strip_bibtex_braces(ref.title),
+            }
+            if ref.authors:
+                entry["author"] = [self._author_to_csl_object(a) for a in ref.authors if a and a.strip()]
+            if ref.editors:
+                entry["editor"] = [self._author_to_csl_object(e) for e in ref.editors if e and e.strip()]
+            if ref.year:
+                m_yr = re.search(r"\b(\d{4})\b", str(ref.year))
+                if m_yr:
+                    entry["issued"] = {"date-parts": [[int(m_yr.group(1))]]}
+                else:
+                    entry["issued"] = {"raw": str(ref.year).strip()}
+            container = _strip_bibtex_braces(ref.journal or ref.booktitle)
+            if container:
+                entry["container-title"] = container
+            if ref.publisher:
+                entry["publisher"] = _strip_bibtex_braces(ref.publisher)
+            if ref.volume:
+                entry["volume"] = str(ref.volume).strip()
+            if ref.number:
+                entry["issue"] = str(ref.number).strip()
+            if ref.pages:
+                entry["page"] = str(ref.pages).strip()
+            bare_doi = self._clean_doi(ref.doi)
+            if bare_doi:
+                entry["DOI"] = bare_doi
+            if ref.url:
+                entry["URL"] = str(ref.url).strip()
+            if ref.abstract:
+                entry["abstract"] = _strip_bibtex_braces(ref.abstract)
+            csl_entries.append(entry)
+
+        content = json.dumps(csl_entries, indent=2, ensure_ascii=False)
+        if output_path:
+            atomic_write(output_path, content)
+        return content
 
     def update_from_bibtex(self, old_citekey: Optional[str], raw_bibtex: str) -> Optional[ReferenceItem]:
         """Parses a raw BibTeX entry and updates/replaces the target reference in-place."""
@@ -1557,8 +2666,12 @@ class ReferenceManager:
             raise ValueError("BibTeX entry is missing a citekey.")
         authors = _split_bibtex_authors(fields.get("author", ""))
         editors = _split_bibtex_authors(fields.get("editor", ""))
-        # Preserve non-BibTeX library metadata (tags, pdf_path, notes) across raw BibTeX source edits
+        # Preserve non-BibTeX library metadata (collections, tags, pdf_path, notes, highlights) across raw BibTeX edits
         existing = self.get(old_citekey) if old_citekey else None
+        preserved_collections = list(existing.collections) if existing else []
+        preserved_highlights = [
+            dict(h, citekey=new_key) for h in (existing.highlights if existing else []) if isinstance(h, dict)
+        ]
         item = ReferenceItem(
             citekey=new_key,
             entry_type=_normalize_bibtex_entry_type(etype),
@@ -1578,10 +2691,15 @@ class ReferenceManager:
             tags=list(existing.tags) if existing else [],
             pdf_path=existing.pdf_path if existing else "",
             notes=existing.notes if existing else "",
+            collections=preserved_collections,
+            highlights=preserved_highlights,
         )
         if old_citekey and old_citekey != new_key:
             self.remove(old_citekey)
         self.add(item)
+        for cid in preserved_collections:
+            if cid in self.collections_tree and new_key not in self.collections_tree[cid].item_keys:
+                self.collections_tree[cid].item_keys.append(new_key)
         return item
 
     def audit_project_citations(self, project: Any) -> Dict[str, Any]:

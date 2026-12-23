@@ -1,0 +1,1571 @@
+"""
+Multi-Writer — Native OASIS ODF 1.2 (.odt) LibreOffice Writer Exporter & Importer
+=================================================================================
+Module:       multi_writer.export.odt_export
+Layer:        Exporters
+License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Dependencies: Python stdlib only (zipfile, xml.etree.ElementTree, io, os, re, html,
+              datetime, posixpath, tempfile); optional PIL/MermaidRenderer for diagrams
+
+Purpose:
+    Provides 100% offline, pure-Python OASIS OpenDocument Format 1.2 (`.odt`)
+    export and import compatible with LibreOffice Writer, Collabora Office, and
+    Apache OpenOffice without any external paid or GPL dependencies.
+
+Key Invariants & Design Notes:
+    - Places `mimetype` (`application/vnd.oasis.opendocument.text`) as the FIRST
+      ZIP entry stored uncompressed (`ZIP_STORED`), followed by valid XML parts:
+      `META-INF/manifest.xml`, `meta.xml`, `styles.xml`, `content.xml`, and any
+      contained media under `Pictures/`.
+    - Maps mid-document Portrait <-> Landscape markers (`<!-- section:landscape -->`
+      and `<!-- section:portrait -->`) to native ODF 1.2 `<style:page-layout>`
+      and `<style:master-page>` definitions (`Standard` / `Landscape`) with
+      lossless Markdown round-trip on `import_odt()`.
+    - Writes archives atomically via `atomic_write_bytes()`, enforces symlink-aware
+      root containment on local images (LFI protection), and guards `import_odt()`
+      against Zip-Slip traversal and spoofed-header streaming Zip-Bombs.
+"""
+
+from __future__ import annotations
+
+import datetime
+import html
+import io
+import logging
+import os
+import posixpath
+import re
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..core.recovery import atomic_write_bytes
+
+try:
+    from ..core.logging_utils import get_logger, log_suppressed
+
+    _logger = get_logger("multi_writer.export.odt_export")
+except Exception:
+    _logger = logging.getLogger("multi_writer.export.odt_export")
+
+    def log_suppressed(logger, context, exc, *, level=logging.DEBUG):
+        logger.log(level, "%s (%s: %s)", context, type(exc).__name__, exc)
+
+
+ODT_MIMETYPE = "application/vnd.oasis.opendocument.text"
+
+# OASIS ODF 1.2 XML Namespace URIs
+OFFICE_NS = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+FO_NS = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+DC_NS = "http://purl.org/dc/elements/1.1/"
+META_NS = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+SVG_NS = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+MANIFEST_NS = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+
+_INVALID_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f]")
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+_SECTION_ORIENT_RE = re.compile(
+    r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
+    re.IGNORECASE,
+)
+_MERMAID_CAPTION_COMMENT_RE = re.compile(
+    r"^<!--\s*(?:caption|figure)\s*:\s*(.+?)\s*-->$",
+    re.IGNORECASE,
+)
+_ITALIC_FIGURE_CAPTION_RE = re.compile(
+    r"^[*_]\s*((?:Figure|Fig\.?)\s+[^*_]+?)\s*[*_]$",
+    re.IGNORECASE,
+)
+_MD_IMAGE_LINE_RE = re.compile(
+    r'^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"[^"]*"|\'[^\']*\'))?\s*\)$'
+)
+_FOOTNOTE_DEF_RE = re.compile(r"^\[\^([a-zA-Z0-9_\-]+)\]:\s*(.*)$")
+_ORDERED_LIST_RE = re.compile(r"^\d+\.\s+(.+)$")
+_TABLE_SEP_CELL_RE = re.compile(r"^:?-{2,}:?$")
+
+_SUPPORTED_IMAGE_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"})
+_REMOTE_URI_PREFIXES = ("http://", "https://", "ftp://", "data:", "file://", "mailto:")
+_EXT_TO_MEDIA_TYPE = {
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".webp": "image/webp",
+}
+
+_INLINE_TOKEN_RE = re.compile(
+    r"(`[^`\n]+?`|"
+    r"\{\+\+.*?\+\+\}|"
+    r"\{--.*?--\}|"
+    r"\{~~.*?~>.*?~~\}|"
+    r"\{>>.*?<<\}|"
+    r"\[\^comment:\s*[^\]]+\]|"
+    r"\[\^[a-zA-Z0-9_\-]+\]|"
+    r"\*\*\*[^*]+?\*\*\*|"
+    r"\*\*[^*]+?\*\*|"
+    r"\*[^*\n]+?\*|"
+    r"__[^_\n]+?__|"
+    r"~~[^~\n]+?~~)"
+)
+
+
+def _xml_clean(text: str) -> str:
+    """Strip XML 1.0 illegal control characters and XML-escape text safely."""
+    return html.escape(_INVALID_XML_CTRL_RE.sub("", str(text or "")), quote=True)
+
+
+def _encode_odf_text(text: str) -> str:
+    """Encode plain text into ODF XML preserving runs of multiple spaces and tabs."""
+    cleaned = _INVALID_XML_CTRL_RE.sub("", str(text or ""))
+    if not cleaned:
+        return ""
+    out: List[str] = []
+    i = 0
+    n = len(cleaned)
+    while i < n:
+        ch = cleaned[i]
+        if ch == "\t":
+            out.append("<text:tab/>")
+            i += 1
+        elif ch == "\n":
+            out.append("<text:line-break/>")
+            i += 1
+        elif ch == " ":
+            j = i
+            while j < n and cleaned[j] == " ":
+                j += 1
+            count = j - i
+            if count == 1 and i > 0 and j < n:
+                out.append(" ")
+            elif count == 1:
+                out.append("<text:s/>")
+            else:
+                out.append(f'<text:s text:c="{count}"/>')
+            i = j
+        else:
+            j = i
+            while j < n and cleaned[j] not in (" ", "\t", "\n"):
+                j += 1
+            out.append(html.escape(cleaned[i:j], quote=False))
+            i = j
+    return "".join(out)
+
+
+def _is_within_root(candidate_path: str, root_dir: str) -> bool:
+    """Return True iff `candidate_path` resolves (following symlinks) inside `root_dir`."""
+    if not candidate_path or not root_dir or "\x00" in candidate_path:
+        return False
+    try:
+        real_root = os.path.realpath(os.path.abspath(root_dir))
+        real_cand = os.path.realpath(os.path.abspath(candidate_path))
+        return os.path.commonpath([real_root, real_cand]) == real_root
+    except (ValueError, OSError) as exc:
+        log_suppressed(_logger, f"ODT path containment check failed for {candidate_path!r}", exc)
+        return False
+
+
+def _fit_odt_image_cm(
+    img_path: str,
+    max_w_cm: float = 15.5,
+    max_h_cm: float = 18.0,
+) -> Tuple[float, float]:
+    """Compute aspect-preserving `(width_cm, height_cm)` fitting inside ODF page margins."""
+    try:
+        from PIL import Image
+
+        with Image.open(img_path) as im:
+            w_px, h_px = im.size
+            if w_px > 0 and h_px > 0:
+                aspect = h_px / float(w_px)
+                target_w = max_w_cm
+                target_h = target_w * aspect
+                if target_h > max_h_cm:
+                    target_h = max_h_cm
+                    target_w = target_h / aspect
+                return max(1.5, round(target_w, 3)), max(1.0, round(target_h, 3))
+    except Exception as exc:
+        log_suppressed(_logger, f"Could not inspect raster image dimensions for {img_path!r}", exc)
+
+    # Fallback: check SVG viewBox/width/height attributes if SVG file
+    if img_path and img_path.lower().endswith(".svg") and os.path.isfile(img_path):
+        try:
+            root = ET.parse(img_path).getroot()
+            vb = (root.get("viewBox") or "").strip()
+            w_val, h_val = 0.0, 0.0
+            if vb:
+                parts = [p for p in re.split(r"[\s,]+", vb) if p]
+                if len(parts) == 4:
+                    w_val = float(parts[2])
+                    h_val = float(parts[3])
+            if w_val <= 0 or h_val <= 0:
+                m_w = re.match(r"^\s*([0-9.]+)", root.get("width") or "")
+                m_h = re.match(r"^\s*([0-9.]+)", root.get("height") or "")
+                if m_w and m_h:
+                    w_val, h_val = float(m_w.group(1)), float(m_h.group(1))
+            if w_val > 0 and h_val > 0:
+                aspect = h_val / w_val
+                target_w = max_w_cm
+                target_h = target_w * aspect
+                if target_h > max_h_cm:
+                    target_h = max_h_cm
+                    target_w = target_h / aspect
+                return max(1.5, round(target_w, 3)), max(1.0, round(target_h, 3))
+        except Exception as exc:
+            log_suppressed(_logger, f"Could not inspect SVG viewBox for {img_path!r}", exc)
+
+    return round(max_w_cm, 3), round(max_w_cm * 0.6, 3)
+
+
+def _parse_dimension_mm(raw: str) -> float:
+    """Parse ODF length strings (`210mm`, `21cm`, `8.5in`, `595pt`) into millimetres."""
+    s = (raw or "").strip().lower()
+    m = re.match(r"^([0-9]+(?:\.[0-9]+)?)\s*(mm|cm|in|pt)?$", s)
+    if not m:
+        return 0.0
+    val = float(m.group(1))
+    unit = m.group(2) or "mm"
+    if unit == "cm":
+        return val * 10.0
+    if unit == "in":
+        return val * 25.4
+    if unit == "pt":
+        return val * 25.4 / 72.0
+    return val
+
+
+def _extract_mermaid_caption(
+    mermaid_code: str,
+    fig_num: int,
+    explicit_caption: Optional[str] = None,
+) -> str:
+    if explicit_caption and explicit_caption.strip():
+        return explicit_caption.strip()
+    for raw_ln in (mermaid_code or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        m_acc = re.match(r"^accTitle\s*:\s*(.+)$", ln, re.IGNORECASE)
+        if m_acc and m_acc.group(1).strip():
+            return f"Figure {fig_num}: {m_acc.group(1).strip()}"
+        m_cmt = re.match(r"^%%\s*(?:title|caption)\s*:\s*(.+)$", ln, re.IGNORECASE)
+        if m_cmt and m_cmt.group(1).strip():
+            return f"Figure {fig_num}: {m_cmt.group(1).strip()}"
+        m_pie = re.match(r"^pie\b.*?\btitle\s+(.+)$", ln, re.IGNORECASE)
+        if m_pie and m_pie.group(1).strip():
+            return f"Figure {fig_num}: {m_pie.group(1).strip()}"
+    return f"Figure {fig_num}: Mermaid diagram"
+
+
+def _parse_critic_comment_payload(inner: str, default_author: str = "Reviewer") -> Tuple[str, str]:
+    """Parse `{>>Author: comment text<<}` or `{>>comment text<<}` into `(author, comment_text)`."""
+    cleaned = (inner or "").strip()
+    m = re.match(r"^([^:\n]{1,60}):\s*(.+)$", cleaned, re.DOTALL)
+    if m:
+        cand_author = m.group(1).strip()
+        cand_text = m.group(2).strip()
+        if cand_author and cand_text and not cand_author.lower().startswith(("http", "https", "ftp")):
+            return cand_author, cand_text
+    return (default_author or "Reviewer").strip() or "Reviewer", cleaned
+
+
+class OdtExporter:
+    """Pure-Python OASIS OpenDocument Text 1.2 (`.odt`) exporter and importer."""
+
+    MAX_ODT_FILES = 2_000
+    MAX_ODT_MEMBER_BYTES = 50 * 1024 * 1024     # 50 MB per single member
+    MAX_ODT_TOTAL_BYTES = 100 * 1024 * 1024     # 100 MB total archive ceiling
+    MAX_ODT_COMPRESSION_RATIO = 100.0           # Guard against high-ratio bombs (>1 MB entries)
+
+    # -------------------------------------------------------------------------
+    # Security Helpers (Image Containment, Zip-Slip, Streaming Zip-Bomb Guard)
+    # -------------------------------------------------------------------------
+    @classmethod
+    def _resolve_local_image_asset(
+        cls,
+        raw_target: str,
+        output_path: str,
+        base_dir: Optional[str] = None,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve a local Markdown image strictly inside `base_dir` / output root."""
+        cleaned = (raw_target or "").strip()
+        if not cleaned or "\x00" in cleaned:
+            return None, None
+        if cleaned.lower().startswith(_REMOTE_URI_PREFIXES):
+            return None, None
+
+        norm_slashes = cleaned.replace("\\", "/")
+        parts = [p for p in norm_slashes.split("/") if p]
+        if ".." in parts:
+            _logger.warning("Blocked parent-traversal image path during ODT export: %r", raw_target)
+            return None, None
+
+        out_root = os.path.realpath(os.path.dirname(os.path.abspath(output_path)))
+        if base_dir:
+            allowed_roots = [os.path.realpath(os.path.abspath(base_dir))]
+        else:
+            allowed_roots = [out_root]
+            cwd_root = os.path.realpath(os.getcwd())
+            if cwd_root not in allowed_roots:
+                allowed_roots.append(cwd_root)
+
+        is_abs = os.path.isabs(cleaned) or bool(re.match(r"^[A-Za-z]:", cleaned))
+        roots_to_check = [allowed_roots[0]] if is_abs else allowed_roots
+
+        matched_cand: Optional[str] = None
+        matched_root: Optional[str] = None
+        for root in roots_to_check:
+            cand = cleaned if is_abs else os.path.join(root, norm_slashes)
+            if not _is_within_root(cand, root):
+                continue
+            if os.path.isfile(cand):
+                matched_cand = cand
+                matched_root = root
+                break
+
+        if not matched_cand or not matched_root:
+            return None, None
+
+        _, ext = os.path.splitext(matched_cand)
+        ext_low = ext.lower()
+        if ext_low not in _SUPPORTED_IMAGE_EXTS:
+            return None, None
+
+        real_primary = os.path.realpath(matched_cand)
+        if ext_low == ".svg":
+            return real_primary, real_primary
+
+        sib_svg = os.path.splitext(matched_cand)[0] + ".svg"
+        if _is_within_root(sib_svg, matched_root) and os.path.isfile(sib_svg):
+            return real_primary, os.path.realpath(sib_svg)
+
+        return real_primary, None
+
+    @classmethod
+    def _validate_archive_safety(cls, zf: zipfile.ZipFile) -> None:
+        """Enforce Zip-Slip path hygiene and metadata-level Zip-Bomb bounds on an `.odt` archive."""
+        infos = zf.infolist()
+        if len(infos) > cls.MAX_ODT_FILES:
+            raise ValueError(
+                f"ODT archive contains too many entries ({len(infos)} > {cls.MAX_ODT_FILES})."
+            )
+
+        total_claimed = 0
+        for info in infos:
+            raw_name = info.filename
+            if "\x00" in raw_name:
+                raise ValueError(f"Unsafe NUL byte in ODT archive member: {raw_name!r}")
+            norm_slashes = raw_name.replace("\\", "/")
+            if norm_slashes.startswith("/") or re.match(r"^[A-Za-z]:", norm_slashes):
+                raise ValueError(f"Zip-Slip blocked (absolute archive path): {raw_name!r}")
+            segments = [seg for seg in norm_slashes.split("/") if seg]
+            if ".." in segments:
+                raise ValueError(f"Zip-Slip blocked (parent traversal path): {raw_name!r}")
+            # Double-check POSIX normalization never escapes relative root
+            if segments and posixpath.normpath("/".join(segments)).startswith(".."):
+                raise ValueError(f"Zip-Slip blocked (escaped normalized path): {raw_name!r}")
+
+            if info.file_size > cls.MAX_ODT_MEMBER_BYTES:
+                raise ValueError(
+                    f"ODT member {raw_name!r} exceeds safe member limit ({info.file_size} bytes)."
+                )
+            total_claimed += max(0, info.file_size)
+            if total_claimed > cls.MAX_ODT_TOTAL_BYTES:
+                raise ValueError(
+                    f"ODT archive uncompressed size exceeds safe total limit ({cls.MAX_ODT_TOTAL_BYTES} bytes)."
+                )
+            if info.file_size > 1024 * 1024 and info.compress_size > 0:
+                ratio = info.file_size / float(info.compress_size)
+                if ratio > cls.MAX_ODT_COMPRESSION_RATIO:
+                    raise ValueError(
+                        f"Zip-Bomb suspected in ODT member {raw_name!r} (compression ratio {ratio:.1f}x)."
+                    )
+
+    @classmethod
+    def _read_zip_member_streaming(
+        cls,
+        zf: zipfile.ZipFile,
+        member: str,
+        max_bytes: Optional[int] = None,
+    ) -> bytes:
+        """Stream-read an archive member enforcing a hard byte ceiling even on spoofed ZIP headers."""
+        cap = cls.MAX_ODT_MEMBER_BYTES if max_bytes is None else int(max_bytes)
+        info = zf.getinfo(member)
+        if info.file_size > cap:
+            raise ValueError(f"ODT member {member!r} exceeds safe byte limit ({cap} bytes).")
+        chunks: List[bytes] = []
+        total = 0
+        with zf.open(info, "r") as stream:
+            while True:
+                buf = stream.read(65536)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > cap:
+                    raise ValueError(
+                        f"ODT member {member!r} exceeded streaming decompression limit ({cap} bytes)."
+                    )
+                chunks.append(buf)
+        return b"".join(chunks)
+
+    @classmethod
+    def _render_mermaid_to_svg_and_png(
+        cls,
+        mermaid_code: str,
+        tmp_dir: str,
+        idx: int,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Render fenced Mermaid diagrams into local `.svg` + 600-DPI `.png` assets."""
+        try:
+            from .mermaid_renderer import MermaidRenderer
+            from multiwriter.docx_engine.svg_vector import rasterize_svg_to_png
+
+            svg_xml = MermaidRenderer.render_svg(mermaid_code, theme="light")
+            if not svg_xml or "<svg" not in svg_xml:
+                return None, None
+            svg_path = os.path.join(tmp_dir, f"odt_mermaid_{idx:02d}.svg")
+            png_path = os.path.join(tmp_dir, f"odt_mermaid_{idx:02d}.png")
+            with open(svg_path, "w", encoding="utf-8") as fh_s:
+                fh_s.write(svg_xml)
+
+            png_ready = False
+            try:
+                rendered_png = MermaidRenderer.svg_to_png(svg_path, png_path, dpi=600)
+                if rendered_png and os.path.isfile(rendered_png) and os.path.getsize(rendered_png) >= 64:
+                    png_ready = True
+            except Exception as exc:
+                log_suppressed(_logger, f"ODT MermaidRenderer.svg_to_png failed for diagram {idx}", exc)
+
+            if not png_ready:
+                if rasterize_svg_to_png(svg_path, png_path, dpi=600) and os.path.isfile(png_path):
+                    png_ready = True
+
+            if os.path.isfile(svg_path):
+                return svg_path, (png_path if png_ready else None)
+            return None, None
+        except Exception as exc:
+            log_suppressed(_logger, f"ODT Mermaid rendering failed for diagram {idx}", exc)
+            return None, None
+
+    # -------------------------------------------------------------------------
+    # ODF 1.2 XML Part Builders (meta.xml, styles.xml, manifest.xml)
+    # -------------------------------------------------------------------------
+    @classmethod
+    def _build_meta_xml(cls, title: str, author: str, now_iso: str) -> str:
+        esc_title = _xml_clean(title or "Document")
+        esc_author = _xml_clean(author or "")
+        creator_xml = (
+            f"    <dc:creator>{esc_author}</dc:creator>\n"
+            f"    <meta:initial-creator>{esc_author}</meta:initial-creator>\n"
+            if esc_author
+            else ""
+        )
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<office:document-meta xmlns:office="{OFFICE_NS}" '
+            f'xmlns:meta="{META_NS}" xmlns:dc="{DC_NS}" office:version="1.2">\n'
+            "  <office:meta>\n"
+            "    <meta:generator>Multi-Writer ODT Exporter (OASIS ODF 1.2)</meta:generator>\n"
+            f"    <dc:title>{esc_title}</dc:title>\n"
+            f"{creator_xml}"
+            f"    <meta:creation-date>{now_iso}</meta:creation-date>\n"
+            f"    <dc:date>{now_iso}</dc:date>\n"
+            "  </office:meta>\n"
+            "</office:document-meta>\n"
+        )
+
+    @classmethod
+    def _build_styles_xml(cls) -> str:
+        heading_sizes = {1: "20pt", 2: "16pt", 3: "13pt", 4: "12pt", 5: "11pt", 6: "10.5pt"}
+        heading_colors = {
+            1: "#1e3a8a",
+            2: "#1e40af",
+            3: "#2563eb",
+            4: "#334155",
+            5: "#475569",
+            6: "#475569",
+        }
+        heading_styles = []
+        for lvl in range(1, 7):
+            heading_styles.append(
+                f'    <style:style style:name="Heading_20_{lvl}" style:display-name="Heading {lvl}" '
+                f'style:family="paragraph" style:parent-style-name="Standard" style:default-outline-level="{lvl}">\n'
+                '      <style:paragraph-properties fo:margin-top="5mm" fo:margin-bottom="2.5mm" fo:keep-with-next="always"/>\n'
+                f'      <style:text-properties style:font-name="Georgia" fo:font-size="{heading_sizes[lvl]}" '
+                f'fo:font-weight="bold" fo:color="{heading_colors[lvl]}"/>\n'
+                "    </style:style>"
+            )
+
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<office:document-styles xmlns:office="{OFFICE_NS}" '
+            f'xmlns:style="{STYLE_NS}" xmlns:text="{TEXT_NS}" '
+            f'xmlns:fo="{FO_NS}" xmlns:svg="{SVG_NS}" office:version="1.2">\n'
+            "  <office:font-face-decls>\n"
+            '    <style:font-face style:name="Georgia" svg:font-family="Georgia, \'Liberation Serif\', serif"/>\n'
+            '    <style:font-face style:name="Consolas" svg:font-family="Consolas, \'Liberation Mono\', monospace" style:font-pitch="fixed"/>\n'
+            '    <style:font-face style:name="Liberation Sans" svg:font-family="\'Liberation Sans\', Arial, sans-serif"/>\n'
+            "  </office:font-face-decls>\n"
+            "  <office:styles>\n"
+            '    <style:default-style style:family="paragraph">\n'
+            '      <style:paragraph-properties fo:orphans="2" fo:widows="2"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="11pt" fo:color="#1e293b"/>\n'
+            "    </style:default-style>\n"
+            '    <style:style style:name="Standard" style:family="paragraph" style:class="text">\n'
+            '      <style:paragraph-properties fo:margin-top="0mm" fo:margin-bottom="3mm" fo:line-height="120%"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="11pt" fo:color="#1e293b"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Title" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:text-align="center" fo:margin-top="0mm" fo:margin-bottom="3mm" fo:keep-with-next="always"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="22pt" fo:font-weight="bold" fo:color="#1e3a8a"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Subtitle" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:text-align="center" fo:margin-top="0mm" fo:margin-bottom="6mm"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="12pt" fo:font-style="italic" fo:color="#475569"/>\n'
+            "    </style:style>\n"
+            + "\n".join(heading_styles)
+            + "\n"
+            '    <style:style style:name="Quotations" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:margin-left="10mm" fo:margin-right="6mm" fo:margin-top="3mm" '
+            'fo:margin-bottom="3mm" fo:padding-left="3.5mm" fo:border-left="2.5pt solid #2563eb"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="10.5pt" fo:font-style="italic" fo:color="#475569"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Preformatted_20_Text" style:display-name="Preformatted Text" '
+            'style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:background-color="#f1f5f9" fo:padding="3mm" '
+            'fo:border-left="2.5pt solid #0284c7" fo:margin-top="3mm" fo:margin-bottom="3mm"/>\n'
+            '      <style:text-properties style:font-name="Consolas" fo:font-size="9pt" fo:color="#0f172a"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Caption" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:text-align="center" fo:margin-top="1.5mm" fo:margin-bottom="4mm"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="9.5pt" fo:font-style="italic" fo:color="#475569"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Footnote" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="9.5pt" fo:color="#334155"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Bold" style:family="text">\n'
+            '      <style:text-properties fo:font-weight="bold"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Italic" style:family="text">\n'
+            '      <style:text-properties fo:font-style="italic"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="BoldItalic" style:family="text">\n'
+            '      <style:text-properties fo:font-weight="bold" fo:font-style="italic"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Underline" style:family="text">\n'
+            '      <style:text-properties style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Strikethrough" style:family="text">\n'
+            '      <style:text-properties style:text-line-through-style="solid" style:text-line-through-type="single"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="InlineCode" style:family="text">\n'
+            '      <style:text-properties style:font-name="Consolas" fo:font-size="9.5pt" fo:background-color="#f1f5f9" fo:color="#1e293b"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="TrackedInsert" style:family="text">\n'
+            '      <style:text-properties fo:color="#166534" fo:background-color="#dcfce7" style:text-underline-style="solid" style:text-underline-color="#166534"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="TrackedDelete" style:family="text">\n'
+            '      <style:text-properties fo:color="#991b1b" fo:background-color="#fee2e2" style:text-line-through-style="solid" style:text-line-through-type="single"/>\n'
+            "    </style:style>\n"
+            '    <text:list-style style:name="ListBullet">\n'
+            '      <text:list-level-style-bullet text:level="1" text:bullet-char="•">\n'
+            '        <style:list-level-properties text:space-before="6mm" text:min-label-width="4mm"/>\n'
+            "      </text:list-level-style-bullet>\n"
+            "    </text:list-style>\n"
+            '    <text:list-style style:name="ListNumber">\n'
+            '      <text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="1">\n'
+            '        <style:list-level-properties text:space-before="6mm" text:min-label-width="5mm"/>\n'
+            "      </text:list-level-style-number>\n"
+            "    </text:list-style>\n"
+            "  </office:styles>\n"
+            "  <office:automatic-styles>\n"
+            '    <style:page-layout style:name="MpmPortrait">\n'
+            '      <style:page-layout-properties fo:page-width="210mm" fo:page-height="297mm" '
+            'style:print-orientation="portrait" fo:margin-top="25.4mm" fo:margin-bottom="25.4mm" '
+            'fo:margin-left="25.4mm" fo:margin-right="25.4mm"/>\n'
+            "    </style:page-layout>\n"
+            '    <style:page-layout style:name="MpmLandscape">\n'
+            '      <style:page-layout-properties fo:page-width="297mm" fo:page-height="210mm" '
+            'style:print-orientation="landscape" fo:margin-top="25.4mm" fo:margin-bottom="25.4mm" '
+            'fo:margin-left="25.4mm" fo:margin-right="25.4mm"/>\n'
+            "    </style:page-layout>\n"
+            "  </office:automatic-styles>\n"
+            "  <office:master-styles>\n"
+            '    <style:master-page style:name="Standard" style:page-layout-name="MpmPortrait"/>\n'
+            '    <style:master-page style:name="Landscape" style:page-layout-name="MpmLandscape"/>\n'
+            "  </office:master-styles>\n"
+            "</office:document-styles>\n"
+        )
+
+    @classmethod
+    def _build_content_automatic_styles_xml(cls) -> str:
+        """Build `content.xml` `<office:automatic-styles>` for master-page transitions, tables, code, and images."""
+        styles: List[str] = [
+            '    <style:style style:name="P_LandscapeBreak" style:family="paragraph" '
+            'style:parent-style-name="Standard" style:master-page-name="Landscape"/>',
+            '    <style:style style:name="P_PortraitBreak" style:family="paragraph" '
+            'style:parent-style-name="Standard" style:master-page-name="Standard"/>',
+            '    <style:style style:name="P_PageBreak" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:break-before="page"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="P_ImageCenter" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:text-align="center" fo:keep-with-next="always" '
+            'fo:margin-top="3mm" fo:margin-bottom="1.5mm"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_Table" style:family="table">\n'
+            '      <style:table-properties table:align="margins" fo:margin-top="3mm" fo:margin-bottom="3mm"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_Table_Landscape" style:family="table" style:master-page-name="Landscape">\n'
+            '      <style:table-properties table:align="margins" fo:margin-top="3mm" fo:margin-bottom="3mm"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_Table_Portrait" style:family="table" style:master-page-name="Standard">\n'
+            '      <style:table-properties table:align="margins" fo:margin-top="3mm" fo:margin-bottom="3mm"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_TableCol" style:family="table-column">\n'
+            '      <style:table-column-properties style:use-optimal-column-width="true"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_HeaderCell" style:family="table-cell">\n'
+            '      <style:table-cell-properties fo:background-color="#e2e8f0" '
+            'fo:border="0.5pt solid #94a3b8" fo:padding="2mm"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_BodyCell" style:family="table-cell">\n'
+            '      <style:table-cell-properties fo:border="0.5pt solid #cbd5e1" fo:padding="2mm"/>\n'
+            "    </style:style>",
+            '    <style:style style:name="MW_ImageFrame" style:family="graphic">\n'
+            '      <style:graphic-properties style:horizontal-pos="center" style:horizontal-rel="paragraph"/>\n'
+            "    </style:style>",
+        ]
+        for lvl in range(1, 7):
+            styles.append(
+                f'    <style:style style:name="H{lvl}_Landscape" style:family="paragraph" '
+                f'style:parent-style-name="Heading_20_{lvl}" style:master-page-name="Landscape"/>'
+            )
+            styles.append(
+                f'    <style:style style:name="H{lvl}_Portrait" style:family="paragraph" '
+                f'style:parent-style-name="Heading_20_{lvl}" style:master-page-name="Standard"/>'
+            )
+        return "  <office:automatic-styles>\n" + "\n".join(styles) + "\n  </office:automatic-styles>\n"
+
+    @classmethod
+    def _build_manifest_xml(cls, picture_entries: List[Tuple[str, str]]) -> str:
+        lines = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            f'<manifest:manifest xmlns:manifest="{MANIFEST_NS}" manifest:version="1.2">',
+            f'  <manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="{ODT_MIMETYPE}"/>',
+            '  <manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>',
+            '  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>',
+            '  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>',
+        ]
+        for pic_path, media_type in picture_entries:
+            lines.append(
+                f'  <manifest:file-entry manifest:full-path="{_xml_clean(pic_path)}" '
+                f'manifest:media-type="{_xml_clean(media_type)}"/>'
+            )
+        lines.append("</manifest:manifest>\n")
+        return "\n".join(lines)
+
+    # -------------------------------------------------------------------------
+    # Export: Markdown -> OASIS ODF 1.2 (.odt)
+    # -------------------------------------------------------------------------
+    @classmethod
+    def export_odt(
+        cls,
+        markdown_text: str,
+        output_path: str,
+        title: str = "Document",
+        author: str = "",
+        base_dir: Optional[str] = None,
+        bibliography: Optional[str] = None,
+    ) -> str:
+        """Export Markdown text to a valid OASIS ODF 1.2 `.odt` archive written atomically."""
+        if not output_path or not str(output_path).strip():
+            raise ValueError("Output path must not be empty.")
+        if not output_path.lower().endswith(".odt"):
+            output_path = f"{output_path}.odt"
+
+        now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        default_author = (author or "").strip() or "Author"
+
+        # 1. Extract footnote definitions [^id]: text from lines outside code blocks
+        footnote_defs: Dict[str, str] = {}
+        body_lines: List[str] = []
+        in_fence_scan = False
+        for raw_ln in (markdown_text or "").replace("\r\n", "\n").split("\n"):
+            s = raw_ln.strip()
+            if s.startswith("```"):
+                in_fence_scan = not in_fence_scan
+                body_lines.append(raw_ln)
+                continue
+            if not in_fence_scan:
+                m_fn = _FOOTNOTE_DEF_RE.match(s)
+                if m_fn:
+                    footnote_defs[m_fn.group(1).strip()] = m_fn.group(2).strip()
+                    continue
+            body_lines.append(raw_ln)
+
+        fn_counter = [0]
+        referenced_footnotes = set()
+
+        def _render_inline_odf(text: str, *, bold_all: bool = False) -> str:
+            parts: List[str] = []
+            for tok in _INLINE_TOKEN_RE.split(text or ""):
+                if not tok:
+                    continue
+                if tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
+                    parts.append(f'<text:span text:style-name="InlineCode">{_encode_odf_text(tok[1:-1])}</text:span>')
+                elif tok.startswith("{++") and tok.endswith("++}"):
+                    parts.append(
+                        f'<text:span text:style-name="TrackedInsert">{_encode_odf_text(tok[3:-3])}</text:span>'
+                    )
+                elif tok.startswith("{--") and tok.endswith("--}"):
+                    parts.append(
+                        f'<text:span text:style-name="TrackedDelete">{_encode_odf_text(tok[3:-3])}</text:span>'
+                    )
+                elif tok.startswith("{~~") and tok.endswith("~~}") and "~>" in tok:
+                    old_s, new_s = tok[3:-3].split("~>", 1)
+                    parts.append(
+                        f'<text:span text:style-name="TrackedDelete">{_encode_odf_text(old_s)}</text:span>'
+                        f'<text:span text:style-name="TrackedInsert">{_encode_odf_text(new_s)}</text:span>'
+                    )
+                elif tok.startswith("{>>") and tok.endswith("<<}"):
+                    c_auth, c_txt = _parse_critic_comment_payload(tok[3:-3], default_author=default_author)
+                    parts.append(
+                        "<office:annotation>"
+                        f"<dc:creator>{_xml_clean(c_auth)}</dc:creator>"
+                        f"<dc:date>{now_iso}</dc:date>"
+                        f"<text:p>{_encode_odf_text(c_txt)}</text:p>"
+                        "</office:annotation>"
+                    )
+                elif tok.startswith("[^comment:") and tok.endswith("]"):
+                    c_txt = tok[len("[^comment:") : -1].strip()
+                    parts.append(
+                        "<office:annotation>"
+                        f"<dc:creator>{_xml_clean(default_author)}</dc:creator>"
+                        f"<dc:date>{now_iso}</dc:date>"
+                        f"<text:p>{_encode_odf_text(c_txt)}</text:p>"
+                        "</office:annotation>"
+                    )
+                elif tok.startswith("[^") and tok.endswith("]"):
+                    fn_lbl = tok[2:-1].strip()
+                    if fn_lbl in footnote_defs:
+                        fn_counter[0] += 1
+                        fid = fn_counter[0]
+                        referenced_footnotes.add(fn_lbl)
+                        parts.append(
+                            f'<text:note text:id="ftn{fid}" text:note-class="footnote">'
+                            f"<text:note-citation>{_xml_clean(fn_lbl)}</text:note-citation>"
+                            f'<text:note-body><text:p text:style-name="Footnote">'
+                            f"{_encode_odf_text(footnote_defs[fn_lbl])}"
+                            "</text:p></text:note-body></text:note>"
+                        )
+                    else:
+                        parts.append(_encode_odf_text(tok))
+                elif tok.startswith("***") and tok.endswith("***") and len(tok) > 6:
+                    parts.append(f'<text:span text:style-name="BoldItalic">{_encode_odf_text(tok[3:-3])}</text:span>')
+                elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+                    parts.append(f'<text:span text:style-name="Bold">{_encode_odf_text(tok[2:-2])}</text:span>')
+                elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
+                    st = "BoldItalic" if bold_all else "Italic"
+                    parts.append(f'<text:span text:style-name="{st}">{_encode_odf_text(tok[1:-1])}</text:span>')
+                elif tok.startswith("__") and tok.endswith("__") and len(tok) > 4:
+                    parts.append(f'<text:span text:style-name="Underline">{_encode_odf_text(tok[2:-2])}</text:span>')
+                elif tok.startswith("~~") and tok.endswith("~~") and len(tok) > 4:
+                    parts.append(
+                        f'<text:span text:style-name="Strikethrough">{_encode_odf_text(tok[2:-2])}</text:span>'
+                    )
+                else:
+                    if bold_all:
+                        parts.append(f'<text:span text:style-name="Bold">{_encode_odf_text(tok)}</text:span>')
+                    else:
+                        parts.append(_encode_odf_text(tok))
+            return "".join(parts)
+
+        body_elements: List[str] = []
+        pictures_bytes: Dict[str, bytes] = {}
+        picture_manifest: List[Tuple[str, str]] = []
+        img_counter = [0]
+        mermaid_counter = [0]
+        table_counter = [0]
+
+        current_orientation = "portrait"
+        pending_orient_switch: Optional[str] = None
+
+        def _consume_pending_for_paragraph(default_style: str) -> str:
+            nonlocal pending_orient_switch
+            if pending_orient_switch == "landscape":
+                pending_orient_switch = None
+                return "P_LandscapeBreak" if default_style == "Standard" else default_style
+            if pending_orient_switch == "portrait":
+                pending_orient_switch = None
+                return "P_PortraitBreak" if default_style == "Standard" else default_style
+            return default_style
+
+        def _flush_pending_orient_if_needed() -> None:
+            nonlocal pending_orient_switch
+            if pending_orient_switch == "landscape":
+                body_elements.append('      <text:p text:style-name="P_LandscapeBreak"/>')
+                pending_orient_switch = None
+            elif pending_orient_switch == "portrait":
+                body_elements.append('      <text:p text:style-name="P_PortraitBreak"/>')
+                pending_orient_switch = None
+
+        # Emit Title & Author header block if non-duplicate
+        first_non_empty = next((ln.strip() for ln in body_lines if ln.strip()), "")
+        first_h1 = first_non_empty[2:].strip() if first_non_empty.startswith("# ") else ""
+        clean_title = (title or "").strip()
+        if clean_title and clean_title != first_h1 and (clean_title != "Document" or not first_h1):
+            body_elements.append(f'      <text:p text:style-name="Title">{_encode_odf_text(clean_title)}</text:p>')
+        if (author or "").strip():
+            body_elements.append(f'      <text:p text:style-name="Subtitle">{_encode_odf_text(author.strip())}</text:p>')
+
+        def _emit_table(raw_rows: List[str]) -> None:
+            nonlocal pending_orient_switch
+            parsed_rows: List[List[str]] = []
+            for r in raw_rows:
+                cells = [c.strip() for c in r.strip()[1:-1].split("|")]
+                if cells and all(_TABLE_SEP_CELL_RE.match(c) or set(c).issubset({"-", ":", " "}) for c in cells):
+                    continue
+                if cells:
+                    parsed_rows.append(cells)
+            if not parsed_rows:
+                return
+            ncols = max(len(r) for r in parsed_rows)
+            if ncols <= 0:
+                return
+            table_counter[0] += 1
+            tname = f"Table{table_counter[0]}"
+            tbl_style = "MW_Table"
+            if pending_orient_switch == "landscape":
+                tbl_style = "MW_Table_Landscape"
+                pending_orient_switch = None
+            elif pending_orient_switch == "portrait":
+                tbl_style = "MW_Table_Portrait"
+                pending_orient_switch = None
+
+            out = [
+                f'      <table:table table:name="{tname}" table:style-name="{tbl_style}">',
+                f'        <table:table-column table:style-name="MW_TableCol" table:number-columns-repeated="{ncols}"/>',
+            ]
+            for r_idx, row_cells in enumerate(parsed_rows):
+                padded = row_cells + [""] * (ncols - len(row_cells))
+                is_hdr = r_idx == 0
+                if is_hdr:
+                    out.append("        <table:table-header-rows>")
+                out.append("        <table:table-row>")
+                cell_style = "MW_HeaderCell" if is_hdr else "MW_BodyCell"
+                for cell_txt in padded:
+                    inner = _render_inline_odf(cell_txt, bold_all=is_hdr)
+                    out.append(
+                        f'          <table:table-cell table:style-name="{cell_style}" office:value-type="string">'
+                        f'<text:p text:style-name="Standard">{inner}</text:p>'
+                        "</table:table-cell>"
+                    )
+                out.append("        </table:table-row>")
+                if is_hdr:
+                    out.append("        </table:table-header-rows>")
+            out.append("      </table:table>")
+            body_elements.append("\n".join(out))
+
+        def _emit_code_block(code_text: str, lang: str) -> None:
+            _flush_pending_orient_if_needed()
+            code_parts: List[str] = []
+            code_lines = (code_text or "").split("\n")
+            for idx_ln, cl in enumerate(code_lines):
+                code_parts.append(_encode_odf_text(cl))
+                if idx_ln < len(code_lines) - 1:
+                    code_parts.append("<text:line-break/>")
+            body_elements.append(
+                f'      <text:p text:style-name="Preformatted_20_Text">{"".join(code_parts)}</text:p>'
+            )
+
+        def _add_picture_part(src_path: str, prefix: str = "img") -> Optional[str]:
+            if not src_path or not os.path.isfile(src_path):
+                return None
+            with open(src_path, "rb") as fh:
+                raw = fh.read()
+            if not raw:
+                return None
+            ext = os.path.splitext(src_path)[1].lower()
+            if ext not in _EXT_TO_MEDIA_TYPE:
+                return None
+            img_counter[0] += 1
+            arc_name = f"Pictures/{prefix}_{img_counter[0]:03d}{ext}"
+            pictures_bytes[arc_name] = raw
+            picture_manifest.append((arc_name, _EXT_TO_MEDIA_TYPE[ext]))
+            return arc_name
+
+        def _emit_image_frame(
+            primary_path: str,
+            svg_path: Optional[str],
+            png_fallback_path: Optional[str],
+            caption: str,
+            prefix: str = "img",
+        ) -> bool:
+            _flush_pending_orient_if_needed()
+            hrefs: List[str] = []
+            if svg_path and os.path.isfile(svg_path):
+                svg_arc = _add_picture_part(svg_path, prefix=prefix)
+                if svg_arc:
+                    hrefs.append(svg_arc)
+            if png_fallback_path and os.path.isfile(png_fallback_path):
+                png_arc = _add_picture_part(png_fallback_path, prefix=prefix)
+                if png_arc:
+                    hrefs.append(png_arc)
+            elif not svg_path and primary_path and os.path.isfile(primary_path):
+                prim_arc = _add_picture_part(primary_path, prefix=prefix)
+                if prim_arc:
+                    hrefs.append(prim_arc)
+
+            if not hrefs:
+                return False
+
+            max_w = 23.5 if current_orientation == "landscape" else 15.5
+            max_h = 13.5 if current_orientation == "landscape" else 18.0
+            dim_src = png_fallback_path or primary_path or svg_path or ""
+            w_cm, h_cm = _fit_odt_image_cm(dim_src, max_w_cm=max_w, max_h_cm=max_h)
+            frame_name = f"Graphic{img_counter[0]}"
+            img_tags = "".join(
+                f'<draw:image xlink:href="{_xml_clean(href)}" xlink:type="simple" '
+                'xlink:show="embed" xlink:actuate="onLoad"/>'
+                for href in hrefs
+            )
+            desc_xml = f"<svg:desc>{_xml_clean(caption)}</svg:desc>" if caption else ""
+            body_elements.append(
+                '      <text:p text:style-name="P_ImageCenter">'
+                f'<draw:frame draw:style-name="MW_ImageFrame" draw:name="{frame_name}" '
+                f'text:anchor-type="as-char" svg:width="{w_cm:.3f}cm" svg:height="{h_cm:.3f}cm">'
+                f"{img_tags}{desc_xml}"
+                "</draw:frame></text:p>"
+            )
+            if caption:
+                body_elements.append(
+                    f'      <text:p text:style-name="Caption">{_render_inline_odf(caption)}</text:p>'
+                )
+            return True
+
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_odt_media_")
+        try:
+            in_code = False
+            code_buf: List[str] = []
+            code_lang = ""
+            in_table = False
+            table_rows: List[str] = []
+            list_mode: Optional[str] = None  # "ul" | "ol"
+            list_items: List[str] = []
+            pending_caption: Optional[str] = None
+
+            def _flush_list() -> None:
+                nonlocal list_mode, list_items
+                if not list_items:
+                    list_mode = None
+                    return
+                _flush_pending_orient_if_needed()
+                l_style = "ListNumber" if list_mode == "ol" else "ListBullet"
+                chunks = [f'      <text:list text:style-name="{l_style}">']
+                for item_txt in list_items:
+                    chunks.append(
+                        f'        <text:list-item><text:p text:style-name="Standard">'
+                        f"{_render_inline_odf(item_txt)}"
+                        "</text:p></text:list-item>"
+                    )
+                chunks.append("      </text:list>")
+                body_elements.append("\n".join(chunks))
+                list_items = []
+                list_mode = None
+
+            def _peek_following_caption(start_idx: int) -> Tuple[Optional[str], int]:
+                j = start_idx
+                while j < len(body_lines) and not body_lines[j].strip():
+                    j += 1
+                if j < len(body_lines):
+                    cand = body_lines[j].strip()
+                    m_cmt = _MERMAID_CAPTION_COMMENT_RE.match(cand)
+                    if m_cmt:
+                        return m_cmt.group(1).strip(), j + 1
+                    m_fig = _ITALIC_FIGURE_CAPTION_RE.match(cand)
+                    if m_fig:
+                        return m_fig.group(1).strip(), j + 1
+                return None, start_idx
+
+            def _embed_mermaid(mermaid_src: str, explicit_cap: Optional[str]) -> None:
+                mermaid_counter[0] += 1
+                fig_idx = mermaid_counter[0]
+                svg_p, png_p = cls._render_mermaid_to_svg_and_png(mermaid_src, tmp_ctx.name, fig_idx)
+                if svg_p:
+                    cap = _extract_mermaid_caption(mermaid_src, fig_idx, explicit_cap)
+                    if _emit_image_frame(png_p or svg_p, svg_p, png_p, cap, prefix="mermaid"):
+                        return
+                _emit_code_block(mermaid_src, "mermaid")
+
+            line_idx = 0
+            while line_idx < len(body_lines):
+                raw_ln = body_lines[line_idx]
+                line_idx += 1
+                stripped = raw_ln.strip()
+
+                if stripped.startswith("```"):
+                    if in_table:
+                        in_table = False
+                        _emit_table(table_rows)
+                        table_rows = []
+                    if list_mode:
+                        _flush_list()
+                    if in_code:
+                        in_code = False
+                        src_block = "\n".join(code_buf)
+                        lang_block = code_lang
+                        code_buf = []
+                        code_lang = ""
+                        if lang_block.strip().lower() == "mermaid":
+                            cap_to_use = pending_caption
+                            pending_caption = None
+                            if not cap_to_use:
+                                follow_cap, next_idx = _peek_following_caption(line_idx)
+                                if follow_cap:
+                                    cap_to_use = follow_cap
+                                    line_idx = next_idx
+                            _embed_mermaid(src_block, cap_to_use)
+                        else:
+                            pending_caption = None
+                            _emit_code_block(src_block, lang_block)
+                    else:
+                        in_code = True
+                        code_buf = []
+                        code_lang = stripped[3:].strip()
+                    continue
+
+                if in_code:
+                    code_buf.append(raw_ln)
+                    continue
+
+                if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+                    if list_mode:
+                        _flush_list()
+                    pending_caption = None
+                    in_table = True
+                    table_rows.append(stripped)
+                    continue
+                elif in_table:
+                    in_table = False
+                    _emit_table(table_rows)
+                    table_rows = []
+
+                if not stripped:
+                    if list_mode:
+                        _flush_list()
+                    continue
+
+                # Portrait <-> Landscape section breaks
+                sec_m = _SECTION_ORIENT_RE.match(stripped)
+                if sec_m:
+                    if list_mode:
+                        _flush_list()
+                    pending_caption = None
+                    target_orient = sec_m.group(1).lower()
+                    if target_orient != current_orientation:
+                        current_orientation = target_orient
+                        pending_orient_switch = target_orient
+                    continue
+
+                cap_m = _MERMAID_CAPTION_COMMENT_RE.match(stripped)
+                if cap_m:
+                    pending_caption = cap_m.group(1).strip()
+                    continue
+
+                if stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
+                    if list_mode:
+                        _flush_list()
+                    pending_caption = None
+                    _flush_pending_orient_if_needed()
+                    body_elements.append('      <text:p text:style-name="P_PageBreak"/>')
+                    continue
+
+                # Markdown image ![alt](target)
+                img_m = _MD_IMAGE_LINE_RE.match(stripped)
+                if img_m:
+                    if list_mode:
+                        _flush_list()
+                    pending_caption = None
+                    alt_text = (img_m.group(1) or "").strip()
+                    raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
+                    primary_p, svg_p = cls._resolve_local_image_asset(
+                        raw_target, output_path, base_dir=base_dir
+                    )
+                    if primary_p:
+                        png_fb: Optional[str] = None
+                        if svg_p:
+                            if primary_p.lower().endswith(".png"):
+                                png_fb = primary_p
+                            else:
+                                try:
+                                    from multiwriter.docx_engine.svg_vector import rasterize_svg_to_png
+
+                                    cand_png = os.path.join(tmp_ctx.name, f"svg_fb_{img_counter[0] + 1}.png")
+                                    if rasterize_svg_to_png(svg_p, cand_png, dpi=600) and os.path.isfile(cand_png):
+                                        png_fb = cand_png
+                                except Exception as exc:
+                                    log_suppressed(_logger, f"ODT SVG PNG fallback failed for {svg_p!r}", exc)
+                        if _emit_image_frame(primary_p, svg_p, png_fb, alt_text, prefix="img"):
+                            continue
+
+                # Lists
+                if stripped.startswith("- ") or stripped.startswith("* "):
+                    pending_caption = None
+                    if list_mode == "ol":
+                        _flush_list()
+                    list_mode = "ul"
+                    list_items.append(stripped[2:].strip())
+                    continue
+
+                ol_m = _ORDERED_LIST_RE.match(stripped)
+                if ol_m:
+                    pending_caption = None
+                    if list_mode == "ul":
+                        _flush_list()
+                    list_mode = "ol"
+                    list_items.append(ol_m.group(1).strip())
+                    continue
+
+                if list_mode:
+                    _flush_list()
+
+                pending_caption = None
+
+                # Headings H1-H6
+                h_m = _HEADING_RE.match(stripped)
+                if h_m:
+                    lvl = min(6, max(1, len(h_m.group(1))))
+                    if pending_orient_switch == "landscape":
+                        h_style = f"H{lvl}_Landscape"
+                        pending_orient_switch = None
+                    elif pending_orient_switch == "portrait":
+                        h_style = f"H{lvl}_Portrait"
+                        pending_orient_switch = None
+                    else:
+                        h_style = f"Heading_20_{lvl}"
+                    body_elements.append(
+                        f'      <text:h text:style-name="{h_style}" text:outline-level="{lvl}">'
+                        f"{_render_inline_odf(h_m.group(2).strip())}</text:h>"
+                    )
+                    continue
+
+                # Blockquote
+                if stripped.startswith("> "):
+                    _flush_pending_orient_if_needed()
+                    body_elements.append(
+                        f'      <text:p text:style-name="Quotations">{_render_inline_odf(stripped[2:].strip())}</text:p>'
+                    )
+                    continue
+
+                # Standard paragraph
+                p_style = _consume_pending_for_paragraph("Standard")
+                body_elements.append(
+                    f'      <text:p text:style-name="{p_style}">{_render_inline_odf(stripped)}</text:p>'
+                )
+
+            if in_code and code_buf:
+                if code_lang.strip().lower() == "mermaid":
+                    _embed_mermaid("\n".join(code_buf), pending_caption)
+                else:
+                    _emit_code_block("\n".join(code_buf), code_lang)
+            if in_table and table_rows:
+                _emit_table(table_rows)
+            if list_mode:
+                _flush_list()
+
+            # Append any unreferenced footnote definitions cleanly
+            unreferenced = [k for k in footnote_defs if k not in referenced_footnotes]
+            if unreferenced:
+                _flush_pending_orient_if_needed()
+                for lbl in unreferenced:
+                    fn_counter[0] += 1
+                    fid = fn_counter[0]
+                    body_elements.append(
+                        '      <text:p text:style-name="Standard">'
+                        f'<text:note text:id="ftn{fid}" text:note-class="footnote">'
+                        f"<text:note-citation>{_xml_clean(lbl)}</text:note-citation>"
+                        f'<text:note-body><text:p text:style-name="Footnote">'
+                        f"{_encode_odf_text(footnote_defs[lbl])}"
+                        "</text:p></text:note-body></text:note></text:p>"
+                    )
+
+            if bibliography and bibliography.strip():
+                _flush_pending_orient_if_needed()
+                body_elements.append(
+                    '      <text:h text:style-name="Heading_20_1" text:outline-level="1">References</text:h>'
+                )
+                for ref_ln in bibliography.splitlines():
+                    if ref_ln.strip():
+                        body_elements.append(
+                            f'      <text:p text:style-name="Standard">{_render_inline_odf(ref_ln.strip())}</text:p>'
+                        )
+
+            content_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                f'<office:document-content xmlns:office="{OFFICE_NS}" '
+                f'xmlns:style="{STYLE_NS}" xmlns:text="{TEXT_NS}" '
+                f'xmlns:table="{TABLE_NS}" xmlns:draw="{DRAW_NS}" '
+                f'xmlns:fo="{FO_NS}" xmlns:xlink="{XLINK_NS}" '
+                f'xmlns:dc="{DC_NS}" xmlns:meta="{META_NS}" '
+                f'xmlns:svg="{SVG_NS}" office:version="1.2">\n'
+                + cls._build_content_automatic_styles_xml()
+                + "  <office:body>\n"
+                + "    <office:text>\n"
+                + "\n".join(body_elements)
+                + "\n    </office:text>\n"
+                + "  </office:body>\n"
+                + "</office:document-content>\n"
+            )
+
+            meta_xml = cls._build_meta_xml(title=title, author=author, now_iso=now_iso)
+            styles_xml = cls._build_styles_xml()
+            manifest_xml = cls._build_manifest_xml(picture_manifest)
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                # OASIS ODF 1.2 Section 3.3: mimetype MUST be first entry and stored uncompressed (ZIP_STORED)
+                zi_mime = zipfile.ZipInfo("mimetype")
+                zi_mime.compress_type = zipfile.ZIP_STORED
+                zf.writestr(zi_mime, ODT_MIMETYPE.encode("ascii"))
+                zf.writestr("META-INF/manifest.xml", manifest_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("meta.xml", meta_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("styles.xml", styles_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+                zf.writestr("content.xml", content_xml.encode("utf-8"), compress_type=zipfile.ZIP_DEFLATED)
+                for arc_path, img_bytes in pictures_bytes.items():
+                    zf.writestr(arc_path, img_bytes, compress_type=zipfile.ZIP_DEFLATED)
+
+            atomic_write_bytes(output_path, buf.getvalue())
+            return output_path
+        finally:
+            try:
+                tmp_ctx.cleanup()
+            except OSError as exc:
+                log_suppressed(_logger, "Failed cleaning up temporary ODT media staging directory", exc)
+
+    # -------------------------------------------------------------------------
+    # Import: OASIS ODF 1.2 (.odt) -> Markdown
+    # -------------------------------------------------------------------------
+    @classmethod
+    def _resolve_odt_style_maps(
+        cls,
+        content_root: ET.Element,
+        styles_root: Optional[ET.Element],
+    ) -> Dict[str, Any]:
+        """Parse `styles.xml` and `content.xml` style trees for page orientation, inline emphasis, and list types."""
+        page_layout_orient: Dict[str, str] = {}
+        master_page_orient: Dict[str, str] = {}
+        style_master_page: Dict[str, str] = {}
+        style_parent: Dict[str, str] = {}
+        text_style_flags: Dict[str, Dict[str, bool]] = {}
+        list_style_ordered: Dict[str, bool] = {}
+
+        def _scan_styles_doc(root: Optional[ET.Element]) -> None:
+            if root is None:
+                return
+            for pl in root.findall(f".//{{{STYLE_NS}}}page-layout"):
+                pl_name = pl.get(f"{{{STYLE_NS}}}name") or ""
+                props = pl.find(f"{{{STYLE_NS}}}page-layout-properties")
+                if not pl_name or props is None:
+                    continue
+                orient = (props.get(f"{{{STYLE_NS}}}print-orientation") or "").strip().lower()
+                if orient not in ("landscape", "portrait"):
+                    w_mm = _parse_dimension_mm(props.get(f"{{{FO_NS}}}page-width") or "")
+                    h_mm = _parse_dimension_mm(props.get(f"{{{FO_NS}}}page-height") or "")
+                    orient = "landscape" if (w_mm > 0 and h_mm > 0 and w_mm > h_mm) else "portrait"
+                page_layout_orient[pl_name] = orient
+
+            for mp in root.findall(f".//{{{STYLE_NS}}}master-page"):
+                mp_name = mp.get(f"{{{STYLE_NS}}}name") or ""
+                pl_ref = mp.get(f"{{{STYLE_NS}}}page-layout-name") or ""
+                if mp_name:
+                    inferred = page_layout_orient.get(
+                        pl_ref,
+                        "landscape" if "landscape" in mp_name.lower() else "portrait",
+                    )
+                    master_page_orient[mp_name] = inferred
+
+            for st in root.findall(f".//{{{STYLE_NS}}}style"):
+                s_name = st.get(f"{{{STYLE_NS}}}name") or ""
+                if not s_name:
+                    continue
+                mp_ref = st.get(f"{{{STYLE_NS}}}master-page-name")
+                if mp_ref:
+                    style_master_page[s_name] = mp_ref
+                parent_ref = st.get(f"{{{STYLE_NS}}}parent-style-name")
+                if parent_ref:
+                    style_parent[s_name] = parent_ref
+
+                tprops = st.find(f"{{{STYLE_NS}}}text-properties")
+                if tprops is not None:
+                    fw = (tprops.get(f"{{{FO_NS}}}font-weight") or "").strip().lower()
+                    fs = (tprops.get(f"{{{FO_NS}}}font-style") or "").strip().lower()
+                    ul = (tprops.get(f"{{{STYLE_NS}}}text-underline-style") or "").strip().lower()
+                    lt = (tprops.get(f"{{{STYLE_NS}}}text-line-through-style") or "").strip().lower()
+                    fn = (tprops.get(f"{{{STYLE_NS}}}font-name") or "").strip().lower()
+                    text_style_flags[s_name] = {
+                        "bold": fw in ("bold", "700", "600") or s_name in ("Bold", "BoldItalic"),
+                        "italic": fs in ("italic", "oblique") or s_name in ("Italic", "BoldItalic"),
+                        "underline": (ul not in ("", "none")) or s_name == "Underline",
+                        "strike": (lt not in ("", "none")) or s_name == "Strikethrough",
+                        "code": ("mono" in fn or "consolas" in fn or "courier" in fn) or s_name == "InlineCode",
+                        "tracked_ins": s_name == "TrackedInsert",
+                        "tracked_del": s_name == "TrackedDelete",
+                    }
+
+            for ls in root.findall(f".//{{{TEXT_NS}}}list-style"):
+                ls_name = ls.get(f"{{{STYLE_NS}}}name") or ""
+                if ls_name:
+                    has_num = ls.find(f"{{{TEXT_NS}}}list-level-style-number") is not None
+                    list_style_ordered[ls_name] = has_num
+
+        _scan_styles_doc(styles_root)
+        _scan_styles_doc(content_root)
+
+        return {
+            "master_page_orient": master_page_orient,
+            "style_master_page": style_master_page,
+            "style_parent": style_parent,
+            "text_style_flags": text_style_flags,
+            "list_style_ordered": list_style_ordered,
+        }
+
+    @classmethod
+    def _extract_odf_inline_markdown(
+        cls,
+        elem: ET.Element,
+        style_maps: Dict[str, Any],
+        footnotes_out: Dict[str, str],
+        *,
+        is_heading: bool = False,
+        is_code_block: bool = False,
+    ) -> str:
+        """Recursively convert ODF inline children (`<text:span>`, `<text:s>`, `<text:note>`, etc.) to Markdown."""
+        t_flags = style_maps["text_style_flags"]
+
+        def _walk(node: ET.Element) -> str:
+            pieces: List[str] = []
+            if node.text:
+                pieces.append(node.text)
+            for child in node:
+                tag = child.tag
+                if tag == f"{{{TEXT_NS}}}s":
+                    raw_c = child.get(f"{{{TEXT_NS}}}c") or "1"
+                    count = int(raw_c) if raw_c.isdigit() else 1
+                    pieces.append(" " * max(1, min(count, 200)))
+                elif tag == f"{{{TEXT_NS}}}tab":
+                    pieces.append("\t")
+                elif tag == f"{{{TEXT_NS}}}line-break":
+                    pieces.append("\n")
+                elif tag == f"{{{TEXT_NS}}}span":
+                    sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
+                    inner = _walk(child)
+                    if not inner or is_code_block:
+                        pieces.append(inner)
+                    else:
+                        fl = t_flags.get(sname) or {}
+                        if fl.get("tracked_ins") or sname == "TrackedInsert":
+                            pieces.append(f"{{++{inner}++}}")
+                        elif fl.get("tracked_del") or sname == "TrackedDelete":
+                            pieces.append(f"{{--{inner}--}}")
+                        elif fl.get("code") or sname == "InlineCode":
+                            pieces.append(f"`{inner}`")
+                        elif is_heading:
+                            pieces.append(inner)
+                        elif fl.get("bold") and fl.get("italic"):
+                            pieces.append(f"***{inner}***")
+                        elif fl.get("bold"):
+                            pieces.append(f"**{inner}**")
+                        elif fl.get("italic"):
+                            pieces.append(f"*{inner}*")
+                        elif fl.get("strike"):
+                            pieces.append(f"~~{inner}~~")
+                        elif fl.get("underline"):
+                            pieces.append(f"__{inner}__")
+                        else:
+                            pieces.append(inner)
+                elif tag == f"{{{TEXT_NS}}}note":
+                    cit_el = child.find(f"{{{TEXT_NS}}}note-citation")
+                    body_el = child.find(f"{{{TEXT_NS}}}note-body")
+                    lbl = ("".join(cit_el.itertext()).strip() if cit_el is not None else "") or str(len(footnotes_out) + 1)
+                    note_txt = "".join(body_el.itertext()).strip() if body_el is not None else ""
+                    if note_txt:
+                        footnotes_out[lbl] = note_txt
+                    pieces.append(f"[^{lbl}]")
+                elif tag == f"{{{OFFICE_NS}}}annotation":
+                    creator_el = child.find(f"{{{DC_NS}}}creator")
+                    c_auth = "".join(creator_el.itertext()).strip() if creator_el is not None else ""
+                    p_texts = ["".join(p.itertext()).strip() for p in child.findall(f"{{{TEXT_NS}}}p")]
+                    c_body = " ".join(pt for pt in p_texts if pt)
+                    if c_body:
+                        if c_auth:
+                            pieces.append(f"{{>>{c_auth}: {c_body}<<}}")
+                        else:
+                            pieces.append(f"{{>>{c_body}<<}}")
+                elif tag == f"{{{DRAW_NS}}}frame":
+                    img_el = child.find(f"{{{DRAW_NS}}}image")
+                    desc_el = child.find(f"{{{SVG_NS}}}desc")
+                    href = img_el.get(f"{{{XLINK_NS}}}href", "") if img_el is not None else ""
+                    alt = ("".join(desc_el.itertext()).strip() if desc_el is not None else "") or (
+                        child.get(f"{{{DRAW_NS}}}name") or "image"
+                    )
+                    if href:
+                        pieces.append(f"![{alt}]({href})")
+                else:
+                    pieces.append(_walk(child))
+
+                if child.tail:
+                    pieces.append(child.tail)
+            return "".join(pieces)
+
+        return _walk(elem)
+
+    @classmethod
+    def import_odt(cls, odt_path: str) -> str:
+        """Safely import an `.odt` archive back into Markdown (headings, lists, tables, landscape transitions, footnotes)."""
+        if not odt_path or not os.path.exists(odt_path):
+            raise FileNotFoundError(f"ODT file not found: {odt_path}")
+
+        with zipfile.ZipFile(odt_path, "r") as zf:
+            cls._validate_archive_safety(zf)
+            names = set(zf.namelist())
+            if "content.xml" not in names:
+                raise ValueError("Invalid ODT format: content.xml missing")
+            content_bytes = cls._read_zip_member_streaming(zf, "content.xml")
+            styles_bytes = (
+                cls._read_zip_member_streaming(zf, "styles.xml")
+                if "styles.xml" in names
+                else None
+            )
+
+        content_root = ET.fromstring(content_bytes)
+        styles_root = ET.fromstring(styles_bytes) if styles_bytes else None
+        style_maps = cls._resolve_odt_style_maps(content_root, styles_root)
+
+        body_text = content_root.find(f".//{{{OFFICE_NS}}}body/{{{OFFICE_NS}}}text")
+        if body_text is None:
+            return ""
+
+        md_blocks: List[str] = []
+        footnotes_out: Dict[str, str] = {}
+        active_orient = "portrait"
+
+        def _maybe_switch_orientation(style_name: str) -> None:
+            nonlocal active_orient
+            if not style_name:
+                return
+            mp_name = style_maps["style_master_page"].get(style_name)
+            if not mp_name:
+                return
+            target_orient = style_maps["master_page_orient"].get(
+                mp_name,
+                "landscape" if "landscape" in mp_name.lower() else "portrait",
+            )
+            if target_orient != active_orient:
+                md_blocks.append(f"<!-- section:{target_orient} -->")
+                active_orient = target_orient
+
+        def _is_style_or_parent(style_name: str, target_names: Tuple[str, ...]) -> bool:
+            cur = style_name
+            seen = set()
+            while cur and cur not in seen:
+                if cur in target_names:
+                    return True
+                seen.add(cur)
+                cur = style_maps["style_parent"].get(cur, "")
+            return False
+
+        for child in body_text:
+            tag = child.tag
+            if tag == f"{{{TEXT_NS}}}h":
+                sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
+                _maybe_switch_orientation(sname)
+                raw_lvl = child.get(f"{{{TEXT_NS}}}outline-level") or "1"
+                lvl = max(1, min(6, int(raw_lvl))) if raw_lvl.isdigit() else 1
+                txt = cls._extract_odf_inline_markdown(
+                    child, style_maps, footnotes_out, is_heading=True
+                ).strip()
+                if txt:
+                    md_blocks.append(f"{'#' * lvl} {txt}")
+
+            elif tag == f"{{{TEXT_NS}}}p":
+                sname = child.get(f"{{{TEXT_NS}}}style-name") or ""
+                _maybe_switch_orientation(sname)
+                if sname == "P_PageBreak":
+                    md_blocks.append("---pagebreak---")
+                    continue
+                is_code = _is_style_or_parent(sname, ("Preformatted_20_Text", "MW_CodeBlock"))
+                is_quote = _is_style_or_parent(sname, ("Quotations", "MW_Blockquote"))
+                if is_code:
+                    raw_code = cls._extract_odf_inline_markdown(
+                        child, style_maps, footnotes_out, is_code_block=True
+                    )
+                    if raw_code.strip():
+                        md_blocks.append(f"```\n{raw_code.rstrip()}\n```")
+                    continue
+                txt = cls._extract_odf_inline_markdown(child, style_maps, footnotes_out).strip()
+                if not txt:
+                    continue
+                if sname == "Title":
+                    md_blocks.append(f"# {txt}")
+                elif is_quote:
+                    md_blocks.append(f"> {txt}")
+                else:
+                    md_blocks.append(txt)
+
+            elif tag == f"{{{TEXT_NS}}}list":
+                lname = child.get(f"{{{TEXT_NS}}}style-name") or ""
+                is_ordered = style_maps["list_style_ordered"].get(
+                    lname, "number" in lname.lower()
+                )
+                l_lines: List[str] = []
+                for idx_li, li in enumerate(child.findall(f"./{{{TEXT_NS}}}list-item"), 1):
+                    p_parts = [
+                        cls._extract_odf_inline_markdown(p_el, style_maps, footnotes_out).strip()
+                        for p_el in li.findall(f"./{{{TEXT_NS}}}p")
+                    ]
+                    item_txt = " ".join(p for p in p_parts if p).strip()
+                    if item_txt:
+                        prefix = f"{idx_li}. " if is_ordered else "- "
+                        l_lines.append(f"{prefix}{item_txt}")
+                if l_lines:
+                    md_blocks.append("\n".join(l_lines))
+
+            elif tag == f"{{{TABLE_NS}}}table":
+                tstyle = child.get(f"{{{TABLE_NS}}}style-name") or ""
+                _maybe_switch_orientation(tstyle)
+                all_rows: List[ET.Element] = []
+                for sub in child:
+                    if sub.tag == f"{{{TABLE_NS}}}table-header-rows":
+                        all_rows.extend(sub.findall(f"./{{{TABLE_NS}}}table-row"))
+                    elif sub.tag == f"{{{TABLE_NS}}}table-row":
+                        all_rows.append(sub)
+                t_lines: List[str] = []
+                for r_idx, row in enumerate(all_rows):
+                    cells: List[str] = []
+                    for cell in row.findall(f"./{{{TABLE_NS}}}table-cell"):
+                        cell_ps = [
+                            cls._extract_odf_inline_markdown(
+                                cp, style_maps, footnotes_out, is_heading=(r_idx == 0)
+                            ).strip()
+                            for cp in cell.findall(f"./{{{TEXT_NS}}}p")
+                        ]
+                        cells.append(" ".join(cp for cp in cell_ps if cp).replace("\n", " ").strip())
+                    if cells:
+                        t_lines.append("| " + " | ".join(cells) + " |")
+                        if r_idx == 0:
+                            t_lines.append("| " + " | ".join(["---"] * len(cells)) + " |")
+                if t_lines:
+                    md_blocks.append("\n".join(t_lines))
+
+        if footnotes_out:
+            fn_lines = [f"[^{lbl}]: {body}" for lbl, body in footnotes_out.items()]
+            md_blocks.append("\n".join(fn_lines))
+
+        return "\n\n".join(md_blocks)

@@ -401,10 +401,104 @@ class SuiteTabsMixin:
                 "keywords": "export ipynb jupyter notebook python",
                 "callback": lambda: self._export_ipynb(),
             },
+            {
+                "id": "import:scrivener",
+                "category": "Import",
+                "label": "Import Scrivener (.scriv)...",
+                "shortcut": "",
+                "keywords": "import scrivener scriv scrivx rtf binder manuscript",
+                "callback": lambda: self._import_scrivener_project(),
+            },
+            {
+                "id": "export:scrivener",
+                "category": "Export",
+                "label": "Export Scrivener (.scriv)...",
+                "shortcut": "",
+                "keywords": "export scrivener scriv scrivx rtf binder manuscript",
+                "callback": lambda: self._export_scrivener_project(),
+            },
         ]
 
+    def _find_suite_import_menu(self, menu_export: Any = None) -> Any:
+        """Locate the File -> Import submenu cleanly in both real Qt and headless stubs."""
+        file_menu = None
+
+        # 1. Try parent() on menu_export (real Qt QMenu.addMenu sets menu_file as parent)
+        if menu_export is not None and callable(getattr(menu_export, "parent", None)):
+            try:
+                cand_parent = menu_export.parent()
+                if cand_parent is not None and (
+                    hasattr(cand_parent, "actions") or hasattr(cand_parent, "_submenus")
+                ):
+                    file_menu = cand_parent
+            except Exception as exc:
+                log_suppressed(_logger, "Failed inspecting menu_export.parent() for File menu", exc)
+
+        # 2. Fallback: scan self.menuBar() across both real Qt and headless QMenuBar
+        if file_menu is None and callable(getattr(self, "menuBar", None)):
+            try:
+                mb = self.menuBar()
+                top_menus: List[Any] = []
+                if hasattr(mb, "_menus"):
+                    top_menus = list(mb._menus)
+                elif hasattr(mb, "actions"):
+                    top_menus = [
+                        act.menu()
+                        for act in mb.actions()
+                        if hasattr(act, "menu") and act.menu() is not None
+                    ]
+                for m in top_menus:
+                    title = str(m.title() if callable(getattr(m, "title", None)) else "").replace("&", "").strip().lower()
+                    if title == "file":
+                        file_menu = m
+                        break
+            except Exception as exc:
+                log_suppressed(_logger, "Failed scanning menuBar() for File menu", exc)
+
+        if file_menu is None:
+            return None
+
+        # Locate the "Import" submenu inside File menu
+        try:
+            submenus: List[Any] = []
+            if hasattr(file_menu, "_submenus"):
+                submenus = list(file_menu._submenus)
+            elif hasattr(file_menu, "actions"):
+                submenus = [
+                    act.menu()
+                    for act in file_menu.actions()
+                    if hasattr(act, "menu") and act.menu() is not None
+                ]
+            for sub in submenus:
+                stitle = str(sub.title() if callable(getattr(sub, "title", None)) else "").replace("&", "").strip().lower()
+                if stitle == "import":
+                    return sub
+        except Exception as exc:
+            log_suppressed(_logger, "Failed locating File -> Import submenu", exc)
+        return None
+
+    def _populate_suite_import_menu(self, menu_import: Any) -> None:
+        """Append Wave G Scrivener (.scriv) import action to File -> Import without duplicates."""
+        if menu_import is None:
+            return
+        existing_labels: set = set()
+        if hasattr(menu_import, "actions"):
+            try:
+                existing_labels = {
+                    str(a.text() if callable(getattr(a, "text", None)) else "")
+                    for a in menu_import.actions()
+                }
+            except Exception as exc:
+                log_suppressed(_logger, "Failed inspecting existing File -> Import actions", exc)
+
+        if "Import Scrivener (.scriv)..." not in existing_labels:
+            act_scriv_import = QAction("Import Scrivener (.scriv)...", self)
+            act_scriv_import.triggered.connect(lambda _c=False: self._import_scrivener_project())
+            menu_import.addAction(act_scriv_import)
+            self._act_import_scrivener = act_scriv_import
+
     def _populate_suite_export_menu(self, menu_export: Any) -> None:
-        """Append PowerPoint, Excel, and Jupyter export actions to File -> Export."""
+        """Append PowerPoint, Excel, Jupyter, and Scrivener actions to File -> Export (and File -> Import)."""
         if menu_export is None:
             return
         menu_export.addSeparator()
@@ -420,6 +514,16 @@ class SuiteTabsMixin:
         act_ipynb = QAction("Jupyter Notebook (.ipynb)...", self)
         act_ipynb.triggered.connect(lambda _c=False: self._export_ipynb())
         menu_export.addAction(act_ipynb)
+
+        act_scriv_export = QAction("Export Scrivener (.scriv)...", self)
+        act_scriv_export.triggered.connect(lambda _c=False: self._export_scrivener_project())
+        menu_export.addAction(act_scriv_export)
+        self._act_export_scrivener = act_scriv_export
+
+        # Wire companion File -> Import -> Import Scrivener (.scriv)... without touching main_window.py
+        menu_import = self._find_suite_import_menu(menu_export)
+        if menu_import is not None:
+            self._populate_suite_import_menu(menu_import)
 
     def _populate_suite_tools_menu(self, menu_tools: Any) -> None:
         """Append Slide Studio, Notebook Studio, and SQL Studio launchers to Tools menu."""
@@ -654,4 +758,162 @@ class SuiteTabsMixin:
             log_suppressed(_logger, f"Jupyter Notebook (.ipynb) export failed for {path!r}", exc)
             if interactive:
                 QMessageBox.critical(self, "Notebook Export Failed", f"Could not export .ipynb:\n{exc}")
+            return None
+
+    # ------------------------------------------------------------------
+    # Wave G Native Scrivener 2/3 (.scriv) Import & Export Helpers
+    # ------------------------------------------------------------------
+
+    def _import_scrivener_project(
+        self,
+        scriv_dir: Optional[str] = None,
+        target_dir: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Import a native Scrivener 2/3 (`.scriv`) bundle into a new or active Multi-Writer project."""
+        interactive = scriv_dir is None
+        source_dir = scriv_dir
+        dest_dir = target_dir
+
+        if not source_dir:
+            source_dir = QFileDialog.getExistingDirectory(
+                self,
+                "Import Scrivener Project (.scriv)",
+                "",
+            )
+        if not source_dir:
+            return None
+
+        if interactive and not dest_dir:
+            dest_dir = QFileDialog.getExistingDirectory(
+                self,
+                "Select Directory for Imported Scrivener Project",
+                "",
+            )
+            if not dest_dir:
+                return None
+
+        try:
+            from ..core.project import MultiWriterProject
+            from ..core.scrivener_io import ScrivenerImporter
+
+            if dest_dir:
+                proj = MultiWriterProject(dest_dir)
+                proj.initialize_new(title="Imported Scrivener Project", template="empty")
+                try:
+                    summary = ScrivenerImporter.import_scriv(source_dir, proj)
+                finally:
+                    proj.release_lock()
+                if hasattr(self, "open_project"):
+                    self.open_project(dest_dir)
+            else:
+                proj = getattr(self, "project", None)
+                if proj is None:
+                    if interactive:
+                        QMessageBox.warning(
+                            self,
+                            "Scrivener Import",
+                            "No active project or target directory available for Scrivener import.",
+                        )
+                    return None
+                summary = ScrivenerImporter.import_scriv(source_dir, proj)
+                binder = getattr(self, "binder", None)
+                if binder is not None and hasattr(binder, "load_project"):
+                    try:
+                        binder.load_project(proj)
+                    except Exception as exc:
+                        log_suppressed(_logger, "Failed reloading binder after Scrivener import", exc)
+
+            title = str(summary.get("title") or os.path.basename(os.path.normpath(source_dir)))
+            scenes = int(summary.get("scenes", 0))
+            folders = int(summary.get("folders", 0))
+            fmt_ver = str(summary.get("format_version") or "Scrivener")
+            self._on_suite_status_message(f"Imported {title} ({scenes} scenes, {folders} folders)")
+            if interactive:
+                QMessageBox.information(
+                    self,
+                    "Scrivener Import",
+                    f"Imported '{title}' ({fmt_ver}): {folders} folders and {scenes} scenes.",
+                )
+            return summary
+        except Exception as exc:
+            log_suppressed(_logger, f"Scrivener (.scriv) import failed for {source_dir!r}", exc)
+            if interactive:
+                QMessageBox.critical(
+                    self,
+                    "Scrivener Import Failed",
+                    f"Could not import Scrivener (.scriv) project:\n{exc}",
+                )
+            return None
+
+    def _export_scrivener_project(
+        self,
+        output_dir: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Export the active Multi-Writer project into a Scrivener 3 (`.scriv`) bundle."""
+        interactive = output_dir is None
+        proj = getattr(self, "project", None)
+        if proj is None:
+            if interactive:
+                QMessageBox.warning(
+                    self,
+                    "Scrivener Export",
+                    "No active manuscript project loaded to export.",
+                )
+            return None
+
+        # Flush any pending editor buffers before reading project documents
+        scriv_tab = getattr(self, "scrivenings_tab", None)
+        is_flag_fn = getattr(self, "_is_flag_true", None)
+        save_scriv_fn = getattr(self, "_save_dirty_scrivenings", None)
+        if scriv_tab is not None and callable(is_flag_fn) and callable(save_scriv_fn):
+            try:
+                if is_flag_fn(scriv_tab, "_is_dirty"):
+                    save_scriv_fn(scriv_tab)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed flushing Scrivenings tab before Scrivener export", exc)
+
+        for flush_name in ("_flush_pending_split_doc_write", "_flush_pending_doc_write"):
+            flush_fn = getattr(self, flush_name, None)
+            if callable(flush_fn):
+                try:
+                    flush_fn()
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed invoking {flush_name} before Scrivener export", exc)
+
+        path = output_dir
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Export Scrivener Project (.scriv)",
+                self._default_suite_export_path(".scriv"),
+                "Scrivener Projects (*.scriv);;All Files (*)",
+            )
+            if not path:
+                return None
+            if not str(path).lower().endswith(".scriv"):
+                path = f"{path}.scriv"
+
+        try:
+            from ..core.scrivener_io import ScrivenerExporter
+
+            summary = ScrivenerExporter.export_scriv(proj, path)
+            bundle_name = os.path.basename(os.path.normpath(str(summary.get("output_dir") or path)))
+            scenes = int(summary.get("scenes", 0))
+            folders = int(summary.get("folders", 0))
+            self._on_suite_status_message(f"Exported {bundle_name}")
+            if interactive:
+                QMessageBox.information(
+                    self,
+                    "Scrivener Export",
+                    f"Exported Scrivener 3 bundle '{bundle_name}' ({folders} folders, {scenes} scenes).",
+                )
+            return summary
+        except Exception as exc:
+            log_suppressed(_logger, f"Scrivener (.scriv) export failed for {path!r}", exc)
+            if interactive:
+                QMessageBox.critical(
+                    self,
+                    "Scrivener Export Failed",
+                    f"Could not export Scrivener (.scriv) project:\n{exc}",
+                )
             return None
