@@ -3366,6 +3366,7 @@
         }
 /* {{WAVE_K_CSS}} */
 /* {{WAVE_I_CSS}} */
+/* {{WAVE_M2_CSS}} */
     </style>
 </head>
 <body>
@@ -3523,6 +3524,7 @@
                     <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.75rem; color: var(--emerald); font-weight: 600;">● Local Auto-Save Active</span>
                     <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
                     <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
+                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="Open Project Files &amp; Nested Directory Tree (Ctrl+Shift+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
                     <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
@@ -3572,38 +3574,78 @@
                     <div class="rail-spacer"></div>
 
                     <button type="button" class="rail-util-btn active" id="rail-binder-btn" onclick="togglePreviewBinder()" title="Toggle Project Binder Sidebar (Ctrl+B)">◧</button>
+                    <button type="button" class="rail-util-btn" id="rail-explorer-btn" onclick="toggleProjectFilesExplorer()" title="Project Files Explorer (Ctrl+Shift+E)" aria-label="Project Files Explorer" data-i18n-title="m2_rail_files_tooltip">🗂</button>
                     <button type="button" class="rail-util-btn" id="rail-inspector-btn" onclick="togglePreviewInspector()" title="Toggle Right Inspector, Entities & Offline AI Dock (Ctrl+Shift+I)">◨</button>
                     <button type="button" class="rail-util-btn" id="rail-theme-btn" onclick="cycleWebTheme()" title="Cycle Theme — Warm Paper / Midnight Slate / Book Sepia">◐</button>
                     <button type="button" class="rail-util-btn active" id="rail-minimal-btn" onclick="togglePreviewMinimalist()" title="Toggle Minimalist / Full Studio Chrome (Ctrl+Shift+M)">◌</button>
                 </nav>
 
-                <!-- 2. Collapsible Project Binder Sidebar -->
+                <!-- 2. Collapsible Project Binder & Physical Project Files Sidebar -->
                 <aside class="desktop-binder-panel" id="desktop-binder-panel" aria-label="Project Binder">
-                    <div class="binder-panel-header">
-                        <div class="binder-title-row">
-                            <span>PROJECT BINDER</span>
-                            <button type="button" class="zoom-pill-btn minimal-chrome-only" onclick="openWebCommandPalette()" title="Binder Actions & Quick Jump">+ ▾</button>
-                        </div>
-                        <div class="full-chrome-only" style="display:flex; gap:4px; flex-wrap:wrap;">
-                            <button type="button" class="studio-io-btn" style="padding:2px 6px; min-height:24px;" onclick="selectBinderPreviewDoc('ch1')">+ Doc</button>
-                            <button type="button" class="studio-io-btn" style="padding:2px 6px; min-height:24px;" onclick="showStudioTab('chapters')">+ Folder</button>
-                            <button type="button" class="studio-io-btn" style="padding:2px 6px; min-height:24px;" onclick="showStudioTab('corkboard')">Cards</button>
-                        </div>
-                        <input type="text" id="preview-binder-filter" class="binder-filter-input" placeholder="Filter binder..." data-i18n-placeholder="filter_binder" oninput="filterPreviewBinder(this.value)">
-                        <select class="binder-filter-input full-chrome-only" aria-label="Smart Collections" onchange="filterPreviewBinder(this.value === 'all' ? '' : this.value)">
-                            <option value="all">Collection: All Documents</option>
-                            <option value="chapter">Smart: Manuscript Chapters</option>
-                            <option value="research">Smart: Research &amp; Data</option>
-                        </select>
+                    <!-- Wave M2: Segmented Sidebar Switcher ("Binder" | "Project Files") -->
+                    <div class="m2-sidebar-switcher" id="m2-sidebar-switcher" role="tablist" aria-label="Sidebar View Switcher">
+                        <button type="button" class="m2-switcher-btn active" id="m2-mode-btn-binder" role="tab" aria-selected="true" data-sidebar-mode="binder" onclick="setSidebarExplorerMode('binder')" data-i18n="m2_tab_binder">Binder</button>
+                        <button type="button" class="m2-switcher-btn" id="m2-mode-btn-files" role="tab" aria-selected="false" data-sidebar-mode="files" onclick="setSidebarExplorerMode('files')" data-i18n="m2_tab_project_files">Project Files</button>
                     </div>
-                    <div class="binder-tree-list" id="preview-binder-tree">
-                        <div class="binder-folder-lbl">Manuscript</div>
-                        <button type="button" class="binder-node-btn active" data-doc="ch1" data-keywords="chapter 1 geneva anomaly manuscript" onclick="selectBinderPreviewDoc('ch1')"><span>Ch 1: Geneva Anomaly</span><span style="font-size:0.68rem; color:var(--text-muted);">Synced</span></button>
-                        <button type="button" class="binder-node-btn" data-doc="ch2" data-keywords="chapter 2 severed line blackout manuscript" onclick="selectBinderPreviewDoc('ch2')"><span>Ch 2: Severed Line</span><span style="font-size:0.68rem; color:var(--text-muted);">Draft</span></button>
-                        <button type="button" class="binder-node-btn" data-doc="ch3" data-keywords="chapter 3 dimensional resonance results manuscript" onclick="selectBinderPreviewDoc('ch3')"><span>Ch 3: Resonance</span><span style="font-size:0.68rem; color:var(--text-muted);">Review</span></button>
-                        <div class="binder-folder-lbl">Research &amp; Data</div>
-                        <button type="button" class="binder-node-btn" data-doc="notes" data-keywords="research literature notes citations" onclick="selectBinderPreviewDoc('notes')"><span>Literature Notes</span><span style="font-size:0.68rem; color:var(--text-muted);">Refs</span></button>
-                        <button type="button" class="binder-node-btn" data-doc="data" data-keywords="research telemetry csv dataset tableau" onclick="showStudioTab('datastudio')"><span>Telemetry.csv</span><span style="font-size:0.68rem; color:var(--text-muted);">Data</span></button>
+
+                    <!-- Mode A: Existing Project Binder (100% preserved IDs, buttons & functions) -->
+                    <div class="m2-binder-pane" id="m2-binder-pane">
+                        <div class="binder-panel-header">
+                            <div class="binder-title-row">
+                                <span>PROJECT BINDER</span>
+                                <button type="button" class="zoom-pill-btn minimal-chrome-only" onclick="openWebCommandPalette()" title="Binder Actions & Quick Jump">+ ▾</button>
+                            </div>
+                            <div class="full-chrome-only" style="display:flex; gap:4px; flex-wrap:wrap;">
+                                <button type="button" class="studio-io-btn" style="padding:2px 6px; min-height:24px;" onclick="selectBinderPreviewDoc('ch1')">+ Doc</button>
+                                <button type="button" class="studio-io-btn" style="padding:2px 6px; min-height:24px;" onclick="showStudioTab('chapters')">+ Folder</button>
+                                <button type="button" class="studio-io-btn" style="padding:2px 6px; min-height:24px;" onclick="showStudioTab('corkboard')">Cards</button>
+                            </div>
+                            <input type="text" id="preview-binder-filter" class="binder-filter-input" placeholder="Filter binder..." data-i18n-placeholder="filter_binder" oninput="filterPreviewBinder(this.value)">
+                            <select class="binder-filter-input full-chrome-only" aria-label="Smart Collections" onchange="filterPreviewBinder(this.value === 'all' ? '' : this.value)">
+                                <option value="all">Collection: All Documents</option>
+                                <option value="chapter">Smart: Manuscript Chapters</option>
+                                <option value="research">Smart: Research &amp; Data</option>
+                            </select>
+                        </div>
+                        <div class="binder-tree-list" id="preview-binder-tree">
+                            <div class="binder-folder-lbl">Manuscript</div>
+                            <button type="button" class="binder-node-btn active" data-doc="ch1" data-keywords="chapter 1 geneva anomaly manuscript" onclick="selectBinderPreviewDoc('ch1')"><span>Ch 1: Geneva Anomaly</span><span style="font-size:0.68rem; color:var(--text-muted);">Synced</span></button>
+                            <button type="button" class="binder-node-btn" data-doc="ch2" data-keywords="chapter 2 severed line blackout manuscript" onclick="selectBinderPreviewDoc('ch2')"><span>Ch 2: Severed Line</span><span style="font-size:0.68rem; color:var(--text-muted);">Draft</span></button>
+                            <button type="button" class="binder-node-btn" data-doc="ch3" data-keywords="chapter 3 dimensional resonance results manuscript" onclick="selectBinderPreviewDoc('ch3')"><span>Ch 3: Resonance</span><span style="font-size:0.68rem; color:var(--text-muted);">Review</span></button>
+                            <div class="binder-folder-lbl">Research &amp; Data</div>
+                            <button type="button" class="binder-node-btn" data-doc="notes" data-keywords="research literature notes citations" onclick="selectBinderPreviewDoc('notes')"><span>Literature Notes</span><span style="font-size:0.68rem; color:var(--text-muted);">Refs</span></button>
+                            <button type="button" class="binder-node-btn" data-doc="data" data-keywords="research telemetry csv dataset tableau" onclick="showStudioTab('datastudio')"><span>Telemetry.csv</span><span style="font-size:0.68rem; color:var(--text-muted);">Data</span></button>
+                        </div>
+                    </div>
+
+                    <!-- Mode B: Wave M2 Physical Project Files & Nested Directory Tree -->
+                    <div class="m2-files-pane" id="m2-project-files-pane" hidden>
+                        <div class="m2-explorer-header">
+                            <div class="m2-explorer-title-row">
+                                <span class="m2-explorer-heading" data-i18n="m2_explorer_heading">PROJECT FILES</span>
+                                <span class="m2-explorer-count" id="m2-explorer-count-badge">7 dirs · 15 files</span>
+                            </div>
+                            <div class="m2-explorer-toolbar" role="toolbar" aria-label="Project File Actions">
+                                <button type="button" class="m2-tool-btn" id="m2-btn-new-file" onclick="promptCreateProjectFile()" title="Create new file (supports nested paths like chapters/ch4_discussion.tex)" data-i18n="m2_btn_new_file">+ File</button>
+                                <button type="button" class="m2-tool-btn" id="m2-btn-new-dir" onclick="promptCreateProjectDir()" title="Create new nested directory" data-i18n="m2_btn_new_dir">+ Dir</button>
+                                <button type="button" class="m2-tool-btn m2-tool-btn-icon" id="m2-btn-toggle-collapse" onclick="toggleAllProjectDirs()" title="Collapse / Expand All" aria-label="Collapse or expand all folders" data-i18n-title="m2_btn_toggle_collapse">↕</button>
+                                <button type="button" class="m2-tool-btn m2-tool-btn-accent" id="m2-btn-open-folder" onclick="openLocalProjectFolder()" title="Open local folder via File System Access API" data-i18n="m2_btn_open_folder">📂 Open Folder</button>
+                            </div>
+                            <div class="m2-inline-create-bar" id="m2-inline-create-bar" hidden>
+                                <input type="text" class="binder-filter-input m2-create-input" id="m2-inline-create-input" autocomplete="off" spellcheck="false" placeholder="chapters/ch4_discussion.tex" onkeydown="handleProjectExplorerCreateKey(event)">
+                                <div class="m2-inline-create-actions">
+                                    <button type="button" class="m2-tool-btn m2-tool-btn-accent" id="m2-inline-create-confirm" onclick="confirmInlineProjectCreate()" data-i18n="m2_btn_create">Create</button>
+                                    <button type="button" class="m2-tool-btn" id="m2-inline-create-cancel" onclick="cancelInlineProjectCreate()" data-i18n="m2_btn_cancel">Cancel</button>
+                                </div>
+                                <div class="m2-inline-create-error" id="m2-inline-create-error" role="alert" hidden></div>
+                            </div>
+                            <input type="text" id="m2-explorer-search" class="binder-filter-input m2-search-input" placeholder="Search project files..." data-i18n-placeholder="m2_search_placeholder" oninput="filterProjectFilesTree(this.value)">
+                            <div class="m2-explorer-source-bar" id="m2-explorer-source-bar">
+                                <span class="m2-source-dot" aria-hidden="true"></span>
+                                <span class="m2-source-label" id="m2-explorer-root-label" data-i18n="m2_root_virtual">Virtual Project (LocalStorage)</span>
+                            </div>
+                        </div>
+                        <div class="m2-tree-scroll" id="m2-project-files-tree" role="tree" aria-label="Project Files Directory Tree"></div>
                     </div>
                 </aside>
 
@@ -5154,7 +5196,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 67 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 71 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -5398,6 +5440,22 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div class="test-item-row" id="test-row-67">
                     <span>test_waveL_docx_ooxml_hyperlinks_rels_bookmarks_and_odt_xlink (Client-side .docx &lt;w:hyperlink r:id/w:anchor&gt;, document.xml.rels TargetMode=External, &lt;w:bookmarkStart&gt; &amp; .odt &lt;text:a xlink:href&gt;/&lt;text:bookmark&gt;)</span>
                     <span class="test-status-badge status-pending" id="badge-67">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-68">
+                    <span>test_waveM2_project_explorer_nested_tree_and_switcher (Segmented Binder | Project Files switcher, collapsible 7-dir / 15-file nested directory tree &amp; #preview-binder-tree parity)</span>
+                    <span class="test-status-badge status-pending" id="badge-68">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-69">
+                    <span>test_waveM2_project_explorer_search_create_and_traversal_guard (Recursive search filter, nested + File / + Dir creation &amp; strict ../ / absolute / encoded path traversal rejection)</span>
+                    <span class="test-status-badge status-pending" id="badge-69">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-70">
+                    <span>test_waveM2_project_explorer_click_routing_persistence_and_xss (Click-to-open .tex/.md/.docx/.csv/.sql/.bib/.mmd/.svg tab routing, localStorage edit persistence &amp; XSS filename escaping)</span>
+                    <span class="test-status-badge status-pending" id="badge-70">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-71">
+                    <span>test_waveM2_project_explorer_6locale_i18n_rtl_and_folder_fallback (6-locale en/es/fr/de/ar/he + RTL explorer translations &amp; offline File System Access API folder fallback)</span>
+                    <span class="test-status-badge status-pending" id="badge-71">PENDING</span>
                 </div>
             </div>
         </div>
@@ -14829,6 +14887,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
 /* {{WAVE_K_TEST_DEFS}} */
 /* {{WAVE_I_TEST_DEFS}} */
 /* {{WAVE_L_TEST_DEFS}} */
+/* {{WAVE_M2_TEST_DEFS}} */
             ];
 
             testDefinitions.forEach(t => {
@@ -21411,11 +21470,13 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof renderZoteroStudio === "function") renderZoteroStudio();
             if (typeof initWaveKStudio === "function") initWaveKStudio();
             if (typeof initWaveIUx === "function") initWaveIUx();
+            if (typeof initWaveM2Explorer === "function") initWaveM2Explorer();
         });
 
 /* {{WAVE_K_JS}} */
 /* {{WAVE_I_JS}} */
 /* {{WAVE_L_JS}} */
+/* {{WAVE_M2_JS}} */
     </script>
 </body>
 </html>

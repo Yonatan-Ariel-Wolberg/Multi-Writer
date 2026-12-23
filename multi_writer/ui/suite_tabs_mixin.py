@@ -33,8 +33,10 @@ Key Invariants & Design Notes:
 
 from __future__ import annotations
 
+import functools
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..core.logging_utils import get_logger, log_suppressed
@@ -1021,10 +1023,378 @@ class SuiteTabsMixin:
             self._tab_to_workspace[id(self.notebook_studio_tab)] = "notebook"
             self._tab_to_workspace[id(self.git_collab_panel)] = "git"
 
+        self._init_project_file_explorer()
         self._init_focus_preset_selector()
         self._init_compact_language_selector()
         self._apply_saved_locale_if_non_english()
         self._apply_window_accessibility_pass()
+
+    def _init_project_file_explorer(self) -> None:
+        """Mount the Overleaf / VS Code-style Physical Project Files Explorer on the left dock area."""
+        self.project_explorer_dock: Any = None
+        self.project_file_explorer: Any = None
+        self.project_explorer_visible: bool = True
+        self._explorer_root_dir: Optional[str] = None
+        self._last_explorer_opened_file: Optional[str] = None
+        self._last_explorer_route: Optional[str] = None
+        self._last_preview_asset_path: Optional[str] = None
+
+        proj_root = getattr(getattr(self, "project", None), "root_dir", None)
+        initial_root = proj_root if (proj_root and os.path.isdir(str(proj_root))) else None
+
+        try:
+            from .project_file_explorer import ProjectFileExplorerDock
+
+            self.project_explorer_dock = ProjectFileExplorerDock(
+                project_root=initial_root,
+                parent=self,
+            )
+            self.project_file_explorer = getattr(
+                self.project_explorer_dock, "explorer", self.project_explorer_dock
+            )
+        except Exception as exc:
+            log_suppressed(_logger, "ProjectFileExplorerDock unavailable; mounting headless stub", exc)
+            self.project_explorer_dock = _HeadlessStubWidget(self)
+            self.project_file_explorer = self.project_explorer_dock
+
+        if hasattr(self, "addDockWidget") and hasattr(Qt, "DockWidgetArea"):
+            try:
+                self.addDockWidget(
+                    Qt.DockWidgetArea.LeftDockWidgetArea,
+                    self.project_explorer_dock,
+                )
+            except Exception as exc:
+                log_suppressed(_logger, "Failed adding ProjectFileExplorerDock to left dock area", exc)
+
+        if hasattr(self.project_explorer_dock, "file_activated"):
+            try:
+                self.project_explorer_dock.file_activated.connect(
+                    self._on_project_explorer_file_activated
+                )
+            except Exception as exc:
+                log_suppressed(_logger, "Failed connecting project_explorer_dock.file_activated", exc)
+
+        if hasattr(self.project_explorer_dock, "project_root_changed"):
+            try:
+                self.project_explorer_dock.project_root_changed.connect(
+                    self._on_project_explorer_root_changed
+                )
+            except Exception as exc:
+                log_suppressed(_logger, "Failed connecting project_explorer_dock.project_root_changed", exc)
+
+        if hasattr(self.project_explorer_dock, "status_message"):
+            try:
+                self.project_explorer_dock.status_message.connect(self._on_suite_status_message)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed connecting project_explorer_dock.status_message", exc)
+
+        if hasattr(self.project_explorer_dock, "visibilityChanged"):
+            try:
+                self.project_explorer_dock.visibilityChanged.connect(
+                    self._on_project_explorer_visibility_changed
+                )
+            except Exception as exc:
+                log_suppressed(_logger, "Failed connecting project_explorer_dock.visibilityChanged", exc)
+
+        # Sync explorer root automatically when MainWindow opens or creates a project (zero edits to main_window.py)
+        if not getattr(self, "_explorer_project_hooks_installed", False):
+            self._explorer_project_hooks_installed = True
+            for hook_name in ("open_project", "create_new_project"):
+                orig_fn = getattr(self, hook_name, None)
+                if callable(orig_fn):
+                    def _wrap_project_lifecycle(fn: Any) -> Any:
+                        @functools.wraps(fn)
+                        def _wrapped(*args: Any, **kwargs: Any) -> Any:
+                            ok = fn(*args, **kwargs)
+                            if ok:
+                                self.sync_project_explorer_root()
+                            return ok
+                        return _wrapped
+
+                    try:
+                        setattr(self, hook_name, _wrap_project_lifecycle(orig_fn))
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Failed binding project explorer hook on {hook_name}", exc)
+
+    def _on_project_explorer_visibility_changed(self, visible: bool) -> None:
+        self.project_explorer_visible = bool(visible)
+        act = getattr(self, "act_toggle_project_explorer", None)
+        if act is not None and hasattr(act, "setChecked"):
+            try:
+                act.setChecked(bool(visible))
+            except Exception as exc:
+                log_suppressed(_logger, "Failed syncing act_toggle_project_explorer state", exc)
+
+    def toggle_project_explorer(self, visible: Optional[bool] = None) -> bool:
+        """Toggle or explicitly set visibility of the left Project Files Explorer dock."""
+        dock = getattr(self, "project_explorer_dock", None)
+        if dock is None:
+            return False
+        currently_shown = (
+            not bool(dock.isHidden())
+            if hasattr(dock, "isHidden")
+            else bool(getattr(self, "project_explorer_visible", True))
+        )
+        target = (not currently_shown) if visible is None else bool(visible)
+        try:
+            dock.setVisible(target)
+            if target and hasattr(dock, "raise_"):
+                dock.raise_()
+        except Exception as exc:
+            log_suppressed(_logger, "Failed toggling ProjectFileExplorerDock visibility", exc)
+        self.project_explorer_visible = target
+        act = getattr(self, "act_toggle_project_explorer", None)
+        if act is not None and hasattr(act, "setChecked"):
+            try:
+                act.setChecked(target)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed updating act_toggle_project_explorer check state", exc)
+        return target
+
+    def sync_project_explorer_root(self, root_dir: Optional[str] = None) -> Optional[str]:
+        """Synchronize the Project File Explorer dock root with the active project or specified folder."""
+        dock = getattr(self, "project_explorer_dock", None)
+        target = root_dir or getattr(getattr(self, "project", None), "root_dir", None)
+        if dock is None or not target or not os.path.isdir(str(target)):
+            return None
+        if not hasattr(dock, "set_project_root"):
+            return None
+        try:
+            resolved = dock.set_project_root(target)
+            resolved_str = str(resolved)
+            self._explorer_root_dir = resolved_str
+            return resolved_str
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed syncing ProjectFileExplorerDock root to {target!r}", exc)
+            return None
+
+    def _on_project_explorer_root_changed(self, root_path: str) -> None:
+        """Propagate explorer root changes cleanly to TeX, Markdown, and Git views."""
+        if not root_path or not os.path.isdir(str(root_path)):
+            return
+        self._explorer_root_dir = str(root_path)
+        latex_tab = getattr(self, "latex_editor_tab", None)
+        if latex_tab is not None and hasattr(latex_tab, "set_project_dir"):
+            try:
+                if getattr(latex_tab, "_project_dir", None) != os.path.abspath(str(root_path)):
+                    latex_tab.set_project_dir(str(root_path))
+            except Exception as exc:
+                log_suppressed(_logger, "Failed syncing explorer root to latex_editor_tab", exc)
+        git_panel = getattr(self, "git_collab_panel", None)
+        if git_panel is not None and hasattr(git_panel, "set_repo_path"):
+            try:
+                if getattr(git_panel, "repo_path", None) != os.path.realpath(os.path.abspath(str(root_path))):
+                    git_panel.set_repo_path(str(root_path))
+            except Exception as exc:
+                log_suppressed(_logger, "Failed syncing explorer root to git_collab_panel", exc)
+
+    def _activate_suite_workspace_tab(self, workspace_key: str, widget: Any) -> None:
+        """Safely switch to a studio workspace tab without crashing on missing optional editors."""
+        if widget is None:
+            return
+        if hasattr(self, "set_workspace") and hasattr(self, "_workspace_tabs") and workspace_key in self._workspace_tabs:
+            try:
+                self.set_workspace(workspace_key, target_widget=widget)
+                return
+            except Exception as exc:
+                log_suppressed(_logger, f"set_workspace({workspace_key!r}) failed while opening explorer file", exc)
+        tabs = getattr(self, "tabs", None)
+        if tabs is not None and hasattr(tabs, "setCurrentWidget"):
+            try:
+                tabs.setCurrentWidget(widget)
+            except Exception as exc:
+                log_suppressed(_logger, "tabs.setCurrentWidget() failed while opening explorer file", exc)
+
+    def _set_editor_text_safely(self, editor: Any, content: str) -> bool:
+        """Load text into an editor while guarding against overwriting active Scrivener binder items."""
+        if editor is None or not hasattr(editor, "set_text"):
+            return False
+        prev_sync = getattr(self, "_syncing_document_views", False)
+        self._syncing_document_views = True
+        try:
+            editor.set_text(content)
+            return True
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed setting text on {type(editor).__name__}", exc)
+            return False
+        finally:
+            self._syncing_document_views = prev_sync
+
+    def _on_project_explorer_file_activated(self, file_path: str) -> Dict[str, Any]:
+        """Route a double-clicked/activated physical file into the appropriate Multi-Writer studio/editor."""
+        from .project_file_explorer import is_within_root, route_for_extension
+
+        if not file_path:
+            return {"ok": False, "path": "", "route": "unknown", "target": ""}
+
+        path_obj = Path(file_path).resolve(strict=False)
+        if not path_obj.is_file():
+            self._on_suite_status_message(f"File not found: {path_obj.name}")
+            return {"ok": False, "path": str(path_obj), "route": "unknown", "target": ""}
+
+        dock = getattr(self, "project_explorer_dock", None)
+        active_root = dock.project_root() if (dock is not None and callable(getattr(dock, "project_root", None))) else None
+        if active_root is not None and not is_within_root(active_root, path_obj):
+            _logger.warning("Blocked opening explorer file outside active root: %s", path_obj)
+            return {"ok": False, "path": str(path_obj), "route": "blocked", "target": ""}
+
+        # Sync explorer root to file's parent directory if explorer had no root yet
+        if active_root is None and dock is not None and hasattr(dock, "set_project_root"):
+            try:
+                dock.set_project_root(path_obj.parent)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed syncing explorer root from activated file parent", exc)
+
+        route = route_for_extension(path_obj)
+        ext = path_obj.suffix.lower()
+        self._last_explorer_opened_file = str(path_obj)
+        self._last_explorer_route = route
+        target_name = ""
+
+        if route == "latex":
+            latex_tab = getattr(self, "latex_editor_tab", None)
+            if latex_tab is not None:
+                try:
+                    content = path_obj.read_text(encoding="utf-8", errors="replace")
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed reading LaTeX file {str(path_obj)!r}", exc)
+                    return {"ok": False, "path": str(path_obj), "route": route, "target": ""}
+                self._activate_suite_workspace_tab("write", latex_tab)
+                self._set_editor_text_safely(latex_tab, content)
+                if active_root is not None and hasattr(latex_tab, "_current_file_rel_path"):
+                    try:
+                        latex_tab._current_file_rel_path = path_obj.relative_to(active_root).as_posix()
+                    except ValueError as exc:
+                        log_suppressed(_logger, "Could not set relative path on latex_editor_tab", exc)
+                target_name = "latex_editor_tab"
+                self._on_suite_status_message(f"Opened LaTeX file: {path_obj.name}")
+
+        elif route in ("markdown", "code", "unknown"):
+            ed_tab = getattr(self, "editor_tab", None)
+            if ed_tab is not None:
+                try:
+                    content = path_obj.read_text(encoding="utf-8", errors="replace")
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed reading text/code file {str(path_obj)!r}", exc)
+                    return {"ok": False, "path": str(path_obj), "route": route, "target": ""}
+                self._activate_suite_workspace_tab("write", ed_tab)
+                self._set_editor_text_safely(ed_tab, content)
+                target_name = "editor_tab"
+                label = "Code" if route == "code" else "Markdown"
+                self._on_suite_status_message(f"Opened {label} file: {path_obj.name}")
+
+        elif route == "word":
+            docx_tab = getattr(self, "docx_tab", None)
+            if docx_tab is not None:
+                self._activate_suite_workspace_tab("write", docx_tab)
+                target_name = "docx_tab"
+                if ext == ".docx" and hasattr(docx_tab, "import_docx"):
+                    try:
+                        docx_tab.import_docx(str(path_obj), preserve_redlines=True)
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Failed importing DOCX {str(path_obj)!r} into DocxEditorTab", exc)
+                elif ext in (".odt", ".rtf"):
+                    try:
+                        text = path_obj.read_text(encoding="utf-8", errors="replace")
+                        self._set_editor_text_safely(docx_tab, text)
+                    except OSError as exc:
+                        log_suppressed(_logger, f"Failed reading Word/ODT/RTF file {str(path_obj)!r}", exc)
+                self._on_suite_status_message(f"Opened Word document: {path_obj.name}")
+
+        elif route == "datastudio":
+            ds_tab = getattr(self, "data_studio_tab", None)
+            if ds_tab is not None:
+                self._activate_suite_workspace_tab("data", ds_tab)
+                target_name = "data_studio_tab"
+                if hasattr(ds_tab, "load_file"):
+                    try:
+                        ds_tab.load_file(str(path_obj))
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Failed loading dataset {str(path_obj)!r} in Data Studio", exc)
+                self._on_suite_status_message(f"Opened dataset in Data Studio: {path_obj.name}")
+
+        elif route == "sql":
+            sql_panel = self.open_sql_studio()
+            target_name = "sql_studio"
+            if sql_panel is not None:
+                if ext == ".sql":
+                    try:
+                        sql_text = path_obj.read_text(encoding="utf-8", errors="replace")
+                        sql_editor = getattr(sql_panel, "sql_editor", None)
+                        if sql_editor is not None and hasattr(sql_editor, "setPlainText"):
+                            sql_editor.setPlainText(sql_text)
+                    except OSError as exc:
+                        log_suppressed(_logger, f"Failed reading SQL script {str(path_obj)!r}", exc)
+                elif ext in (".sqlite", ".sqlite3", ".db") and hasattr(sql_panel, "attach_sqlite_db"):
+                    try:
+                        sql_panel.attach_sqlite_db(str(path_obj), read_only=True)
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Failed attaching SQLite database {str(path_obj)!r}", exc)
+            self._on_suite_status_message(f"Opened SQL file: {path_obj.name}")
+
+        elif route == "references":
+            ref_tab = getattr(self, "ref_tab", None)
+            if ref_tab is not None:
+                self._activate_suite_workspace_tab("cite", ref_tab)
+                target_name = "ref_tab"
+            ref_mgr = getattr(self, "ref_manager", None)
+            if ref_mgr is not None:
+                try:
+                    if ext == ".bib" and hasattr(ref_mgr, "import_bibtex"):
+                        ref_mgr.import_bibtex(str(path_obj))
+                    elif ext == ".ris" and hasattr(ref_mgr, "import_ris"):
+                        ref_mgr.import_ris(str(path_obj))
+                    elif ext == ".csl" and hasattr(ref_mgr, "import_csl_json"):
+                        ref_mgr.import_csl_json(str(path_obj))
+                    if ref_tab is not None and hasattr(ref_tab, "_refresh_table"):
+                        ref_tab._refresh_table()
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed importing reference file {str(path_obj)!r}", exc)
+            self._on_suite_status_message(f"Opened references file: {path_obj.name}")
+
+        elif route == "notebook":
+            nb_tab = self.open_notebook_studio()
+            target_name = "notebook_studio_tab"
+            if nb_tab is not None and hasattr(nb_tab, "load_ipynb"):
+                try:
+                    nb_tab.load_ipynb(str(path_obj))
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed loading notebook {str(path_obj)!r}", exc)
+            self._on_suite_status_message(f"Opened Notebook: {path_obj.name}")
+
+        elif route == "preview":
+            self._last_preview_asset_path = str(path_obj)
+            ed_tab = getattr(self, "editor_tab", None)
+            if ext == ".mmd" and ed_tab is not None:
+                try:
+                    mmd_src = path_obj.read_text(encoding="utf-8", errors="replace")
+                    fenced = mmd_src if "```mermaid" in mmd_src else f"```mermaid\n{mmd_src.rstrip()}\n```\n"
+                    self._activate_suite_workspace_tab("write", ed_tab)
+                    self._set_editor_text_safely(ed_tab, fenced)
+                    target_name = "editor_tab"
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed reading Mermaid diagram {str(path_obj)!r}", exc)
+            elif ext == ".svg" and ed_tab is not None:
+                try:
+                    svg_src = path_obj.read_text(encoding="utf-8", errors="replace")
+                    self._activate_suite_workspace_tab("write", ed_tab)
+                    self._set_editor_text_safely(ed_tab, svg_src)
+                    target_name = "editor_tab"
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed reading SVG file {str(path_obj)!r}", exc)
+            else:
+                shelf = getattr(self, "asset_shelf", None)
+                if shelf is not None and hasattr(shelf, "raise_"):
+                    try:
+                        shelf.raise_()
+                    except Exception as exc:
+                        log_suppressed(_logger, "Failed raising asset_shelf for image preview", exc)
+                target_name = "preview"
+            self._on_suite_status_message(f"Previewing asset: {path_obj.name}")
+
+        return {"ok": True, "path": str(path_obj), "route": route, "target": target_name}
+
+    open_file_from_explorer = _on_project_explorer_file_activated
 
     def _init_focus_preset_selector(self) -> None:
         """Mount a compact Focus Preset pill selector in the status bar without disrupting startup tabs."""
@@ -1327,11 +1697,11 @@ class SuiteTabsMixin:
     # ------------------------------------------------------------------
 
     def _apply_suite_tabs_theme(self) -> None:
-        """Propagate canonical theme name (`'light' | 'dark' | 'sepia'`) to Wave F & Wave H studio tabs."""
+        """Propagate canonical theme name (`'light' | 'dark' | 'sepia'`) to Wave F, Wave H & Wave M2 panels."""
         mode = str(getattr(self, "theme_mode", "light") or "light").strip().lower()
         if mode not in ("light", "dark", "sepia"):
             mode = "dark" if getattr(self, "is_dark_theme", False) else "light"
-        for attr in ("slide_studio_tab", "notebook_studio_tab", "git_collab_panel"):
+        for attr in ("slide_studio_tab", "notebook_studio_tab", "git_collab_panel", "project_explorer_dock"):
             widget = getattr(self, attr, None)
             if widget is None or not hasattr(widget, "apply_theme"):
                 continue
@@ -1344,6 +1714,17 @@ class SuiteTabsMixin:
                     log_suppressed(_logger, f"Failed applying theme '{mode}' to {attr}", exc)
             except Exception as exc:
                 log_suppressed(_logger, f"Failed applying theme '{mode}' to {attr}", exc)
+
+        # Ensure explorer root stays synced once project is initialized
+        dock = getattr(self, "project_explorer_dock", None)
+        proj_root = getattr(getattr(self, "project", None), "root_dir", None)
+        if (
+            dock is not None
+            and proj_root
+            and callable(getattr(dock, "project_root", None))
+            and dock.project_root() is None
+        ):
+            self.sync_project_explorer_root(proj_root)
 
     def _shutdown_suite_tabs(self) -> None:
         """Gracefully shut down Notebook kernels, Slide Studio, and Wave H LAN sync server on `closeEvent`."""
@@ -1572,6 +1953,14 @@ class SuiteTabsMixin:
                 "callback": lambda: self.export_support_diagnostics(),
             },
             # Wave I UX Polish: Focus Presets, Welcome Hub & Keyboard Shortcut Cheat-Sheet
+            {
+                "id": "view:project_file_explorer",
+                "category": "View",
+                "label": "Toggle Project Files Explorer",
+                "shortcut": "Ctrl+Shift+E",
+                "keywords": "project files explorer directory tree folder overleaf vscode sidebar",
+                "callback": lambda: self.toggle_project_explorer(),
+            },
             {
                 "id": "view:welcome_hub",
                 "category": "View",
@@ -1898,6 +2287,15 @@ class SuiteTabsMixin:
             )
             preset_submenu.addAction(act_p)
             self._focus_preset_actions[preset.id] = act_p
+
+        act_explorer = QAction("Toggle Project Files Explorer", self)
+        act_explorer.setCheckable(True)
+        act_explorer.setChecked(bool(getattr(self, "project_explorer_visible", True)))
+        act_explorer.setShortcut(QKeySequence("Ctrl+Shift+E"))
+        act_explorer.setToolTip("Show or hide the Project Files directory tree side panel (Ctrl+Shift+E)")
+        act_explorer.triggered.connect(lambda _c=False: self.toggle_project_explorer())
+        menu_view.addAction(act_explorer)
+        self.act_toggle_project_explorer = act_explorer
 
         act_welcome = QAction("Quick-Start Welcome Hub...", self)
         act_welcome.setShortcut(QKeySequence("Ctrl+Shift+W"))
@@ -2842,14 +3240,24 @@ class SuiteTabsMixin:
 
         if not retranslated:
             self._fallback_retranslate_menus_and_tabs(resolved)
-            git_panel = getattr(self, "git_collab_panel", None)
-            if git_panel is not None:
-                apply_qt_layout_direction(git_panel, resolved)
-                if hasattr(git_panel, "retranslate_ui"):
+            for panel_attr in ("git_collab_panel", "project_explorer_dock"):
+                panel_obj = getattr(self, panel_attr, None)
+                if panel_obj is not None:
+                    apply_qt_layout_direction(panel_obj, resolved)
+                    if hasattr(panel_obj, "retranslate_ui"):
+                        try:
+                            panel_obj.retranslate_ui()
+                        except Exception as exc:
+                            log_suppressed(_logger, f"Failed retranslating {panel_attr}", exc)
+        else:
+            explorer_dock = getattr(self, "project_explorer_dock", None)
+            if explorer_dock is not None:
+                apply_qt_layout_direction(explorer_dock, resolved)
+                if hasattr(explorer_dock, "retranslate_ui"):
                     try:
-                        git_panel.retranslate_ui()
+                        explorer_dock.retranslate_ui(resolved)
                     except Exception as exc:
-                        log_suppressed(_logger, "Failed retranslating GitCollabPanel", exc)
+                        log_suppressed(_logger, "Failed retranslating project_explorer_dock", exc)
 
         # Keep compact status-bar language selector synchronized
         lang_combo = getattr(self, "suite_lang_combo", None)

@@ -286,7 +286,8 @@ jobs:
             tests/test_waveK_slides_dbg_etl_ops.py \
             tests/test_waveK_i18n_live.py \
             tests/test_waveI_ux_polish.py \
-            tests/test_waveL_hyperlinks_hyperref.py -v
+            tests/test_waveL_hyperlinks_hyperref.py \
+            tests/test_waveM2_project_explorer.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -333,7 +334,8 @@ jobs:
             tests/test_waveK_slides_dbg_etl_ops.py \
             tests/test_waveK_i18n_live.py \
             tests/test_waveI_ux_polish.py \
-            tests/test_waveL_hyperlinks_hyperref.py; do
+            tests/test_waveL_hyperlinks_hyperref.py \
+            tests/test_waveM2_project_explorer.py; do
             echo "=== Standalone PySide6 isolation run: $f ==="
             xvfb-run -a python -m unittest "$f" -v || exit 1
           done

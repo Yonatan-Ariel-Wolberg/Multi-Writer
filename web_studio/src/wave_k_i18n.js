@@ -235,7 +235,26 @@
             ["wi_preset_desc_novel", "Scrivenings, Corkboard, Plottr Timeline, Snowflake & Diff", "Escenas, Tablero de notas, Plottr, Copo de nieve y Diff", "Scènes, Tableau liège, Plottr, Flocon & Diff", "Szenen, Pinnwand, Plottr-Zeitachse, Schneeflocke & Diff", "الفصول ولوحة البطاقات وPlottr وندفة الثلج والمقارنة", "סצנות, לוח שעם, ציר זמן Plottr, פתית שלג והשוואה"],
             ["wi_preset_desc_data", "Data Studio, SQL, Notebook (.ipynb), KNIME & Assets", "Datos, SQL, Cuaderno (.ipynb), KNIME y Recursos", "Données, SQL, Carnet (.ipynb), KNIME & Ressources", "Datenstudio, SQL, Notizbuch (.ipynb), KNIME & Assets", "استوديو البيانات وSQL ودفتر الكود وKNIME والأصول", "סטודיו נתונים, SQL, מחברת (.ipynb), KNIME ונכסים"],
             ["wi_preset_desc_office", "Word (.docx), Slides (.pptx), Data Studio, Markdown & Diff", "Word (.docx), Diapositivas (.pptx), Datos, Markdown y Diff", "Word (.docx), Diapositives (.pptx), Données, Markdown & Diff", "Word (.docx), Folien (.pptx), Datenstudio, Markdown & Diff", "وورد (.docx) والشرائح (.pptx) والبيانات وماركداون والمقارنة", "Word (.docx), שקופיות (.pptx), נתונים, Markdown והשוואה"],
-            ["wi_preset_desc_full", "All 14 integrated writing, planning, data & review modules", "Los 14 módulos integrados de escritura, diseño, datos y revisión", "Les 14 modules intégrés d'écriture, planification, données et révision", "Alle 14 integrierten Schreib-, Planungs-, Daten- & Review-Module", "جميع الوحدات الـ14 المتكاملة للكتابة والتخطيط والبيانات والمراجعة", "כל 14 המודולים המשולבים לכתיבה, תכנון, נתונים וסקירה"]
+            ["wi_preset_desc_full", "All 14 integrated writing, planning, data & review modules", "Los 14 módulos integrados de escritura, diseño, datos y revisión", "Les 14 modules intégrés d'écriture, planification, données et révision", "Alle 14 integrierten Schreib-, Planungs-, Daten- & Review-Module", "جميع الوحدات الـ14 المتكاملة للكتابة والتخطيط والبيانات والمراجعة", "כל 14 המודולים המשולבים לכתיבה, תכנון, נתונים וסקירה"],
+
+            // Wave M2: Overleaf / VS Code-Style Physical Project Files & Nested Directory Tree Explorer
+            ["m2_tab_binder", "Binder", "Archivador", "Classeur", "Mappe", "المجلد", "קלסר"],
+            ["m2_tab_project_files", "Project Files", "Archivos del proyecto", "Fichiers du projet", "Projektdateien", "ملفات المشروع", "קובצי הפרויקט"],
+            ["m2_topbar_files", "🗂 Project Files", "🗂 Archivos del proyecto", "🗂 Fichiers du projet", "🗂 Projektdateien", "🗂 ملفات المشروع", "🗂 קובצי הפרויקט"],
+            ["m2_explorer_heading", "PROJECT FILES", "ARCHIVOS DEL PROYECTO", "FICHIERS DU PROJET", "PROJEKTDATEIEN", "ملفات المشروع", "קובצי הפרויקט"],
+            ["m2_search_placeholder", "Search project files...", "Buscar archivos del proyecto...", "Rechercher des fichiers...", "Projektdateien durchsuchen...", "البحث في ملفات المشروع...", "חפש בקובצי הפרויקט..."],
+            ["m2_btn_new_file", "+ File", "+ Archivo", "+ Fichier", "+ Datei", "+ ملف", "+ קובץ"],
+            ["m2_btn_new_dir", "+ Dir", "+ Carpeta", "+ Dossier", "+ Ordner", "+ مجلد", "+ תיקייה"],
+            ["m2_btn_toggle_collapse", "Collapse / Expand All", "Contraer / Expandir todo", "Réduire / Développer tout", "Alle einklappen / ausklappen", "طي / توسيع الكل", "כווץ / הרחב הכול"],
+            ["m2_btn_open_folder", "📂 Open Folder", "📂 Abrir carpeta", "📂 Ouvrir dossier", "📂 Ordner öffnen", "📂 فتح مجلد", "📂 פתח תיקייה"],
+            ["m2_count_dirs", "dirs", "carpetas", "dossiers", "Ordner", "مجلدات", "תיקיות"],
+            ["m2_count_files", "files", "archivos", "fichiers", "Dateien", "ملفات", "קבצים"],
+            ["m2_root_virtual", "Virtual Project (LocalStorage)", "Proyecto virtual (LocalStorage)", "Projet virtuel (LocalStorage)", "Virtuelles Projekt (LocalStorage)", "مشروع افتراضي (التخزين المحلي)", "פרויקט וירטואלי (אחסון מקומי)"],
+            ["m2_root_local", "Local Folder", "Carpeta local", "Dossier local", "Lokaler Ordner", "مجلد محلي", "תיקייה מקומית"],
+            ["m2_btn_create", "Create", "Crear", "Créer", "Erstellen", "إنشاء", "צור"],
+            ["m2_btn_cancel", "Cancel", "Cancelar", "Annuler", "Abbrechen", "إلغاء", "ביטול"],
+            ["m2_no_matches", "No matching project files.", "No se encontraron archivos.", "Aucun fichier correspondant.", "Keine passenden Dateien.", "لا توجد ملفات مطابقة.", "לא נמצאו קבצים תואמים."],
+            ["m2_rail_files_tooltip", "Project Files Explorer (Ctrl+Shift+E)", "Explorador de archivos del proyecto (Ctrl+Shift+E)", "Explorateur de fichiers du projet (Ctrl+Shift+E)", "Projektdatei-Explorer (Ctrl+Shift+E)", "مستكشف ملفات المشروع (Ctrl+Shift+E)", "סייר קובצי הפרויקט (Ctrl+Shift+E)"]
         ]);
 
         // Hydrate WEB_I18N_CATALOG (all 6 locales) and build reverse English -> Locale phrase maps

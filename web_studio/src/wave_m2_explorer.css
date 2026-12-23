@@ -1,0 +1,503 @@
+        /* =====================================================================
+           Wave M2: Overleaf / VS Code-Style Physical Project Files & Nested
+           Directory Tree Side Panel (Light / Dark / Sepia + Full RTL Support)
+           ===================================================================== */
+
+        :root {
+            --m2-switcher-bg: #e9e6de;
+            --m2-switcher-border: #d4cfc3;
+            --m2-switcher-active-bg: #fdfcf9;
+            --m2-switcher-active-fg: #171a20;
+            --m2-switcher-active-shadow: 0 1px 3px rgba(23, 26, 32, 0.10);
+            --m2-tree-hover: #efede7;
+            --m2-tree-active-bg: rgba(43, 100, 168, 0.13);
+            --m2-tree-active-border: #2b64a8;
+            --m2-tree-guide: rgba(91, 98, 110, 0.22);
+            --m2-badge-tex-bg: rgba(31, 132, 90, 0.14);
+            --m2-badge-tex-fg: #146342;
+            --m2-badge-md-bg: rgba(43, 100, 168, 0.14);
+            --m2-badge-md-fg: #1f508c;
+            --m2-badge-word-bg: rgba(37, 99, 235, 0.14);
+            --m2-badge-word-fg: #1d4ed8;
+            --m2-badge-data-bg: rgba(181, 116, 21, 0.15);
+            --m2-badge-data-fg: #92560c;
+            --m2-badge-sql-bg: rgba(14, 116, 144, 0.15);
+            --m2-badge-sql-fg: #0e6077;
+            --m2-badge-bib-bg: rgba(109, 76, 159, 0.15);
+            --m2-badge-bib-fg: #5b3a8a;
+            --m2-badge-vis-bg: rgba(194, 59, 59, 0.14);
+            --m2-badge-vis-fg: #a12b2b;
+            --m2-badge-cfg-bg: rgba(91, 98, 110, 0.14);
+            --m2-badge-cfg-fg: #4a515d;
+            --m2-count-bg: rgba(91, 98, 110, 0.12);
+            --m2-error-bg: rgba(194, 59, 59, 0.10);
+            --m2-error-border: rgba(194, 59, 59, 0.35);
+            --m2-error-fg: #a12b2b;
+        }
+
+        html[data-theme="dark"] {
+            --m2-switcher-bg: #131720;
+            --m2-switcher-border: #2b3240;
+            --m2-switcher-active-bg: #232a38;
+            --m2-switcher-active-fg: #f3f6fb;
+            --m2-switcher-active-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+            --m2-tree-hover: #212734;
+            --m2-tree-active-bg: rgba(78, 136, 232, 0.20);
+            --m2-tree-active-border: #6ca0f4;
+            --m2-tree-guide: rgba(141, 151, 170, 0.22);
+            --m2-badge-tex-bg: rgba(52, 199, 142, 0.18);
+            --m2-badge-tex-fg: #7de5bc;
+            --m2-badge-md-bg: rgba(78, 136, 232, 0.20);
+            --m2-badge-md-fg: #93c5fd;
+            --m2-badge-word-bg: rgba(96, 165, 250, 0.20);
+            --m2-badge-word-fg: #93c5fd;
+            --m2-badge-data-bg: rgba(229, 169, 60, 0.20);
+            --m2-badge-data-fg: #f6c96e;
+            --m2-badge-sql-bg: rgba(56, 189, 248, 0.18);
+            --m2-badge-sql-fg: #7dd3fc;
+            --m2-badge-bib-bg: rgba(167, 139, 250, 0.20);
+            --m2-badge-bib-fg: #c4b5fd;
+            --m2-badge-vis-bg: rgba(227, 100, 100, 0.20);
+            --m2-badge-vis-fg: #fca5a5;
+            --m2-badge-cfg-bg: rgba(148, 163, 184, 0.18);
+            --m2-badge-cfg-fg: #cbd5e1;
+            --m2-count-bg: rgba(148, 163, 184, 0.16);
+            --m2-error-bg: rgba(227, 100, 100, 0.16);
+            --m2-error-border: rgba(227, 100, 100, 0.42);
+            --m2-error-fg: #fca5a5;
+        }
+
+        html[data-theme="sepia"] {
+            --m2-switcher-bg: #e5d9c0;
+            --m2-switcher-border: #cbb99a;
+            --m2-switcher-active-bg: #faf4e6;
+            --m2-switcher-active-fg: #221a12;
+            --m2-switcher-active-shadow: 0 1px 3px rgba(47, 37, 27, 0.12);
+            --m2-tree-hover: #ece2cc;
+            --m2-tree-active-bg: rgba(153, 76, 36, 0.14);
+            --m2-tree-active-border: #994c24;
+            --m2-tree-guide: rgba(108, 91, 74, 0.24);
+            --m2-badge-tex-bg: rgba(44, 122, 81, 0.15);
+            --m2-badge-tex-fg: #1f5c3c;
+            --m2-badge-md-bg: rgba(153, 76, 36, 0.15);
+            --m2-badge-md-fg: #7f3d1b;
+            --m2-badge-word-bg: rgba(42, 111, 115, 0.15);
+            --m2-badge-word-fg: #1f565a;
+            --m2-badge-data-bg: rgba(166, 103, 18, 0.16);
+            --m2-badge-data-fg: #7c4a0a;
+            --m2-badge-sql-bg: rgba(42, 111, 115, 0.16);
+            --m2-badge-sql-fg: #1f565a;
+            --m2-badge-bib-bg: rgba(120, 75, 132, 0.16);
+            --m2-badge-bib-fg: #5d3667;
+            --m2-badge-vis-bg: rgba(179, 58, 51, 0.15);
+            --m2-badge-vis-fg: #8c2924;
+            --m2-badge-cfg-bg: rgba(108, 91, 74, 0.15);
+            --m2-badge-cfg-fg: #524334;
+            --m2-count-bg: rgba(108, 91, 74, 0.14);
+            --m2-error-bg: rgba(179, 58, 51, 0.12);
+            --m2-error-border: rgba(179, 58, 51, 0.36);
+            --m2-error-fg: #8c2924;
+        }
+
+        /* Sidebar Expansion When Project Files Mode Is Active */
+        .desktop-binder-panel.m2-files-active {
+            width: 258px;
+        }
+
+        .m2-binder-pane,
+        .m2-files-pane {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+        }
+
+        .m2-binder-pane[hidden],
+        .m2-files-pane[hidden],
+        .m2-inline-create-bar[hidden],
+        .m2-inline-create-error[hidden] {
+            display: none !important;
+        }
+
+        /* Top Segmented Switcher ("Binder" | "Project Files") */
+        .m2-sidebar-switcher {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 3px;
+            padding: 4px;
+            margin: 8px 8px 0;
+            background: var(--m2-switcher-bg);
+            border: 1px solid var(--m2-switcher-border);
+            border-radius: 8px;
+            flex-shrink: 0;
+        }
+
+        .m2-switcher-btn {
+            appearance: none;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--text-muted);
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 5px 6px;
+            border-radius: 6px;
+            cursor: pointer;
+            text-align: center;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+        }
+
+        .m2-switcher-btn:hover {
+            color: var(--text-strong);
+        }
+
+        .m2-switcher-btn.active,
+        .m2-switcher-btn[aria-selected="true"] {
+            background: var(--m2-switcher-active-bg);
+            color: var(--m2-switcher-active-fg);
+            border-color: var(--border);
+            box-shadow: var(--m2-switcher-active-shadow);
+        }
+
+        /* Explorer Header & Controls */
+        .m2-explorer-header {
+            padding: 8px 8px 7px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+
+        .m2-explorer-title-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+
+        .m2-explorer-heading {
+            font-size: 0.67rem;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+            text-transform: uppercase;
+        }
+
+        .m2-explorer-count {
+            font-size: 0.66rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            background: var(--m2-count-bg);
+            padding: 1px 6px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+
+        .m2-explorer-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            align-items: center;
+        }
+
+        .m2-tool-btn {
+            appearance: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            padding: 3px 7px;
+            min-height: 24px;
+            border-radius: 5px;
+            border: 1px solid var(--border);
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            font-size: 0.7rem;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+        }
+
+        .m2-tool-btn:hover {
+            background: var(--m2-tree-hover);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .m2-tool-btn-icon {
+            padding: 3px 6px;
+            font-weight: 700;
+        }
+
+        .m2-tool-btn-accent {
+            background: var(--primary-soft);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .m2-tool-btn-accent:hover {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: #ffffff;
+        }
+
+        .m2-inline-create-bar {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 6px;
+            border-radius: 6px;
+            background: var(--bg-surface-alt);
+            border: 1px solid var(--primary-border);
+        }
+
+        .m2-create-input {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.74rem;
+        }
+
+        .m2-inline-create-actions {
+            display: flex;
+            gap: 4px;
+            justify-content: flex-end;
+        }
+
+        .m2-inline-create-error {
+            font-size: 0.7rem;
+            font-weight: 600;
+            line-height: 1.3;
+            padding: 4px 6px;
+            border-radius: 4px;
+            background: var(--m2-error-bg);
+            border: 1px solid var(--m2-error-border);
+            color: var(--m2-error-fg);
+        }
+
+        .m2-explorer-source-bar {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            padding: 1px 2px;
+            min-width: 0;
+        }
+
+        .m2-source-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--emerald);
+            flex-shrink: 0;
+        }
+
+        .m2-source-label {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Nested Collapsible Directory Tree */
+        .m2-tree-scroll {
+            padding: 6px 5px 10px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            flex: 1;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .m2-dir-group {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+        }
+
+        .m2-dir-children {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            position: relative;
+        }
+
+        .m2-dir-children.is-collapsed {
+            display: none;
+        }
+
+        .m2-tree-row {
+            width: 100%;
+            appearance: none;
+            border: none;
+            border-inline-start: 2px solid transparent;
+            border-radius: 5px;
+            background: transparent;
+            color: var(--text-main);
+            font-size: 0.76rem;
+            line-height: 1.35;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            padding-inline-end: 6px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            text-align: start;
+            transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+        }
+
+        .m2-tree-row:hover {
+            background: var(--m2-tree-hover);
+            color: var(--text-strong);
+        }
+
+        .m2-dir-row {
+            font-weight: 600;
+            color: var(--text-strong);
+        }
+
+        .m2-file-row.active {
+            background: var(--m2-tree-active-bg);
+            border-inline-start-color: var(--m2-tree-active-border);
+            color: var(--primary);
+            font-weight: 700;
+        }
+
+        .m2-chevron {
+            width: 11px;
+            flex-shrink: 0;
+            text-align: center;
+            font-size: 0.68rem;
+            color: var(--text-muted);
+        }
+
+        .m2-node-icon {
+            flex-shrink: 0;
+            font-size: 0.8rem;
+            line-height: 1;
+        }
+
+        .m2-node-name {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .m2-dir-count {
+            font-size: 0.64rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            background: var(--m2-count-bg);
+            padding: 0 5px;
+            border-radius: 999px;
+            flex-shrink: 0;
+        }
+
+        .m2-ext-badge {
+            font-size: 0.59rem;
+            font-weight: 800;
+            letter-spacing: 0.03em;
+            padding: 1px 4px;
+            border-radius: 4px;
+            text-transform: uppercase;
+            flex-shrink: 0;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        }
+
+        .m2-badge-tex { background: var(--m2-badge-tex-bg); color: var(--m2-badge-tex-fg); }
+        .m2-badge-md { background: var(--m2-badge-md-bg); color: var(--m2-badge-md-fg); }
+        .m2-badge-word { background: var(--m2-badge-word-bg); color: var(--m2-badge-word-fg); }
+        .m2-badge-data { background: var(--m2-badge-data-bg); color: var(--m2-badge-data-fg); }
+        .m2-badge-sql { background: var(--m2-badge-sql-bg); color: var(--m2-badge-sql-fg); }
+        .m2-badge-bib { background: var(--m2-badge-bib-bg); color: var(--m2-badge-bib-fg); }
+        .m2-badge-vis { background: var(--m2-badge-vis-bg); color: var(--m2-badge-vis-fg); }
+        .m2-badge-cfg { background: var(--m2-badge-cfg-bg); color: var(--m2-badge-cfg-fg); }
+
+        .m2-tree-empty {
+            padding: 16px 10px;
+            text-align: center;
+            font-size: 0.76rem;
+            color: var(--text-muted);
+        }
+
+        /* Live SVG Figure Viewer Card (injected into Asset Shelf when opening .svg from Explorer) */
+        .m2-svg-preview-card {
+            margin: 0 0 16px;
+            padding: 12px 14px;
+            border-radius: 10px;
+            border: 1px solid var(--primary-border);
+            background: var(--bg-surface);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .m2-svg-preview-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .m2-svg-preview-canvas {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: auto;
+            max-height: 280px;
+        }
+
+        .m2-svg-preview-canvas svg,
+        .m2-svg-preview-canvas img.m2-svg-preview-img {
+            max-width: 100%;
+            max-height: 256px;
+            height: auto;
+            display: block;
+        }
+
+        /* WCAG-AA Keyboard Focus Rings */
+        .m2-switcher-btn:focus-visible,
+        .m2-tool-btn:focus-visible,
+        .m2-tree-row:focus-visible,
+        .m2-search-input:focus-visible,
+        .m2-create-input:focus-visible {
+            outline: 2px solid var(--wi-focus-ring, var(--primary));
+            outline-offset: 1px;
+            box-shadow: var(--wi-focus-ring-shadow, 0 0 0 3px var(--primary-soft));
+        }
+
+        /* RTL Support (ar / he) */
+        html[dir="rtl"] .m2-explorer-source-bar,
+        html[dir="rtl"] .m2-explorer-title-row,
+        html[dir="rtl"] .m2-explorer-toolbar {
+            direction: rtl;
+        }
+
+        html[dir="rtl"] .m2-tree-row {
+            direction: rtl;
+            text-align: right;
+        }
+
+        /* Responsive Mobile Drawer Fit */
+        @media (max-width: 900px) {
+            .desktop-binder-panel.m2-files-active {
+                width: min(86vw, 320px);
+            }
+            .m2-switcher-btn,
+            .m2-tool-btn,
+            .m2-tree-row {
+                min-height: 36px;
+            }
+        }

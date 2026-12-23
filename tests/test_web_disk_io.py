@@ -5644,7 +5644,6 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-65"',
             'id="test-row-66"',
             'id="test-row-67"',
-            "Ready to run 67 comprehensive architectural verification tests",
             "function validateSafeLinkUrl(",
             "function convertMarkdownLinksToLatex(",
             "function convertLatexLinksToMarkdown(",
@@ -5652,13 +5651,20 @@ class TestWebDiskIO(unittest.TestCase):
             "function buildWaveLOdtInlineXml(",
         ):
             self.assertIn(token, self.html, f"Missing Wave L token in docs/index.html: {token}")
+        self.assertRegex(
+            self.html,
+            r"Ready to run \d+ comprehensive architectural verification tests",
+        )
 
         test_row_ids = sorted(
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
         self.assertGreaterEqual(len(test_row_ids), 66, f"Expected >= 66 #test-suite rows, got {len(test_row_ids)}")
-        self.assertEqual(test_row_ids, list(range(1, 68)), "Expected exact 67 #test-suite rows (1..67)")
+        self.assertTrue(
+            set(range(1, 68)).issubset(set(test_row_ids)),
+            f"Expected #test-suite rows 1..67 to be present, got {test_row_ids}",
+        )
 
         # Verify CI registration & 0 `python3 ` calls
         ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
@@ -5955,6 +5961,484 @@ class TestWebDiskIO(unittest.TestCase):
 
             for bad_scheme in ("javascript:", "data:text/html", "vbscript:"):
                 self.assertNotIn(bad_scheme, odt_content_xml.lower())
+
+    def test_waveM2_project_files_explorer_tree_routing_xss_i18n_and_ci(self):
+        """Verify Wave M2 Web Studio Overleaf/VS Code-style Project Files & Nested Directory Tree:
+        1. web_studio/src/wave_m2_explorer.css & wave_m2_explorer.js exist,
+           scripts/build_web_studio.py --check exits 0, and docs/index.html == index.html SHA-256.
+        2. Built-in #test-suite expanded to >= 69/69 (exact 71 rows: 1..71).
+        3. Segmented switcher ("Binder" | "Project Files") preserves #preview-binder-tree untouched,
+           with topbar + activity rail quick buttons, 3 themes (light/dark/sepia), and RTL rules.
+        4. Node.js runtime verification covers nested 7-dir / 15-file tree rendering, collapse/expand,
+           live recursive search, + File / + Dir nested creation, strict ../ traversal rejection,
+           click-to-open tab routing (.tex/.md/.docx/.csv/.sql/.bib/.mmd/.svg), localStorage edit
+           persistence, XSS filename & SVG escaping, 6-locale i18n + RTL, and File System Access API
+           folder picker + offline fallback.
+        5. .github/workflows/ci.yml is valid YAML, has 0 `python3 ` calls, and registers
+           tests/test_waveM2_project_explorer.py in BOTH pyside6-gui-smoke & Anti-SIGABRT loop.
+        """
+        import sys
+        import yaml
+
+        css_src = os.path.join(REPO_ROOT, "web_studio", "src", "wave_m2_explorer.css")
+        js_src = os.path.join(REPO_ROOT, "web_studio", "src", "wave_m2_explorer.js")
+        self.assertTrue(os.path.isfile(css_src), "Missing web_studio/src/wave_m2_explorer.css")
+        self.assertTrue(os.path.isfile(js_src), "Missing web_studio/src/wave_m2_explorer.js")
+
+        builder_path = os.path.join(REPO_ROOT, "scripts", "build_web_studio.py")
+        chk = subprocess.run(
+            [sys.executable, builder_path, "--check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        self.assertEqual(
+            chk.returncode,
+            0,
+            f"build_web_studio.py --check failed:\nSTDOUT:\n{chk.stdout}\nSTDERR:\n{chk.stderr}",
+        )
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be byte-identical SHA-256",
+        )
+
+        # Required Wave M2 DOM, CSS, JS, and #test-suite tokens
+        for token in (
+            'id="m2-sidebar-switcher"',
+            'id="m2-mode-btn-binder"',
+            'id="m2-mode-btn-files"',
+            'id="m2-binder-pane"',
+            'id="preview-binder-tree"',
+            'id="m2-project-files-pane"',
+            'id="m2-project-files-tree"',
+            'id="m2-explorer-search"',
+            'id="m2-btn-new-file"',
+            'id="m2-btn-new-dir"',
+            'id="m2-btn-toggle-collapse"',
+            'id="m2-btn-open-folder"',
+            'id="btn-topbar-project-files"',
+            'id="rail-explorer-btn"',
+            'id="test-row-68"',
+            'id="test-row-69"',
+            'id="test-row-70"',
+            'id="test-row-71"',
+            "Ready to run 71 comprehensive architectural verification tests",
+            "function normalizeProjectRelPath(",
+            "function routeProjectFileExtension(",
+            "function buildProjectFilesTreeHtml(",
+            "function createProjectFile(",
+            "function createProjectDir(",
+            "function openProjectFile(",
+            "async function openLocalProjectFolder(",
+            "function setSidebarExplorerMode(",
+            "function initWaveM2Explorer(",
+            ".m2-sidebar-switcher",
+            ".desktop-binder-panel.m2-files-active",
+            'html[dir="rtl"] .m2-tree-row',
+        ):
+            self.assertIn(token, self.html, f"Missing Wave M2 token in docs/index.html: {token}")
+
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertGreaterEqual(len(test_row_ids), 69, f"Expected >= 69 #test-suite rows, got {len(test_row_ids)}")
+        self.assertEqual(test_row_ids, list(range(1, 72)), "Expected exact 71 #test-suite rows (1..71)")
+
+        # Verify CI registration & ZERO `python3 ` calls
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            ci_text = fh.read()
+        self.assertNotIn("python3 ", ci_text, ".github/workflows/ci.yml must use Windows-safe `python`, 0 `python3 ` calls")
+        ci_data = yaml.safe_load(ci_text)
+        self.assertIsInstance(ci_data, dict)
+
+        steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
+        combined_step = ""
+        isolation_step = ""
+        for st in steps:
+            name = st.get("name", "")
+            if "Offscreen PySide6 GUI" in name:
+                combined_step = st.get("run", "")
+            elif "Anti-SIGABRT" in name or "Standalone Per-File" in name:
+                isolation_step = st.get("run", "")
+        self.assertIn("tests/test_waveM2_project_explorer.py", combined_step)
+        self.assertIn("tests/test_waveM2_project_explorer.py", isolation_step)
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                const el = {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value || '',
+                    textContent: extra.textContent || '',
+                    innerHTML: extra.innerHTML || '',
+                    placeholder: extra.placeholder || '',
+                    hidden: Boolean(extra.hidden),
+                    style: {},
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    listeners: {},
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+                    insertBefore(child, ref) { this.children.unshift(child); child.parentNode = this; return child; },
+                    removeChild(child) { this.children = this.children.filter(c => c !== child); return child; },
+                    addEventListener(evt, fn) { this.listeners[evt] = this.listeners[evt] || []; this.listeners[evt].push(fn); },
+                    focus() {},
+                    querySelector() { return null; },
+                    closest() { return null; }
+                };
+                return el;
+            }
+
+            const elements = {
+                'desktop-binder-panel': makeEl('desktop-binder-panel', 'aside'),
+                'rail-binder-btn': makeEl('rail-binder-btn', 'button', { classes: ['rail-util-btn', 'active'] }),
+                'rail-explorer-btn': makeEl('rail-explorer-btn', 'button', { classes: ['rail-util-btn'] }),
+                'm2-mode-btn-binder': makeEl('m2-mode-btn-binder', 'button', { classes: ['m2-switcher-btn', 'active'] }),
+                'm2-mode-btn-files': makeEl('m2-mode-btn-files', 'button', { classes: ['m2-switcher-btn'] }),
+                'm2-binder-pane': makeEl('m2-binder-pane', 'div'),
+                'm2-project-files-pane': makeEl('m2-project-files-pane', 'div', { hidden: true }),
+                'm2-project-files-tree': makeEl('m2-project-files-tree', 'div'),
+                'm2-explorer-count-badge': makeEl('m2-explorer-count-badge', 'span'),
+                'm2-explorer-root-label': makeEl('m2-explorer-root-label', 'span'),
+                'm2-explorer-search': makeEl('m2-explorer-search', 'input'),
+                'm2-inline-create-bar': makeEl('m2-inline-create-bar', 'div', { hidden: true }),
+                'm2-inline-create-input': makeEl('m2-inline-create-input', 'input'),
+                'm2-inline-create-error': makeEl('m2-inline-create-error', 'div', { hidden: true }),
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'desktop-breadcrumb-path': makeEl('desktop-breadcrumb-path', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea'),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'live-latex-input': makeEl('live-latex-input', 'textarea'),
+                'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea'),
+                'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                'spreadsheet-table': makeEl('spreadsheet-table', 'table'),
+                'spreadsheet-summary-label': makeEl('spreadsheet-summary-label', 'span'),
+                'formula-bar-input': makeEl('formula-bar-input', 'input', { value: '=SUM(B1:B3)' }),
+                'formula-result-pill': makeEl('formula-result-pill', 'span'),
+                'dataset-select': makeEl('dataset-select', 'select', { value: 'financials' }),
+                'chart-type-select': makeEl('chart-type-select', 'select', { value: 'bar' }),
+                'chart-palette-select': makeEl('chart-palette-select', 'select', { value: 'tableau10' }),
+                'tableau-plot-container': makeEl('tableau-plot-container', 'div'),
+                'web-sql-input': makeEl('web-sql-input', 'textarea'),
+                'web-sql-results': makeEl('web-sql-results', 'div'),
+                'web-sql-status': makeEl('web-sql-status', 'span'),
+                'zotero-mendeley-input': makeEl('zotero-mendeley-input', 'textarea'),
+                'zotero-mendeley-panel': makeEl('zotero-mendeley-panel', 'div'),
+                'ref-list-container': makeEl('ref-list-container', 'div'),
+                'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                'tab-latex': makeEl('tab-latex', 'div', { classes: ['studio-tab-content'] }),
+                'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content'] }),
+                'tab-datastudio': makeEl('tab-datastudio', 'div', { classes: ['studio-tab-content'] }),
+                'tab-zotero': makeEl('tab-zotero', 'div', { classes: ['studio-tab-content'] }),
+                'tab-assetshelf': makeEl('tab-assetshelf', 'div', { classes: ['studio-tab-content'] }),
+                'tab-notebook': makeEl('tab-notebook', 'div', { classes: ['studio-tab-content'] })
+            };
+
+            const docEl = makeEl('html', 'html');
+            docEl.dir = 'ltr';
+            const store = new Map();
+            const doc = {
+                documentElement: docEl,
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => {
+                    const node = makeEl('', tag);
+                    const origSetId = Object.getOwnPropertyDescriptor(node, 'id');
+                    return new Proxy(node, {
+                        set(target, prop, val) {
+                            target[prop] = val;
+                            if (prop === 'id' && val) elements[val] = target;
+                            return true;
+                        }
+                    });
+                },
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                    return [];
+                },
+                addEventListener: () => {}
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (store.has(k) ? store.get(k) : null),
+                    setItem: (k, v) => store.set(k, String(v)),
+                    removeItem: (k) => store.delete(k)
+                },
+                navigator: { userAgent: 'Linux', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+            sandbox.initWaveM2Explorer();
+
+            (async () => {
+                // 1. Mode switcher preserves Binder & reveals nested 7-dir / 15-file Project Files tree
+                assert.strictEqual(elements['m2-binder-pane'].hidden, false);
+                assert.strictEqual(elements['m2-project-files-pane'].hidden, true);
+                sandbox.openProjectFilesSidebar();
+                assert.strictEqual(elements['m2-binder-pane'].hidden, true);
+                assert.strictEqual(elements['m2-project-files-pane'].hidden, false);
+                assert.strictEqual(elements['desktop-binder-panel'].classList.contains('m2-files-active'), true);
+
+                const treeHtml = elements['m2-project-files-tree'].innerHTML;
+                for (const dir of ['frontmatter', 'chapters', 'appendices', 'figures', 'tables', 'data', 'references']) {
+                    assert.ok(treeHtml.includes(`data-m2-dir="${dir}"`), `Missing dir ${dir}`);
+                }
+                for (const f of [
+                    'frontmatter/abstract.tex', 'frontmatter/acknowledgements.tex',
+                    'chapters/ch1_introduction.md', 'chapters/ch2_methods.tex', 'chapters/ch3_results.md',
+                    'appendices/appendix_a_ethics.tex', 'figures/fig1_architecture.mmd', 'figures/fig2_pareto.svg',
+                    'tables/table1_benchmarks.csv', 'data/cohort_metrics.sql', 'data/telemetry.csv',
+                    'references/library.bib', 'main.tex', 'README.md', 'multiwriter.toml'
+                ]) {
+                    assert.ok(treeHtml.includes(`data-m2-path="${f}"`), `Missing file ${f}`);
+                }
+                assert.strictEqual(elements['m2-explorer-count-badge'].textContent, '7 dirs · 15 files');
+
+                // 2. Collapse/expand toggle & live recursive search
+                const colRes = sandbox.toggleAllProjectDirs(false);
+                assert.strictEqual(colRes.collapsedCount, 7);
+                const expRes = sandbox.toggleAllProjectDirs(true);
+                assert.strictEqual(expRes.collapsedCount, 0);
+
+                const searchRes = sandbox.filterProjectFilesTree('pareto');
+                assert.strictEqual(searchRes.matchedFiles, 1);
+                assert.ok(elements['m2-project-files-tree'].innerHTML.includes('figures/fig2_pareto.svg'));
+                assert.ok(!elements['m2-project-files-tree'].innerHTML.includes('main.tex'));
+                sandbox.filterProjectFilesTree('');
+
+                // 3. + File / + Dir nested creation & strict path traversal rejection
+                const newF = sandbox.createProjectFile('chapters/ch4_discussion.tex', '\\section{Discussion}\nDraft.');
+                assert.strictEqual(newF.ok, true);
+                const newD = sandbox.createProjectDir('appendices/supplementary');
+                assert.strictEqual(newD.ok, true);
+                for (const badPath of [
+                    '../escape.txt', 'chapters/../../etc/passwd', '/etc/passwd',
+                    'C:\\Windows\\win.ini', 'a\\..\\b.md', '%2e%2e/secret.tex',
+                    '%252e%252e/double_encoded.tex', '~/secret.tex', '~root/.bashrc', '%7e/encoded_home.md'
+                ]) {
+                    assert.strictEqual(sandbox.createProjectFile(badPath, 'x').ok, false, `Must reject ${badPath}`);
+                    assert.strictEqual(sandbox.createProjectDir(badPath).ok, false, `Must reject dir ${badPath}`);
+                }
+
+                // 4. Click-to-open routing across all studio tabs + localStorage edit persistence
+                const rTex = sandbox.openProjectFile('frontmatter/abstract.tex');
+                assert.strictEqual(rTex.studioTab, 'latex');
+                assert.strictEqual(sandbox.getActiveStudioTabId(), 'latex');
+                assert.ok(elements['live-latex-input'].value.includes('Abstract'));
+
+                const rMd = sandbox.openProjectFile('chapters/ch1_introduction.md');
+                assert.strictEqual(rMd.studioTab, 'editor');
+                assert.strictEqual(sandbox.getActiveStudioTabId(), 'editor');
+                elements['live-markdown-input'].value = '# Chapter 1: Edited in Explorer\nPersisted text.';
+                sandbox.updateLivePreview();
+                const storedAfterEdit = JSON.parse(store.get('mw_web_project_explorer_v1'));
+                assert.ok(storedAfterEdit.files['chapters/ch1_introduction.md'].includes('Persisted text.'));
+
+                const rCsv = sandbox.openProjectFile('tables/table1_benchmarks.csv');
+                assert.strictEqual(rCsv.studioTab, 'datastudio');
+                assert.strictEqual(sandbox.getActiveStudioTabId(), 'datastudio');
+
+                const rSql = sandbox.openProjectFile('data/cohort_metrics.sql');
+                assert.strictEqual(rSql.route, 'sql');
+                assert.strictEqual(rSql.studioTab, 'datastudio');
+                assert.ok(elements['web-sql-input'].value.includes('SELECT Department'));
+
+                const rBib = sandbox.openProjectFile('references/library.bib');
+                assert.strictEqual(rBib.route, 'references');
+                assert.strictEqual(rBib.studioTab, 'zotero');
+                assert.strictEqual(sandbox.getActiveStudioTabId(), 'zotero');
+                assert.ok(elements['zotero-mendeley-input'].value.includes('hawking1988'));
+
+                const rMmd = sandbox.openProjectFile('figures/fig1_architecture.mmd');
+                assert.strictEqual(rMmd.route, 'diagram');
+                assert.strictEqual(rMmd.studioTab, 'editor');
+                assert.ok(elements['live-markdown-input'].value.includes('```mermaid'));
+                assert.ok(elements['live-rendered-preview'].innerHTML.includes('<svg'));
+
+                const rSvg = sandbox.openProjectFile('figures/fig2_pareto.svg');
+                assert.strictEqual(rSvg.route, 'preview');
+                assert.strictEqual(rSvg.studioTab, 'assetshelf');
+                assert.strictEqual(sandbox.getActiveStudioTabId(), 'assetshelf');
+                const paretoCardHtml = elements['m2-active-svg-preview-card'].innerHTML;
+                assert.ok(paretoCardHtml.includes('<img class="m2-svg-preview-img" src="data:image/svg+xml;base64,'), 'SVG preview must render inside isolated base64 <img>');
+                assert.ok(!paretoCardHtml.toLowerCase().includes('<svg'), 'Host card DOM must never inject raw inline <svg>');
+                const paretoB64Match = paretoCardHtml.match(/src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)"/);
+                assert.ok(paretoB64Match, 'Expected base64 SVG data URI');
+                const paretoDecodedSvg = Buffer.from(paretoB64Match[1], 'base64').toString('utf8');
+                assert.ok(paretoDecodedSvg.includes('Pareto Frontier'), 'Sanitized SVG should preserve safe chart labels');
+
+                // 5. XSS escaping on hostile filename and ALL hostile SVG DOM XSS vectors
+                const xssName = 'chapters/<img src=x onerror=alert(1)>.md';
+                const xssRes = sandbox.createProjectFile(xssName, '<script>alert(1)<\/script>');
+                assert.strictEqual(xssRes.ok, true);
+                const xssTree = elements['m2-project-files-tree'].innerHTML;
+                assert.ok(!xssTree.includes('<img'), 'Filename <img must be escaped');
+                assert.ok(!xssTree.includes('<script'), 'Tree must never contain raw <script>');
+                assert.ok(xssTree.includes('&lt;img src=x onerror=alert(1)&gt;.md'));
+
+                const hostileSvgPayloads = [
+                    '<svg/onload=alert(1)><rect width="10" height="10"/></svg>',
+                    '<svg><script>alert(1)<\/script ><rect width="10" height="10"/></svg>',
+                    '<svg><img/onerror=alert(1)><rect width="10" height="10"/></svg>',
+                    '<svg><animate/onbegin=alert(1)/><rect width="10" height="10"/></svg>',
+                    '<svg><foreignObject><iframe srcdoc="<script>alert(1)<\/script>"></iframe></foreignObject ></svg>',
+                    '<svg><iframe src="javascript:alert(1)"></iframe></svg>',
+                    '<svg><use href="data:image/svg+xml;base64,PHN2Zz4="/></svg>',
+                    '<svg><a href="&#106;avascript:alert(1)"><text>click</text></a></svg>',
+                    '<svg><rect onload="alert(1)" fill="url(javascript:alert(1))" width="10" height="10"/></svg>'
+                ];
+                for (let idx = 0; idx < hostileSvgPayloads.length; idx++) {
+                    const fname = `figures/hostile_${idx}.svg`;
+                    const cRes = sandbox.createProjectFile(fname, hostileSvgPayloads[idx]);
+                    assert.strictEqual(cRes.ok, true);
+                    sandbox.openProjectFile(fname);
+                    const cardHtml = elements['m2-active-svg-preview-card'].innerHTML;
+                    const cardLower = cardHtml.toLowerCase();
+                    assert.ok(cardHtml.includes('<img class="m2-svg-preview-img" src="data:image/svg+xml;base64,'), `Payload #${idx} must render via isolated base64 <img>`);
+                    assert.ok(!cardLower.includes('<svg'), `Payload #${idx}: no inline <svg> in host DOM`);
+                    assert.ok(!cardLower.includes('<script'), `Payload #${idx}: no <script> in host DOM`);
+                    assert.ok(!cardLower.includes('onload='), `Payload #${idx}: no onload in host DOM`);
+                    assert.ok(!cardLower.includes('onerror='), `Payload #${idx}: no onerror in host DOM`);
+                    assert.ok(!cardLower.includes('onbegin='), `Payload #${idx}: no onbegin in host DOM`);
+
+                    const mB64 = cardHtml.match(/src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)"/);
+                    assert.ok(mB64, `Payload #${idx}: missing base64 data URI`);
+                    const decodedLower = Buffer.from(mB64[1], 'base64').toString('utf8').toLowerCase();
+                    for (const forbidden of ['<script', 'onload', 'onerror', 'onbegin', '<foreignobject', '<iframe', '<use', '<img', 'javascript:', 'vbscript:', 'data:image/svg+xml']) {
+                        assert.ok(!decodedLower.includes(forbidden), `Payload #${idx}: forbidden token "${forbidden}" survived in sanitized SVG: ${decodedLower}`);
+                    }
+                }
+
+                // 6. 6-Locale i18n parity & RTL switching
+                const cat = vm.runInContext('WEB_I18N_CATALOG', sandbox);
+                const m2Keys = ['m2_tab_binder', 'm2_tab_project_files', 'm2_search_placeholder', 'm2_btn_new_file', 'm2_btn_new_dir', 'm2_btn_open_folder', 'm2_count_dirs', 'm2_count_files'];
+                for (const loc of ['en', 'es', 'fr', 'de', 'ar', 'he']) {
+                    for (const k of m2Keys) {
+                        assert.ok(typeof cat[loc][k] === 'string' && cat[loc][k].length > 0, `Missing ${loc}.${k}`);
+                    }
+                }
+                const arRes = sandbox.applyWebLocale('ar', false);
+                assert.strictEqual(arRes.isRtl, true);
+                assert.ok(elements['m2-explorer-count-badge'].textContent.includes(cat.ar.m2_count_files));
+                const heRes = sandbox.applyWebLocale('he', false);
+                assert.strictEqual(heRes.isRtl, true);
+                assert.ok(elements['m2-explorer-count-badge'].textContent.includes(cat.he.m2_count_files));
+                sandbox.applyWebLocale('en', false);
+
+                // 7. Open Local Folder: offline fallback + File System Access API mock skipping .git/__pycache__
+                delete sandbox.window.showDirectoryPicker;
+                const fallbackRes = await sandbox.openLocalProjectFolder();
+                assert.strictEqual(fallbackRes.ok, false);
+                assert.strictEqual(fallbackRes.supported, false);
+
+                const mockDirHandle = {
+                    name: 'ThesisRepo',
+                    kind: 'directory',
+                    async *entries() {
+                        yield ['.git', { kind: 'directory', async *entries() { yield ['HEAD', { kind: 'file', async getFile() { return { size: 10, async text() { return 'ref'; } }; } }]; } }];
+                        yield ['__pycache__', { kind: 'directory', async *entries() { yield ['a.pyc', { kind: 'file', async getFile() { return { size: 10, async text() { return ''; } }; } }]; } }];
+                        yield ['chapters', {
+                            kind: 'directory',
+                            async *entries() {
+                                yield ['intro.tex', { kind: 'file', async getFile() { return { size: 24, async text() { return '\\section{Local Intro}'; } }; } }];
+                            }
+                        }];
+                        yield ['main.tex', { kind: 'file', async getFile() { return { size: 18, async text() { return '\\begin{document}'; } }; } }];
+                    }
+                };
+                const mounted = await sandbox.openLocalProjectFolder(async () => mockDirHandle);
+                assert.strictEqual(mounted.ok, true);
+                assert.strictEqual(mounted.rootName, 'ThesisRepo');
+                assert.strictEqual(mounted.dirCount, 1);
+                assert.strictEqual(mounted.fileCount, 2);
+                assert.ok(elements['m2-project-files-tree'].innerHTML.includes('chapters/intro.tex'));
+                assert.ok(!elements['m2-project-files-tree'].innerHTML.includes('.git'));
+                assert.ok(!elements['m2-project-files-tree'].innerHTML.includes('__pycache__'));
+
+                console.log('ALL_WAVEM2_WEB_EXPLORER_CHECKS_PASSED');
+            })().catch(err => {
+                console.error(err);
+                process.exit(1);
+            });
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave M2 Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEM2_WEB_EXPLORER_CHECKS_PASSED", proc.stdout)
+        finally:
+            for p in (js_path, runner_path):
+                if os.path.exists(p):
+                    os.unlink(p)
 
 
 if __name__ == "__main__":
