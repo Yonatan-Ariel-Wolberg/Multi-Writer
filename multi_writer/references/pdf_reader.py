@@ -381,6 +381,33 @@ class LocalPdfDocument:
                 log_suppressed(_logger, f"Could not remove PDF render cache {self._render_cache_dir}", exc)
             self._render_cache_dir = None
 
+    def ocr_page_if_scanned(
+        self,
+        page_index: int = 0,
+        *,
+        lang: str = "eng",
+        dpi: int = 200,
+        timeout_sec: float = 30.0,
+    ) -> Dict[str, Any]:
+        """Runs optional local Tesseract OCR on 0-indexed `page_index` ONLY if extracted text is empty."""
+        if not self.pdf_path:
+            return {
+                "ok": False,
+                "ocr_used": False,
+                "text": "",
+                "page_index": int(page_index),
+                "engine": None,
+                "tesseract_available": bool(shutil.which("tesseract")),
+                "message": "No local PDF file is loaded.",
+            }
+        return ocr_pdf_page_if_scanned(
+            self.pdf_path,
+            page_index,
+            lang=lang,
+            dpi=dpi,
+            timeout_sec=timeout_sec,
+        )
+
     # ------------------------------------------------------------------
     # Persistent Highlights & Notes
     # ------------------------------------------------------------------
@@ -1164,10 +1191,156 @@ class LocalPdfReaderWidget(QWidget):
         self.btn_insert_quote.setStyleSheet(primary_btn_css)
 
 
+_SAFE_OCR_LANG_RE = re.compile(r"^[A-Za-z0-9_+]{2,24}$")
+
+
+def ocr_pdf_page_if_scanned(
+    pdf_path: str,
+    page_index: int = 0,
+    *,
+    lang: str = "eng",
+    dpi: int = 200,
+    timeout_sec: float = 30.0,
+) -> Dict[str, Any]:
+    """
+    Optional 100% offline OCR hook for scanned PDF pages (0-indexed ``page_index``).
+    - If the page already has embedded selectable text, returns it directly without calling OCR.
+    - If page text is empty (scanned image), checks for local ``tesseract`` binary:
+      * When installed, rasterizes the page locally (``pdftoppm`` or ``gs -dSAFER``) and runs
+        ``tesseract <png> stdout -l <lang>`` with ``shell=False`` and bounded timeout.
+      * When absent, degrades gracefully with clear offline installation guidance.
+    """
+    idx = int(page_index)
+    if idx < 0:
+        return {
+            "ok": False,
+            "ocr_used": False,
+            "text": "",
+            "page_index": idx,
+            "engine": None,
+            "tesseract_available": bool(shutil.which("tesseract")),
+            "message": f"Invalid negative page_index: {idx}. Expected 0-indexed page >= 0.",
+        }
+    if not pdf_path or not os.path.isfile(pdf_path):
+        return {
+            "ok": False,
+            "ocr_used": False,
+            "text": "",
+            "page_index": idx,
+            "engine": None,
+            "tesseract_available": bool(shutil.which("tesseract")),
+            "message": f"Local PDF file not found: {pdf_path!r}.",
+        }
+
+    doc = LocalPdfDocument(pdf_path)
+    try:
+        if doc.page_count > 0 and idx >= doc.page_count:
+            return {
+                "ok": False,
+                "ocr_used": False,
+                "text": "",
+                "page_index": idx,
+                "engine": None,
+                "tesseract_available": bool(shutil.which("tesseract")),
+                "message": f"page_index {idx} out of range (PDF has {doc.page_count} page(s)).",
+            }
+
+        existing = doc.get_page_text(idx + 1)
+        if existing and existing.strip():
+            return {
+                "ok": True,
+                "ocr_used": False,
+                "text": existing,
+                "page_index": idx,
+                "engine": "native_text",
+                "tesseract_available": bool(shutil.which("tesseract")),
+                "message": "Page already contains embedded text; local OCR not needed.",
+            }
+
+        tesseract_bin = shutil.which("tesseract")
+        if not tesseract_bin:
+            return {
+                "ok": False,
+                "ocr_used": False,
+                "text": "",
+                "page_index": idx,
+                "engine": None,
+                "tesseract_available": False,
+                "message": (
+                    "Scanned PDF page detected (no embedded text), but local 'tesseract' OCR is not installed. "
+                    "Install Tesseract OCR (Apache-2.0) locally (e.g., `sudo apt install tesseract-ocr`, "
+                    "`brew install tesseract`, or the Windows Tesseract installer) to enable 100% offline OCR."
+                ),
+            }
+
+        img_path = doc.render_page_image(idx + 1, dpi=max(120, min(300, int(dpi or 200))))
+        if not img_path:
+            return {
+                "ok": False,
+                "ocr_used": False,
+                "text": "",
+                "page_index": idx,
+                "engine": "tesseract",
+                "tesseract_available": True,
+                "message": (
+                    "Local 'tesseract' is installed, but page rasterization requires local 'pdftoppm' "
+                    "or Ghostscript ('gs') to render the scanned PDF page offline."
+                ),
+            }
+
+        safe_lang = str(lang or "eng").strip()
+        if not _SAFE_OCR_LANG_RE.match(safe_lang):
+            safe_lang = "eng"
+
+        proc = subprocess.run(
+            [tesseract_bin, img_path, "stdout", "-l", safe_lang],
+            capture_output=True,
+            text=True,
+            timeout=max(5.0, float(timeout_sec or 30.0)),
+            shell=False,
+            check=False,
+        )
+        if proc.returncode == 0:
+            ocr_text = (proc.stdout or "").strip()
+            return {
+                "ok": True,
+                "ocr_used": True,
+                "text": ocr_text,
+                "page_index": idx,
+                "engine": "tesseract",
+                "tesseract_available": True,
+                "message": f"Offline Tesseract OCR completed for page {idx + 1}.",
+            }
+        err_snip = (proc.stderr or "").strip()[:240] or f"exit code {proc.returncode}"
+        return {
+            "ok": False,
+            "ocr_used": True,
+            "text": "",
+            "page_index": idx,
+            "engine": "tesseract",
+            "tesseract_available": True,
+            "message": f"Local Tesseract OCR failed on page {idx + 1}: {err_snip}",
+        }
+    except Exception as exc:
+        log_suppressed(_logger, f"Offline PDF OCR failed on {pdf_path} page_index={idx}", exc)
+        return {
+            "ok": False,
+            "ocr_used": False,
+            "text": "",
+            "page_index": idx,
+            "engine": None,
+            "tesseract_available": bool(shutil.which("tesseract")),
+            "message": f"Offline PDF OCR error: {exc}",
+        }
+    finally:
+        doc.cleanup_render_cache()
+
+
 __all__ = [
     "VALID_HIGHLIGHT_COLORS",
     "HIGHLIGHT_COLOR_HEX",
     "format_highlight_quote",
+    "ocr_pdf_page_if_scanned",
     "LocalPdfDocument",
     "LocalPdfReaderWidget",
 ]

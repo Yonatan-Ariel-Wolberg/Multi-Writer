@@ -2869,6 +2869,241 @@
             font-size: 0.7rem;
             margin-right: 4px;
         }
+
+        /* Wave H: Offline CSL Preview, Paginated A4/Letter Print-Preview, RTL & Mobile Touch PWA */
+        .zotero-csl-preview-box {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+            font-size: 0.83rem;
+        }
+        .zotero-csl-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+            color: var(--text-strong);
+            font-weight: 700;
+        }
+        .zotero-csl-entry {
+            padding: 6px 0 6px 18px;
+            text-indent: -18px;
+            border-bottom: 1px dashed var(--border);
+            color: var(--text-main);
+            line-height: 1.5;
+        }
+        .zotero-csl-entry:last-child {
+            border-bottom: none;
+        }
+        .word-page-sheet.page-size-a4 {
+            max-width: 794px;
+            min-height: 540px;
+            padding: 38px 42px;
+        }
+        .word-page-sheet.page-size-letter {
+            max-width: 816px;
+            min-height: 510px;
+            padding: 36px 40px;
+        }
+        .word-page-sheet.continuous-web-mode {
+            max-width: 100%;
+            min-height: 360px;
+            padding: 20px 24px;
+            box-shadow: none;
+            border-radius: 8px;
+        }
+        .word-sheet-page {
+            background: inherit;
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            padding: 26px 30px 18px;
+            margin-bottom: 18px;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+        }
+        .word-sheet-footer {
+            margin-top: 16px;
+            padding-top: 8px;
+            border-top: 1px solid var(--border);
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            display: flex;
+            justify-content: space-between;
+        }
+        .mobile-pane-switcher {
+            display: none;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 10px;
+            background: var(--bg-surface-alt);
+            border-bottom: 1px solid var(--border);
+        }
+        .mobile-drawer-btn {
+            display: none;
+        }
+        .web-rtl-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            background: var(--primary-soft);
+            color: var(--primary);
+            border: 1px solid var(--primary-border);
+        }
+        html[dir="rtl"] body {
+            direction: rtl;
+            text-align: right;
+        }
+        html[dir="rtl"] .desktop-activity-rail {
+            border-right: none;
+            border-left: 1px solid var(--border);
+        }
+        html[dir="rtl"] .desktop-binder-panel {
+            border-right: none;
+            border-left: 1px solid var(--border);
+        }
+        html[dir="rtl"] .rail-ws-btn.active {
+            border-left-color: transparent;
+            border-right: 2px solid var(--primary);
+        }
+        html[dir="rtl"] .pane-textarea,
+        html[dir="rtl"] .pane-rendered,
+        html[dir="rtl"] .word-page-sheet {
+            direction: rtl;
+            text-align: right;
+        }
+        html[dir="rtl"] .zotero-csl-entry {
+            padding: 6px 18px 6px 0;
+            text-indent: -18px;
+        }
+
+        /* Safe-area padding for notched mobile & tablet PWA viewports */
+        header {
+            padding-top: env(safe-area-inset-top);
+            padding-left: env(safe-area-inset-left);
+            padding-right: env(safe-area-inset-right);
+        }
+        .studio-preview {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+
+        /* Wave H: Mobile & Tablet Responsive Touch Ergonomics (<= 900px) */
+        @media (max-width: 900px) {
+            body {
+                padding-left: env(safe-area-inset-left);
+                padding-right: env(safe-area-inset-right);
+                padding-bottom: max(18px, env(safe-area-inset-bottom));
+            }
+            .desktop-shell-body {
+                flex-direction: column;
+                position: relative;
+            }
+            .desktop-activity-rail {
+                width: 100%;
+                flex-direction: row;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                border-right: none;
+                border-bottom: 1px solid var(--border);
+                padding: 6px 8px;
+                justify-content: flex-start;
+            }
+            .rail-ws-btn,
+            .rail-util-btn {
+                min-height: 44px;
+                min-width: 44px;
+                flex-shrink: 0;
+            }
+            .rail-spacer {
+                display: none;
+            }
+            .mobile-drawer-btn {
+                display: inline-flex;
+            }
+            .desktop-binder-panel {
+                display: none;
+                position: fixed;
+                top: 0;
+                bottom: 0;
+                left: 0;
+                width: min(84vw, 310px);
+                z-index: 9400;
+                box-shadow: var(--shadow-studio);
+                padding-top: max(12px, env(safe-area-inset-top));
+                padding-bottom: max(12px, env(safe-area-inset-bottom));
+            }
+            html[dir="rtl"] .desktop-binder-panel {
+                left: auto;
+                right: 0;
+            }
+            .desktop-binder-panel.mobile-drawer-open {
+                display: flex;
+            }
+            .mobile-pane-switcher {
+                display: flex;
+            }
+            .studio-preview.mobile-pane-edit .split-view > .split-pane:nth-child(2) {
+                display: none;
+            }
+            .studio-preview.mobile-pane-preview .split-view > .split-pane:nth-child(1) {
+                display: none;
+            }
+            .studio-io-btn,
+            .studio-tab-btn,
+            .preview-pill-btn,
+            .theme-toggle-btn,
+            .word-select,
+            .zotero-chip,
+            .copy-btn {
+                min-height: 44px;
+                min-width: 44px;
+                touch-action: manipulation;
+            }
+            .word-page-sheet.page-size-a4,
+            .word-page-sheet.page-size-letter {
+                padding: 18px 16px;
+            }
+        }
+
+        @media (pointer: coarse) {
+            .studio-tab-btn,
+            .studio-io-btn,
+            .preview-pill-btn,
+            .theme-toggle-btn,
+            .word-select,
+            .rail-ws-btn,
+            .rail-util-btn,
+            .binder-node-btn,
+            .zotero-chip,
+            .tc-mini-btn {
+                min-height: 44px;
+                min-width: 44px;
+                touch-action: manipulation;
+            }
+        }
+
+        @media print {
+            header, .hero, .studio-titlebar, .studio-tabs, .desktop-activity-rail, .desktop-binder-panel,
+            .desktop-inspector-panel, .word-ribbon, .tc-review-panel, #test-suite, #downloads, footer {
+                display: none !important;
+            }
+            .word-page-sheet {
+                max-width: none !important;
+                box-shadow: none !important;
+                border: none !important;
+                padding: 0 !important;
+            }
+            .word-sheet-page {
+                page-break-after: always;
+                box-shadow: none !important;
+                border: none !important;
+            }
+        }
     </style>
 </head>
 <body>
@@ -2890,6 +3125,15 @@
                 <a href="#downloads">Downloads</a>
                 <a href="#features">Architecture</a>
                 <button type="button" id="theme-toggle-btn" class="theme-toggle-btn" onclick="cycleWebTheme()" title="Switch appearance: Warm Paper (Light) / Midnight Slate (Dark) / Book Sepia">☀ Light</button>
+                <select id="web-locale-select" class="theme-toggle-btn" aria-label="Interface Language and RTL Direction" onchange="applyWebLocale(this.value, true)" title="Switch UI language and LTR/RTL layout direction">
+                    <option value="en">🌐 EN (LTR)</option>
+                    <option value="es">🌐 ES (LTR)</option>
+                    <option value="fr">🌐 FR (LTR)</option>
+                    <option value="de">🌐 DE (LTR)</option>
+                    <option value="ar">🌐 AR (RTL)</option>
+                    <option value="he">🌐 HE (RTL)</option>
+                </select>
+                <span id="web-rtl-badge" class="web-rtl-badge" title="Active Text Direction">LTR</span>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer" target="_blank" class="nav-btn">GitHub Repo ↗</a>
             </div>
         </div>
@@ -2980,11 +3224,13 @@
                 <div class="studio-titlebar-actions">
                     <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.75rem; color: var(--emerald); font-weight: 600;">● Local Auto-Save Active</span>
                     <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
-                    <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)">⌘K Commands</button>
-                    <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk">📂 Open File</button>
-                    <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk">💾 Save File</button>
-                    <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON">📦 Save Project (.json)</button>
-                    <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults">↺ Reset Demo</button>
+                    <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
+                    <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
+                    <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
+                    <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
+                    <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
+                    <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
+                    <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
                 </div>
             </div>
 
@@ -3116,6 +3362,13 @@
                             <span style="font-size:0.72rem; color:var(--emerald); font-weight:600;" id="desktop-sync-pill">● 5-Way Synced</span>
                             <button type="button" class="studio-io-btn" onclick="syncPreviewEditorsFromActive()" title="Propagate active Markdown / LaTeX / Word text across all editors & viewers">⇄ Sync Views</button>
                         </div>
+                    </div>
+
+                    <!-- Mobile Single-Pane Swipe / Tab Switcher (revealed at <= 900px) -->
+                    <div id="mobile-pane-switcher" class="mobile-pane-switcher" role="group" aria-label="Mobile Pane Switcher">
+                        <button type="button" id="btn-mobile-pane-edit" class="studio-io-btn studio-io-btn-primary" onclick="setMobileStudioPane('edit')">✎ Editor</button>
+                        <button type="button" id="btn-mobile-pane-preview" class="studio-io-btn" onclick="setMobileStudioPane('preview')">👁 Preview</button>
+                        <button type="button" class="studio-io-btn" onclick="toggleMobileBinderDrawer()" style="margin-left:auto;">☰ Drawer</button>
                     </div>
 
                     <!-- Grouped Workspace Sub-Tabs (clean 2px underline; only active workspace tabs shown) -->
@@ -3322,6 +3575,11 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
+                        <select id="docx-page-size-select" class="word-select" aria-label="Paginated Print Page Size" onchange="setWordPrintPreviewMode(null, this.value)" title="Select A4 or US Letter paginated print-preview sheet size">
+                            <option value="a4">📄 A4 (210×297mm)</option>
+                            <option value="letter">📄 Letter (8.5×11in)</option>
+                        </select>
+                        <button type="button" id="btn-docx-paginated-toggle" class="copy-btn tc-toggle-active" style="padding:4px 9px; font-size:0.78rem;" onclick="toggleWordPaginatedPreview()" title="Toggle Paginated A4/Letter Print-Preview Sheet View">🖨 Paginated Print: ON</button>
                         <button type="button" id="btn-docx-track-changes" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="toggleWordTrackChanges()" title="Toggle Word Track Changes (CriticMarkup redlines)">📝 Track Changes: OFF</button>
                         <button type="button" id="btn-docx-ins-add" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; color:var(--emerald);" onclick="insertWordTrackedInsertion()" title="Insert Tracked Insertion {++text++}">+ Ins</button>
                         <button type="button" id="btn-docx-del-add" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; color:var(--rose);" onclick="insertWordTrackedDeletion()" title="Mark Tracked Deletion {--text--}">− Del</button>
@@ -3375,7 +3633,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
                                 <span style="color:var(--emerald);">100% Print-Fidelity</span>
                             </div>
                             <div class="word-preview-page-container">
-                                <div id="live-docx-preview" class="word-page-sheet">
+                                <div id="live-docx-preview" class="word-page-sheet page-size-a4" data-page-size="a4" data-paginated="1">
                                     <!-- Dynamic paginated content rendered here -->
                                 </div>
                             </div>
@@ -3418,8 +3676,10 @@ This document outlines the operational deployment of our air-gapped quantum tele
                         <div class="spreadsheet-box">
                             <div class="formula-bar-container">
                                 <span style="font-weight:700; color:var(--primary); font-family:Consolas, monospace;">fx</span>
-                                <input type="text" id="formula-bar-input" class="formula-input" value="=SUM(C1:C5)" placeholder="Enter formula e.g. =SUM(B2:B4), =AVG(B1:B4), or =B2*2+C2" onkeydown="if (event.key === 'Enter') { event.preventDefault(); evaluateFormula(); }">
+                                <input type="text" id="formula-bar-input" class="formula-input" value="=SUM(C1:C5)" placeholder="=XLOOKUP(&quot;Research&quot;,A1:A5,C1:C5), =SUMIFS(C1:C5,B1:B5,&quot;&gt;=80&quot;), =IFERROR(1/0,0)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); evaluateFormula(); }">
                                 <button class="copy-btn" style="padding:3px 8px; font-size:0.75rem;" onclick="evaluateFormula()">Evaluate</button>
+                                <button type="button" class="copy-btn" style="padding:3px 7px; font-size:0.72rem;" onclick="evaluateFormula('=XLOOKUP(&quot;Research&quot;, A1:A5, C1:C5)')" title="Try XLOOKUP formula">XLOOKUP</button>
+                                <button type="button" class="copy-btn" style="padding:3px 7px; font-size:0.72rem;" onclick="evaluateFormula('=SUMIFS(C1:C5, B1:B5, &quot;&gt;=80&quot;)')" title="Try SUMIFS formula">SUMIFS</button>
                                 <span id="formula-result-pill" style="font-size:0.78rem; color:var(--emerald); font-weight:700; margin-left:4px;">= $3,750,000</span>
                             </div>
                             <div class="spreadsheet-container">
@@ -3608,6 +3868,14 @@ This document outlines the operational deployment of our air-gapped quantum tele
                     <button type="button" id="btn-zotero-export-ris" class="copy-btn" style="padding:5px 10px; font-size:0.8rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportZoteroRisToDisk()">⬇ Export RIS</button>
                     <button type="button" id="btn-zotero-export-csljson" class="copy-btn" style="padding:5px 10px; font-size:0.8rem; background:var(--emerald-soft); border-color:var(--emerald); color:var(--emerald-text); font-weight:600;" onclick="exportZoteroCslJsonToDisk()">⬇ Export CSL-JSON</button>
                     <button type="button" id="btn-zotero-export-bib" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="exportZoteroBibtexToDisk()">⬇ Export Clean .bib</button>
+                    <select id="zotero-csl-style-select" class="word-select" aria-label="Offline CSL Citation Style" onchange="setWebCslStyle(this.value)" title="Select 100% offline CSL citation &amp; bibliography style">
+                        <option value="apa7">CSL: APA 7th</option>
+                        <option value="nature">CSL: Nature</option>
+                        <option value="vancouver">CSL: Vancouver</option>
+                        <option value="ieee">CSL: IEEE</option>
+                        <option value="chicago">CSL: Chicago</option>
+                        <option value="harvard">CSL: Harvard</option>
+                    </select>
                     <span id="zotero-lib-stats" style="font-size:0.8rem; color:var(--text-muted); margin-left:auto;">Loading references...</span>
                 </div>
 
@@ -3617,6 +3885,8 @@ This document outlines the operational deployment of our air-gapped quantum tele
 
                 <div class="zotero-chip-bar" id="zotero-collection-chips" role="group" aria-label="Collections filter"></div>
                 <div class="zotero-chip-bar" id="zotero-tag-chips" role="group" aria-label="Tags filter"></div>
+
+                <div id="zotero-csl-preview" class="zotero-csl-preview-box"></div>
 
                 <div id="zotero-duplicates-panel" class="zotero-dup-panel" style="display:none;"></div>
 
@@ -4292,7 +4562,7 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 40 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 44 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -4463,6 +4733,22 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
                 <div class="test-item-row" id="test-row-40">
                     <span>test_waveG_zotero_collections_duplicates_mendeley_ris_csljson (Collections/Tags chips, Duplicate Merger, Mendeley cleaner, RIS &amp; CSL-JSON)</span>
                     <span class="test-status-badge status-pending" id="badge-40">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-41">
+                    <span>test_waveH_indexeddb_offline_storage_and_fallback (IndexedDB MultiWriterOfflineDB async API + localStorage fallback round-trip)</span>
+                    <span class="test-status-badge status-pending" id="badge-41">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-42">
+                    <span>test_waveH_rtl_i18n_and_mobile_touch_pwa (6-locale i18n en/es/fr/de/ar/he, dir=&quot;rtl&quot; switch &amp; mobile drawer/pane controls)</span>
+                    <span class="test-status-badge status-pending" id="badge-42">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-43">
+                    <span>test_waveH_advanced_calc_xlookup_index_match_sumifs_iferror (XLOOKUP, INDEX, MATCH, SUMIFS, COUNTIFS, AVERAGEIFS &amp; IFERROR)</span>
+                    <span class="test-status-badge status-pending" id="badge-43">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-44">
+                    <span>test_waveH_offline_csl_six_styles_and_paginated_a4_preview (Offline CSL APA 7/Nature/Vancouver/IEEE/Chicago/Harvard &amp; A4/Letter sheet toggle)</span>
+                    <span class="test-status-badge status-pending" id="badge-44">PENDING</span>
                 </div>
             </div>
         </div>
@@ -7521,6 +7807,13 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
             saveCurrentBinderDocState();
             saveCorkboardState();
             saveDataStudioState();
+            if (playgroundHydrated && typeof mwIndexedDbSave === "function" && typeof buildFullWorkspacePayload === "function") {
+                try {
+                    mwIndexedDbSave("active_workspace", buildFullWorkspacePayload()).catch(() => {});
+                } catch (_err) {
+                    // Graceful non-blocking IndexedDB sync
+                }
+            }
             setAutosaveStatus("● Saved Locally");
         }
 
@@ -11030,6 +11323,44 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return html;
         }
 
+        let webDocxPaginatedMode = true;
+        let webDocxPageSize = "a4";
+
+        function setWordPrintPreviewMode(paginated, pageSize) {
+            if (typeof paginated === "boolean") {
+                webDocxPaginatedMode = paginated;
+            }
+            const normSize = String(pageSize || webDocxPageSize || "a4").trim().toLowerCase();
+            if (normSize === "a4" || normSize === "letter") {
+                webDocxPageSize = normSize;
+            }
+            const preview = document.getElementById("live-docx-preview");
+            if (preview && preview.classList) {
+                preview.classList.toggle("page-size-a4", webDocxPaginatedMode && webDocxPageSize === "a4");
+                preview.classList.toggle("page-size-letter", webDocxPaginatedMode && webDocxPageSize === "letter");
+                preview.classList.toggle("continuous-web-mode", !webDocxPaginatedMode);
+                if (typeof preview.setAttribute === "function") {
+                    preview.setAttribute("data-page-size", webDocxPageSize);
+                    preview.setAttribute("data-paginated", webDocxPaginatedMode ? "1" : "0");
+                }
+            }
+            const sizeSel = document.getElementById("docx-page-size-select");
+            if (sizeSel) sizeSel.value = webDocxPageSize;
+            const toggleBtn = document.getElementById("btn-docx-paginated-toggle");
+            if (toggleBtn) {
+                toggleBtn.textContent = webDocxPaginatedMode ? "🖨 Paginated Print: ON" : "📜 Continuous Scroll";
+                if (toggleBtn.classList) toggleBtn.classList.toggle("tc-toggle-active", webDocxPaginatedMode);
+            }
+            safeStorageSet("mw_web_docx_paginated", webDocxPaginatedMode ? "1" : "0");
+            safeStorageSet("mw_web_docx_pagesize", webDocxPageSize);
+            updateLiveDocxPreview();
+            return { paginated: webDocxPaginatedMode, pageSize: webDocxPageSize };
+        }
+
+        function toggleWordPaginatedPreview() {
+            return setWordPrintPreviewMode(!webDocxPaginatedMode, webDocxPageSize);
+        }
+
         function updateLiveDocxPreview() {
             const elInput = document.getElementById("live-docx-input");
             const preview = document.getElementById("live-docx-preview");
@@ -11042,12 +11373,35 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const words = input.trim() ? input.trim().split(/\s+/).length : 0;
             const chars = input.length;
             const pages = Math.max(1, (words / 250).toFixed(1));
+            const sizeLabel = webDocxPageSize === "letter" ? "US Letter" : "A4";
             const elStats = document.getElementById("docx-stats");
             if (elStats) {
-                elStats.textContent = `Words: ${words.toLocaleString()} • Chars: ${chars.toLocaleString()} • Pages: ~${pages} pages (Word standard)`;
+                elStats.textContent = `Words: ${words.toLocaleString()} • Chars: ${chars.toLocaleString()} • Pages: ~${pages} pages (${sizeLabel} ${webDocxPaginatedMode ? "Paginated" : "Continuous"})`;
             }
 
-            preview.innerHTML = renderDocxPreviewHtml(input);
+            if (preview.classList) {
+                preview.classList.toggle("page-size-a4", webDocxPaginatedMode && webDocxPageSize === "a4");
+                preview.classList.toggle("page-size-letter", webDocxPaginatedMode && webDocxPageSize === "letter");
+                preview.classList.toggle("continuous-web-mode", !webDocxPaginatedMode);
+                if (typeof preview.setAttribute === "function") {
+                    preview.setAttribute("data-page-size", webDocxPageSize);
+                    preview.setAttribute("data-paginated", webDocxPaginatedMode ? "1" : "0");
+                }
+            }
+
+            const renderedHtml = renderDocxPreviewHtml(input);
+            if (webDocxPaginatedMode && renderedHtml.includes('<div class="word-page-break"></div>')) {
+                const sheetParts = renderedHtml.split('<div class="word-page-break"></div>');
+                const totalSheets = sheetParts.length;
+                preview.innerHTML = sheetParts.map((part, idx) =>
+                    `<div class="word-sheet-page" data-sheet-index="${idx + 1}" data-page-size="${escapeHtml(webDocxPageSize)}">` +
+                    `${part}` +
+                    `<div class="word-sheet-footer"><span>${sizeLabel} Print Sheet</span><span>Page ${idx + 1} of ${totalSheets}</span></div>` +
+                    `</div>`
+                ).join("");
+            } else {
+                preview.innerHTML = renderedHtml;
+            }
             if (typeof renderWordTrackChangesPanel === "function") {
                 renderWordTrackChangesPanel(input);
             }
@@ -11507,13 +11861,127 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return out;
         }
 
+        function expandCellRange2D(ds, startRefStr, endRefStr) {
+            const a = parseCellRef(startRefStr);
+            const b = parseCellRef(endRefStr);
+            if (!a || !b || !ds) return [];
+            const rMin = Math.min(a.row, b.row);
+            const rMax = Math.max(a.row, b.row);
+            const cMin = Math.min(a.col, b.col);
+            const cMax = Math.max(a.col, b.col);
+            const matrix = [];
+            for (let r = rMin; r <= rMax; r++) {
+                const rowVals = [];
+                for (let c = cMin; c <= cMax; c++) {
+                    rowVals.push(getCellRawValue(ds, c, r));
+                }
+                matrix.push(rowVals);
+            }
+            return matrix;
+        }
+
+        function flattenRange2D(matrix) {
+            const out = [];
+            (Array.isArray(matrix) ? matrix : []).forEach((row) => {
+                if (Array.isArray(row)) {
+                    row.forEach((v) => out.push(v));
+                } else {
+                    out.push(row);
+                }
+            });
+            return out;
+        }
+
+        function wildcardPatternToRegex(pattern) {
+            const escaped = String(pattern || "").replace(/[.+^${}()|[\]\\]/g, "\\$&");
+            const rxBody = escaped.replace(/\\\*/g, ".*").replace(/\*/g, ".*").replace(/\?/g, ".");
+            return new RegExp(`^${rxBody}$`, "i");
+        }
+
+        function valuesEqualCalc(a, b, allowWildcards = false) {
+            const na = toFiniteCellNumber(a);
+            const nb = toFiniteCellNumber(b);
+            if (Number.isFinite(na) && Number.isFinite(nb) && typeof a !== "boolean" && typeof b !== "boolean") {
+                return Math.abs(na - nb) < 1e-12;
+            }
+            const sa = String(a == null ? "" : a).trim();
+            const sb = String(b == null ? "" : b).trim();
+            if (allowWildcards && (sb.includes("*") || sb.includes("?"))) {
+                return wildcardPatternToRegex(sb).test(sa);
+            }
+            return sa.toLowerCase() === sb.toLowerCase();
+        }
+
+        function matchesCalcCriteria(cellVal, criterion) {
+            if (typeof criterion === "number" && Number.isFinite(criterion)) {
+                const n = toFiniteCellNumber(cellVal);
+                return Number.isFinite(n) && Math.abs(n - criterion) < 1e-12;
+            }
+            if (typeof criterion === "boolean") {
+                return Boolean(cellVal) === criterion;
+            }
+            const rawCrit = String(criterion == null ? "" : criterion).trim();
+            const opMatch = /^(>=|<=|<>|!=|>|<|=)\s*(.*)$/.exec(rawCrit);
+            if (opMatch) {
+                const op = opMatch[1];
+                const rhsStr = opMatch[2].trim();
+                const lhsNum = toFiniteCellNumber(cellVal);
+                const rhsNum = toFiniteCellNumber(rhsStr);
+                if (Number.isFinite(lhsNum) && Number.isFinite(rhsNum)) {
+                    if (op === ">=") return lhsNum >= rhsNum;
+                    if (op === "<=") return lhsNum <= rhsNum;
+                    if (op === "<>" || op === "!=") return Math.abs(lhsNum - rhsNum) >= 1e-12;
+                    if (op === ">") return lhsNum > rhsNum;
+                    if (op === "<") return lhsNum < rhsNum;
+                    return Math.abs(lhsNum - rhsNum) < 1e-12;
+                }
+                const lhsStr = String(cellVal == null ? "" : cellVal).trim().toLowerCase();
+                const rhsLow = rhsStr.toLowerCase();
+                if (op === ">=") return lhsStr >= rhsLow;
+                if (op === "<=") return lhsStr <= rhsLow;
+                if (op === "<>" || op === "!=") return lhsStr !== rhsLow;
+                if (op === ">") return lhsStr > rhsLow;
+                if (op === "<") return lhsStr < rhsLow;
+                return lhsStr === rhsLow;
+            }
+            return valuesEqualCalc(cellVal, rawCrit, true);
+        }
+
         function tokenizeSpreadsheetFormula(expr) {
             const tokens = [];
             let i = 0;
             while (i < expr.length) {
                 const ch = expr[i];
                 if (/\s/.test(ch)) { i++; continue; }
-                if ("+-*/^(),".includes(ch)) {
+                if (ch === '"') {
+                    let j = i + 1;
+                    let strVal = "";
+                    let closed = false;
+                    while (j < expr.length) {
+                        if (expr[j] === '"') {
+                            if (expr[j + 1] === '"') {
+                                strVal += '"';
+                                j += 2;
+                                continue;
+                            }
+                            closed = true;
+                            j++;
+                            break;
+                        }
+                        strVal += expr[j++];
+                    }
+                    if (!closed) return { error: "#ERR" };
+                    tokens.push({ type: "STR", value: strVal });
+                    i = j;
+                    continue;
+                }
+                const twoChar = expr.slice(i, i + 2);
+                if (twoChar === ">=" || twoChar === "<=" || twoChar === "<>" || twoChar === "!=") {
+                    tokens.push({ type: "OP", value: twoChar });
+                    i += 2;
+                    continue;
+                }
+                if ("+-*/^(),=<>".includes(ch)) {
                     tokens.push({ type: "OP", value: ch });
                     i++;
                     continue;
@@ -11530,12 +11998,15 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     i += rangeMatch[0].length;
                     continue;
                 }
-                const identMatch = /^\$?[A-Za-z][A-Za-z0-9_$]*/.exec(expr.slice(i));
+                const identMatch = /^\$?[A-Za-z][A-Za-z0-9_.$]*/.exec(expr.slice(i));
                 if (identMatch) {
                     const raw = identMatch[0];
+                    const upper = raw.toUpperCase();
                     const after = expr.slice(i + raw.length).trimStart();
                     if (after.startsWith("(") && !raw.includes("$")) {
-                        tokens.push({ type: "FUNC", value: raw.toUpperCase() });
+                        tokens.push({ type: "FUNC", value: upper });
+                    } else if (upper === "TRUE" || upper === "FALSE") {
+                        tokens.push({ type: "BOOL", value: upper === "TRUE" });
                     } else if (/^\$?[A-Za-z]+\$?\d+$/.test(raw)) {
                         tokens.push({ type: "CELL", value: raw });
                     } else {
@@ -11572,14 +12043,177 @@ Leadership approved the cross-editor template library and multi-panel figure com
             function peek() { return tokens[pos] || null; }
             function consume() { return tokens[pos++] || null; }
 
+            function skipRemainingArgTokens() {
+                let depth = 0;
+                while (pos < tokens.length) {
+                    const tk = tokens[pos];
+                    if (tk.type === "OP" && tk.value === "(") {
+                        depth++;
+                        pos++;
+                    } else if (tk.type === "OP" && tk.value === ")") {
+                        if (depth === 0) break;
+                        depth--;
+                        pos++;
+                    } else if (tk.type === "OP" && tk.value === "," && depth === 0) {
+                        break;
+                    } else {
+                        pos++;
+                    }
+                }
+            }
+
+            function asCalcNum(v) {
+                if (typeof v === "number" && Number.isFinite(v)) return v;
+                if (v === undefined || v === null || String(v).trim() === "") return 0;
+                const n = toFiniteCellNumber(v);
+                if (!Number.isFinite(n)) throw new Error("#VALUE!");
+                return n;
+            }
+
+            function asFlatArray(arg) {
+                if (arg && arg.__calcRange2D) return flattenRange2D(arg.matrix);
+                if (Array.isArray(arg)) return arg;
+                return [arg];
+            }
+
             function evalFunc(fnName, argGroups) {
+                if (fnName === "XLOOKUP") {
+                    if (argGroups.length < 3 || argGroups.length > 5) throw new Error("#VALUE!");
+                    const lookupVal = argGroups[0];
+                    const lookupArr = asFlatArray(argGroups[1]);
+                    const returnArr = asFlatArray(argGroups[2]);
+                    const hasFallback = argGroups.length >= 4 && argGroups[3] !== undefined;
+                    const matchMode = argGroups.length >= 5 ? Math.trunc(asCalcNum(argGroups[4])) : 0;
+                    if (lookupArr.length !== returnArr.length || lookupArr.length === 0) throw new Error("#VALUE!");
+
+                    let foundIdx = -1;
+                    if (matchMode === 0 || matchMode === 2) {
+                        for (let k = 0; k < lookupArr.length; k++) {
+                            if (valuesEqualCalc(lookupArr[k], lookupVal, matchMode === 2)) {
+                                foundIdx = k;
+                                break;
+                            }
+                        }
+                    } else if (matchMode === -1 || matchMode === 1) {
+                        const targetNum = toFiniteCellNumber(lookupVal);
+                        let bestDiff = Infinity;
+                        for (let k = 0; k < lookupArr.length; k++) {
+                            if (valuesEqualCalc(lookupArr[k], lookupVal, false)) {
+                                foundIdx = k;
+                                break;
+                            }
+                            const candNum = toFiniteCellNumber(lookupArr[k]);
+                            if (!Number.isFinite(targetNum) || !Number.isFinite(candNum)) continue;
+                            if (matchMode === -1 && candNum < targetNum) {
+                                const d = targetNum - candNum;
+                                if (d < bestDiff) { bestDiff = d; foundIdx = k; }
+                            } else if (matchMode === 1 && candNum > targetNum) {
+                                const d = candNum - targetNum;
+                                if (d < bestDiff) { bestDiff = d; foundIdx = k; }
+                            }
+                        }
+                    }
+                    if (foundIdx >= 0) return returnArr[foundIdx];
+                    if (hasFallback) return argGroups[3];
+                    throw new Error("#N/A");
+                }
+
+                if (fnName === "MATCH") {
+                    if (argGroups.length < 2 || argGroups.length > 3) throw new Error("#VALUE!");
+                    const lookupVal = argGroups[0];
+                    const arr = asFlatArray(argGroups[1]);
+                    const matchType = argGroups.length >= 3 ? Math.trunc(asCalcNum(argGroups[2])) : 1;
+                    if (matchType === 0) {
+                        for (let k = 0; k < arr.length; k++) {
+                            if (valuesEqualCalc(arr[k], lookupVal, true)) return k + 1;
+                        }
+                        throw new Error("#N/A");
+                    }
+                    const targetNum = toFiniteCellNumber(lookupVal);
+                    if (!Number.isFinite(targetNum)) throw new Error("#N/A");
+                    let bestIdx = -1;
+                    for (let k = 0; k < arr.length; k++) {
+                        const cand = toFiniteCellNumber(arr[k]);
+                        if (!Number.isFinite(cand)) continue;
+                        if (matchType > 0 && cand <= targetNum) bestIdx = k;
+                        if (matchType < 0 && cand >= targetNum) bestIdx = k;
+                    }
+                    if (bestIdx >= 0) return bestIdx + 1;
+                    throw new Error("#N/A");
+                }
+
+                if (fnName === "INDEX") {
+                    if (argGroups.length < 2 || argGroups.length > 3) throw new Error("#VALUE!");
+                    const src = argGroups[0];
+                    const matrix = (src && src.__calcRange2D) ? src.matrix : [[src]];
+                    const rowNum = Math.trunc(asCalcNum(argGroups[1]));
+                    const colNum = argGroups.length >= 3 ? Math.trunc(asCalcNum(argGroups[2])) : null;
+                    if (matrix.length === 1 && colNum === null) {
+                        const cIdx = rowNum - 1;
+                        if (cIdx < 0 || cIdx >= matrix[0].length) throw new Error("#REF!");
+                        return matrix[0][cIdx];
+                    }
+                    const rIdx = rowNum - 1;
+                    const cIdx = (colNum === null ? 1 : colNum) - 1;
+                    if (rIdx < 0 || rIdx >= matrix.length || cIdx < 0 || cIdx >= (matrix[rIdx] || []).length) {
+                        throw new Error("#REF!");
+                    }
+                    return matrix[rIdx][cIdx];
+                }
+
+                if (fnName === "SUMIFS" || fnName === "AVERAGEIFS") {
+                    if (argGroups.length < 3 || (argGroups.length - 1) % 2 !== 0) throw new Error("#VALUE!");
+                    const valArr = asFlatArray(argGroups[0]);
+                    const pairs = [];
+                    for (let p = 1; p < argGroups.length; p += 2) {
+                        const cArr = asFlatArray(argGroups[p]);
+                        if (cArr.length !== valArr.length) throw new Error("#VALUE!");
+                        pairs.push([cArr, argGroups[p + 1]]);
+                    }
+                    let sum = 0;
+                    let matched = 0;
+                    for (let idx = 0; idx < valArr.length; idx++) {
+                        const ok = pairs.every(([cArr, crit]) => matchesCalcCriteria(cArr[idx], crit));
+                        if (!ok) continue;
+                        const num = toFiniteCellNumber(valArr[idx]);
+                        if (Number.isFinite(num)) {
+                            sum += num;
+                            matched++;
+                        }
+                    }
+                    if (fnName === "AVERAGEIFS") {
+                        if (matched === 0) throw new Error("#DIV/0!");
+                        return sum / matched;
+                    }
+                    return sum;
+                }
+
+                if (fnName === "COUNTIFS") {
+                    if (argGroups.length < 2 || argGroups.length % 2 !== 0) throw new Error("#VALUE!");
+                    const pairs = [];
+                    let baseLen = null;
+                    for (let p = 0; p < argGroups.length; p += 2) {
+                        const cArr = asFlatArray(argGroups[p]);
+                        if (baseLen === null) baseLen = cArr.length;
+                        else if (cArr.length !== baseLen) throw new Error("#VALUE!");
+                        pairs.push([cArr, argGroups[p + 1]]);
+                    }
+                    let count = 0;
+                    for (let idx = 0; idx < (baseLen || 0); idx++) {
+                        if (pairs.every(([cArr, crit]) => matchesCalcCriteria(cArr[idx], crit))) {
+                            count++;
+                        }
+                    }
+                    return count;
+                }
+
                 const flatNums = [];
                 argGroups.forEach((g) => {
-                    if (Array.isArray(g)) {
-                        g.forEach((v) => { if (typeof v === "number" && Number.isFinite(v)) flatNums.push(v); });
-                    } else if (typeof g === "number" && Number.isFinite(g)) {
-                        flatNums.push(g);
-                    }
+                    const items = (g && g.__calcRange2D) ? flattenRange2D(g.matrix) : (Array.isArray(g) ? g : [g]);
+                    items.forEach((v) => {
+                        const num = toFiniteCellNumber(v);
+                        if (typeof v !== "boolean" && Number.isFinite(num)) flatNums.push(num);
+                    });
                 });
                 if (fnName === "SUM") {
                     return flatNums.reduce((a, b) => a + b, 0);
@@ -11599,7 +12233,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 if (fnName === "COUNTA") {
                     let count = 0;
                     argGroups.forEach((g) => {
-                        count += Array.isArray(g) ? g.length : (g !== undefined && g !== null ? 1 : 0);
+                        const items = (g && g.__calcRange2D) ? flattenRange2D(g.matrix) : (Array.isArray(g) ? g : [g]);
+                        items.forEach((v) => {
+                            if (v !== undefined && v !== null && String(v).trim() !== "") count++;
+                        });
                     });
                     return count;
                 }
@@ -11627,11 +12264,39 @@ Leadership approved the cross-editor template library and multi-panel figure com
             }
 
             function parseExpr() {
+                let left = parseAddSub();
+                while (peek() && peek().type === "OP" && ["=", "<>", "!=", ">=", "<=", ">", "<"].includes(peek().value)) {
+                    const op = consume().value;
+                    const right = parseAddSub();
+                    const ln = toFiniteCellNumber(left);
+                    const rn = toFiniteCellNumber(right);
+                    if (Number.isFinite(ln) && Number.isFinite(rn)) {
+                        if (op === "=") left = Math.abs(ln - rn) < 1e-12;
+                        else if (op === "<>" || op === "!=") left = Math.abs(ln - rn) >= 1e-12;
+                        else if (op === ">=") left = ln >= rn;
+                        else if (op === "<=") left = ln <= rn;
+                        else if (op === ">") left = ln > rn;
+                        else left = ln < rn;
+                    } else {
+                        const ls = String(left == null ? "" : left).toLowerCase();
+                        const rs = String(right == null ? "" : right).toLowerCase();
+                        if (op === "=") left = ls === rs;
+                        else if (op === "<>" || op === "!=") left = ls !== rs;
+                        else if (op === ">=") left = ls >= rs;
+                        else if (op === "<=") left = ls <= rs;
+                        else if (op === ">") left = ls > rs;
+                        else left = ls < rs;
+                    }
+                }
+                return left;
+            }
+
+            function parseAddSub() {
                 let left = parseTerm();
                 while (peek() && peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
                     const op = consume().value;
                     const right = parseTerm();
-                    left = op === "+" ? left + right : left - right;
+                    left = op === "+" ? asCalcNum(left) + asCalcNum(right) : asCalcNum(left) - asCalcNum(right);
                 }
                 return left;
             }
@@ -11641,11 +12306,13 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 while (peek() && peek().type === "OP" && (peek().value === "*" || peek().value === "/")) {
                     const op = consume().value;
                     const right = parsePower();
+                    const ln = asCalcNum(left);
+                    const rn = asCalcNum(right);
                     if (op === "/") {
-                        if (right === 0) throw new Error("#DIV/0!");
-                        left = left / right;
+                        if (rn === 0) throw new Error("#DIV/0!");
+                        left = ln / rn;
                     } else {
-                        left = left * right;
+                        left = ln * rn;
                     }
                 }
                 return left;
@@ -11656,7 +12323,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 if (peek() && peek().type === "OP" && peek().value === "^") {
                     consume();
                     const exp = parsePower();
-                    base = Math.pow(base, exp);
+                    base = Math.pow(asCalcNum(base), asCalcNum(exp));
                 }
                 return base;
             }
@@ -11664,7 +12331,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             function parseUnary() {
                 if (peek() && peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
                     const op = consume().value;
-                    const val = parseUnary();
+                    const val = asCalcNum(parseUnary());
                     return op === "-" ? -val : val;
                 }
                 return parsePrimary();
@@ -11673,7 +12340,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             function parsePrimary() {
                 const tok = peek();
                 if (!tok) throw new Error("#ERR");
-                if (tok.type === "NUM") {
+                if (tok.type === "NUM" || tok.type === "STR" || tok.type === "BOOL") {
                     consume();
                     return tok.value;
                 }
@@ -11684,19 +12351,44 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const rawVal = getCellRawValue(ds, ref.col, ref.row);
                     if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") return 0;
                     const num = toFiniteCellNumber(rawVal);
-                    if (!Number.isFinite(num)) throw new Error("#VALUE!");
-                    return num;
+                    return Number.isFinite(num) ? num : String(rawVal);
                 }
                 if (tok.type === "FUNC") {
                     const fnName = consume().value;
                     const openParen = consume();
                     if (!openParen || openParen.type !== "OP" || openParen.value !== "(") throw new Error("#ERR");
+                    if (fnName === "IFERROR") {
+                        let firstOk = true;
+                        let firstVal;
+                        try {
+                            firstVal = parseExpr();
+                        } catch (_err) {
+                            firstOk = false;
+                            skipRemainingArgTokens();
+                        }
+                        if (!(peek() && peek().type === "OP" && peek().value === ",")) {
+                            throw new Error("#VALUE!");
+                        }
+                        consume();
+                        let fallbackVal;
+                        if (firstOk) {
+                            skipRemainingArgTokens();
+                        } else {
+                            fallbackVal = parseExpr();
+                        }
+                        const closeP = consume();
+                        if (!closeP || closeP.type !== "OP" || closeP.value !== ")") throw new Error("#ERR");
+                        return firstOk ? firstVal : fallbackVal;
+                    }
                     const argGroups = [];
                     if (!(peek() && peek().type === "OP" && peek().value === ")")) {
                         while (true) {
                             if (peek() && peek().type === "RANGE") {
                                 const rTok = consume();
-                                argGroups.push(expandCellRangeValues(ds, rTok.start, rTok.end, fnName === "COUNTA"));
+                                argGroups.push({
+                                    __calcRange2D: true,
+                                    matrix: expandCellRange2D(ds, rTok.start, rTok.end)
+                                });
                             } else {
                                 argGroups.push(parseExpr());
                             }
@@ -11723,7 +12415,16 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
             try {
                 const val = parseExpr();
-                if (pos !== tokens.length || !Number.isFinite(val)) {
+                if (pos !== tokens.length) {
+                    return { ok: false, error: "#ERR" };
+                }
+                if (typeof val === "string") {
+                    return { ok: true, value: val, formatted: val };
+                }
+                if (typeof val === "boolean") {
+                    return { ok: true, value: val, formatted: val ? "TRUE" : "FALSE" };
+                }
+                if (typeof val !== "number" || !Number.isFinite(val)) {
                     return { ok: false, error: "#ERR" };
                 }
                 const rounded = Math.abs(val - Math.round(val)) < 1e-10 ? Math.round(val) : Number(val.toFixed(6));
@@ -13115,6 +13816,84 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         ris.includes("TY  - JOUR") &&
                         ris.includes("ER  - ") &&
                         Array.isArray(csl) && csl.length === 2 && csl[0].DOI === "10.1000/xyz";
+                }},
+                { id: 41, run: () => {
+                    const hasApi = typeof mwIndexedDbSave === "function" &&
+                        typeof mwIndexedDbLoad === "function" &&
+                        typeof mwIndexedDbList === "function" &&
+                        typeof mwIndexedDbDelete === "function";
+                    if (!hasApi) return false;
+                    const probeKey = "__diag_idb_probe__";
+                    const savedOk = mwIndexedDbFallbackSave(probeKey, { chapters: 4, words: 12500 });
+                    const loaded = mwIndexedDbFallbackLoad(probeKey);
+                    const keys = mwIndexedDbFallbackList();
+                    mwIndexedDbFallbackDelete(probeKey);
+                    const asyncPromise = mwIndexedDbSave("__diag_idb_async__", { ok: true });
+                    const isPromise = !!asyncPromise && typeof asyncPromise.then === "function";
+                    if (isPromise) asyncPromise.then(() => mwIndexedDbDelete("__diag_idb_async__")).catch(() => {});
+                    return savedOk && loaded && loaded.chapters === 4 && loaded.words === 12500 && keys.includes(probeKey) && isPromise;
+                }},
+                { id: 42, run: () => {
+                    const prevLoc = webCurrentLocale || "en";
+                    const rAr = applyWebLocale("ar", false);
+                    const dirAr = document.documentElement && document.documentElement.getAttribute ? document.documentElement.getAttribute("dir") : rAr.dir;
+                    const rHe = applyWebLocale("he", false);
+                    const rEs = applyWebLocale("es", false);
+                    applyWebLocale(prevLoc, false);
+                    return Object.keys(WEB_I18N_CATALOG).length === 6 &&
+                        rAr.isRtl === true && dirAr === "rtl" &&
+                        rHe.isRtl === true && isWebLocaleRtl("he") === true &&
+                        rEs.isRtl === false && isWebLocaleRtl("en") === false &&
+                        typeof toggleMobileBinderDrawer === "function" &&
+                        typeof setMobileStudioPane === "function";
+                }},
+                { id: 43, run: () => {
+                    const ds = {
+                        headers: ["Department", "Employees", "Budget", "Growth_Pct"],
+                        rows: [
+                            ["Engineering", 150, 1250000, 18.5],
+                            ["Marketing", 45, 450000, 12.0],
+                            ["Research", 80, 950000, 24.2],
+                            ["Sales", 120, 800000, 15.8],
+                            ["Support", 60, 300000, 8.4]
+                        ]
+                    };
+                    const rX = evaluateFormulaExpression('=XLOOKUP("Research", A1:A5, C1:C5)', ds);
+                    const rXMiss = evaluateFormulaExpression('=XLOOKUP("Quantum", A1:A5, C1:C5, "Not Found")', ds);
+                    const rMatch = evaluateFormulaExpression('=MATCH("Sales", A1:A5, 0)', ds);
+                    const rIndex = evaluateFormulaExpression('=INDEX(A1:D5, MATCH("Sales", A1:A5, 0), 3)', ds);
+                    const rSumIfs = evaluateFormulaExpression('=SUMIFS(C1:C5, B1:B5, ">=80", D1:D5, ">15")', ds);
+                    const rCountIfs = evaluateFormulaExpression('=COUNTIFS(B1:B5, ">=80", C1:C5, ">=800000")', ds);
+                    const rAvgIfs = evaluateFormulaExpression('=AVERAGEIFS(C1:C5, B1:B5, ">=80")', ds);
+                    const rIfErr = evaluateFormulaExpression('=IFERROR(1/0, 42)', ds);
+                    const rIfErrOk = evaluateFormulaExpression('=IFERROR(XLOOKUP("Support", A1:A5, C1:C5), 0)', ds);
+                    return rX.ok && rX.value === 950000 &&
+                        rXMiss.ok && rXMiss.value === "Not Found" &&
+                        rMatch.ok && rMatch.value === 4 &&
+                        rIndex.ok && rIndex.value === 800000 &&
+                        rSumIfs.ok && rSumIfs.value === 3000000 &&
+                        rCountIfs.ok && rCountIfs.value === 3 &&
+                        rAvgIfs.ok && rAvgIfs.value === 1000000 &&
+                        rIfErr.ok && rIfErr.value === 42 &&
+                        rIfErrOk.ok && rIfErrOk.value === 300000;
+                }},
+                { id: 44, run: () => {
+                    const sampleRef = webZoteroRefs[0] || { key: "hawking1988", author: "Hawking, Stephen", year: "1988", title: "A Brief History of Time", journal: "Bantam Books", volume: "1", pages: "1-212", doi: "10.1000/test" };
+                    const styles = ["apa7", "nature", "vancouver", "ieee", "chicago", "harvard"];
+                    const formatted = styles.map((st) => formatCslBibliographyEntry(sampleRef, st, 1));
+                    const inTextIeee = formatCslInTextCitation(sampleRef, "ieee", 1);
+                    const inTextApa = formatCslInTextCitation(sampleRef, "apa7", 1);
+                    const prevPag = webDocxPaginatedMode;
+                    const prevSize = webDocxPageSize;
+                    const pLetter = setWordPrintPreviewMode(true, "letter");
+                    const pCont = setWordPrintPreviewMode(false, "a4");
+                    setWordPrintPreviewMode(prevPag, prevSize);
+                    return formatted.every((s) => typeof s === "string" && s.length > 20) &&
+                        new Set(formatted).size >= 5 &&
+                        inTextIeee === "[1]" &&
+                        inTextApa.includes("(") &&
+                        pLetter.paginated === true && pLetter.pageSize === "letter" &&
+                        pCont.paginated === false && pCont.pageSize === "a4";
                 }}
             ];
 
@@ -15074,7 +15853,132 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     }).join("");
                 }
             }
+            if (typeof renderWebCslPreview === "function") {
+                renderWebCslPreview(filtered);
+            }
             return filtered;
+        }
+
+        // Wave H: 100% Offline CSL Citation & Bibliography Style Engine (6 Journal Styles)
+        const WEB_CSL_STYLES = {
+            apa7: { id: "apa7", label: "APA 7th Edition", numeric: false },
+            nature: { id: "nature", label: "Nature", numeric: true },
+            vancouver: { id: "vancouver", label: "Vancouver (ICMJE)", numeric: true },
+            ieee: { id: "ieee", label: "IEEE Transactions", numeric: true },
+            chicago: { id: "chicago", label: "Chicago Author-Date", numeric: false },
+            harvard: { id: "harvard", label: "Harvard", numeric: false }
+        };
+        let webActiveCslStyle = "apa7";
+
+        function _cslSurname(authorStr) {
+            const first = String(authorStr || "Anonymous").split(/\s+and\s+|;/i)[0].trim();
+            if (first.includes(",")) return first.split(",")[0].trim() || "Anonymous";
+            const parts = first.split(/\s+/).filter(Boolean);
+            return parts.length ? parts[parts.length - 1] : "Anonymous";
+        }
+
+        function _cslAuthorCount(authorStr) {
+            return String(authorStr || "").split(/\s+and\s+|;/i).map((s) => s.trim()).filter(Boolean).length;
+        }
+
+        function formatCslInTextCitation(ref, styleId, numIndex = 1) {
+            const st = WEB_CSL_STYLES[styleId] ? styleId : "apa7";
+            const idx = Math.max(1, Number(numIndex) || 1);
+            if (st === "ieee") return `[${idx}]`;
+            if (st === "nature") return `[${idx}]`;
+            if (st === "vancouver") return `(${idx})`;
+            const surname = _cslSurname(ref && ref.author);
+            const cnt = _cslAuthorCount(ref && ref.author);
+            const yr = (ref && ref.year) || "n.d.";
+            const authorPart = cnt > 2 ? `${surname} et al.` : surname;
+            if (st === "chicago") return `(${authorPart} ${yr})`;
+            return `(${authorPart}, ${yr})`;
+        }
+
+        function formatCslBibliographyEntry(ref, styleId, numIndex = 1) {
+            const st = WEB_CSL_STYLES[styleId] ? styleId : "apa7";
+            const r = ref || {};
+            const author = String(r.author || "Anonymous").trim();
+            const year = String(r.year || "n.d.").trim();
+            const title = String(r.title || "Untitled").trim();
+            const venue = String(r.journal || r.publisher || "Academic Press").trim();
+            const vol = r.volume ? String(r.volume).trim() : "";
+            const iss = r.issue ? String(r.issue).trim() : "";
+            const pages = r.pages ? String(r.pages).replace(/--/g, "–").trim() : "";
+            const doi = typeof normalizeDoi === "function" ? normalizeDoi(r.doi) : String(r.doi || "").trim();
+            const idx = Math.max(1, Number(numIndex) || 1);
+
+            if (st === "nature") {
+                const volPart = vol ? ` ${vol}` : "";
+                const pagePart = pages ? `, ${pages}` : "";
+                const doiPart = doi ? ` https://doi.org/${doi}` : "";
+                return `${idx}. ${author}. ${title}. ${venue}${volPart}${pagePart} (${year}).${doiPart}`;
+            }
+            if (st === "vancouver") {
+                const vp = `${year}${vol ? `;${vol}` : ""}${iss ? `(${iss})` : ""}${pages ? `:${pages}` : ""}`;
+                const doiPart = doi ? ` doi:${doi}.` : "";
+                return `${idx}. ${author}. ${title}. ${venue}. ${vp}.${doiPart}`;
+            }
+            if (st === "ieee") {
+                const volPart = vol ? `, vol. ${vol}` : "";
+                const pagePart = pages ? `, pp. ${pages}` : "";
+                const doiPart = doi ? `, doi: ${doi}` : "";
+                return `[${idx}] ${author}, "${title}," ${venue}${volPart}${pagePart}, ${year}${doiPart}.`;
+            }
+            if (st === "chicago") {
+                const volPart = vol ? ` ${vol}` : "";
+                const pagePart = pages ? `: ${pages}` : "";
+                const doiPart = doi ? ` https://doi.org/${doi}.` : "";
+                return `${author}. ${year}. "${title}." ${venue}${volPart}${pagePart}.${doiPart}`;
+            }
+            if (st === "harvard") {
+                const volPart = vol ? `, ${vol}` : "";
+                const pagePart = pages ? `, pp. ${pages}` : "";
+                const doiPart = doi ? ` Available at: https://doi.org/${doi}.` : "";
+                return `${author} (${year}) '${title}', ${venue}${volPart}${pagePart}.${doiPart}`;
+            }
+            // APA 7th default
+            const volIss = vol ? `, ${vol}${iss ? `(${iss})` : ""}` : "";
+            const pagePart = pages ? `, ${pages}` : "";
+            const doiPart = doi ? ` https://doi.org/${doi}` : "";
+            return `${author} (${year}). ${title}. ${venue}${volIss}${pagePart}.${doiPart}`;
+        }
+
+        function formatCslBibliography(refs, styleId) {
+            const list = Array.isArray(refs) ? refs : webZoteroRefs;
+            const st = WEB_CSL_STYLES[styleId] ? styleId : webActiveCslStyle;
+            return list.map((r, i) => ({
+                key: r.key,
+                inText: formatCslInTextCitation(r, st, i + 1),
+                entry: formatCslBibliographyEntry(r, st, i + 1)
+            }));
+        }
+
+        function renderWebCslPreview(refsOverride) {
+            const box = document.getElementById("zotero-csl-preview");
+            if (!box) return [];
+            const list = Array.isArray(refsOverride) ? refsOverride : webZoteroRefs;
+            const meta = WEB_CSL_STYLES[webActiveCslStyle] || WEB_CSL_STYLES.apa7;
+            const formatted = formatCslBibliography(list, meta.id);
+            const sampleInText = formatted.slice(0, 2).map((x) => `<code>${escapeHtml(x.inText)}</code>`).join(" ");
+            const rowsHtml = formatted.length === 0
+                ? `<div style="color:var(--text-muted);">No references match current filter.</div>`
+                : formatted.map((x) => `<div class="zotero-csl-entry">${escapeHtml(x.entry)}</div>`).join("");
+            box.innerHTML = `<div class="zotero-csl-header">` +
+                `<span>📚 Offline CSL Preview — ${escapeHtml(meta.label)}</span>` +
+                `<span style="font-size:0.75rem; color:var(--text-muted); font-weight:500;">In-text: ${sampleInText || "—"}</span>` +
+                `</div>${rowsHtml}`;
+            return formatted;
+        }
+
+        function setWebCslStyle(styleId) {
+            if (!WEB_CSL_STYLES[styleId]) return webActiveCslStyle;
+            webActiveCslStyle = styleId;
+            const sel = document.getElementById("zotero-csl-style-select");
+            if (sel) sel.value = styleId;
+            safeStorageSet("mw_web_csl_style", styleId);
+            renderWebCslPreview();
+            return webActiveCslStyle;
         }
 
         function scanZoteroDuplicates() {
@@ -17648,6 +18552,300 @@ Leadership approved the cross-editor template library and multi-panel figure com
             applyWebTheme(next, true);
         }
 
+        // =====================================================================
+        // Wave H: IndexedDB Offline Project Storage + 6-Locale i18n/RTL + Touch PWA
+        // =====================================================================
+        const MW_IDB_NAME = "MultiWriterOfflineDB";
+        const MW_IDB_VERSION = 1;
+        const MW_IDB_STORE = "projects";
+        const MW_IDB_FALLBACK_INDEX_KEY = "mw_idb_fallback_index_v1";
+        const MW_IDB_FALLBACK_PREFIX = "mw_idb_fallback_";
+
+        function _normalizeIdbKey(key) {
+            return String(key == null ? "" : key).trim() || "default_project";
+        }
+
+        function _readFallbackIndex() {
+            const raw = safeStorageGet(MW_IDB_FALLBACK_INDEX_KEY);
+            if (!raw) return [];
+            try {
+                const arr = JSON.parse(raw);
+                return Array.isArray(arr) ? arr.map(String) : [];
+            } catch (_err) {
+                return [];
+            }
+        }
+
+        function mwIndexedDbFallbackSave(key, value) {
+            const k = _normalizeIdbKey(key);
+            const record = {
+                key: k,
+                updated_at: new Date().toISOString(),
+                data: value
+            };
+            const ok = safeStorageSet(MW_IDB_FALLBACK_PREFIX + k, JSON.stringify(record));
+            if (ok) {
+                const idx = _readFallbackIndex();
+                if (!idx.includes(k)) {
+                    idx.push(k);
+                    idx.sort();
+                    safeStorageSet(MW_IDB_FALLBACK_INDEX_KEY, JSON.stringify(idx));
+                }
+            }
+            return ok;
+        }
+
+        function mwIndexedDbFallbackLoad(key) {
+            const k = _normalizeIdbKey(key);
+            const raw = safeStorageGet(MW_IDB_FALLBACK_PREFIX + k);
+            if (!raw) return null;
+            try {
+                const parsed = JSON.parse(raw);
+                return parsed && Object.prototype.hasOwnProperty.call(parsed, "data") ? parsed.data : parsed;
+            } catch (_err) {
+                return null;
+            }
+        }
+
+        function mwIndexedDbFallbackList() {
+            return _readFallbackIndex().slice().sort();
+        }
+
+        function mwIndexedDbFallbackDelete(key) {
+            const k = _normalizeIdbKey(key);
+            safeStorageRemove(MW_IDB_FALLBACK_PREFIX + k);
+            const idx = _readFallbackIndex().filter((x) => x !== k);
+            safeStorageSet(MW_IDB_FALLBACK_INDEX_KEY, JSON.stringify(idx));
+            return true;
+        }
+
+        function _openMwIndexedDb() {
+            return new Promise((resolve, reject) => {
+                const idbFactory = (typeof window !== "undefined" && window.indexedDB)
+                    ? window.indexedDB
+                    : (typeof indexedDB !== "undefined" ? indexedDB : null);
+                if (!idbFactory || typeof idbFactory.open !== "function") {
+                    reject(new Error("IndexedDB unavailable"));
+                    return;
+                }
+                let req;
+                try {
+                    req = idbFactory.open(MW_IDB_NAME, MW_IDB_VERSION);
+                } catch (err) {
+                    reject(err);
+                    return;
+                }
+                req.onupgradeneeded = (ev) => {
+                    const db = (ev && ev.target && ev.target.result) || req.result;
+                    if (db && db.objectStoreNames && !db.objectStoreNames.contains(MW_IDB_STORE)) {
+                        db.createObjectStore(MW_IDB_STORE, { keyPath: "key" });
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+            });
+        }
+
+        async function mwIndexedDbSave(key, value) {
+            const k = _normalizeIdbKey(key);
+            const record = {
+                key: k,
+                updated_at: new Date().toISOString(),
+                data: value
+            };
+            try {
+                const db = await _openMwIndexedDb();
+                await new Promise((resolve, reject) => {
+                    const tx = db.transaction([MW_IDB_STORE], "readwrite");
+                    const store = tx.objectStore(MW_IDB_STORE);
+                    const putReq = store.put(record);
+                    let settled = false;
+                    const done = () => { if (!settled) { settled = true; resolve(true); } };
+                    const fail = (err) => { if (!settled) { settled = true; reject(err || new Error("IndexedDB put failed")); } };
+                    putReq.onsuccess = done;
+                    putReq.onerror = () => fail(putReq.error);
+                    if (tx) {
+                        tx.oncomplete = done;
+                        tx.onerror = () => fail(tx.error);
+                    }
+                });
+                if (typeof db.close === "function") db.close();
+                return { ok: true, backend: "indexeddb", key: k };
+            } catch (_err) {
+                const ok = mwIndexedDbFallbackSave(k, value);
+                return { ok, backend: "localStorage", key: k };
+            }
+        }
+
+        async function mwIndexedDbLoad(key) {
+            const k = _normalizeIdbKey(key);
+            try {
+                const db = await _openMwIndexedDb();
+                const record = await new Promise((resolve, reject) => {
+                    const tx = db.transaction([MW_IDB_STORE], "readonly");
+                    const store = tx.objectStore(MW_IDB_STORE);
+                    const getReq = store.get(k);
+                    getReq.onsuccess = () => resolve(getReq.result || null);
+                    getReq.onerror = () => reject(getReq.error || new Error("IndexedDB get failed"));
+                });
+                if (typeof db.close === "function") db.close();
+                if (record && Object.prototype.hasOwnProperty.call(record, "data")) {
+                    return record.data;
+                }
+                return mwIndexedDbFallbackLoad(k);
+            } catch (_err) {
+                return mwIndexedDbFallbackLoad(k);
+            }
+        }
+
+        async function mwIndexedDbList() {
+            try {
+                const db = await _openMwIndexedDb();
+                const keys = await new Promise((resolve, reject) => {
+                    const tx = db.transaction([MW_IDB_STORE], "readonly");
+                    const store = tx.objectStore(MW_IDB_STORE);
+                    if (typeof store.getAllKeys === "function") {
+                        const keysReq = store.getAllKeys();
+                        keysReq.onsuccess = () => resolve(Array.isArray(keysReq.result) ? keysReq.result.map(String) : []);
+                        keysReq.onerror = () => reject(keysReq.error || new Error("IndexedDB getAllKeys failed"));
+                    } else if (typeof store.getAll === "function") {
+                        const allReq = store.getAll();
+                        allReq.onsuccess = () => resolve((allReq.result || []).map((r) => String(r && r.key ? r.key : "")).filter(Boolean));
+                        allReq.onerror = () => reject(allReq.error || new Error("IndexedDB getAll failed"));
+                    } else {
+                        resolve([]);
+                    }
+                });
+                if (typeof db.close === "function") db.close();
+                return keys.slice().sort();
+            } catch (_err) {
+                return mwIndexedDbFallbackList();
+            }
+        }
+
+        async function mwIndexedDbDelete(key) {
+            const k = _normalizeIdbKey(key);
+            mwIndexedDbFallbackDelete(k);
+            try {
+                const db = await _openMwIndexedDb();
+                await new Promise((resolve, reject) => {
+                    const tx = db.transaction([MW_IDB_STORE], "readwrite");
+                    const store = tx.objectStore(MW_IDB_STORE);
+                    const delReq = store.delete(k);
+                    delReq.onsuccess = () => resolve(true);
+                    delReq.onerror = () => reject(delReq.error || new Error("IndexedDB delete failed"));
+                });
+                if (typeof db.close === "function") db.close();
+                return { ok: true, backend: "indexeddb", key: k };
+            } catch (_err) {
+                return { ok: true, backend: "localStorage", key: k };
+            }
+        }
+
+        async function saveWorkspaceToIndexedDbUi() {
+            const payload = buildFullWorkspacePayload();
+            const res = await mwIndexedDbSave("active_workspace", payload);
+            const keys = await mwIndexedDbList();
+            const label = res.backend === "indexeddb" ? "IndexedDB" : "LocalStorage Fallback";
+            setAutosaveStatus(`● Saved to ${label} (${keys.length} snapshot${keys.length === 1 ? "" : "s"})`);
+            return res;
+        }
+
+        // Wave H: 6-Locale Offline i18n & RTL (ar / he) Switcher
+        const WEB_RTL_LOCALES = new Set(["ar", "he"]);
+        const WEB_I18N_CATALOG = {
+            en: { name: "English", cmd_palette: "⌘K Commands", open_file: "📂 Open File", save_file: "💾 Save File", save_project: "📦 Save Project (.json)", reset_demo: "↺ Reset Demo" },
+            es: { name: "Español", cmd_palette: "⌘K Comandos", open_file: "📂 Abrir archivo", save_file: "💾 Guardar archivo", save_project: "📦 Guardar proyecto (.json)", reset_demo: "↺ Restablecer demo" },
+            fr: { name: "Français", cmd_palette: "⌘K Commandes", open_file: "📂 Ouvrir fichier", save_file: "💾 Enregistrer", save_project: "📦 Projet (.json)", reset_demo: "↺ Réinitialiser" },
+            de: { name: "Deutsch", cmd_palette: "⌘K Befehle", open_file: "📂 Datei öffnen", save_file: "💾 Speichern", save_project: "📦 Projekt (.json)", reset_demo: "↺ Zurücksetzen" },
+            ar: { name: "العربية", cmd_palette: "⌘K الأوامر", open_file: "📂 فتح ملف", save_file: "💾 حفظ الملف", save_project: "📦 حفظ المشروع (.json)", reset_demo: "↺ إعادة ضبط" },
+            he: { name: "עברית", cmd_palette: "⌘K פקודות", open_file: "📂 פתח קובץ", save_file: "💾 שמור קובץ", save_project: "📦 שמור פרויקט (.json)", reset_demo: "↺ איפוס דמו" }
+        };
+        let webCurrentLocale = "en";
+
+        function isWebLocaleRtl(locale) {
+            return WEB_RTL_LOCALES.has(String(locale || "").trim().toLowerCase());
+        }
+
+        function applyWebLocale(locale, persist = false) {
+            const raw = String(locale || "en").trim().toLowerCase();
+            const safeLoc = Object.prototype.hasOwnProperty.call(WEB_I18N_CATALOG, raw) ? raw : "en";
+            const rtl = isWebLocaleRtl(safeLoc);
+            const dir = rtl ? "rtl" : "ltr";
+            webCurrentLocale = safeLoc;
+
+            if (document.documentElement) {
+                if (typeof document.documentElement.setAttribute === "function") {
+                    document.documentElement.setAttribute("lang", safeLoc);
+                    document.documentElement.setAttribute("dir", dir);
+                }
+                document.documentElement.dir = dir;
+            }
+            const sel = document.getElementById("web-locale-select");
+            if (sel) sel.value = safeLoc;
+            const badge = document.getElementById("web-rtl-badge");
+            if (badge) badge.textContent = rtl ? "RTL" : "LTR";
+
+            const dict = WEB_I18N_CATALOG[safeLoc];
+            if (typeof document.querySelectorAll === "function") {
+                document.querySelectorAll("[data-i18n]").forEach((el) => {
+                    const key = el.getAttribute ? el.getAttribute("data-i18n") : null;
+                    if (key && Object.prototype.hasOwnProperty.call(dict, key)) {
+                        el.textContent = dict[key];
+                    }
+                });
+            }
+            if (persist) {
+                safeStorageSet("mw_web_locale", safeLoc);
+            }
+            return { locale: safeLoc, dir, isRtl: rtl };
+        }
+
+        // Wave H: Mobile Collapsible Drawer & Single-Pane Swipe/Tab Switcher
+        let webMobilePaneMode = "edit";
+
+        function toggleMobileBinderDrawer(forceOpen) {
+            const binder = document.getElementById("desktop-binder-panel");
+            if (!binder || !binder.classList) return false;
+            const nextOpen = typeof forceOpen === "boolean"
+                ? forceOpen
+                : !binder.classList.contains("mobile-drawer-open");
+            binder.classList.toggle("mobile-drawer-open", nextOpen);
+            if (nextOpen) binder.classList.remove("collapsed");
+            return nextOpen;
+        }
+
+        function setMobileStudioPane(mode) {
+            const nextMode = mode === "preview" ? "preview" : "edit";
+            webMobilePaneMode = nextMode;
+            const studio = document.getElementById("desktop-studio-preview");
+            if (studio && studio.classList) {
+                studio.classList.toggle("mobile-pane-edit", nextMode === "edit");
+                studio.classList.toggle("mobile-pane-preview", nextMode === "preview");
+            }
+            const btnEdit = document.getElementById("btn-mobile-pane-edit");
+            const btnPrev = document.getElementById("btn-mobile-pane-preview");
+            if (btnEdit && btnEdit.classList) btnEdit.classList.toggle("studio-io-btn-primary", nextMode === "edit");
+            if (btnPrev && btnPrev.classList) btnPrev.classList.toggle("studio-io-btn-primary", nextMode === "preview");
+            return nextMode;
+        }
+
+        let _mwTouchStartX = null;
+        document.addEventListener("touchstart", (ev) => {
+            if (ev && ev.touches && ev.touches.length === 1) {
+                _mwTouchStartX = ev.touches[0].clientX;
+            }
+        });
+        document.addEventListener("touchend", (ev) => {
+            if (_mwTouchStartX === null || !ev || !ev.changedTouches || ev.changedTouches.length !== 1) return;
+            const dx = ev.changedTouches[0].clientX - _mwTouchStartX;
+            _mwTouchStartX = null;
+            if (Math.abs(dx) < 65) return;
+            if (typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 900) return;
+            const rtlFlip = isWebLocaleRtl(webCurrentLocale) ? -1 : 1;
+            setMobileStudioPane((dx * rtlFlip) < 0 ? "preview" : "edit");
+        });
+
         // Init on load
         window.addEventListener("DOMContentLoaded", () => {
             let savedTheme = "light";
@@ -17656,6 +18854,23 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 if (WEB_THEME_ORDER.includes(stored)) savedTheme = stored;
             } catch (_) {}
             applyWebTheme(savedTheme, false);
+            let savedLocale = "en";
+            try {
+                const storedLoc = localStorage.getItem("mw_web_locale");
+                if (storedLoc && Object.prototype.hasOwnProperty.call(WEB_I18N_CATALOG, storedLoc)) savedLocale = storedLoc;
+            } catch (_) {}
+            applyWebLocale(savedLocale, false);
+            const savedCsl = safeStorageGet("mw_web_csl_style");
+            if (savedCsl && WEB_CSL_STYLES[savedCsl]) {
+                webActiveCslStyle = savedCsl;
+                const cslSel = document.getElementById("zotero-csl-style-select");
+                if (cslSel) cslSel.value = savedCsl;
+            }
+            const savedPag = safeStorageGet("mw_web_docx_paginated");
+            if (savedPag === "0") webDocxPaginatedMode = false;
+            const savedPgSize = safeStorageGet("mw_web_docx_pagesize");
+            if (savedPgSize === "a4" || savedPgSize === "letter") webDocxPageSize = savedPgSize;
+            setMobileStudioPane("edit");
             let savedMin = true;
             try {
                 const storedMin = localStorage.getItem("mw_web_minimalist");

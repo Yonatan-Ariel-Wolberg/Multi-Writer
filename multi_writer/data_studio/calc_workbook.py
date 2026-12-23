@@ -47,9 +47,24 @@ from .dataset import TabularDataset, safe_eval_arithmetic
 _logger = get_logger("data_studio.calc_workbook")
 _EXCEL_ERROR_CODES = frozenset({
     "#CYCLE!", "#ERROR!", "#DIV/0!", "#NUM!", "#VALUE!", "#REF!", "#NAME?", "#N/A",
+    "#SPILL!", "#CALC!",
 })
 _MAX_POWER_EXPONENT = 1000.0
 _MAX_POWER_LOG10 = 308.0
+
+
+class SpillArray(list):
+    """Dynamic array formula result preserving exact 2D spill geometry."""
+
+    def __init__(self, items: List[Any], rows_2d: List[List[Any]]) -> None:
+        super().__init__(items)
+        self.rows_2d: List[List[Any]] = [list(r) for r in rows_2d]
+
+    @property
+    def shape(self) -> Tuple[int, int]:
+        if not self.rows_2d:
+            return (0, 0)
+        return (len(self.rows_2d), max((len(r) for r in self.rows_2d), default=0))
 
 
 def col_to_index(col_str: str) -> int:
@@ -85,6 +100,7 @@ class CalcCell:
         self.bold: bool = False
         self.italic: bool = False
         self.number_format: Optional[str] = None  # e.g., "0.00%", "$#,##0.00"
+        self.spill_values: Optional[List[List[Any]]] = None
 
     def __repr__(self) -> str:
         return f"CalcCell(val={self.value!r}, formula={self.formula!r})"
@@ -102,6 +118,7 @@ class CalcSheet:
         self.has_auto_filter: bool = False
         self.conditional_rules: List[Dict[str, Any]] = []
         self._cond_formatted_cells: Set[Tuple[int, int]] = set()
+        self._spilled_cells: Set[Tuple[int, int]] = set()
 
     def set_cell(self, row: int, col: int, value: Any, formula: Optional[str] = None) -> CalcCell:
         """Sets cell value or formula at (row, col) (0-indexed)."""
@@ -377,12 +394,22 @@ class CalcWorkbook:
     def evaluate_all(self):
         """
         Evaluates all formulas across all sheets in topological dependency order.
-        Detects circular references cleanly and marks cyclic cells as '#CYCLE!'.
+        Detects circular references cleanly, marks cyclic cells as '#CYCLE!',
+        and spills dynamic array results (UNIQUE/SORT/FILTER/XLOOKUP) safely.
         """
+        # Clear previously spilled values that are not user-authored formulas
+        for sheet in self.sheets.values():
+            for coord in list(sheet._spilled_cells):
+                existing = sheet._grid.get(coord)
+                if existing is not None and not existing.formula:
+                    del sheet._grid[coord]
+            sheet._spilled_cells.clear()
+
         formula_cells: Dict[Tuple[str, int, int], CalcCell] = {}
         for s_name, sheet in self.sheets.items():
             for (r, c), cell in sheet._grid.items():
                 if cell.formula:
+                    cell.spill_values = None
                     formula_cells[(s_name, r, c)] = cell
 
         formula_keys = set(formula_cells.keys())
@@ -410,9 +437,17 @@ class CalcWorkbook:
 
         evaluated_set = set(eval_order)
         for node_key in eval_order:
-            s_name, _, _ = node_key
+            s_name, r_idx, c_idx = node_key
+            sheet = self.sheets[s_name]
             cell = formula_cells[node_key]
-            cell.value = self.evaluate_formula(cell.formula, self.sheets[s_name])
+            raw_val = self.evaluate_formula(cell.formula, sheet)
+            if isinstance(raw_val, SpillArray):
+                self._apply_spill_array(sheet, r_idx, c_idx, cell, raw_val.rows_2d)
+            elif isinstance(raw_val, list):
+                rows_2d = self._normalize_to_2d(raw_val)
+                self._apply_spill_array(sheet, r_idx, c_idx, cell, rows_2d)
+            else:
+                cell.value = raw_val
 
         # Any remaining formula cells are in or downstream of a cycle
         for node_key in formula_keys:
@@ -421,6 +456,56 @@ class CalcWorkbook:
 
         for sheet in self.sheets.values():
             sheet.apply_conditional_formatting()
+
+    @staticmethod
+    def _normalize_to_2d(arr: List[Any]) -> List[List[Any]]:
+        """Normalizes a 1D or 2D list into a rectangular 2D row-major matrix."""
+        if not arr:
+            return []
+        if all(isinstance(row, list) for row in arr):
+            return [list(row) for row in arr]
+        return [[v] for v in arr]
+
+    @staticmethod
+    def _apply_spill_array(
+        sheet: CalcSheet,
+        anchor_row: int,
+        anchor_col: int,
+        anchor_cell: CalcCell,
+        rows_2d: List[List[Any]],
+    ) -> None:
+        """Spills a 2D dynamic array into adjacent cells or marks '#SPILL!' on collision."""
+        if not rows_2d or not rows_2d[0]:
+            anchor_cell.value = "#CALC!"
+            anchor_cell.spill_values = None
+            return
+
+        # Verify no occupied non-spill cell blocks the spill rectangle
+        for dr, row_vals in enumerate(rows_2d):
+            for dc, _val in enumerate(row_vals):
+                if dr == 0 and dc == 0:
+                    continue
+                coord = (anchor_row + dr, anchor_col + dc)
+                existing = sheet._grid.get(coord)
+                if (
+                    existing is not None
+                    and coord not in sheet._spilled_cells
+                    and (existing.formula is not None or existing.value is not None)
+                ):
+                    anchor_cell.value = "#SPILL!"
+                    anchor_cell.spill_values = None
+                    return
+
+        anchor_cell.value = rows_2d[0][0]
+        anchor_cell.spill_values = [list(r) for r in rows_2d]
+        for dr, row_vals in enumerate(rows_2d):
+            for dc, val in enumerate(row_vals):
+                if dr == 0 and dc == 0:
+                    continue
+                target_r = anchor_row + dr
+                target_c = anchor_col + dc
+                sheet.set_cell(target_r, target_c, val, formula=None)
+                sheet._spilled_cells.add((target_r, target_c))
 
     def _find_next_inline_call(self, expr: str) -> Optional[Tuple[int, int, str, str]]:
         """Finds the first balanced FUNC(args) call outside quoted strings."""
@@ -575,10 +660,17 @@ class CalcWorkbook:
 
             try:
                 return safe_eval_arithmetic(expr)
-            except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
+            except ZeroDivisionError:
+                return "#DIV/0!"
+            except (ValueError, OverflowError, SyntaxError):
                 return "#ERROR!"
 
-        # 5. Numeric literal
+        # 5. Boolean & Numeric literals
+        s_upper = s.upper()
+        if s_upper == "TRUE":
+            return True
+        if s_upper == "FALSE":
+            return False
         try:
             if "." in s:
                 return float(s)
@@ -640,6 +732,277 @@ class CalcWorkbook:
                 if preserve_none or cell_val is not None:
                     vals.append(cell_val)
         return vals
+
+    def _resolve_range_2d(self, range_str: str, sheet: CalcSheet) -> List[List[Any]]:
+        """Resolves a range reference ('A1:C5') or nested dynamic array formula into a 2D matrix."""
+        cleaned = range_str.strip()
+        m = self._RANGE_REF_FULL_RE.match(cleaned)
+        if m:
+            target_sheet = self.sheets.get(m.group(1), sheet) if m.group(1) else sheet
+            start_col = col_to_index(m.group(2))
+            start_row = int(m.group(3)) - 1
+            end_col = col_to_index(m.group(4))
+            end_row = int(m.group(5)) - 1
+            r1, r2 = min(start_row, end_row), max(start_row, end_row)
+            c1, c2 = min(start_col, end_col), max(start_col, end_col)
+            matrix: List[List[Any]] = []
+            for r in range(r1, r2 + 1):
+                matrix.append([target_sheet.get_value(r, c) for c in range(c1, c2 + 1)])
+            return matrix
+
+        evaluated = self.evaluate_formula(cleaned, sheet)
+        if isinstance(evaluated, SpillArray):
+            return [list(r) for r in evaluated.rows_2d]
+        if isinstance(evaluated, list):
+            return self._normalize_to_2d(evaluated)
+        return [[evaluated]]
+
+    @staticmethod
+    def _wrap_array_result(rows_2d: List[List[Any]]) -> SpillArray:
+        """Wraps a 2D result into a SpillArray whose list view is 1D for vectors and 2D for tables."""
+        if not rows_2d:
+            return SpillArray([], [])
+        n_rows = len(rows_2d)
+        n_cols = len(rows_2d[0])
+        if n_cols == 1:
+            return SpillArray([row[0] for row in rows_2d], rows_2d)
+        if n_rows == 1:
+            return SpillArray(list(rows_2d[0]), rows_2d)
+        return SpillArray([list(row) for row in rows_2d], rows_2d)
+
+    _NUM_LITERAL_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+    @classmethod
+    def _try_parse_finite_float(cls, val: Any) -> Optional[float]:
+        """Parses finite numeric values without raising on ordinary text."""
+        if isinstance(val, bool) or val is None:
+            return None
+        if isinstance(val, (int, float)):
+            fv = float(val)
+            return fv if math.isfinite(fv) else None
+        if isinstance(val, str):
+            s = val.strip()
+            if not s or not cls._NUM_LITERAL_RE.match(s):
+                return None
+            try:
+                fv = float(s)
+                return fv if math.isfinite(fv) else None
+            except ValueError as exc:
+                log_suppressed(_logger, f"Float parse failed for numeric-like token {s!r}", exc)
+                return None
+        return None
+
+    @classmethod
+    def _excel_sort_key(cls, val: Any) -> Tuple[int, Any]:
+        """Excel-compatible sort key: numbers < text < booleans < errors < blanks."""
+        if val is None or (isinstance(val, str) and val == ""):
+            return (4, "")
+        if isinstance(val, bool):
+            return (2, 1 if val else 0)
+        if isinstance(val, str) and val in _EXCEL_ERROR_CODES:
+            return (3, val)
+        num = cls._try_parse_finite_float(val)
+        if num is not None:
+            return (0, num)
+        return (1, str(val).lower())
+
+    @staticmethod
+    def _values_equal(a: Any, b: Any) -> bool:
+        """Excel-style equality (numeric match or case-insensitive trimmed text match)."""
+        if a is None and b is None:
+            return True
+        if a is None or b is None:
+            return (a is None and b == "") or (b is None and a == "")
+        if isinstance(a, bool) or isinstance(b, bool):
+            return bool(a) is bool(b) if (isinstance(a, bool) and isinstance(b, bool)) else False
+        try:
+            return float(a) == float(b)
+        except (ValueError, TypeError):
+            return str(a).strip().lower() == str(b).strip().lower()
+
+    @staticmethod
+    def _wildcard_to_regex(pattern: str) -> re.Pattern:
+        """Converts Excel wildcard syntax (*, ?, ~*, ~?, ~~) to an anchored case-insensitive regex."""
+        out: List[str] = ["^"]
+        i = 0
+        n = len(pattern)
+        while i < n:
+            ch = pattern[i]
+            if ch == "~" and i + 1 < n and pattern[i + 1] in ("*", "?", "~"):
+                out.append(re.escape(pattern[i + 1]))
+                i += 2
+            elif ch == "*":
+                out.append(".*")
+                i += 1
+            elif ch == "?":
+                out.append(".")
+                i += 1
+            else:
+                out.append(re.escape(ch))
+                i += 1
+        out.append("$")
+        return re.compile("".join(out), re.IGNORECASE | re.DOTALL)
+
+    @classmethod
+    def _has_wildcard(cls, text: str) -> bool:
+        i = 0
+        n = len(text)
+        while i < n:
+            if text[i] == "~" and i + 1 < n:
+                i += 2
+                continue
+            if text[i] in ("*", "?"):
+                return True
+            i += 1
+        return False
+
+    def _split_top_level_op(self, expr: str, op_char: str) -> List[str]:
+        """Splits an expression on top-level operator `op_char` outside quotes and parentheses."""
+        parts: List[str] = []
+        cur: List[str] = []
+        depth = 0
+        in_quote: Optional[str] = None
+        for ch in expr:
+            if in_quote is not None:
+                cur.append(ch)
+                if ch == in_quote:
+                    in_quote = None
+            elif ch in ('"', "'"):
+                in_quote = ch
+                cur.append(ch)
+            elif ch == "(":
+                depth += 1
+                cur.append(ch)
+            elif ch == ")":
+                depth = max(0, depth - 1)
+                cur.append(ch)
+            elif ch == op_char and depth == 0:
+                parts.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(ch)
+        if cur:
+            parts.append("".join(cur).strip())
+        return parts
+
+    def _find_top_level_comparison(self, expr: str) -> Optional[Tuple[str, str, str]]:
+        """Splits a comparison expression at depth 0 outside quotes into (lhs, op, rhs)."""
+        ops = (">=", "<=", "<>", "!=", ">", "<", "=")
+        depth = 0
+        in_quote: Optional[str] = None
+        i = 0
+        n = len(expr)
+        while i < n:
+            ch = expr[i]
+            if in_quote is not None:
+                if ch == in_quote:
+                    in_quote = None
+                i += 1
+                continue
+            if ch in ('"', "'"):
+                in_quote = ch
+                i += 1
+                continue
+            if ch == "(":
+                depth += 1
+                i += 1
+                continue
+            if ch == ")":
+                depth = max(0, depth - 1)
+                i += 1
+                continue
+            if depth == 0:
+                for op in ops:
+                    if expr.startswith(op, i):
+                        return expr[:i].strip(), op, expr[i + len(op):].strip()
+            i += 1
+        return None
+
+    def _eval_array_condition(self, expr: str, sheet: CalcSheet) -> List[bool]:
+        """
+        Safely evaluates Excel FILTER include expressions (no eval()) including:
+        - Range comparisons: B1:B10>10, A1:A10="Bio", A1:A10<>"foo", B1:B10>=D1
+        - Compound AND/OR masks: (A1:A10="North")*(B1:B10>10), (A1:A10="A")+(A1:A10="B")
+        - Direct boolean / numeric ranges: D1:D10
+        """
+        s = expr.strip()
+        while s.startswith("(") and s.endswith(")"):
+            # Strip outer balanced parentheses only if they enclose the whole expression
+            depth = 0
+            in_q: Optional[str] = None
+            encloses = True
+            for idx, ch in enumerate(s):
+                if in_q is not None:
+                    if ch == in_q:
+                        in_q = None
+                elif ch in ('"', "'"):
+                    in_q = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0 and idx < len(s) - 1:
+                        encloses = False
+                        break
+            if encloses:
+                s = s[1:-1].strip()
+            else:
+                break
+
+        # Compound OR via '+'
+        or_parts = self._split_top_level_op(s, "+")
+        if len(or_parts) > 1:
+            masks = [self._eval_array_condition(p, sheet) for p in or_parts]
+            length = max((len(m) for m in masks), default=0)
+            return [any((m[i] if i < len(m) else False) for m in masks) for i in range(length)]
+
+        # Compound AND via '*'
+        and_parts = self._split_top_level_op(s, "*")
+        if len(and_parts) > 1:
+            masks = [self._eval_array_condition(p, sheet) for p in and_parts]
+            length = min((len(m) for m in masks), default=0)
+            return [all(m[i] for m in masks) for i in range(length)]
+
+        cmp_parts = self._find_top_level_comparison(s)
+        if cmp_parts is not None:
+            lhs_s, op, rhs_s = cmp_parts
+            lhs_is_range = self._RANGE_REF_FULL_RE.match(lhs_s) is not None
+            rhs_is_range = self._RANGE_REF_FULL_RE.match(rhs_s) is not None
+            lhs_vals = self._resolve_range(lhs_s, sheet, preserve_none=True) if lhs_is_range else [self.evaluate_formula(lhs_s, sheet)]
+            rhs_vals = self._resolve_range(rhs_s, sheet, preserve_none=True) if rhs_is_range else [self.evaluate_formula(rhs_s, sheet)]
+            n = max(len(lhs_vals), len(rhs_vals))
+            out_mask: List[bool] = []
+            for i in range(n):
+                lv = lhs_vals[i] if i < len(lhs_vals) else lhs_vals[0]
+                rv = rhs_vals[i] if i < len(rhs_vals) else rhs_vals[0]
+                crit_str = f"{op}{rv}" if rv is not None else op
+                out_mask.append(self._matches_criteria(lv, crit_str))
+            return out_mask
+
+        raw_vals = self._resolve_range(s, sheet, preserve_none=True)
+        mask: List[bool] = []
+        for v in raw_vals:
+            if isinstance(v, bool):
+                mask.append(v)
+            elif v is None or v == "":
+                mask.append(False)
+            elif isinstance(v, str):
+                u = v.strip().upper()
+                if u == "TRUE":
+                    mask.append(True)
+                elif u == "FALSE":
+                    mask.append(False)
+                else:
+                    try:
+                        mask.append(float(u) != 0.0)
+                    except ValueError:
+                        mask.append(False)
+            else:
+                try:
+                    mask.append(float(v) != 0.0)
+                except (ValueError, TypeError):
+                    mask.append(bool(v))
+        return mask
 
     def _call_function(self, fn: str, args: List[str], sheet: CalcSheet) -> Any:
         """Executes one of 40+ spreadsheet functions with Excel error-code trapping."""
@@ -735,12 +1098,43 @@ class CalcWorkbook:
         if fn == "NOT":
             return not bool(self._eval_condition(args[0], sheet))
 
+        if fn == "IFERROR":
+            if len(args) < 2:
+                return "#VALUE!"
+            try:
+                primary = self.evaluate_formula(args[0], sheet)
+            except Exception as exc:
+                log_suppressed(_logger, "CalcWorkbook IFERROR trapped primary exception", exc)
+                return self.evaluate_formula(args[1], sheet)
+            if isinstance(primary, str) and primary in _EXCEL_ERROR_CODES:
+                return self.evaluate_formula(args[1], sheet)
+            return primary
+
         if fn == "COUNTIF":
-            range_vals = self._resolve_range(args[0], sheet)
+            range_vals = self._resolve_range(args[0], sheet, preserve_none=True)
             crit = self.evaluate_formula(args[1], sheet)
             cnt = 0
             for v in range_vals:
-                if self._matches_criteria(v, crit):
+                if v is not None and self._matches_criteria(v, crit):
+                    cnt += 1
+            return cnt
+
+        if fn == "COUNTIFS":
+            if len(args) < 2 or len(args) % 2 != 0:
+                return "#VALUE!"
+            pairs = [
+                (
+                    self._resolve_range(args[i], sheet, preserve_none=True),
+                    self.evaluate_formula(args[i + 1], sheet),
+                )
+                for i in range(0, len(args), 2)
+            ]
+            row_len = len(pairs[0][0])
+            if any(len(r_vals) != row_len for r_vals, _ in pairs):
+                return "#VALUE!"
+            cnt = 0
+            for idx in range(row_len):
+                if all(self._matches_criteria(r_vals[idx], crit) for r_vals, crit in pairs):
                     cnt += 1
             return cnt
 
@@ -759,7 +1153,36 @@ class CalcWorkbook:
                             log_suppressed(_logger, "Ignoring non-numeric target in SUMIF()", exc)
             return total
 
-        # 3. Lookups
+        if fn in ("SUMIFS", "AVERAGEIFS"):
+            if len(args) < 3 or (len(args) - 1) % 2 != 0:
+                return "#VALUE!"
+            target_vals = self._resolve_range(args[0], sheet, preserve_none=True)
+            pairs = [
+                (
+                    self._resolve_range(args[i], sheet, preserve_none=True),
+                    self.evaluate_formula(args[i + 1], sheet),
+                )
+                for i in range(1, len(args), 2)
+            ]
+            row_len = len(target_vals)
+            if any(len(r_vals) != row_len for r_vals, _ in pairs):
+                return "#VALUE!"
+            matched_nums: List[float] = []
+            for idx in range(row_len):
+                if all(self._matches_criteria(r_vals[idx], crit) for r_vals, crit in pairs):
+                    tv = target_vals[idx]
+                    if tv is not None and not isinstance(tv, bool):
+                        try:
+                            matched_nums.append(float(tv))
+                        except (ValueError, TypeError) as exc:
+                            log_suppressed(_logger, f"Ignoring non-numeric target in {fn}()", exc)
+            if fn == "SUMIFS":
+                return sum(matched_nums)
+            if not matched_nums:
+                return "#DIV/0!"
+            return sum(matched_nums) / len(matched_nums)
+
+        # 3. Lookups & Dynamic Arrays
         if fn == "VLOOKUP":
             lookup_val = self.evaluate_formula(args[0], sheet)
             table_range = args[1]
@@ -773,38 +1196,268 @@ class CalcWorkbook:
             r2 = int(m.group(5)) - 1
             for r in range(min(r1, r2), max(r1, r2) + 1):
                 first_val = tgt_sheet.get_value(r, c1)
-                if first_val is not None and str(first_val).strip().lower() == str(lookup_val).strip().lower():
+                if first_val is not None and self._values_equal(first_val, lookup_val):
                     return tgt_sheet.get_value(r, c1 + col_offset)
             return None
 
         if fn == "XLOOKUP":
+            if len(args) < 3:
+                return "#VALUE!"
             lookup_val = self.evaluate_formula(args[0], sheet)
-            lookup_arr = self._resolve_range(args[1], sheet, preserve_none=True)
-            return_arr = self._resolve_range(args[2], sheet, preserve_none=True)
-            default_val = self.evaluate_formula(args[3], sheet) if len(args) > 3 else None
-            for idx, val in enumerate(lookup_arr):
-                if val is not None and str(val).strip().lower() == str(lookup_val).strip().lower():
-                    return return_arr[idx] if idx < len(return_arr) else None
-            return default_val
+            lookup_2d = self._resolve_range_2d(args[1], sheet)
+            return_2d = self._resolve_range_2d(args[2], sheet)
+            has_default = len(args) > 3 and args[3].strip() != ""
+            default_val = self.evaluate_formula(args[3], sheet) if has_default else "#N/A"
+            match_mode = int(float(self.evaluate_formula(args[4], sheet))) if len(args) > 4 and args[4].strip() != "" else 0
+            search_mode = int(float(self.evaluate_formula(args[5], sheet))) if len(args) > 5 and args[5].strip() != "" else 1
+
+            # Determine orientation: horizontal (1 row x N cols) vs vertical (N rows x 1 col)
+            horizontal = len(lookup_2d) == 1 and len(lookup_2d[0]) > 1
+            lookup_vec = list(lookup_2d[0]) if horizontal else [row[0] for row in lookup_2d]
+            if horizontal:
+                return_slices = [[row[c] for row in return_2d] for c in range(len(return_2d[0]))] if return_2d else []
+            else:
+                return_slices = [list(row) for row in return_2d]
+
+            indices = list(range(len(lookup_vec)))
+            if search_mode == -1:
+                indices.reverse()
+
+            matched_idx: Optional[int] = None
+            if match_mode == 0:
+                for idx in indices:
+                    if self._values_equal(lookup_vec[idx], lookup_val):
+                        matched_idx = idx
+                        break
+            elif match_mode == 2:
+                pat = self._wildcard_to_regex(str(lookup_val or ""))
+                for idx in indices:
+                    v = lookup_vec[idx]
+                    if v is not None and pat.match(str(v)):
+                        matched_idx = idx
+                        break
+            elif match_mode in (-1, 1):
+                # Exact match first, otherwise next smaller (-1) or next larger (1)
+                for idx in indices:
+                    if self._values_equal(lookup_vec[idx], lookup_val):
+                        matched_idx = idx
+                        break
+                if matched_idx is None:
+                    best_key = None
+                    target_key = self._excel_sort_key(lookup_val)
+                    for idx in indices:
+                        v = lookup_vec[idx]
+                        if v is None:
+                            continue
+                        vk = self._excel_sort_key(v)
+                        if vk[0] != target_key[0]:
+                            continue
+                        if match_mode == -1 and vk[1] <= target_key[1]:
+                            if best_key is None or vk[1] > best_key:
+                                best_key = vk[1]
+                                matched_idx = idx
+                        elif match_mode == 1 and vk[1] >= target_key[1]:
+                            if best_key is None or vk[1] < best_key:
+                                best_key = vk[1]
+                                matched_idx = idx
+            else:
+                return "#VALUE!"
+
+            if matched_idx is None or matched_idx >= len(return_slices):
+                return default_val
+            ret_slice = return_slices[matched_idx]
+            if len(ret_slice) == 1:
+                return ret_slice[0]
+            return self._wrap_array_result([ret_slice] if not horizontal else [[v] for v in ret_slice])
 
         if fn == "INDEX":
-            range_str = args[0]
-            row_num = int(self.evaluate_formula(args[1], sheet))
-            col_num = int(self.evaluate_formula(args[2], sheet)) if len(args) > 2 else 1
-            m = self._RANGE_REF_FULL_RE.match(range_str.strip())
-            if not m: return None
-            tgt_sheet = self.sheets.get(m.group(1), sheet) if m.group(1) else sheet
-            c_start = col_to_index(m.group(2))
-            r_start = int(m.group(3)) - 1
-            return tgt_sheet.get_value(r_start + row_num - 1, c_start + col_num - 1)
+            if len(args) < 2:
+                return "#VALUE!"
+            mat = self._resolve_range_2d(args[0], sheet)
+            if not mat:
+                return "#REF!"
+            row_num = int(float(self.evaluate_formula(args[1], sheet)))
+            col_num = int(float(self.evaluate_formula(args[2], sheet))) if len(args) > 2 and args[2].strip() != "" else 1
+            n_rows = len(mat)
+            n_cols = len(mat[0])
+            # Single-row vector convenience: INDEX(A1:E1, 3) selects column 3
+            if len(args) == 2 and n_rows == 1 and n_cols > 1 and 1 <= row_num <= n_cols:
+                return mat[0][row_num - 1]
+            if row_num < 0 or col_num < 0 or row_num > n_rows or col_num > n_cols:
+                return "#REF!"
+            if row_num == 0 and col_num == 0:
+                return self._wrap_array_result(mat)
+            if row_num == 0:
+                return self._wrap_array_result([[row[col_num - 1]] for row in mat])
+            if col_num == 0:
+                return self._wrap_array_result([list(mat[row_num - 1])])
+            return mat[row_num - 1][col_num - 1]
 
         if fn == "MATCH":
+            if len(args) < 2:
+                return "#VALUE!"
             lookup_val = self.evaluate_formula(args[0], sheet)
             arr = self._resolve_range(args[1], sheet, preserve_none=True)
-            for idx, v in enumerate(arr):
-                if v is not None and str(v).strip().lower() == str(lookup_val).strip().lower():
-                    return idx + 1
-            return None
+            match_type = int(float(self.evaluate_formula(args[2], sheet))) if len(args) > 2 and args[2].strip() != "" else 0
+            if match_type == 0:
+                use_wc = isinstance(lookup_val, str) and self._has_wildcard(lookup_val)
+                pat = self._wildcard_to_regex(lookup_val) if use_wc else None
+                for idx, v in enumerate(arr):
+                    if v is None:
+                        continue
+                    if pat is not None:
+                        if pat.match(str(v)):
+                            return idx + 1
+                    elif self._values_equal(v, lookup_val):
+                        return idx + 1
+                return "#N/A"
+            target_key = self._excel_sort_key(lookup_val)
+            best_idx: Optional[int] = None
+            if match_type == 1:
+                # Largest value <= lookup_val (ascending order)
+                for idx, v in enumerate(arr):
+                    if v is None:
+                        continue
+                    vk = self._excel_sort_key(v)
+                    if vk[0] == target_key[0] and vk[1] <= target_key[1]:
+                        best_idx = idx + 1
+                    elif vk[0] == target_key[0] and vk[1] > target_key[1]:
+                        break
+                return best_idx if best_idx is not None else "#N/A"
+            if match_type == -1:
+                # Smallest value >= lookup_val (descending order)
+                for idx, v in enumerate(arr):
+                    if v is None:
+                        continue
+                    vk = self._excel_sort_key(v)
+                    if vk[0] == target_key[0] and vk[1] >= target_key[1]:
+                        best_idx = idx + 1
+                    elif vk[0] == target_key[0] and vk[1] < target_key[1]:
+                        break
+                return best_idx if best_idx is not None else "#N/A"
+            return "#VALUE!"
+
+        if fn == "UNIQUE":
+            if not args:
+                return "#VALUE!"
+            mat = self._resolve_range_2d(args[0], sheet)
+            by_col = bool(self.evaluate_formula(args[1], sheet)) if len(args) > 1 and args[1].strip() != "" else False
+            exactly_once = bool(self.evaluate_formula(args[2], sheet)) if len(args) > 2 and args[2].strip() != "" else False
+            if not mat or not mat[0]:
+                return "#CALC!"
+
+            def _row_key(seq: List[Any]) -> Tuple[Any, ...]:
+                norm = []
+                for item in seq:
+                    if isinstance(item, str):
+                        norm.append(("s", item.strip().lower()))
+                    elif isinstance(item, bool):
+                        norm.append(("b", item))
+                    elif item is None:
+                        norm.append(("n", None))
+                    else:
+                        try:
+                            norm.append(("f", float(item)))
+                        except (ValueError, TypeError):
+                            norm.append(("s", str(item).strip().lower()))
+                return tuple(norm)
+
+            if by_col:
+                n_cols = len(mat[0])
+                cols = [[row[c] for row in mat] for c in range(n_cols)]
+                keys = [_row_key(col) for col in cols]
+                counts: Dict[Tuple[Any, ...], int] = {}
+                for k in keys:
+                    counts[k] = counts.get(k, 0) + 1
+                seen: Set[Tuple[Any, ...]] = set()
+                kept_cols: List[List[Any]] = []
+                for col, k in zip(cols, keys):
+                    if exactly_once and counts[k] != 1:
+                        continue
+                    if k not in seen:
+                        seen.add(k)
+                        kept_cols.append(col)
+                if not kept_cols:
+                    return "#CALC!"
+                out_2d = [[kept_cols[c][r] for c in range(len(kept_cols))] for r in range(len(mat))]
+                return self._wrap_array_result(out_2d)
+
+            keys = [_row_key(row) for row in mat]
+            counts = {}
+            for k in keys:
+                counts[k] = counts.get(k, 0) + 1
+            seen = set()
+            kept_rows: List[List[Any]] = []
+            for row, k in zip(mat, keys):
+                if exactly_once and counts[k] != 1:
+                    continue
+                if k not in seen:
+                    seen.add(k)
+                    kept_rows.append(list(row))
+            if not kept_rows:
+                return "#CALC!"
+            return self._wrap_array_result(kept_rows)
+
+        if fn == "SORT":
+            if not args:
+                return "#VALUE!"
+            mat = self._resolve_range_2d(args[0], sheet)
+            if not mat or not mat[0]:
+                return "#CALC!"
+            sort_index = int(float(self.evaluate_formula(args[1], sheet))) if len(args) > 1 and args[1].strip() != "" else 1
+            sort_order = int(float(self.evaluate_formula(args[2], sheet))) if len(args) > 2 and args[2].strip() != "" else 1
+            by_col = bool(self.evaluate_formula(args[3], sheet)) if len(args) > 3 and args[3].strip() != "" else False
+            if sort_order not in (1, -1):
+                return "#VALUE!"
+            reverse = sort_order == -1
+
+            if by_col:
+                if sort_index < 1 or sort_index > len(mat):
+                    return "#VALUE!"
+                n_cols = len(mat[0])
+                col_indices = list(range(n_cols))
+                if reverse:
+                    non_blank = [c for c in col_indices if mat[sort_index - 1][c] not in (None, "")]
+                    blanks = [c for c in col_indices if mat[sort_index - 1][c] in (None, "")]
+                    non_blank.sort(key=lambda c: self._excel_sort_key(mat[sort_index - 1][c]), reverse=True)
+                    ordered = non_blank + blanks
+                else:
+                    ordered = sorted(col_indices, key=lambda c: self._excel_sort_key(mat[sort_index - 1][c]))
+                out_2d = [[row[c] for c in ordered] for row in mat]
+                return self._wrap_array_result(out_2d)
+
+            if sort_index < 1 or sort_index > len(mat[0]):
+                return "#VALUE!"
+            idx0 = sort_index - 1
+            if reverse:
+                non_blank_rows = [list(r) for r in mat if r[idx0] not in (None, "")]
+                blank_rows = [list(r) for r in mat if r[idx0] in (None, "")]
+                non_blank_rows.sort(key=lambda r: self._excel_sort_key(r[idx0]), reverse=True)
+                sorted_rows = non_blank_rows + blank_rows
+            else:
+                sorted_rows = sorted((list(r) for r in mat), key=lambda r: self._excel_sort_key(r[idx0]))
+            return self._wrap_array_result(sorted_rows)
+
+        if fn == "FILTER":
+            if len(args) < 2:
+                return "#VALUE!"
+            mat = self._resolve_range_2d(args[0], sheet)
+            if not mat or not mat[0]:
+                return self.evaluate_formula(args[2], sheet) if len(args) > 2 else "#CALC!"
+            mask = self._eval_array_condition(args[1], sheet)
+            horizontal = len(mat) == 1 and len(mat[0]) > 1 and len(mask) == len(mat[0])
+            if horizontal:
+                kept_cols = [c for c, flag in enumerate(mask) if flag]
+                if not kept_cols:
+                    return self.evaluate_formula(args[2], sheet) if len(args) > 2 else "#CALC!"
+                return self._wrap_array_result([[mat[0][c] for c in kept_cols]])
+
+            if len(mask) != len(mat):
+                return "#VALUE!"
+            kept_rows = [list(row) for row, flag in zip(mat, mask) if flag]
+            if not kept_rows:
+                return self.evaluate_formula(args[2], sheet) if len(args) > 2 else "#CALC!"
+            return self._wrap_array_result(kept_rows)
 
         # 4. Text Functions
         if fn == "CONCATENATE":
@@ -1128,27 +1781,70 @@ class CalcWorkbook:
         return bool(res)
 
     def _matches_criteria(self, val: Any, crit: Any) -> bool:
+        """
+        Matches a cell value against an Excel criteria string or scalar:
+        supports numeric operators ('>10', '<=5', '>=0', '<>0', '=5'),
+        string equality/inequality ('<>foo'), blank checks ('""', '<>'),
+        and Excel wildcards ('*bio*', '?at', escaped '~*', '~?').
+        """
+        if crit is None:
+            return val is None or val == ""
+        if isinstance(crit, bool):
+            return isinstance(val, bool) and val is crit
+
         crit_str = str(crit).strip()
-        m = re.match(r'^(>=|<=|!=|<>|>|<|=)?(.*)$', crit_str)
+        m = re.match(r"^(>=|<=|!=|<>|>|<|=)?(.*)$", crit_str, re.DOTALL)
         if not m:
-            return str(val) == crit_str
+            return self._values_equal(val, crit)
         op, target = m.groups()
         target = target.strip()
         op = op or "="
-        try:
-            v_num = float(val)
-            t_num = float(target)
-            if op == ">=": return v_num >= t_num
-            if op == "<=": return v_num <= t_num
-            if op in ("!=", "<>"): return v_num != t_num
-            if op == ">": return v_num > t_num
-            if op == "<": return v_num < t_num
-            return v_num == t_num
-        except (ValueError, TypeError):
-            v_str = str(val).strip().lower()
-            t_str = target.lower()
-            if op in ("!=", "<>"): return v_str != t_str
-            return v_str == t_str
+
+        # Blank-cell criteria handling
+        if val is None or (isinstance(val, str) and val == ""):
+            if op == "=":
+                return target == ""
+            if op in ("!=", "<>"):
+                return target != ""
+            return False
+
+        # Wildcard matching for '=' or '<>'/'!=' on text targets
+        if op in ("=", "!=", "<>") and self._has_wildcard(target):
+            pat = self._wildcard_to_regex(target)
+            matched = bool(pat.match(str(val)))
+            return (not matched) if op in ("!=", "<>") else matched
+
+        # Numeric comparison when both value and target parse cleanly as numbers
+        if not isinstance(val, bool) and target != "":
+            v_num = self._try_parse_finite_float(val)
+            t_num = self._try_parse_finite_float(target)
+            if v_num is not None and t_num is not None:
+                if op == ">=":
+                    return v_num >= t_num
+                if op == "<=":
+                    return v_num <= t_num
+                if op in ("!=", "<>"):
+                    return v_num != t_num
+                if op == ">":
+                    return v_num > t_num
+                if op == "<":
+                    return v_num < t_num
+                return v_num == t_num
+
+        # Lexicographical / case-insensitive string comparison
+        v_str = str(val).strip().lower()
+        t_str = target.lower()
+        if op in ("!=", "<>"):
+            return v_str != t_str
+        if op == ">":
+            return v_str > t_str
+        if op == "<":
+            return v_str < t_str
+        if op == ">=":
+            return v_str >= t_str
+        if op == "<=":
+            return v_str <= t_str
+        return v_str == t_str
 
     # -------------------------------------------------------------------------
     # 2. Dataset Interoperability

@@ -394,6 +394,14 @@ class TestModularOfflineAISkillEngine(unittest.TestCase):
             "conciseness_bloat_trimmer",
             "creative_scene_craft",
             "executive_summarizer",
+            "cross_editor_format_troubleshooter",
+            "results_table_narrator",
+            "peer_reviewer_viva_interrogator",
+            "slides_abstract_distiller",
+            "sql_calc_notebook_copilot",
+            "fiction_continuity_pacing",
+            "citation_highlight_entailment",
+            "reviewer_rebuttal_drafter",
         ]
         self.assertEqual([s.skill_id for s in BUILTIN_SKILLS], expected_ids)
         self.assertEqual([s.skill_id for s in list_skills(self.temp_dir)], expected_ids)
@@ -541,7 +549,7 @@ class TestModularOfflineAISkillEngine(unittest.TestCase):
         self.assertFalse(loaded[0].builtin)
 
         all_skills = list_skills(self.temp_dir)
-        self.assertEqual(len(all_skills), 8)
+        self.assertEqual(len(all_skills), len(BUILTIN_SKILLS) + 1)
         self.assertIsNotNone(get_skill("clinical_popia_gate", project_root=self.temp_dir))
 
         # Run custom skill via OfflineAIEngine.run_skill()

@@ -265,7 +265,11 @@ jobs:
             tests/test_waveG_scrivener_io.py \
             tests/test_hotfix_docx_visual_fidelity.py \
             tests/test_waveM_publication_plotter.py \
-            tests/test_waveM_rich_tables_and_consolidation.py -v
+            tests/test_waveM_rich_tables_and_consolidation.py \
+            tests/test_waveH_word_canvas.py \
+            tests/test_waveH_calc_csl_ai.py \
+            tests/test_waveH_collab_i18n.py \
+            tests/test_waveH_visual_screenshots.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -299,7 +303,11 @@ jobs:
             tests/test_phase0_gui_data_hardening.py \
             tests/test_plottr_docx_epub_fountain.py \
             tests/test_scrivener_ywriter_aeon.py \
-            tests/test_waveM_publication_plotter.py; do
+            tests/test_waveM_publication_plotter.py \
+            tests/test_waveH_word_canvas.py \
+            tests/test_waveH_calc_csl_ai.py \
+            tests/test_waveH_collab_i18n.py \
+            tests/test_waveH_visual_screenshots.py; do
             echo "=== Standalone PySide6 isolation run: $f ==="
             xvfb-run -a python -m unittest "$f" -v || exit 1
           done

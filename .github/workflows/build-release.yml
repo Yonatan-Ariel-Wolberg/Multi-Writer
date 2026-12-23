@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_tex_bundle:
+        description: 'Stage pinned, SHA-256 verified MIT Tectonic + Apache-2.0 Typst binaries into release artifacts.'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -301,6 +306,40 @@ jobs:
               print(f"Frozen binary launch smoke test PASSED: {exe} initialized {proj_json}")
           PYEOF
 
+      - name: Stage Optional Bundled TeX Engines (MIT Tectonic & Apache-2.0 Typst)
+        shell: bash
+        env:
+          RUNNER_OS_MATRIX: ${{ matrix.os }}
+          PLATFORM_ID: ${{ matrix.platform_id }}
+          INCLUDE_TEX_BUNDLE: ${{ inputs.include_tex_bundle || false }}
+          TEX_BUNDLE_LOCAL_DIR: ${{ vars.TEX_BUNDLE_LOCAL_DIR || '' }}
+          TEX_BUNDLE_CHECKSUMS_FILE: ${{ vars.TEX_BUNDLE_CHECKSUMS_FILE || '' }}
+          PYTHONUTF8: "1"
+        run: |
+          set -euo pipefail
+          PY_BIN="$(command -v python || command -v python3 || command -v py)"
+          if [ "$RUNNER_OS_MATRIX" = "macos-latest" ]; then
+            TEX_DEST="dist/Multi-Writer.app/Contents/MacOS/tex_bundle"
+          else
+            TEX_DEST="dist/Multi-Writer/tex_bundle"
+          fi
+          "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --dry-run --print-plan
+          if [ "$INCLUDE_TEX_BUNDLE" = "true" ] || { [ -n "$TEX_BUNDLE_LOCAL_DIR" ] && [ -d "$TEX_BUNDLE_LOCAL_DIR" ]; }; then
+            EXTRA_ARGS=()
+            if [ -n "$TEX_BUNDLE_CHECKSUMS_FILE" ] && [ -f "$TEX_BUNDLE_CHECKSUMS_FILE" ]; then
+              EXTRA_ARGS+=(--checksums-file "$TEX_BUNDLE_CHECKSUMS_FILE")
+            fi
+            if [ -n "$TEX_BUNDLE_LOCAL_DIR" ] && [ -d "$TEX_BUNDLE_LOCAL_DIR" ]; then
+              "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --from-local "$TEX_BUNDLE_LOCAL_DIR" "${EXTRA_ARGS[@]}"
+            else
+              "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --download "${EXTRA_ARGS[@]}"
+            fi
+            test -f "$TEX_DEST/tex_bundle_manifest.json"
+            cat "$TEX_DEST/tex_bundle_manifest.json"
+          else
+            echo "Optional TeX bundle staging disabled (include_tex_bundle=false); lean build preserved."
+          fi
+
       - name: Build Windows Install Wizard with Inno Setup
         if: matrix.os == 'windows-latest'
         shell: cmd
@@ -319,6 +358,109 @@ jobs:
           )
           "%ISCC_EXE%" installer\setup.iss || exit /b 1
           if not exist "dist\Multi-Writer-Setup.exe" exit /b 1
+
+      - name: Conditional macOS Developer ID Code-Signing & Notarization
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${MACOS_CERT_P12:-}" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+            echo "Apple Developer ID secrets detected: configuring ephemeral keychain for Hardened Runtime signing & notarization."
+            KEYCHAIN_PATH="${RUNNER_TEMP:-/tmp}/mw-signing-$$.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 24)"
+            CERT_P12_PATH="${RUNNER_TEMP:-/tmp}/mw-cert-$$.p12"
+            NOTARY_ZIP="${RUNNER_TEMP:-/tmp}/Multi-Writer-notarize-$$.zip"
+            cleanup_macos_signing() {
+              rm -f "$CERT_P12_PATH" "$NOTARY_ZIP"
+              security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
+            }
+            trap cleanup_macos_signing EXIT
+
+            printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$CERT_P12_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_P12_PATH" -P "${MACOS_CERT_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
+            if [ -z "$SIGN_IDENTITY" ]; then
+              SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+            fi
+            if [ -z "$SIGN_IDENTITY" ]; then
+              echo "ERROR: No Developer ID Application identity found in imported MACOS_CERT_P12!" >&2
+              exit 1
+            fi
+
+            codesign --deep --force --options runtime --timestamp --sign "$SIGN_IDENTITY" dist/Multi-Writer.app
+            codesign --verify --deep --strict dist/Multi-Writer.app
+            ditto -c -k --keepParent dist/Multi-Writer.app "$NOTARY_ZIP"
+            xcrun notarytool submit "$NOTARY_ZIP" \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+            xcrun stapler staple dist/Multi-Writer.app
+            xcrun stapler validate dist/Multi-Writer.app
+            echo "macOS Developer ID signing & notarization PASSED."
+          else
+            echo "macOS signing secrets absent; applying clean ad-hoc codesign fallback for community/dev build."
+            codesign --force --deep --sign - dist/Multi-Writer.app
+            codesign --verify --deep --strict dist/Multi-Writer.app
+          fi
+
+      - name: Conditional Windows Authenticode Code-Signing (signtool)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not [string]::IsNullOrEmpty($env:WINDOWS_CERT_PFX) -and -not [string]::IsNullOrEmpty($env:WINDOWS_CERT_PASSWORD)) {
+            Write-Host "Windows Authenticode signing secrets detected; signing executable and installer."
+            $pfxPath = Join-Path $env:RUNNER_TEMP "mw-signing-cert.pfx"
+            try {
+              [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+              $signtoolCmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+              if ($signtoolCmd) {
+                $signtool = $signtoolCmd.Source
+              } else {
+                $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+                  Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+              }
+              if (-not $signtool) {
+                throw "signtool.exe not found on runner PATH or Windows Kits 10 SDK."
+              }
+              $targets = @("dist\Multi-Writer\Multi-Writer.exe", "dist\Multi-Writer-Setup.exe")
+              foreach ($target in $targets) {
+                if (-not (Test-Path $target)) { continue }
+                & $signtool sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $target
+                if ($LASTEXITCODE -ne 0) {
+                  throw "signtool sign failed for $target with exit code $LASTEXITCODE"
+                }
+                & $signtool verify /pa $target
+                if ($LASTEXITCODE -ne 0) {
+                  throw "signtool verify failed for $target with exit code $LASTEXITCODE"
+                }
+              }
+              Write-Host "Windows Authenticode signing PASSED."
+            } finally {
+              if (Test-Path $pfxPath) {
+                Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
+              }
+            }
+          } else {
+            Write-Host "Windows signing secrets absent; proceeding cleanly with unsigned community/dev build."
+          }
 
       - name: Package Release Archives
         shell: bash

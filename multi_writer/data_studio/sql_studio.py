@@ -482,6 +482,116 @@ class OfflineSqlEngine:
             except sqlite3.Error as exc:
                 log_suppressed(_logger, "SQLite handler cleanup warning", exc)
 
+    def execute_query_paged(
+        self,
+        sql: str,
+        page: int = 1,
+        page_size: int = 500,
+        timeout_sec: float = 10.0,
+        params: Optional[Sequence[Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes a streaming paginated SELECT query with SQLite ``LIMIT`` / ``OFFSET``
+        and a ``has_more`` lookahead probe (``LIMIT page_size + 1``) so 1M-row SQLite
+        databases browse smoothly without exhausting RAM. Preserves strict read-only lock.
+        """
+        eff_page = max(1, int(page or 1))
+        eff_page_size = max(1, min(100000, int(page_size or 500)))
+        eff_timeout = max(0.01, float(timeout_sec if timeout_sec is not None else self.timeout_sec))
+        offset = (eff_page - 1) * eff_page_size
+
+        raw_sql = str(sql or "").strip()
+        if not raw_sql:
+            return {
+                "ok": False,
+                "columns": [],
+                "rows": [],
+                "row_count": 0,
+                "page": eff_page,
+                "page_size": eff_page_size,
+                "offset": offset,
+                "has_more": False,
+                "has_prev": eff_page > 1,
+                "truncated": False,
+                "elapsed_ms": 0.0,
+                "error": "SQL query is empty.",
+                "dataset": None,
+            }
+
+        # Strip trailing semicolons while checking whether the query is a SELECT/WITH/VALUES
+        stripped_sql = raw_sql.rstrip("; \t\r\n")
+        # Skip leading SQL line/block comments when inspecting the leading statement verb
+        lead_check = re.sub(r"^(?:\s*(?:--[^\n]*\n|/\*[\s\S]*?\*/))+", "", stripped_sql).lstrip()
+        lead_word = lead_check.split(None, 1)[0].upper() if lead_check else ""
+
+        if lead_word not in ("SELECT", "WITH", "VALUES"):
+            # Delegate non-SELECT statements directly so strict read-only lock / authorizer handles them cleanly
+            res = self.execute_query(raw_sql, timeout_sec=eff_timeout, max_rows=eff_page_size, params=params)
+            res["page"] = eff_page
+            res["page_size"] = eff_page_size
+            res["offset"] = offset
+            res["has_more"] = False
+            res["has_prev"] = eff_page > 1
+            return res
+
+        paged_sql = (
+            f"SELECT * FROM ({stripped_sql}) AS _mw_paged_sub "
+            f"LIMIT {eff_page_size + 1} OFFSET {offset}"
+        )
+        res = self.execute_query(
+            paged_sql,
+            timeout_sec=eff_timeout,
+            max_rows=eff_page_size + 1,
+            params=params,
+        )
+        if not res["ok"]:
+            res["page"] = eff_page
+            res["page_size"] = eff_page_size
+            res["offset"] = offset
+            res["has_more"] = False
+            res["has_prev"] = eff_page > 1
+            return res
+
+        rows = res["rows"]
+        has_more = len(rows) > eff_page_size
+        if has_more:
+            rows = rows[:eff_page_size]
+        columns = res["columns"]
+        paged_ds = TabularDataset("SQL_Result", columns, rows) if columns else None
+        return {
+            "ok": True,
+            "columns": columns,
+            "rows": rows,
+            "row_count": len(rows),
+            "page": eff_page,
+            "page_size": eff_page_size,
+            "offset": offset,
+            "has_more": has_more,
+            "has_prev": eff_page > 1,
+            "truncated": has_more,
+            "elapsed_ms": res["elapsed_ms"],
+            "error": None,
+            "dataset": paged_ds,
+        }
+
+    def attach_parquet_duckdb(
+        self,
+        parquet_path: str,
+        *,
+        table_name: Optional[str] = None,
+        max_rows: int = 5000,
+    ) -> Dict[str, Any]:
+        """
+        Optional offline Parquet reader delegating cleanly to local ``duckdb`` (MIT)
+        when installed and registering the loaded slice into this SQL session.
+        Returns a clean informative result dict when ``duckdb`` is absent.
+        """
+        res = attach_parquet_duckdb(parquet_path, table_name=table_name, max_rows=max_rows)
+        if res.get("ok") and res.get("dataset") is not None:
+            registered = self.register_dataset(res["table_name"], res["dataset"])
+            res["table_name"] = registered
+        return res
+
     def explain_query(self, sql: str, timeout_sec: Optional[float] = None) -> Dict[str, Any]:
         """Executes ``EXPLAIN QUERY PLAN`` for a SQL query without mutating data."""
         clean = str(sql or "").strip()
@@ -576,6 +686,117 @@ class OfflineSqlEngine:
         self._registered_datasets.clear()
 
 
+def attach_parquet_duckdb(
+    parquet_path: str,
+    *,
+    table_name: Optional[str] = None,
+    query: Optional[str] = None,
+    max_rows: int = 5000,
+) -> Dict[str, Any]:
+    """
+    Queries a local ``.parquet`` file offline via optional ``duckdb`` (MIT License).
+    Never accesses the network; returns a clean informative message when ``duckdb``
+    is not installed or when the target file does not exist.
+    """
+    if not parquet_path or not os.path.isfile(parquet_path):
+        return {
+            "ok": False,
+            "available": False,
+            "engine": "duckdb",
+            "table_name": "",
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "dataset": None,
+            "message": f"Parquet file not found: {parquet_path!r}",
+            "error": f"Parquet file not found: {parquet_path!r}",
+        }
+
+    abs_path = os.path.abspath(parquet_path)
+    stem = os.path.splitext(os.path.basename(abs_path))[0]
+    safe_tbl = _sanitize_sql_name(table_name or stem, prefix="pq")
+
+    try:
+        import duckdb
+    except ImportError as exc:
+        log_suppressed(_logger, "Optional duckdb package is not installed for Parquet queries", exc)
+        msg = (
+            "Optional 'duckdb' package (MIT License) is not installed. "
+            "Install locally with `pip install duckdb` to query offline Parquet files directly."
+        )
+        return {
+            "ok": False,
+            "available": False,
+            "engine": "duckdb",
+            "table_name": safe_tbl,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "dataset": None,
+            "message": msg,
+            "error": msg,
+        }
+
+    eff_limit = max(1, int(max_rows or 5000))
+    start_t = time.perf_counter()
+    con = None
+    try:
+        con = duckdb.connect(database=":memory:")
+        if query and str(query).strip():
+            con.execute(
+                f"CREATE TEMP VIEW {_quote_ident(safe_tbl)} AS SELECT * FROM read_parquet(?)",
+                [abs_path],
+            )
+            cur = con.execute(str(query).strip())
+        else:
+            cur = con.execute(
+                f"SELECT * FROM read_parquet(?) LIMIT {eff_limit}",
+                [abs_path],
+            )
+        columns = [str(d[0]) for d in (cur.description or [])]
+        fetched = cur.fetchmany(eff_limit + 1)
+        truncated = len(fetched) > eff_limit
+        if truncated:
+            fetched = fetched[:eff_limit]
+        rows = [list(r) for r in fetched]
+        elapsed_ms = (time.perf_counter() - start_t) * 1000.0
+        ds = TabularDataset(safe_tbl, columns, rows) if columns else None
+        return {
+            "ok": True,
+            "available": True,
+            "engine": "duckdb",
+            "table_name": safe_tbl,
+            "columns": columns,
+            "rows": rows,
+            "row_count": len(rows),
+            "truncated": truncated,
+            "elapsed_ms": round(elapsed_ms, 3),
+            "dataset": ds,
+            "message": f"Loaded {len(rows):,} row(s) from '{os.path.basename(abs_path)}' via local DuckDB.",
+            "error": None,
+        }
+    except Exception as exc:
+        log_suppressed(_logger, f"DuckDB Parquet query failed for {abs_path}", exc)
+        return {
+            "ok": False,
+            "available": True,
+            "engine": "duckdb",
+            "table_name": safe_tbl,
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "dataset": None,
+            "message": f"DuckDB Parquet query error: {exc}",
+            "error": str(exc),
+        }
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception as exc:
+                log_suppressed(_logger, "Error closing DuckDB connection", exc)
+
+
 # =============================================================================
 # Qt + Headless UI Panel (SqlStudioPanel)
 # =============================================================================
@@ -586,6 +807,7 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     _QLabel = QtWidgets.QLabel
     _QPushButton = QtWidgets.QPushButton
     _QCheckBox = QtWidgets.QCheckBox
+    _QComboBox = QtWidgets.QComboBox
     _QTextEdit = QtWidgets.QTextEdit
     _QTableWidget = QtWidgets.QTableWidget
     _QTableWidgetItem = QtWidgets.QTableWidgetItem
@@ -644,6 +866,9 @@ else:
             self._stylesheet: str = ""
             self._text: str = args[0] if (args and isinstance(args[0], str)) else ""
             self._checked: bool = False
+            self._enabled: bool = True
+            self._combo_items: List[str] = []
+            self._combo_idx: int = -1
             self._rows: int = 0
             self._cols: int = 0
             self._cells: Dict[Tuple[int, int], Any] = {}
@@ -653,11 +878,45 @@ else:
         def __getattr__(self, name: str) -> Any:
             if name.startswith("_"):
                 raise AttributeError(name)
-            if name in ("clicked", "stateChanged", "toggled", "itemDoubleClicked", "textChanged"):
+            if name in (
+                "clicked",
+                "stateChanged",
+                "toggled",
+                "itemDoubleClicked",
+                "textChanged",
+                "currentTextChanged",
+                "currentIndexChanged",
+            ):
                 if name not in self._signals:
                     self._signals[name] = _HeadlessSignalFallback()
                 return self._signals[name]
             return lambda *a, **k: self
+
+        def setEnabled(self, flag: bool) -> None:
+            self._enabled = bool(flag)
+
+        def isEnabled(self) -> bool:
+            return self._enabled
+
+        def addItems(self, items: Sequence[str]) -> None:
+            for item in items:
+                self._combo_items.append(str(item))
+            if self._combo_items and self._combo_idx < 0:
+                self._combo_idx = 0
+                self._text = self._combo_items[0]
+
+        def currentText(self) -> str:
+            if 0 <= self._combo_idx < len(self._combo_items):
+                return self._combo_items[self._combo_idx]
+            return self._text
+
+        def setCurrentText(self, val: str) -> None:
+            s = str(val)
+            self._text = s
+            if s in self._combo_items:
+                self._combo_idx = self._combo_items.index(s)
+            if "currentTextChanged" in self._signals:
+                self._signals["currentTextChanged"].emit(s)
 
         def setStyleSheet(self, css: str = "") -> None:
             self._stylesheet = str(css)
@@ -774,6 +1033,7 @@ else:
     _QLabel = _HeadlessWidget
     _QPushButton = _HeadlessWidget
     _QCheckBox = _HeadlessWidget
+    _QComboBox = _HeadlessWidget
     _QTextEdit = _HeadlessWidget
     _QTableWidget = _HeadlessWidget
     _QTableWidgetItem = _HeadlessWidget
@@ -807,6 +1067,10 @@ class SqlStudioPanel(_QWidget):
         self._datasets_cache: Dict[str, TabularDataset] = {}
         self._last_result: Optional[Dict[str, Any]] = None
         self._last_dataset: Optional[TabularDataset] = None
+        self._last_paged_sql: str = ""
+        self._current_page: int = 1
+        self._page_size: int = 500
+        self._has_more: bool = False
         self._theme_mode: str = "dark"
         self._init_ui()
         self.apply_theme("dark")
@@ -923,6 +1187,36 @@ class SqlStudioPanel(_QWidget):
         self.lbl_sql_status = _QLabel("Ready (Strict Read-Only Mode: ?mode=ro + PRAGMA query_only=ON).")
         res_layout.addWidget(self.lbl_sql_status)
 
+        # Streaming Pagination Bar (1M-Row Safe SQLite Browsing)
+        page_bar = _QHBoxLayout()
+        page_bar.setSpacing(6)
+        self.btn_prev_page = _QPushButton("◀ Prev Page")
+        self.btn_prev_page.setToolTip("Load previous page of SQL results")
+        self.btn_prev_page.setEnabled(False)
+        self.btn_prev_page.clicked.connect(lambda _checked=False: self.prev_page())
+        page_bar.addWidget(self.btn_prev_page)
+
+        self.lbl_page_info = _QLabel("Page 1")
+        page_bar.addWidget(self.lbl_page_info)
+
+        self.btn_next_page = _QPushButton("Next Page ▶")
+        self.btn_next_page.setToolTip("Load next page of SQL results")
+        self.btn_next_page.setEnabled(False)
+        self.btn_next_page.clicked.connect(lambda _checked=False: self.next_page())
+        page_bar.addWidget(self.btn_next_page)
+
+        self.lbl_page_size = _QLabel("Page Size:")
+        page_bar.addWidget(self.lbl_page_size)
+
+        self.cb_page_size = _QComboBox()
+        self.cb_page_size.addItems(["100", "250", "500", "1000", "2500"])
+        self.cb_page_size.setCurrentText("500")
+        self.cb_page_size.setToolTip("Rows fetched per page for streaming SQLite pagination")
+        self.cb_page_size.currentTextChanged.connect(lambda txt="500": self.set_page_size(txt))
+        page_bar.addWidget(self.cb_page_size)
+        page_bar.addStretch()
+        res_layout.addLayout(page_bar)
+
         self.results_table = _QTableWidget()
         self.results_table.setAlternatingRowColors(True)
         self.results_table.horizontalHeader().setSectionResizeMode(_QHeaderView.ResizeMode.Interactive)
@@ -985,8 +1279,12 @@ class SqlStudioPanel(_QWidget):
             f"background-color: {t['surface']}; color: {t['text_muted']}; "
             f"border: 1px solid {t['border']}; border-radius: 4px; padding: 4px 8px; font-size: 11px;"
         )
-        for lbl in (self.lbl_schema_title, self.lbl_editor_title):
+        for lbl in (self.lbl_schema_title, self.lbl_editor_title, self.lbl_page_info, self.lbl_page_size):
             lbl.setStyleSheet(f"color: {t['text']}; background: transparent;")
+        self.cb_page_size.setStyleSheet(
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+        )
 
         primary_btn = (
             f"QPushButton {{ background-color: {t['accent']}; color: #ffffff; font-weight: bold; "
@@ -1011,6 +1309,8 @@ class SqlStudioPanel(_QWidget):
             self.btn_export_latex,
             self.btn_export_csv,
             self.btn_export_xlsx,
+            self.btn_prev_page,
+            self.btn_next_page,
         ):
             btn.setStyleSheet(subtle_btn)
 
@@ -1082,6 +1382,83 @@ class SqlStudioPanel(_QWidget):
                 val = row[c_idx] if c_idx < len(row) and row[c_idx] is not None else ""
                 self.results_table.setItem(r_idx, c_idx, _QTableWidgetItem(str(val)))
 
+    def _update_pagination_controls(self) -> None:
+        self.btn_prev_page.setEnabled(self._current_page > 1 and bool(self._last_paged_sql))
+        self.btn_next_page.setEnabled(bool(self._has_more and self._last_paged_sql))
+        more_tag = " (more rows)" if self._has_more else ""
+        self.lbl_page_info.setText(f"Page {self._current_page}{more_tag}")
+
+    def set_page_size(self, page_size: Any) -> int:
+        """Updates page size for streaming pagination and re-runs page 1 if a query is active."""
+        try:
+            parsed = max(1, min(100000, int(str(page_size).strip())))
+        except (ValueError, TypeError) as exc:
+            log_suppressed(_logger, f"Invalid SQL page size value: {page_size!r}", exc)
+            parsed = 500
+        self._page_size = parsed
+        self._current_page = 1
+        if self._last_paged_sql:
+            self.run_query_paged(self._last_paged_sql, page=1, page_size=self._page_size)
+        return self._page_size
+
+    def run_query_paged(
+        self,
+        sql: Optional[str] = None,
+        *,
+        page: int = 1,
+        page_size: Optional[int] = None,
+        timeout_sec: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Executes a streaming paginated SQL query, updates grid and Prev/Next controls."""
+        query = self.txt_sql_editor.toPlainText() if sql is None else str(sql)
+        eff_page = max(1, int(page or 1))
+        eff_size = self._page_size if page_size is None else max(1, int(page_size))
+        self._page_size = eff_size
+        res = self.engine.execute_query_paged(
+            query,
+            page=eff_page,
+            page_size=eff_size,
+            timeout_sec=self.engine.timeout_sec if timeout_sec is None else timeout_sec,
+        )
+        self._last_result = res
+        self._last_dataset = res.get("dataset")
+        self._last_paged_sql = query if res.get("ok") else self._last_paged_sql
+        self._current_page = int(res.get("page", eff_page))
+        self._has_more = bool(res.get("has_more", False))
+        self._update_pagination_controls()
+
+        if res["ok"]:
+            self._populate_results_table(res["columns"], res["rows"])
+            more_note = " • more rows available" if self._has_more else " • end of results"
+            self.lbl_sql_status.setText(
+                f"Page {self._current_page} ({eff_size}/page): {res['row_count']:,} row(s) × "
+                f"{len(res['columns'])} col(s) in {res['elapsed_ms']:.2f} ms{more_note}"
+            )
+        else:
+            self._populate_results_table(["SQL Error"], [[res["error"] or "Unknown SQL error"]])
+            self.lbl_sql_status.setText(f"SQL Error ({res['elapsed_ms']:.2f} ms): {res['error']}")
+        return res
+
+    def next_page(self) -> Optional[Dict[str, Any]]:
+        """Advances to the next page of streaming SQL results if more rows exist."""
+        if not self._last_paged_sql or not self._has_more:
+            return None
+        return self.run_query_paged(
+            self._last_paged_sql,
+            page=self._current_page + 1,
+            page_size=self._page_size,
+        )
+
+    def prev_page(self) -> Optional[Dict[str, Any]]:
+        """Returns to the previous page of streaming SQL results."""
+        if not self._last_paged_sql or self._current_page <= 1:
+            return None
+        return self.run_query_paged(
+            self._last_paged_sql,
+            page=self._current_page - 1,
+            page_size=self._page_size,
+        )
+
     def run_query(
         self,
         sql: Optional[str] = None,
@@ -1094,6 +1471,10 @@ class SqlStudioPanel(_QWidget):
         res = self.engine.execute_query(query, timeout_sec=timeout_sec, max_rows=max_rows)
         self._last_result = res
         self._last_dataset = res.get("dataset")
+        self._last_paged_sql = query if res.get("ok") else ""
+        self._current_page = 1
+        self._has_more = bool(res.get("truncated", False))
+        self._update_pagination_controls()
         if res["ok"]:
             self._populate_results_table(res["columns"], res["rows"])
             trunc_note = f" [TRUNCATED at {res['row_count']:,} rows]" if res["truncated"] else ""
@@ -1212,4 +1593,4 @@ class SqlStudioPanel(_QWidget):
             super().closeEvent(event)
 
 
-__all__ = ["OfflineSqlEngine", "SqlStudioPanel"]
+__all__ = ["OfflineSqlEngine", "SqlStudioPanel", "attach_parquet_duckdb"]

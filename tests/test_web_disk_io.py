@@ -3235,7 +3235,7 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-38"',
             'id="test-row-39"',
             'id="test-row-40"',
-            "Ready to run 40 comprehensive architectural verification tests",
+            "comprehensive architectural verification tests",
             'html[data-theme="dark"] .tc-ins',
             'html[data-theme="sepia"] .tc-ins',
             "function buildWebOdtBytes(",
@@ -3252,12 +3252,15 @@ class TestWebDiskIO(unittest.TestCase):
         ):
             self.assertIn(token, self.html, f"Missing Wave G Web Studio token in docs/index.html: {token}")
 
-        # Verify all 40 diagnostic rows exist in #test-suite
+        # Verify all Wave G diagnostic rows (1..40) exist in #test-suite
         test_row_ids = sorted(
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
-        self.assertEqual(test_row_ids, list(range(1, 41)), "Expected exactly 40 #test-suite rows (1..40)")
+        self.assertTrue(
+            set(range(1, 41)).issubset(set(test_row_ids)),
+            f"Expected #test-suite rows 1..40 to be present, got: {test_row_ids}",
+        )
 
         inline_js = "\n".join(_extract_inline_scripts(self.html))
         self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
@@ -3707,6 +3710,353 @@ class TestWebDiskIO(unittest.TestCase):
                                 ET.fromstring(nzf.read("word/document.xml"))
         finally:
             for p in (js_path, runner_path, odt_path, docx_path, mm_docx_path, mm_odt_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveH_indexeddb_mobile_rtl_advanced_calc_csl_paginated_and_44_checks(self):
+        """Verify Wave H Web Studio PWA capabilities end-to-end:
+        1. Byte-identical SHA-256 parity between docs/index.html and index.html + zero eval/new Function.
+        2. Mobile/Tablet Responsive Touch CSS (@media max-width: 900px, pointer: coarse, 44px targets,
+           safe-area viewport padding, collapsible drawer sidebar & single-pane switcher) + RTL CSS.
+        3. IndexedDB offline project storage (mwIndexedDbSave/Load/List/Delete) tested with BOTH a
+           mock window.indexedDB backend AND graceful localStorage fallback when indexedDB is absent.
+        4. 6-locale i18n & RTL toggle (en, es, fr, de, ar RTL, he RTL) + mobile drawer/pane switchers.
+        5. Advanced Calc formulas (XLOOKUP, INDEX, MATCH, SUMIFS, COUNTIFS, AVERAGEIFS, IFERROR).
+        6. Offline CSL citation style picker (APA 7, Nature, Vancouver, IEEE, Chicago, Harvard) +
+           Paginated A4 / US Letter print-preview toggle.
+        7. #test-suite has exact 44/44 checks (#1..#44 including Wave H #41-#44).
+        """
+        # 1. Byte-identical SHA-256 mirror parity
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be 100% byte-identical SHA-256",
+        )
+
+        # 2. Required Wave H CSS, HTML controls, JS APIs & #test-suite 44/44 rows
+        for token in (
+            "@media (max-width: 900px)",
+            "@media (pointer: coarse)",
+            "min-height: 44px;",
+            "env(safe-area-inset-top)",
+            "env(safe-area-inset-bottom)",
+            ".desktop-binder-panel.mobile-drawer-open",
+            'id="mobile-pane-switcher"',
+            'id="btn-mobile-drawer-toggle"',
+            'id="btn-idb-save-snapshot"',
+            'id="web-locale-select"',
+            'id="web-rtl-badge"',
+            'html[dir="rtl"]',
+            'id="docx-page-size-select"',
+            'id="btn-docx-paginated-toggle"',
+            'id="zotero-csl-style-select"',
+            'id="zotero-csl-preview"',
+            "async function mwIndexedDbSave(",
+            "async function mwIndexedDbLoad(",
+            "async function mwIndexedDbList(",
+            "function applyWebLocale(",
+            "function isWebLocaleRtl(",
+            "function setWordPrintPreviewMode(",
+            "function toggleWordPaginatedPreview(",
+            "function setWebCslStyle(",
+            "function formatCslBibliographyEntry(",
+            "function formatCslInTextCitation(",
+            'id="test-row-41"',
+            'id="test-row-42"',
+            'id="test-row-43"',
+            'id="test-row-44"',
+            "Ready to run 44 comprehensive architectural verification tests",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave H Web Studio token in docs/index.html: {token}")
+
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertEqual(test_row_ids, list(range(1, 45)), "Expected exact 44 #test-suite rows (1..44)")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
+        self.assertNotRegex(inline_js, r"\bnew\s+Function\s*\(", "new Function() is forbidden in Web Studio inline JS")
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                    querySelector() { return null; }
+                };
+            }
+
+            const i18nNodes = [
+                makeEl('i18n-save', 'button', { attrs: { 'data-i18n': 'save_file' }, textContent: 'Save' }),
+                makeEl('i18n-open', 'button', { attrs: { 'data-i18n': 'open_file' }, textContent: 'Open' })
+            ];
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'web-locale-select': makeEl('web-locale-select', 'select', { value: 'en' }),
+                'web-rtl-badge': makeEl('web-rtl-badge', 'span', { textContent: 'LTR' }),
+                'desktop-studio-preview': makeEl('desktop-studio-preview', 'div', { classes: ['studio-preview'] }),
+                'desktop-binder-panel': makeEl('desktop-binder-panel', 'aside'),
+                'btn-mobile-pane-edit': makeEl('btn-mobile-pane-edit', 'button'),
+                'btn-mobile-pane-preview': makeEl('btn-mobile-pane-preview', 'button'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '# Sheet 1\n\nAlpha\n\n---pagebreak---\n\n# Sheet 2\n\nBeta' }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div', { classes: ['word-page-sheet', 'page-size-a4'] }),
+                'docx-stats': makeEl('docx-stats', 'span'),
+                'docx-page-size-select': makeEl('docx-page-size-select', 'select', { value: 'a4' }),
+                'btn-docx-paginated-toggle': makeEl('btn-docx-paginated-toggle', 'button'),
+                'formula-bar-input': makeEl('formula-bar-input', 'input', { value: '=SUM(C1:C5)' }),
+                'formula-result-pill': makeEl('formula-result-pill', 'span'),
+                'zotero-csl-style-select': makeEl('zotero-csl-style-select', 'select', { value: 'apa7' }),
+                'zotero-csl-preview': makeEl('zotero-csl-preview', 'div'),
+                'ref-list-container': makeEl('ref-list-container', 'div')
+            };
+
+            const storageMap = new Map();
+            const doc = {
+                documentElement: makeEl('html', 'html'),
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => makeEl('', tag),
+                querySelector: () => null,
+                querySelectorAll: (sel) => {
+                    if (sel === '[data-i18n]') return i18nNodes;
+                    return [];
+                },
+                addEventListener: () => {}
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                },
+                navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)', platform: 'Linux', maxTouchPoints: 5 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+
+            (async () => {
+                // 1. IndexedDB graceful localStorage fallback when window.indexedDB is absent
+                const fbSave = await sandbox.mwIndexedDbSave('thesis_offline', { title: 'PhD Thesis', chapters: 8, words: 62000 });
+                assert.strictEqual(fbSave.ok, true);
+                assert.strictEqual(fbSave.backend, 'localStorage');
+                const fbLoaded = await sandbox.mwIndexedDbLoad('thesis_offline');
+                assert.strictEqual(fbLoaded.title, 'PhD Thesis');
+                assert.strictEqual(fbLoaded.chapters, 8);
+                assert.strictEqual(fbLoaded.words, 62000);
+                const fbList = await sandbox.mwIndexedDbList();
+                assert.ok(fbList.includes('thesis_offline'));
+                await sandbox.mwIndexedDbDelete('thesis_offline');
+                assert.strictEqual(await sandbox.mwIndexedDbLoad('thesis_offline'), null);
+
+                // 2. Real IndexedDB path using an in-memory IDBFactory mock
+                const idbBacking = new Map();
+                const createdStores = new Set();
+                sandbox.window.indexedDB = {
+                    open(name, version) {
+                        assert.strictEqual(name, 'MultiWriterOfflineDB');
+                        assert.strictEqual(version, 1);
+                        const req = {};
+                        const db = {
+                            objectStoreNames: { contains: (s) => createdStores.has(s) },
+                            createObjectStore: (s) => { createdStores.add(s); return {}; },
+                            close: () => {},
+                            transaction: () => ({
+                                objectStore: () => ({
+                                    put(rec) {
+                                        const r = {};
+                                        idbBacking.set(rec.key, rec);
+                                        setTimeout(() => { if (r.onsuccess) r.onsuccess({ target: r }); });
+                                        return r;
+                                    },
+                                    get(k) {
+                                        const r = { result: idbBacking.get(k) || undefined };
+                                        setTimeout(() => { if (r.onsuccess) r.onsuccess({ target: r }); });
+                                        return r;
+                                    },
+                                    getAllKeys() {
+                                        const r = { result: Array.from(idbBacking.keys()) };
+                                        setTimeout(() => { if (r.onsuccess) r.onsuccess({ target: r }); });
+                                        return r;
+                                    },
+                                    delete(k) {
+                                        const r = {};
+                                        idbBacking.delete(k);
+                                        setTimeout(() => { if (r.onsuccess) r.onsuccess({ target: r }); });
+                                        return r;
+                                    }
+                                })
+                            })
+                        };
+                        setTimeout(() => {
+                            req.result = db;
+                            if (req.onupgradeneeded) req.onupgradeneeded({ target: req });
+                            if (req.onsuccess) req.onsuccess({ target: req });
+                        });
+                        return req;
+                    }
+                };
+
+                const bigPayload = { title: 'Large Cohort Book', body: 'X'.repeat(250000) };
+                const idbSave = await sandbox.mwIndexedDbSave('large_book', bigPayload);
+                assert.strictEqual(idbSave.ok, true);
+                assert.strictEqual(idbSave.backend, 'indexeddb');
+                const idbLoaded = await sandbox.mwIndexedDbLoad('large_book');
+                assert.strictEqual(idbLoaded.title, 'Large Cohort Book');
+                assert.strictEqual(idbLoaded.body.length, 250000);
+                const idbList = await sandbox.mwIndexedDbList();
+                assert.strictEqual(JSON.stringify(idbList), JSON.stringify(['large_book']));
+                await sandbox.mwIndexedDbDelete('large_book');
+                assert.strictEqual(JSON.stringify(await sandbox.mwIndexedDbList()), '[]');
+
+                // 3. 6-locale i18n & RTL switcher + mobile drawer & single-pane toggles
+                const i18nCatalog = vm.runInContext('WEB_I18N_CATALOG', sandbox);
+                for (const loc of ['en', 'es', 'fr', 'de', 'ar', 'he']) {
+                    const res = sandbox.applyWebLocale(loc, true);
+                    assert.strictEqual(res.locale, loc);
+                    const expectRtl = (loc === 'ar' || loc === 'he');
+                    assert.strictEqual(res.isRtl, expectRtl);
+                    assert.strictEqual(doc.documentElement.getAttribute('dir'), expectRtl ? 'rtl' : 'ltr');
+                    assert.strictEqual(doc.documentElement.getAttribute('lang'), loc);
+                    assert.strictEqual(elements['web-rtl-badge'].textContent, expectRtl ? 'RTL' : 'LTR');
+                    assert.strictEqual(i18nNodes[0].textContent, i18nCatalog[loc].save_file);
+                }
+                sandbox.applyWebLocale('en', false);
+
+                assert.strictEqual(sandbox.toggleMobileBinderDrawer(true), true);
+                assert.strictEqual(elements['desktop-binder-panel'].classList.contains('mobile-drawer-open'), true);
+                assert.strictEqual(sandbox.toggleMobileBinderDrawer(false), false);
+                assert.strictEqual(sandbox.setMobileStudioPane('preview'), 'preview');
+                assert.strictEqual(elements['desktop-studio-preview'].classList.contains('mobile-pane-preview'), true);
+                assert.strictEqual(sandbox.setMobileStudioPane('edit'), 'edit');
+                assert.strictEqual(elements['desktop-studio-preview'].classList.contains('mobile-pane-edit'), true);
+
+                // 4. Advanced Calc formulas: XLOOKUP, INDEX, MATCH, SUMIFS, COUNTIFS, AVERAGEIFS, IFERROR
+                const ds = vm.runInContext('datasets.financials', sandbox);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=XLOOKUP("Engineering", A1:A5, C1:C5)', ds).value, 1250000);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=XLOOKUP("Missing", A1:A5, C1:C5, "Fallback")', ds).value, 'Fallback');
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=XLOOKUP("Res*", A1:A5, D1:D5, 0, 2)', ds).value, 24.2);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=XLOOKUP("Missing", A1:A5, C1:C5)', ds).error, '#N/A');
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=MATCH("Research", A1:A5, 0)', ds).value, 3);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=INDEX(A1:D5, MATCH("Research", A1:A5, 0), 3)', ds).value, 950000);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=INDEX(A1:D5, 2, 1)', ds).value, 'Marketing');
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=SUMIFS(C1:C5, B1:B5, ">=80", D1:D5, ">15")', ds).value, 3000000);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=COUNTIFS(B1:B5, ">=80", C1:C5, ">=800000")', ds).value, 3);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=AVERAGEIFS(C1:C5, B1:B5, ">=80")', ds).value, 1000000);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=IFERROR(1/0, 999)', ds).value, 999);
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=IFERROR(XLOOKUP("Nope", A1:A5, C1:C5), "Recovered")', ds).value, 'Recovered');
+                assert.strictEqual(sandbox.evaluateFormulaExpression('=IFERROR(XLOOKUP("Sales", A1:A5, C1:C5), 0)', ds).value, 800000);
+
+                // 5. Offline CSL Style Picker (6 journal styles) + XSS safety
+                const allStyles = ['apa7', 'nature', 'vancouver', 'ieee', 'chicago', 'harvard'];
+                const outputs = new Set();
+                for (const st of allStyles) {
+                    assert.strictEqual(sandbox.setWebCslStyle(st), st);
+                    const formatted = sandbox.renderWebCslPreview();
+                    assert.ok(formatted.length >= 3);
+                    outputs.add(formatted[0].entry);
+                    assert.ok(elements['zotero-csl-preview'].innerHTML.includes('Offline CSL Preview'));
+                    assert.ok(!elements['zotero-csl-preview'].innerHTML.includes('<script'));
+                }
+                assert.ok(outputs.size >= 5, `Expected distinct bibliographic formats across 6 CSL styles, got ${outputs.size}`);
+                const firstRef = vm.runInContext('webZoteroRefs[0]', sandbox);
+                assert.strictEqual(sandbox.formatCslInTextCitation(firstRef, 'ieee', 2), '[2]');
+                assert.strictEqual(sandbox.formatCslInTextCitation(firstRef, 'vancouver', 2), '(2)');
+                assert.ok(sandbox.formatCslInTextCitation(firstRef, 'apa7', 1).includes('('));
+
+                // 6. Paginated A4 / Letter Print-Preview Toggle
+                sandbox.setWordPrintPreviewMode(true, 'a4');
+                assert.strictEqual(elements['live-docx-preview'].classList.contains('page-size-a4'), true);
+                assert.ok(elements['live-docx-preview'].innerHTML.includes('word-sheet-page'));
+                assert.ok(elements['live-docx-preview'].innerHTML.includes('Page 1 of 2'));
+                sandbox.setWordPrintPreviewMode(true, 'letter');
+                assert.strictEqual(elements['live-docx-preview'].classList.contains('page-size-letter'), true);
+                assert.ok(elements['live-docx-preview'].innerHTML.includes('US Letter Print Sheet'));
+                sandbox.toggleWordPaginatedPreview();
+                assert.strictEqual(elements['live-docx-preview'].classList.contains('continuous-web-mode'), true);
+                assert.ok(!elements['live-docx-preview'].innerHTML.includes('word-sheet-page'));
+
+                console.log('ALL_WAVEH_WEB_STUDIO_CHECKS_PASSED');
+            })().catch(err => {
+                console.error(err);
+                process.exit(1);
+            });
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave H Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEH_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
+        finally:
+            for p in (js_path, runner_path):
                 if os.path.exists(p):
                     os.unlink(p)
 

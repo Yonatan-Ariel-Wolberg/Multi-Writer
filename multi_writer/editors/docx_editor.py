@@ -22,10 +22,13 @@ Key Invariants & Design Notes:
 import csv
 import datetime
 import os
+import pathlib
 import re
 import html
+import shutil
+import tempfile
 from html.parser import HTMLParser
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Union
 
 from ..export.docx_export import (
     DocxEngine,
@@ -41,6 +44,13 @@ from ..core.entity_bible import LocalSystemLanguageManager
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.template_library import FigureTemplateGallery, TableTemplateGallery
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+from .libreoffice_bridge import LibreOfficeBridge
+from .paginated_word_canvas import (
+    MARGIN_PRESETS_MM,
+    PaginatedWordCanvas,
+    normalize_margins_mm,
+    normalize_paper_size,
+)
 
 _logger = get_logger("editors.docx_editor")
 
@@ -61,6 +71,8 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QPushButton = QtWidgets.QPushButton
     QLabel = QtWidgets.QLabel
     QTextEdit = QtWidgets.QTextEdit
+    QTextBrowser = QtWidgets.QTextBrowser
+    QStackedWidget = QtWidgets.QStackedWidget
     QSplitter = QtWidgets.QSplitter
     QComboBox = QtWidgets.QComboBox
     QFileDialog = QtWidgets.QFileDialog
@@ -408,12 +420,47 @@ else:
                     return i
             return -1
 
+    class _DummyStackedWidget(_DummyWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._widgets: List[Any] = []
+            self._cur_idx: int = -1
+
+        def addWidget(self, w):
+            self._widgets.append(w)
+            if self._cur_idx == -1:
+                self._cur_idx = 0
+            return len(self._widgets) - 1
+
+        def count(self) -> int:
+            return len(self._widgets)
+
+        def currentIndex(self) -> int:
+            return self._cur_idx
+
+        def currentWidget(self):
+            if 0 <= self._cur_idx < len(self._widgets):
+                return self._widgets[self._cur_idx]
+            return None
+
+        def setCurrentIndex(self, idx: int):
+            if 0 <= idx < len(self._widgets):
+                self._cur_idx = idx
+
+        def setCurrentWidget(self, w):
+            for i, item in enumerate(self._widgets):
+                if item is w:
+                    self._cur_idx = i
+                    return
+
     QWidget = _DummyWidget
     QVBoxLayout = _DummyWidget
     QHBoxLayout = _DummyWidget
     QPushButton = _DummyWidget
     QLabel = _DummyWidget
     QTextEdit = _DummyWidget
+    QTextBrowser = _DummyWidget
+    QStackedWidget = _DummyStackedWidget
     QSplitter = _DummyWidget
     QComboBox = _DummyComboBox
     class QFileDialog(_DummyWidget):
@@ -1856,12 +1903,23 @@ class DocxEditorTab(QWidget):
         self._font_size: int = self.DEFAULT_FONT_SIZE
         self._uses_shared_find_bar: bool = False
         self._edit_mode: str = "Markdown Source"
-        self._page_margins_in: Dict[str, float] = {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0}
+        self._view_mode: str = "Edit Flow"
+        self._paper_size: str = "A4"
+        self._page_margins_mm: Tuple[float, float, float, float] = (25.0, 25.0, 25.0, 25.0)
+        self._page_margins_in: Dict[str, float] = {
+            "top": round(25.0 / 25.4, 4),
+            "right": round(25.0 / 25.4, 4),
+            "bottom": round(25.0 / 25.4, 4),
+            "left": round(25.0 / 25.4, 4),
+        }
         self._header_text: str = ""
         self._footer_text: str = ""
         self._track_changes_enabled: bool = False
         self._margin_comments: List[Dict[str, Any]] = []
         self._review_drawer_visible: bool = False
+        self._lo_temp_dir: Optional[str] = None
+        self._last_libreoffice_result: Optional[Dict[str, Any]] = None
+        self._syncing_from_canvas: bool = False
         self.loaded_review_metadata: Dict[str, Any] = {
             "comments": [], "insertions": [], "deletions": [], "revisions": [], "footnotes": {}
         }
@@ -1935,6 +1993,30 @@ class DocxEditorTab(QWidget):
         file_ribbon.addWidget(self.btn_templates)
 
         file_ribbon.addStretch()
+
+        self.cb_view_mode = QComboBox()
+        self.cb_view_mode.setObjectName("DocxViewModeSwitcher")
+        self.cb_view_mode.addItems([
+            "Edit Flow",
+            "Paginated Print Layout",
+            "LibreOffice 1:1 Print Preview",
+        ])
+        self.cb_view_mode.setCurrentText("Edit Flow")
+        self.cb_view_mode.setToolTip(
+            "Switch between Edit Flow, Paginated Print Layout (A4/Letter sheets), and LibreOffice 1:1 Print Preview"
+        )
+        self.cb_view_mode.currentTextChanged.connect(self._on_view_mode_changed)
+        file_ribbon.addWidget(self.cb_view_mode)
+
+        self.btn_libreoffice_render = QPushButton("🖨 LibreOffice 1:1 Render")
+        self.btn_libreoffice_render.setObjectName("DocxLibreOfficeRenderBtn")
+        self.btn_libreoffice_render.setToolTip(
+            "Render a local 1:1 PDF print preview via optional user-installed LibreOffice (soffice)"
+        )
+        self.btn_libreoffice_render.clicked.connect(
+            lambda _checked=False: self._on_libreoffice_render_clicked()
+        )
+        file_ribbon.addWidget(self.btn_libreoffice_render)
 
         self.cb_edit_mode = QComboBox()
         self.cb_edit_mode.addItems(["Markdown Source", "WYSIWYG Rich Text"])
@@ -2175,7 +2257,8 @@ class DocxEditorTab(QWidget):
 
         lbl_size = QLabel("Size:")
         self.cb_page_size = QComboBox()
-        self.cb_page_size.addItems(["Letter (8.5 x 11 in)", "A4 (210 x 297 mm)", "Legal (8.5 x 14 in)"])
+        self.cb_page_size.addItems(["A4 (210 x 297 mm)", "Letter (8.5 x 11 in)", "Legal (8.5 x 14 in)"])
+        self.cb_page_size.currentTextChanged.connect(self._on_paper_size_changed)
         layout_ribbon.addWidget(lbl_size)
         layout_ribbon.addWidget(self.cb_page_size)
 
@@ -2319,10 +2402,27 @@ class DocxEditorTab(QWidget):
         self.btn_text_color.clicked.connect(self._pick_text_color)
         ps_layout.addWidget(self.btn_text_color)
 
+        ps_layout.addWidget(QLabel("Paper:"))
+        self.cb_paper_size = QComboBox()
+        self.cb_paper_size.setObjectName("DocxPaperSizeCombo")
+        self.cb_paper_size.addItems(["A4", "US Letter"])
+        self.cb_paper_size.setCurrentText("A4")
+        self.cb_paper_size.setToolTip("Select physical sheet paper size (A4 210x297mm or US Letter 8.5x11in)")
+        self.cb_paper_size.currentTextChanged.connect(self._on_paper_size_changed)
+        ps_layout.addWidget(self.cb_paper_size)
+
         ps_layout.addWidget(QLabel("Margins:"))
         self.cb_bar_margins = QComboBox()
+        self.cb_bar_margins.setObjectName("DocxMarginPresetCombo")
         self.cb_bar_margins.addItems([
-            "Normal (1.0 in)", "Narrow (0.5 in)", "Moderate (0.75 in)", "Academic (1.25 in)", "Wide (1.5 in)"
+            "Standard 25mm",
+            "Narrow 12.7mm",
+            "Academic Thesis 25/25/25/20mm",
+            "Normal (1.0 in)",
+            "Narrow (0.5 in)",
+            "Moderate (0.75 in)",
+            "Academic (1.25 in)",
+            "Wide (1.5 in)",
         ])
         self.cb_bar_margins.currentTextChanged.connect(self._on_margin_changed)
         ps_layout.addWidget(self.cb_bar_margins)
@@ -2382,7 +2482,11 @@ class DocxEditorTab(QWidget):
             self._build_fallback_find_bar()
         self._main_layout.addWidget(self.find_bar)
 
-        # 3. Main Workspace Splitter
+        # 3. Main Workspace Stack (Edit Flow | Paginated Print Layout | LibreOffice 1:1 Print Preview)
+        self.workspace_stack = QStackedWidget()
+        self.workspace_stack.setObjectName("DocxWorkspaceStack")
+
+        # Mode 0: Edit Flow Splitter (Editor + Live Word Preview + Review Drawer)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.editor)
 
@@ -2397,7 +2501,20 @@ class DocxEditorTab(QWidget):
         self.splitter.addWidget(self.review_drawer)
 
         self.splitter.setSizes([600, 600, 0])
-        self._main_layout.addWidget(self.splitter)
+        self.workspace_stack.addWidget(self.splitter)
+
+        # Mode 1: Interactive Paginated Print-Layout Word Canvas
+        self.paginated_canvas = PaginatedWordCanvas(self)
+        self.paginated_canvas.markdown_edited.connect(self._on_canvas_markdown_edited)
+        self.paginated_canvas.page_metrics_changed.connect(self._on_canvas_page_metrics_changed)
+        self.workspace_stack.addWidget(self.paginated_canvas)
+
+        # Mode 2: Optional Local LibreOffice 1:1 Print Preview Panel
+        self.libreoffice_preview_panel = self._build_libreoffice_preview_panel()
+        self.workspace_stack.addWidget(self.libreoffice_preview_panel)
+
+        self.workspace_stack.setCurrentIndex(0)
+        self._main_layout.addWidget(self.workspace_stack)
 
         # 4. Status & Word Metrics Bar
         self.status_bar_widget = QWidget()
@@ -2502,6 +2619,223 @@ class DocxEditorTab(QWidget):
         d_layout.addLayout(cmt_btns)
 
         return drawer
+
+    def _build_libreoffice_preview_panel(self) -> QWidget:
+        """Build the optional local LibreOffice (`soffice`) 1:1 Print Preview panel with graceful fallback."""
+        panel = QWidget()
+        panel.setObjectName("DocxLibreOfficePanel")
+        p_layout = QVBoxLayout(panel)
+        p_layout.setContentsMargins(0, 0, 0, 0)
+        p_layout.setSpacing(0)
+
+        self.lo_header_bar = QWidget()
+        self.lo_header_bar.setObjectName("DocxLibreOfficeHeaderBar")
+        hdr = QHBoxLayout(self.lo_header_bar)
+        hdr.setContentsMargins(10, 6, 10, 6)
+        hdr.setSpacing(8)
+
+        self.lbl_libreoffice_status = QLabel("LibreOffice 1:1 Print Preview")
+        hdr.addWidget(self.lbl_libreoffice_status, 1)
+
+        self.btn_lo_panel_render = QPushButton("🖨 LibreOffice 1:1 Render")
+        self.btn_lo_panel_render.clicked.connect(lambda _c=False: self.render_libreoffice_1to1())
+        hdr.addWidget(self.btn_lo_panel_render)
+
+        self.btn_lo_switch_canvas = QPushButton("📄 Switch to Paginated Print Layout")
+        self.btn_lo_switch_canvas.clicked.connect(
+            lambda _c=False: self.set_view_mode("Paginated Print Layout")
+        )
+        hdr.addWidget(self.btn_lo_switch_canvas)
+        p_layout.addWidget(self.lo_header_bar)
+
+        self.libreoffice_preview_browser = QTextBrowser()
+        self.libreoffice_preview_browser.setObjectName("DocxLibreOfficePreviewBrowser")
+        if hasattr(self.libreoffice_preview_browser, "setOpenExternalLinks"):
+            self.libreoffice_preview_browser.setOpenExternalLinks(False)
+        p_layout.addWidget(self.libreoffice_preview_browser, 1)
+
+        self._refresh_libreoffice_status_banner()
+        return panel
+
+    def _render_libreoffice_notice_html(self, title: str, message: str, detail: str = "") -> str:
+        """Render a clean themed notice inside the LibreOffice 1:1 Preview panel."""
+        mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        detail_html = (
+            f'<p style="color:{t["text_muted"]};font-size:10pt;margin-top:8px;">'
+            f"{html.escape(detail)}</p>"
+            if detail
+            else ""
+        )
+        return (
+            f'<html><body style="background:{t["bg"]};color:{t["text"]};'
+            f'font-family:Calibri,Segoe UI,Arial,sans-serif;padding:28px;">'
+            f'<div style="max-width:660px;margin:18px auto;background:{t["surface"]};'
+            f'border:1px solid {t["border"]};border-radius:10px;padding:22px 26px;">'
+            f'<h2 style="margin:0 0 10px 0;color:{t["accent"]};">{html.escape(title)}</h2>'
+            f'<p style="margin:0;line-height:1.55;font-size:11pt;">{html.escape(message)}</p>'
+            f"{detail_html}"
+            "</div></body></html>"
+        )
+
+    def _refresh_libreoffice_status_banner(self) -> None:
+        detected = LibreOfficeBridge.detect_libreoffice()
+        if detected:
+            if hasattr(self, "lbl_libreoffice_status"):
+                self.lbl_libreoffice_status.setText(
+                    f"LibreOffice detected ({os.path.basename(detected)}) — Click 'LibreOffice 1:1 Render' to preview."
+                )
+            if not getattr(self, "_last_libreoffice_result", None) and hasattr(self, "libreoffice_preview_browser"):
+                self.libreoffice_preview_browser.setHtml(
+                    self._render_libreoffice_notice_html(
+                        "LibreOffice 1:1 Print Preview Ready",
+                        "Click 'LibreOffice 1:1 Render' to export the current manuscript to a local isolated-profile PDF and rasterize 1:1 print pages.",
+                        detail=f"Detected local binary: {detected}",
+                    )
+                )
+        else:
+            if hasattr(self, "lbl_libreoffice_status"):
+                self.lbl_libreoffice_status.setText(
+                    "LibreOffice (soffice) not installed — Graceful fallback active."
+                )
+            if hasattr(self, "libreoffice_preview_browser"):
+                self.libreoffice_preview_browser.setHtml(
+                    self._render_libreoffice_notice_html(
+                        "LibreOffice (soffice) Not Installed Locally",
+                        LibreOfficeBridge.UNAVAILABLE_NOTICE,
+                        detail="100% Offline: Multi-Writer never downloads binaries or contacts remote servers.",
+                    )
+                )
+
+    def _on_libreoffice_render_clicked(self) -> None:
+        self.set_view_mode("LibreOffice 1:1 Print Preview")
+        self.render_libreoffice_1to1()
+
+    def render_libreoffice_1to1(
+        self,
+        output_dir: Optional[str] = None,
+        timeout_sec: int = 60,
+    ) -> Dict[str, Any]:
+        """
+        Export the active document to a temporary `.docx` and invoke local LibreOffice
+        (`soffice`) for a 1:1 PDF/PNG print preview, degrading gracefully when unavailable.
+        """
+        if output_dir:
+            work_dir = os.path.abspath(output_dir)
+            os.makedirs(work_dir, exist_ok=True)
+        else:
+            if not self._lo_temp_dir or not os.path.isdir(self._lo_temp_dir):
+                self._lo_temp_dir = tempfile.mkdtemp(prefix="mw_docx_lo_preview_")
+            work_dir = self._lo_temp_dir
+
+        base_stem = re.sub(
+            r"[^a-zA-Z0-9_-]",
+            "_",
+            os.path.splitext(self.current_filename or "Document")[0],
+        ) or "Document"
+        temp_docx = os.path.join(work_dir, f"{base_stem}.docx")
+
+        try:
+            DocxEngine.export_docx(
+                self.get_text(),
+                temp_docx,
+                title=base_stem,
+                author="Author",
+                comments=self._collect_export_comments(self.get_text()),
+                page_margins_in=self.get_page_margins(),
+                header_text=self.get_header_text() or None,
+                footer_text=self.get_footer_text() or None,
+            )
+        except Exception as exc:
+            log_suppressed(_logger, "Temporary DOCX staging failed before LibreOffice 1:1 render", exc)
+            err_res = {
+                "ok": False,
+                "pdf_path": None,
+                "page_count": 0,
+                "engine": "libreoffice",
+                "available": LibreOfficeBridge.is_available(),
+                "png_pages": [],
+                "error": f"Failed to prepare temporary DOCX for preview: {exc}",
+            }
+            self._last_libreoffice_result = err_res
+            if hasattr(self, "lbl_libreoffice_status"):
+                self.lbl_libreoffice_status.setText(err_res["error"])
+            if hasattr(self, "libreoffice_preview_browser"):
+                self.libreoffice_preview_browser.setHtml(
+                    self._render_libreoffice_notice_html("LibreOffice 1:1 Preview Error", err_res["error"])
+                )
+            return err_res
+
+        res = LibreOfficeBridge.render_docx_to_pdf_1to1(
+            temp_docx,
+            work_dir,
+            timeout_sec=timeout_sec,
+        )
+        res = dict(res)
+        res["png_pages"] = []
+
+        if not res.get("ok"):
+            self._last_libreoffice_result = res
+            err_msg = str(res.get("error") or LibreOfficeBridge.UNAVAILABLE_NOTICE)
+            if hasattr(self, "lbl_libreoffice_status"):
+                if res.get("available") is False:
+                    self.lbl_libreoffice_status.setText(
+                        "LibreOffice (soffice) not installed — Use Paginated Print Layout or install LibreOffice."
+                    )
+                else:
+                    self.lbl_libreoffice_status.setText(f"LibreOffice render failed: {err_msg}")
+            if hasattr(self, "libreoffice_preview_browser"):
+                heading = (
+                    "LibreOffice (soffice) Not Installed Locally"
+                    if res.get("available") is False
+                    else "LibreOffice 1:1 Render Unavailable"
+                )
+                self.libreoffice_preview_browser.setHtml(
+                    self._render_libreoffice_notice_html(heading, err_msg)
+                )
+            return res
+
+        pdf_path = str(res.get("pdf_path") or "")
+        png_dir = os.path.join(work_dir, "png_pages")
+        png_pages = LibreOfficeBridge.render_pdf_pages_to_png(pdf_path, png_dir, dpi=150, max_pages=20)
+        res["png_pages"] = png_pages
+        self._last_libreoffice_result = res
+
+        pg_cnt = int(res.get("page_count") or len(png_pages) or 1)
+        if hasattr(self, "lbl_libreoffice_status"):
+            self.lbl_libreoffice_status.setText(
+                f"LibreOffice 1:1 Print Preview: {pg_cnt} page(s) rendered ({os.path.basename(pdf_path)})"
+            )
+
+        if hasattr(self, "libreoffice_preview_browser"):
+            mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+            t = get_theme_tokens(self._is_dark_theme, mode=mode)
+            if png_pages:
+                cards = []
+                for p_idx, png_fp in enumerate(png_pages, start=1):
+                    img_uri = pathlib.Path(os.path.abspath(png_fp)).as_uri()
+                    cards.append(
+                        f'<div style="margin:14px auto;text-align:center;">'
+                        f'<div style="font-size:9pt;color:{t["text_muted"]};margin-bottom:4px;">'
+                        f'Page {p_idx} of {pg_cnt}</div>'
+                        f'<img src="{html.escape(img_uri, quote=True)}" '
+                        f'style="max-width:96%;border:1px solid {t["border"]};background:#ffffff;" />'
+                        "</div>"
+                    )
+                self.libreoffice_preview_browser.setHtml(
+                    f'<html><body style="background:{t["bg"]};color:{t["text"]};padding:16px;">'
+                    + "\n".join(cards)
+                    + "</body></html>"
+                )
+            else:
+                self.libreoffice_preview_browser.setHtml(
+                    self._render_libreoffice_notice_html(
+                        f"LibreOffice 1:1 PDF Rendered ({pg_cnt} page(s))",
+                        f"PDF saved to: {pdf_path}",
+                        detail="Install local pdftoppm or Ghostscript (gs) to rasterize inline PNG page previews.",
+                    )
+                )
+        return res
 
     def _build_fallback_find_bar(self):
         self.find_bar = QWidget()
@@ -2764,6 +3098,25 @@ class DocxEditorTab(QWidget):
         )
         self.lbl_stats.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
 
+        if hasattr(self, "paginated_canvas"):
+            self.paginated_canvas.apply_theme(self._theme_mode)
+
+        if hasattr(self, "libreoffice_preview_panel"):
+            self.libreoffice_preview_panel.setStyleSheet(
+                f"QWidget#DocxLibreOfficePanel {{ background-color: {desk_bg}; color: {text_fg}; }}"
+                f"QWidget#DocxLibreOfficeHeaderBar {{ background-color: {bar_bg}; border-bottom: 1px solid {bar_border}; }}"
+                f"QWidget#DocxLibreOfficeHeaderBar QLabel {{ color: {text_fg}; font-size: 11px; background: transparent; }}"
+                f"QWidget#DocxLibreOfficeHeaderBar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
+                f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; }}"
+                f"QWidget#DocxLibreOfficeHeaderBar QPushButton:hover {{ background-color: {btn_hover}; }}"
+            )
+            if hasattr(self, "libreoffice_preview_browser"):
+                self.libreoffice_preview_browser.setStyleSheet(
+                    f"QTextBrowser#DocxLibreOfficePreviewBrowser {{ background-color: {desk_bg}; color: {text_fg}; border: none; }}"
+                )
+            if not (getattr(self, "_last_libreoffice_result", None) or {}).get("ok"):
+                self._refresh_libreoffice_status_banner()
+
         self._update_preview()
 
     def _apply_editor_canvas_style(self, editor_bg: str, editor_fg: str, border_col: str) -> None:
@@ -2823,6 +3176,148 @@ class DocxEditorTab(QWidget):
     def _on_edit_mode_changed(self, mode: str):
         self.set_edit_mode(mode)
 
+    def get_view_mode(self) -> str:
+        """Return active workspace view mode: `'Edit Flow'`, `'Paginated Print Layout'`, or `'LibreOffice 1:1 Print Preview'`."""
+        return getattr(self, "_view_mode", "Edit Flow")
+
+    def set_view_mode(self, mode: str) -> str:
+        """Switch cleanly between `'Edit Flow'`, `'Paginated Print Layout'`, and `'LibreOffice 1:1 Print Preview'`."""
+        raw = str(mode or "Edit Flow").strip().lower()
+        if "libreoffice" in raw or "1:1" in raw:
+            canonical = "LibreOffice 1:1 Print Preview"
+            idx = 2
+        elif "paginated" in raw or "print layout" in raw or "canvas" in raw:
+            canonical = "Paginated Print Layout"
+            idx = 1
+        else:
+            canonical = "Edit Flow"
+            idx = 0
+
+        self._view_mode = canonical
+        if hasattr(self, "cb_view_mode"):
+            self.cb_view_mode.blockSignals(True)
+            self.cb_view_mode.setCurrentText(canonical)
+            self.cb_view_mode.blockSignals(False)
+        if hasattr(self, "workspace_stack"):
+            self.workspace_stack.setCurrentIndex(idx)
+
+        if idx == 1:
+            self._sync_paginated_canvas()
+        elif idx == 2:
+            self._refresh_libreoffice_status_banner()
+        return self._view_mode
+
+    def _on_view_mode_changed(self, mode: str) -> None:
+        self.set_view_mode(mode)
+
+    def get_paper_size(self) -> str:
+        """Return active canonical paper size (`'A4'`, `'US Letter'`, or `'Legal'`)."""
+        return getattr(self, "_paper_size", "A4")
+
+    def set_paper_size(self, paper: str) -> str:
+        """Update paper size (`'A4'` / `'US Letter'`) across ribbon selectors and Paginated Print Layout."""
+        canon = normalize_paper_size(paper)
+        self._paper_size = canon
+        if hasattr(self, "cb_paper_size"):
+            self.cb_paper_size.blockSignals(True)
+            self.cb_paper_size.setCurrentText("US Letter" if canon == "US Letter" else "A4")
+            self.cb_paper_size.blockSignals(False)
+        if hasattr(self, "cb_page_size"):
+            ribbon_map = {
+                "A4": "A4 (210 x 297 mm)",
+                "US Letter": "Letter (8.5 x 11 in)",
+                "Legal": "Legal (8.5 x 14 in)",
+            }
+            self.cb_page_size.blockSignals(True)
+            self.cb_page_size.setCurrentText(ribbon_map.get(canon, "A4 (210 x 297 mm)"))
+            self.cb_page_size.blockSignals(False)
+        self._update_preview()
+        return self._paper_size
+
+    def _on_paper_size_changed(self, paper_label: str) -> None:
+        self.set_paper_size(paper_label)
+
+    def get_page_margins_mm(self) -> Tuple[float, float, float, float]:
+        """Return `(top, right, bottom, left)` page margins in millimetres."""
+        return tuple(getattr(self, "_page_margins_mm", (25.0, 25.0, 25.0, 25.0)))
+
+    def set_page_margins_mm(
+        self,
+        margins_mm: Union[float, int, Tuple[float, float, float, float], List[float], Dict[str, float]],
+    ) -> Tuple[float, float, float, float]:
+        """Set `(top, right, bottom, left)` page margins in mm, syncing inch margins and previews."""
+        mt, mr, mb, ml = normalize_margins_mm(margins_mm)
+        self._page_margins_mm = (mt, mr, mb, ml)
+        self._page_margins_in = {
+            "top": round(mt / 25.4, 4),
+            "right": round(mr / 25.4, 4),
+            "bottom": round(mb / 25.4, 4),
+            "left": round(ml / 25.4, 4),
+        }
+        self._update_preview()
+        return self._page_margins_mm
+
+    def set_margin_preset(self, preset_name: str) -> Tuple[float, float, float, float]:
+        """Apply a named margin preset (`Standard 25mm`, `Narrow 12.7mm`, `Academic Thesis 25/25/25/20mm`, etc.)."""
+        key = str(preset_name or "").strip()
+        if hasattr(self, "cb_bar_margins") and key in MARGIN_PRESETS_MM:
+            self.cb_bar_margins.blockSignals(True)
+            self.cb_bar_margins.setCurrentText(key)
+            self.cb_bar_margins.blockSignals(False)
+        self._on_margin_changed(key)
+        return self.get_page_margins_mm()
+
+    def _sync_paginated_canvas(self) -> Optional[Dict[str, Any]]:
+        """Push current text, paper size, mm margins, and headers/footers to `PaginatedWordCanvas`."""
+        if not hasattr(self, "paginated_canvas"):
+            return None
+        return self.paginated_canvas.set_markdown(
+            self.get_text(),
+            paper=self.get_paper_size(),
+            margins_mm=self.get_page_margins_mm(),
+            header=self.get_header_text(),
+            footer=self.get_footer_text(),
+            title=self.current_filename,
+        )
+
+    def _on_canvas_markdown_edited(self, new_md: str) -> None:
+        if getattr(self, "_syncing_from_canvas", False):
+            return
+        self._syncing_from_canvas = True
+        try:
+            self.set_text(new_md)
+            bound_id = getattr(self, "_bound_binder_item_id", None)
+            if bound_id and not getattr(self, "current_filepath", None):
+                self.document_edited.emit(bound_id, self._extract_clean_markdown(new_md))
+        finally:
+            self._syncing_from_canvas = False
+
+    def _on_canvas_page_metrics_changed(self, metrics: Dict[str, Any]) -> None:
+        if not hasattr(self, "lbl_stats") or not isinstance(metrics, dict):
+            return
+        if self.get_view_mode() == "Paginated Print Layout":
+            words = int(metrics.get("word_count", 0))
+            pages = int(metrics.get("page_count", 1))
+            paper = str(metrics.get("paper_size", self.get_paper_size()))
+            secs = len(metrics.get("orientation_sections") or [])
+            self.lbl_stats.setText(
+                f"Words: {words:,} | Pages: {pages} ({paper}, {secs} section{'s' if secs != 1 else ''})"
+            )
+
+    def shutdown(self) -> None:
+        """Stop background timers, detach canvas viewport, and remove temporary LibreOffice staging directories."""
+        if hasattr(self, "preview_timer") and hasattr(self.preview_timer, "stop"):
+            self.preview_timer.stop()
+        if hasattr(self, "paginated_canvas") and hasattr(self.paginated_canvas, "shutdown"):
+            self.paginated_canvas.shutdown()
+        tmp_dir = getattr(self, "_lo_temp_dir", None)
+        if tmp_dir and os.path.isdir(tmp_dir):
+            try:
+                shutil.rmtree(tmp_dir)
+            except OSError as exc:
+                log_suppressed(_logger, f"Could not remove LibreOffice preview temp dir {tmp_dir!r}", exc)
+            self._lo_temp_dir = None
+
     def get_page_margins(self) -> Dict[str, float]:
         return dict(getattr(self, "_page_margins_in", {"top": 1.0, "right": 1.0, "bottom": 1.0, "left": 1.0}))
 
@@ -2836,6 +3331,13 @@ class DocxEditorTab(QWidget):
                 if side in margins and margins[side] is not None:
                     cur[side] = max(0.25, float(margins[side]))
             self._page_margins_in = cur
+        m_in = self._page_margins_in
+        self._page_margins_mm = normalize_margins_mm((
+            m_in["top"] * 25.4,
+            m_in["right"] * 25.4,
+            m_in["bottom"] * 25.4,
+            m_in["left"] * 25.4,
+        ))
         self._update_preview()
         return self.get_page_margins()
 
@@ -3058,6 +3560,8 @@ class DocxEditorTab(QWidget):
         old_val = vbar.value()
         self.preview.setHtml(html_preview)
         vbar.setValue(old_val)
+        if not getattr(self, "_syncing_from_canvas", False):
+            self._sync_paginated_canvas()
 
     def _on_view_changed(self, mode: str):
         drawer_w = 280 if getattr(self, "_review_drawer_visible", False) else 0
@@ -3424,10 +3928,23 @@ class DocxEditorTab(QWidget):
         self._insert_special_char("—")
 
     def _on_margin_changed(self, mode: str):
-        m = re.search(r"(\d+(?:\.\d+)?)", str(mode or ""))
+        label = str(mode or "").strip()
+        if label in MARGIN_PRESETS_MM:
+            self.set_page_margins_mm(MARGIN_PRESETS_MM[label])
+            return
+        quad = re.search(r"(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)/(\d+(?:\.\d+)?)\s*mm", label, re.IGNORECASE)
+        if quad:
+            self.set_page_margins_mm(tuple(float(quad.group(i)) for i in range(1, 5)))
+            return
+        single_mm = re.search(r"(\d+(?:\.\d+)?)\s*mm", label, re.IGNORECASE)
+        if single_mm:
+            self.set_page_margins_mm(float(single_mm.group(1)))
+            return
+        m = re.search(r"(\d+(?:\.\d+)?)", label)
         if m:
             val = float(m.group(1))
             self._page_margins_in = {"top": val, "right": val, "bottom": val, "left": val}
+            self._page_margins_mm = normalize_margins_mm(val * 25.4)
         self._update_preview()
 
     def _on_language_changed(self, lang_tag: str):

@@ -551,11 +551,19 @@ else:
 
 from ..ai.offline_ai import (
     DEFAULT_OFFLINE_MODEL,
+    OFFLINE_MODEL_TIERS,
     SAFE_OFFLINE_MODELS,
     LocalAIConfig,
     OfflineAIEngine,
     ManagedOllamaRuntime,
+    analyze_full_manuscript_mapreduce,
+    audit_ai_response_numbers,
     build_full_project_context,
+    build_tracked_change_patch,
+    check_ram_budget_for_tier,
+    collect_troubleshooting_context,
+    detect_system_memory_gb,
+    recommend_safe_model_tier,
 )
 from ..ai.skills import (
     OfflineAISkill,
@@ -1409,6 +1417,7 @@ class AntigravityDock(QDockWidget):
 
     review_requested = pyqtSignal()
     insert_response_requested = pyqtSignal(str)
+    apply_tracked_change_requested = Signal(str)
     _KEYRING_SERVICE = "Multi-Writer"
     _KEYRING_ACCOUNT = "gemini_api_key"
     _DEFAULT_REVIEW_BTN_TEXT = "✨ Review Active Draft (Offline)"
@@ -1421,11 +1430,18 @@ class AntigravityDock(QDockWidget):
         self._session_api_key: str = ""
         self._is_dark_theme: bool = True
         self._project_provider: Optional[Callable[[], Dict[str, Any]]] = None
+        self._diagnostics_provider: Optional[Callable[[], Dict[str, Any]]] = None
         self._active_project_key: Optional[str] = None
         self._last_project_summary: Dict[str, Any] = {}
         self._status_kind: str = "heuristic"  # "ready", "standby", "heuristic"
         self._skills_cache: List[OfflineAISkill] = []
         self.last_skill_result: Optional[Any] = None
+        self.last_mapreduce_result: Optional[Dict[str, Any]] = None
+        self.last_number_audit: Optional[Dict[str, Any]] = None
+        self._last_source_text: str = ""
+        self._system_ram_gb: float = detect_system_memory_gb()
+        self._active_tier_id: str = "eco"
+        self._tier_budgets: Dict[str, Dict[str, Any]] = {}
         self.ollama_runtime = ManagedOllamaRuntime(endpoint="http://127.0.0.1:11434")
         self.worker: Optional[QThread] = None
         self._action_worker: Optional[OllamaActionWorker] = None
@@ -1503,7 +1519,24 @@ class AntigravityDock(QDockWidget):
         scope_row.addWidget(self.cb_scope, 1)
         ctrl_vbox.addLayout(scope_row)
 
-        # 3. Trusted Local Model Selector
+        # 3. Trusted Local Model Selector + Hardware-Aware RAM-Capped Tier Selector
+        tier_row = QHBoxLayout()
+        tier_row.setSpacing(6)
+        self.lbl_tier = QLabel("Tier:")
+        tier_row.addWidget(self.lbl_tier)
+        self.cb_model_tier = QComboBox()
+        self.cb_model_tier.setToolTip(
+            "Hardware-aware RAM-capped US/EU model tiers (workstation_32gb is hard-locked below 24 GB RAM)"
+        )
+        self.cb_model_tier.currentIndexChanged.connect(self._on_tier_combo_changed)
+        tier_row.addWidget(self.cb_model_tier, 1)
+        ctrl_vbox.addLayout(tier_row)
+
+        self.lbl_ram_budget = QLabel("")
+        self.lbl_ram_budget.setWordWrap(True)
+        ctrl_vbox.addWidget(self.lbl_ram_budget)
+        self.refresh_ram_tiers(self._system_ram_gb)
+
         model_row = QHBoxLayout()
         model_row.setSpacing(6)
         self.lbl_model = QLabel("Model:")
@@ -1558,8 +1591,8 @@ class AntigravityDock(QDockWidget):
         self.btn_run_skill.clicked.connect(self._on_run_skill_clicked)
         skill_btn_row.addWidget(self.btn_run_skill, 1)
 
-        self.btn_add_custom_skill = QPushButton("+ Skill")
-        self.btn_add_custom_skill.setToolTip("Create a custom per-project Markdown skill in <project>/ai_skills/")
+        self.btn_add_custom_skill = QPushButton("+ New Custom Skill")
+        self.btn_add_custom_skill.setToolTip("Open visual editor to create a custom Markdown skill in <project>/ai_skills/")
         self.btn_add_custom_skill.clicked.connect(self._on_add_custom_skill_clicked)
         skill_btn_row.addWidget(self.btn_add_custom_skill)
 
@@ -1569,6 +1602,27 @@ class AntigravityDock(QDockWidget):
         self.btn_delete_custom_skill.clicked.connect(self._on_delete_custom_skill_clicked)
         skill_btn_row.addWidget(self.btn_delete_custom_skill)
         ctrl_vbox.addLayout(skill_btn_row)
+
+        # 4c. Whole-Manuscript Map-Reduce & Active Diagnostics Troubleshooter
+        adv_row = QHBoxLayout()
+        adv_row.setSpacing(4)
+        self.btn_mapreduce = QPushButton("🗺 Whole-Manuscript Map-Reduce Analysis")
+        self.btn_mapreduce.setToolTip(
+            "Sequentially map & synthesize 100% of manuscript chapters in bounded cool chunks with zero truncation"
+        )
+        self.btn_mapreduce.clicked.connect(lambda _checked=False: self._on_mapreduce_clicked())
+        adv_row.addWidget(self.btn_mapreduce, 1)
+        ctrl_vbox.addLayout(adv_row)
+
+        diag_row = QHBoxLayout()
+        diag_row.setSpacing(4)
+        self.btn_troubleshoot = QPushButton("🩺 Troubleshoot Active Diagnostics")
+        self.btn_troubleshoot.setToolTip(
+            "Collect LaTeX .log, DOCX/PDF parity, Mermaid/SQL/Calc/Notebook errors & Project Health into a grounded fix brief"
+        )
+        self.btn_troubleshoot.clicked.connect(lambda _checked=False: self._on_troubleshoot_clicked())
+        diag_row.addWidget(self.btn_troubleshoot, 1)
+        ctrl_vbox.addLayout(diag_row)
 
         # 5. Preset Prompt Selector
         preset_row = QHBoxLayout()
@@ -1665,7 +1719,12 @@ class AntigravityDock(QDockWidget):
         self._stream_buffer: List[str] = []
         self._stream_header: str = ""
 
-        # 8. Output Panel + Multi-Turn Actions (guaranteed generous vertical budget on 768p-900p screens)
+        # 8. Number-Hallucination Warning Banner + Output Panel + Multi-Turn Actions
+        self.lbl_hallucination_warning = QLabel("")
+        self.lbl_hallucination_warning.setWordWrap(True)
+        self.lbl_hallucination_warning.setVisible(False)
+        layout.addWidget(self.lbl_hallucination_warning)
+
         self.chat_display = QTextBrowser()
         self.chat_display.setMinimumHeight(180)
         self.chat_display.setPlaceholderText(
@@ -1684,6 +1743,14 @@ class AntigravityDock(QDockWidget):
         self.btn_insert_ai.setEnabled(False)
         self.btn_insert_ai.clicked.connect(self._on_insert_ai_clicked)
         chat_footer.addWidget(self.btn_insert_ai, 1)
+
+        self.btn_apply_tracked_change = QPushButton("✏️ Apply as Tracked Change")
+        self.btn_apply_tracked_change.setToolTip(
+            "Format the AI suggestion as CriticMarkup {--old--}{++new++} so you can Accept/Reject safely"
+        )
+        self.btn_apply_tracked_change.setEnabled(False)
+        self.btn_apply_tracked_change.clicked.connect(lambda _checked=False: self._on_apply_tracked_change_clicked())
+        chat_footer.addWidget(self.btn_apply_tracked_change, 1)
 
         self.btn_clear_chat = QPushButton("🧹 Clear History")
         self.btn_clear_chat.setToolTip("Clear multi-turn conversation history and output pane")
@@ -1742,7 +1809,112 @@ class AntigravityDock(QDockWidget):
             return str(val)
         return "entire_project"
 
+    def refresh_ram_tiers(self, total_ram_gb: Optional[float] = None) -> Dict[str, Any]:
+        """Refreshes Hardware-Aware Model Tier selector and locks tiers exceeding RAM safety ceiling."""
+        if total_ram_gb is not None:
+            self._system_ram_gb = float(total_ram_gb)
+        rec = recommend_safe_model_tier(total_ram_gb=self._system_ram_gb)
+        self._tier_budgets = dict(rec["all_tiers"])
+
+        self.cb_model_tier.blockSignals(True)
+        try:
+            self.cb_model_tier.clear()
+            for tid, meta in OFFLINE_MODEL_TIERS.items():
+                b = self._tier_budgets[tid]
+                if b["allowed"]:
+                    lbl = f"{meta['label']} ({b['headroom_gb']:.1f} GB free)"
+                else:
+                    lbl = f"🔒 {meta['label']} [Locked on {self._system_ram_gb:.0f} GB RAM]"
+                self.cb_model_tier.addItem(lbl, tid)
+                if not b["allowed"] and QT_AVAILABLE and hasattr(self.cb_model_tier, "model"):
+                    try:
+                        q_model = self.cb_model_tier.model()
+                        if q_model is not None and hasattr(q_model, "item"):
+                            q_item = q_model.item(self.cb_model_tier.count() - 1)
+                            if q_item is not None and hasattr(q_item, "setEnabled"):
+                                q_item.setEnabled(False)
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Could not disable locked tier item '{tid}' in QComboBox", exc)
+
+            # Keep current tier if still allowed; otherwise fall back to safe eco default
+            if not self._tier_budgets.get(self._active_tier_id, {}).get("allowed", False):
+                self._active_tier_id = "eco"
+            idx = self.cb_model_tier.findData(self._active_tier_id)
+            self.cb_model_tier.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            self.cb_model_tier.blockSignals(False)
+
+        self._update_ram_budget_label()
+        return rec
+
+    def _update_ram_budget_label(self, override_msg: Optional[str] = None) -> None:
+        if override_msg:
+            self.lbl_ram_budget.setText(override_msg)
+            return
+        b = self._tier_budgets.get(self._active_tier_id) or check_ram_budget_for_tier(
+            self._active_tier_id, total_ram_gb=self._system_ram_gb
+        )
+        lock_note = ""
+        ws = self._tier_budgets.get("workstation_32gb")
+        if ws and not ws.get("allowed"):
+            lock_note = " • 32 GB tier locked"
+        self.lbl_ram_budget.setText(
+            f"🧠 RAM: {b['total_ram_gb']:.1f} GB • Tier `{b['tier_id']}` (~{b['model_ram_gb']:.1f} GB, "
+            f"~{b['headroom_gb']:.1f} GB free){lock_note}"
+        )
+
+    def selected_tier_id(self) -> str:
+        return self._active_tier_id
+
+    def is_tier_locked(self, tier_id: str) -> bool:
+        b = self._tier_budgets.get(tier_id) or check_ram_budget_for_tier(
+            tier_id, total_ram_gb=self._system_ram_gb
+        )
+        return not bool(b.get("allowed", False))
+
+    def select_model_tier(self, tier_id: str, *, total_ram_gb: Optional[float] = None) -> bool:
+        """Selects a hardware-aware model tier; refuses and keeps safe tier if RAM guard blocks it."""
+        if total_ram_gb is not None:
+            self.refresh_ram_tiers(total_ram_gb=total_ram_gb)
+        key = str(tier_id or "eco").strip().lower()
+        if key not in OFFLINE_MODEL_TIERS:
+            return False
+        budget = check_ram_budget_for_tier(key, total_ram_gb=self._system_ram_gb)
+        if not budget["allowed"]:
+            # Revert combo back to previous safe tier and show clear RAM ceiling warning
+            idx_prev = self.cb_model_tier.findData(self._active_tier_id)
+            if idx_prev >= 0:
+                self.cb_model_tier.blockSignals(True)
+                self.cb_model_tier.setCurrentIndex(idx_prev)
+                self.cb_model_tier.blockSignals(False)
+            self._update_ram_budget_label(f"🔒 Blocked `{key}`: {budget['reason']}")
+            return False
+
+        self._active_tier_id = key
+        idx = self.cb_model_tier.findData(key)
+        if idx >= 0 and self.cb_model_tier.currentIndex() != idx:
+            self.cb_model_tier.blockSignals(True)
+            self.cb_model_tier.setCurrentIndex(idx)
+            self.cb_model_tier.blockSignals(False)
+        self._update_ram_budget_label()
+        return True
+
+    def _on_tier_combo_changed(self, *_args) -> None:
+        tid = self.cb_model_tier.currentData() if hasattr(self, "cb_model_tier") else "eco"
+        if isinstance(tid, str) and tid:
+            self.select_model_tier(tid)
+
     def build_config(self) -> LocalAIConfig:
+        if self._active_tier_id != "eco":
+            budget = check_ram_budget_for_tier(self._active_tier_id, total_ram_gb=self._system_ram_gb)
+            if budget["allowed"]:
+                cfg = LocalAIConfig.from_tier(
+                    self._active_tier_id,
+                    total_ram_gb=self._system_ram_gb,
+                    max_threads=int(self.spin_threads.value()),
+                )
+                cfg.cpu_eco_mode = bool(self.chk_eco_cpu.isChecked())
+                return cfg
         return LocalAIConfig(
             backend="ollama",
             endpoint="http://127.0.0.1:11434",
@@ -2045,6 +2217,10 @@ class AntigravityDock(QDockWidget):
         self.last_assistant_response = clean_body
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(bool(clean_body))
+        if hasattr(self, "btn_apply_tracked_change"):
+            self.btn_apply_tracked_change.setEnabled(bool(clean_body))
+        if self._last_source_text:
+            self.audit_response_numbers(clean_body, self._last_source_text)
         self.chat_display.setMarkdown(rendered_md)
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
@@ -2177,6 +2353,180 @@ class AntigravityDock(QDockWidget):
                 self.btn_insert_ai.setEnabled(False)
         self._active_project_key = new_key
 
+    def set_diagnostics_provider(self, provider_fn: Optional[Callable[[], Dict[str, Any]]]) -> None:
+        """Registers a callback supplying live cross-editor diagnostics (LaTeX log, DOCX/PDF/SQL/Calc/Mermaid)."""
+        self._diagnostics_provider = provider_fn
+
+    def _collect_source_text_from_snapshot(self, snap: Dict[str, Any]) -> str:
+        """Extracts current manuscript prose & table summary from snapshot for Number-Hallucination auditing."""
+        parts: List[str] = []
+        proj = snap.get("project")
+        active_id = snap.get("active_doc_id")
+        if proj is not None and hasattr(proj, "get_text"):
+            if active_id:
+                try:
+                    t = proj.get_text(active_id) or ""
+                    if t:
+                        parts.append(t)
+                except Exception as exc:
+                    log_suppressed(_logger, "Could not read active doc text for number guard", exc)
+            else:
+                for iid, item in (getattr(proj, "items", {}) or {}).items():
+                    if getattr(item, "type", "") == "text":
+                        try:
+                            t = proj.get_text(iid) or ""
+                            if t:
+                                parts.append(t)
+                        except Exception as exc:
+                            log_suppressed(_logger, f"Could not read chapter {iid} for number guard", exc)
+        ds = snap.get("data_studio_state")
+        if isinstance(ds, dict):
+            if ds.get("last_math_report"):
+                parts.append(str(ds["last_math_report"]))
+            raw_ds = ds.get("dataset")
+            if isinstance(raw_ds, dict):
+                for row in (raw_ds.get("rows") or [])[:200]:
+                    parts.append(" ".join(str(x) for x in row))
+        return "\n".join(parts)
+
+    def audit_response_numbers(self, ai_text: str, source_text: str) -> Dict[str, Any]:
+        """Runs Number-Hallucination Guard and updates the warning banner cleanly."""
+        audit = audit_ai_response_numbers(ai_text, source_text)
+        self.last_number_audit = audit
+        if hasattr(self, "lbl_hallucination_warning"):
+            if audit["has_hallucinated_numbers"]:
+                self.lbl_hallucination_warning.setText(f"⚠️ {audit['warning_message']}")
+                self.lbl_hallucination_warning.setVisible(True)
+            else:
+                self.lbl_hallucination_warning.setText("")
+                self.lbl_hallucination_warning.setVisible(False)
+        return audit
+
+    def run_whole_manuscript_mapreduce(
+        self,
+        objective: Optional[str] = None,
+        *,
+        documents: Any = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
+        """Runs Hierarchical Map-Reduce Whole-Manuscript Analysis across 100% of chapters."""
+        snap = self._collect_project_snapshot()
+        target_docs = documents if documents is not None else snap.get("project")
+        clean_obj = str(objective or "").strip() or self.resolve_prompt()
+        if target_docs is None:
+            msg = "No project or chapters loaded for Whole-Manuscript Map-Reduce Analysis."
+            self.chat_display.setMarkdown(msg)
+            return {"success": False, "cancelled": False, "report": msg, "total_chapters": 0, "chapters_processed": 0}
+
+        config = self.build_config()
+        engine = OfflineAIEngine(config)
+        res = analyze_full_manuscript_mapreduce(
+            target_docs,
+            clean_obj,
+            cancel_event=cancel_event,
+            engine=engine,
+        )
+        self.last_mapreduce_result = res
+        report_md = str(res.get("report", "") or "")
+        self.last_assistant_response = report_md
+        self.chat_display.setMarkdown(report_md)
+        if hasattr(self, "btn_insert_ai"):
+            self.btn_insert_ai.setEnabled(bool(report_md))
+        if hasattr(self, "btn_apply_tracked_change"):
+            self.btn_apply_tracked_change.setEnabled(bool(report_md))
+
+        src_text = self._collect_source_text_from_snapshot(snap)
+        if not src_text and isinstance(documents, (list, tuple)):
+            src_text = "\n".join(
+                str(d.get("text", "")) if isinstance(d, dict) else (str(d[1]) if isinstance(d, (list, tuple)) and len(d) >= 2 else str(d))
+                for d in documents
+            )
+        self._last_source_text = src_text
+        if src_text and report_md:
+            self.audit_response_numbers(report_md, src_text)
+        return res
+
+    def _on_mapreduce_clicked(self) -> None:
+        self.run_whole_manuscript_mapreduce()
+
+    def run_troubleshoot_diagnostics(
+        self,
+        *,
+        latex_log: str = "",
+        docx_audit: Optional[Dict[str, Any]] = None,
+        pdf_parity: Optional[Dict[str, Any]] = None,
+        mermaid_errors: Optional[List[str]] = None,
+        sql_errors: Optional[List[str]] = None,
+        calc_errors: Optional[List[str]] = None,
+        notebook_errors: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Collects active cross-editor diagnostics and runs the Cross-Editor Troubleshooter skill."""
+        snap = self._collect_project_snapshot()
+        provided: Dict[str, Any] = {}
+        if callable(self._diagnostics_provider):
+            try:
+                raw_diag = self._diagnostics_provider()
+                if isinstance(raw_diag, dict):
+                    provided = raw_diag
+            except Exception as exc:
+                log_suppressed(_logger, "Diagnostics provider callback failed", exc)
+
+        diag = collect_troubleshooting_context(
+            latex_log=latex_log or str(provided.get("latex_log", "") or ""),
+            docx_audit=docx_audit if docx_audit is not None else provided.get("docx_audit"),
+            pdf_parity=pdf_parity if pdf_parity is not None else provided.get("pdf_parity"),
+            mermaid_errors=mermaid_errors if mermaid_errors is not None else provided.get("mermaid_errors"),
+            sql_errors=sql_errors if sql_errors is not None else provided.get("sql_errors"),
+            calc_errors=calc_errors if calc_errors is not None else provided.get("calc_errors"),
+            notebook_errors=notebook_errors if notebook_errors is not None else provided.get("notebook_errors"),
+            health_report=provided.get("health_report"),
+            project=snap.get("project"),
+            ref_manager=snap.get("ref_manager"),
+        )
+        proj = snap.get("project")
+        if proj is not None:
+            engine = OfflineAIEngine(self.build_config())
+            res = engine.run_skill(
+                "cross_editor_format_troubleshooter",
+                proj,
+                active_doc_id=snap.get("active_doc_id"),
+                user_question=diag["prompt"],
+                ref_manager=snap.get("ref_manager"),
+                data_studio_state=snap.get("data_studio_state"),
+                plottr_data=snap.get("plottr_data"),
+                asset_shelf_assets=snap.get("asset_shelf_assets"),
+                diagnostics=diag,
+            )
+            self._on_skill_finished(res)
+            return {"diagnostics": diag, "skill_result": res}
+
+        self.last_assistant_response = diag["prompt"]
+        self.chat_display.setMarkdown(diag["prompt"])
+        if hasattr(self, "btn_insert_ai"):
+            self.btn_insert_ai.setEnabled(bool(diag["prompt"]))
+        if hasattr(self, "btn_apply_tracked_change"):
+            self.btn_apply_tracked_change.setEnabled(bool(diag["prompt"]))
+        return {"diagnostics": diag, "skill_result": None}
+
+    def _on_troubleshoot_clicked(self) -> None:
+        self.run_troubleshoot_diagnostics()
+
+    def apply_as_tracked_change(
+        self,
+        original_text: Optional[str] = None,
+        suggested_text: Optional[str] = None,
+    ) -> str:
+        """Builds a CriticMarkup `{--old--}{++new++}` patch and emits `apply_tracked_change_requested`."""
+        orig = self._last_source_text if original_text is None else str(original_text)
+        sugg = self.last_assistant_response if suggested_text is None else str(suggested_text)
+        patch = build_tracked_change_patch(orig, sugg)
+        if patch:
+            self.apply_tracked_change_requested.emit(patch)
+        return patch
+
+    def _on_apply_tracked_change_clicked(self) -> None:
+        self.apply_as_tracked_change()
+
     def set_project_provider(self, provider_fn: Optional[Callable[[], Dict[str, Any]]]) -> None:
         """Registers a callback returning live project modules for whole-project Offline AI access."""
         self._project_provider = provider_fn
@@ -2300,9 +2650,14 @@ class AntigravityDock(QDockWidget):
             "border-radius: 6px; padding: 5px 9px; font-size: 11px; font-weight: 600;"
         )
 
-    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+    def apply_theme(self, dark: Any = True, mode: Optional[str] = None) -> None:
         """Applies cohesive Dark, Light, or Sepia styling to every control in the Offline AI dock."""
-        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        if isinstance(dark, str):
+            raw_m = dark.strip().lower()
+            resolved_mode = "sepia" if "sepia" in raw_m else ("dark" if "dark" in raw_m else "light")
+            self._theme_mode = normalize_theme_mode(mode=resolved_mode)
+        else:
+            self._theme_mode = normalize_theme_mode(mode=mode, dark=bool(dark))
         self._is_dark_theme = (self._theme_mode == "dark")
         self._style_status_label()
         t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
@@ -2314,6 +2669,12 @@ class AntigravityDock(QDockWidget):
         label_style = f"color: {t['text_muted']}; font-size: 11px; font-weight: 600;"
         hint_style = f"color: {t['text_muted']}; font-size: 11px;"
         warn_style = f"color: {t['warning']}; font-size: 11px;"
+        halluc_bg = "#3b1d1d" if self._is_dark_theme else ("#f6e3d3" if self._theme_mode == "sepia" else "#fef2f2")
+        halluc_fg = "#fecaca" if self._is_dark_theme else "#991b1b"
+        halluc_style = (
+            f"background-color: {halluc_bg}; color: {halluc_fg}; border: 1px solid {t['warning']}; "
+            "border-radius: 5px; padding: 5px 8px; font-size: 11px; font-weight: 600;"
+        )
         input_style = (
             f"background-color: {t['input_bg']}; color: {t['text']}; "
             f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 7px;"
@@ -2323,14 +2684,27 @@ class AntigravityDock(QDockWidget):
             f"QTextBrowser {{ background-color: {t['editor_bg']}; color: {t['text']}; "
             f"border: 1px solid {t['border']}; border-radius: 6px; padding: 8px 10px; }}"
         )
+        subtle_btn_style = (
+            f"QPushButton {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 8px; font-size: 11px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
+        )
 
+        self.setStyleSheet(
+            f"QDockWidget, QWidget {{ background-color: {t['bg']}; color: {t['text']}; }}"
+        )
         self.lbl_project_index.setStyleSheet(index_style)
-        for lbl in (self.lbl_scope, self.lbl_model, self.lbl_threads, self.lbl_skill, self.lbl_preset):
+        if hasattr(self, "lbl_ram_budget"):
+            self.lbl_ram_budget.setStyleSheet(index_style)
+        if hasattr(self, "lbl_hallucination_warning"):
+            self.lbl_hallucination_warning.setStyleSheet(halluc_style)
+        for lbl in (self.lbl_scope, self.lbl_tier, self.lbl_model, self.lbl_threads, self.lbl_skill, self.lbl_preset):
             lbl.setStyleSheet(label_style)
         self.lbl_hint.setStyleSheet(hint_style)
         self.lbl_cloud_warn.setStyleSheet(warn_style)
         for ctrl in (
             self.cb_scope,
+            self.cb_model_tier,
             self.cb_model,
             self.cb_skill,
             self.cb_prompt_preset,
@@ -2338,6 +2712,8 @@ class AntigravityDock(QDockWidget):
             self.txt_prompt,
         ):
             ctrl.setStyleSheet(input_style)
+        for btn in (self.btn_mapreduce, self.btn_troubleshoot, self.btn_apply_tracked_change):
+            btn.setStyleSheet(subtle_btn_style)
         self.chk_eco_cpu.setStyleSheet(check_style)
         self.chk_allow_cloud.setStyleSheet(check_style)
         self.chat_display.setStyleSheet(browser_style)
@@ -2607,6 +2983,7 @@ class AntigravityDock(QDockWidget):
         project_snapshot = self._collect_project_snapshot()
         scope = self.selected_scope()
         has_project = project_snapshot.get("project") is not None
+        self._last_source_text = text if (text or "").strip() else self._collect_source_text_from_snapshot(project_snapshot)
 
         if not (text or "").strip() and not (has_project and scope == "entire_project"):
             self.chat_display.setMarkdown(
@@ -2761,6 +3138,11 @@ class AntigravityDock(QDockWidget):
         self.chat_display.setMarkdown("")
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(False)
+        if hasattr(self, "btn_apply_tracked_change"):
+            self.btn_apply_tracked_change.setEnabled(False)
+        if hasattr(self, "lbl_hallucination_warning"):
+            self.lbl_hallucination_warning.setText("")
+            self.lbl_hallucination_warning.setVisible(False)
 
     def _on_finished(self, result: str):
         self._stop_stream_timer()
@@ -2777,6 +3159,10 @@ class AntigravityDock(QDockWidget):
         self._pending_user_prompt = ""
         if hasattr(self, "btn_insert_ai"):
             self.btn_insert_ai.setEnabled(bool(clean_body))
+        if hasattr(self, "btn_apply_tracked_change"):
+            self.btn_apply_tracked_change.setEnabled(bool(clean_body))
+        if self._last_source_text and clean_body:
+            self.audit_response_numbers(clean_body, self._last_source_text)
         self.chat_display.setMarkdown(result)
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
@@ -2821,3 +3207,7 @@ class AntigravityDock(QDockWidget):
     def shutdown_runtime(self) -> None:
         """Backward-compatible alias delegating to `shutdown()`."""
         self.shutdown(timeout_ms=2000)
+
+
+# Public alias for Wave H consumers expecting AssistantPane
+AssistantPane = AntigravityDock

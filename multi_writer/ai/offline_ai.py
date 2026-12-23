@@ -36,6 +36,8 @@ Key Invariants & Design Notes:
 """
 
 import atexit
+import ctypes
+import difflib
 import functools
 import ipaddress
 import json
@@ -109,6 +111,254 @@ SAFE_OFFLINE_MODELS: List[Dict[str, Any]] = [
     },
 ]
 
+# Hardware-aware RAM-capped US/EU MIT & Apache-2.0 model tiers (16 GB laptop safe by default)
+OFFLINE_MODEL_TIERS: Dict[str, Dict[str, Any]] = {
+    "eco": {
+        "tier_id": "eco",
+        "label": "Eco (Default, ≤2 GB RAM) — smollm2:1.7b",
+        "model": "smollm2:1.7b",
+        "vendor": "HuggingFace",
+        "origin": "US/EU",
+        "license": "Apache-2.0",
+        "commercial_safe": True,
+        "ram_gb": 2.0,
+        "min_system_ram_gb": 4.0,
+        "num_ctx": 4096,
+        "num_predict": 512,
+        "cpu_eco_mode": True,
+        "description": "Default ultra-cool tier (≤2 GB RAM) safe for every laptop.",
+    },
+    "balanced_16gb": {
+        "tier_id": "balanced_16gb",
+        "label": "Balanced 16 GB (≤3.5 GB RAM) — phi4-mini",
+        "model": "phi4-mini",
+        "vendor": "Microsoft",
+        "origin": "US",
+        "license": "MIT",
+        "commercial_safe": True,
+        "ram_gb": 3.5,
+        "min_system_ram_gb": 10.0,
+        "num_ctx": 8192,
+        "num_predict": 1024,
+        "cpu_eco_mode": True,
+        "description": "High-accuracy editing & reasoning (≤3.5 GB RAM; leaves >12 GB free on 16 GB laptops).",
+    },
+    "deep_16gb": {
+        "tier_id": "deep_16gb",
+        "label": "Deep 16 GB (~5.0 GB RAM) — mistral:7b-instruct",
+        "model": "mistral:7b-instruct",
+        "vendor": "Mistral AI",
+        "origin": "France/EU",
+        "license": "Apache-2.0",
+        "commercial_safe": True,
+        "ram_gb": 5.0,
+        "min_system_ram_gb": 14.0,
+        "num_ctx": 8192,
+        "num_predict": 1024,
+        "cpu_eco_mode": True,
+        "description": "Deep manuscript synthesis (~5.0 GB RAM; leaves >10 GB free on 16 GB laptops).",
+    },
+    "workstation_32gb": {
+        "tier_id": "workstation_32gb",
+        "label": "Workstation 32 GB (~8.0 GB RAM) — mistral-nemo:12b",
+        "model": "mistral-nemo:12b",
+        "vendor": "Mistral/NVIDIA",
+        "origin": "France/US",
+        "license": "Apache-2.0",
+        "commercial_safe": True,
+        "ram_gb": 8.0,
+        "min_system_ram_gb": 24.0,
+        "num_ctx": 16384,
+        "num_predict": 1536,
+        "cpu_eco_mode": False,
+        "description": "Long-context workstation tier (~8.0 GB RAM; hard-blocked below 24 GB system RAM).",
+    },
+}
+
+_TIER_ORDER: Tuple[str, ...] = ("eco", "balanced_16gb", "deep_16gb", "workstation_32gb")
+_WORKSTATION_MIN_RAM_GB = 24.0
+_DEFAULT_MIN_RAM_HEADROOM_GB = 4.0
+
+
+def detect_system_memory_gb() -> float:
+    """
+    Detects total physical system RAM in GiB offline without third-party dependencies:
+    - Linux: `/proc/meminfo` (`MemTotal`)
+    - macOS: `sysctl -n hw.memsize`
+    - Windows: `GlobalMemoryStatusEx` via `ctypes`
+    - POSIX fallback: `os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')`
+    Returns conservative `8.0` GiB if all OS probes fail.
+    """
+    # 1. Linux /proc/meminfo
+    if os.path.isfile("/proc/meminfo"):
+        try:
+            with open("/proc/meminfo", "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            kb = int(parts[1])
+                            if kb > 0:
+                                return round(kb / (1024.0 * 1024.0), 2)
+        except OSError as exc:
+            log_suppressed(_logger, "Failed reading /proc/meminfo for system RAM detection", exc)
+
+    # 2. Windows GlobalMemoryStatusEx
+    if sys.platform == "win32" or os.name == "nt":
+        try:
+            class _MemoryStatusEx(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            stat = _MemoryStatusEx()
+            stat.dwLength = ctypes.sizeof(_MemoryStatusEx)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):  # type: ignore[attr-defined]
+                if stat.ullTotalPhys > 0:
+                    return round(stat.ullTotalPhys / float(1024 ** 3), 2)
+        except Exception as exc:
+            log_suppressed(_logger, "GlobalMemoryStatusEx probe failed", exc)
+
+    # 3. macOS sysctl hw.memsize
+    if sys.platform == "darwin":
+        try:
+            proc = subprocess.run(
+                ["sysctl", "-n", "hw.memsize"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                shell=False,
+                check=False,
+            )
+            raw = (proc.stdout or "").strip()
+            if proc.returncode == 0 and raw.isdigit():
+                mem_bytes = int(raw)
+                if mem_bytes > 0:
+                    return round(mem_bytes / float(1024 ** 3), 2)
+        except Exception as exc:
+            log_suppressed(_logger, "macOS sysctl hw.memsize probe failed", exc)
+
+    # 4. POSIX sysconf fallback
+    if hasattr(os, "sysconf"):
+        try:
+            pages = int(os.sysconf("SC_PHYS_PAGES"))
+            page_size = int(os.sysconf("SC_PAGE_SIZE"))
+            if pages > 0 and page_size > 0:
+                return round((pages * page_size) / float(1024 ** 3), 2)
+        except (ValueError, OSError, AttributeError) as exc:
+            log_suppressed(_logger, "POSIX sysconf physical memory probe failed", exc)
+
+    return 8.0
+
+
+def check_ram_budget_for_tier(
+    tier_id: str,
+    *,
+    total_ram_gb: Optional[float] = None,
+    ram_ceiling_ratio: float = 0.40,
+    min_headroom_gb: float = _DEFAULT_MIN_RAM_HEADROOM_GB,
+) -> Dict[str, Any]:
+    """
+    Validates whether `tier_id` fits safely within the host's RAM budget:
+    - Hard-blocks `workstation_32gb` on any host with `< 24 GB` RAM.
+    - Blocks any tier whose RAM footprint exceeds `ram_ceiling_ratio * total_ram_gb`
+      (default 40% of total RAM) OR leaves `< min_headroom_gb` (default 4 GB) free.
+    """
+    key = str(tier_id or "eco").strip().lower()
+    if key not in OFFLINE_MODEL_TIERS:
+        raise ValueError(f"Unknown model tier: {tier_id!r}. Valid tiers: {', '.join(_TIER_ORDER)}")
+
+    tier = OFFLINE_MODEL_TIERS[key]
+    sys_ram = float(detect_system_memory_gb() if total_ram_gb is None else total_ram_gb)
+    ratio = max(0.10, min(0.80, float(ram_ceiling_ratio or 0.40)))
+    headroom_floor = max(1.0, float(min_headroom_gb if min_headroom_gb is not None else _DEFAULT_MIN_RAM_HEADROOM_GB))
+
+    model_ram = float(tier["ram_gb"])
+    max_allowed = round(sys_ram * ratio, 2)
+    headroom = round(sys_ram - model_ram, 2)
+    used_ratio = round(model_ram / max(0.1, sys_ram), 4)
+
+    reasons: List[str] = []
+    if key == "workstation_32gb" and sys_ram < _WORKSTATION_MIN_RAM_GB:
+        reasons.append(
+            f"Hard-blocked on {sys_ram:.1f} GB RAM (workstation_32gb requires >= {_WORKSTATION_MIN_RAM_GB:.0f} GB RAM)."
+        )
+    if model_ram > max_allowed:
+        reasons.append(
+            f"Requires ~{model_ram:.1f} GB RAM, exceeding {int(round(ratio * 100))}% RAM ceiling ({max_allowed:.1f} GB of {sys_ram:.1f} GB)."
+        )
+    if headroom < headroom_floor:
+        reasons.append(
+            f"Leaves only {headroom:.1f} GB headroom (minimum {headroom_floor:.1f} GB required for OS & editor stability)."
+        )
+
+    allowed = len(reasons) == 0
+    reason_text = (
+        f"Safe on {sys_ram:.1f} GB RAM (~{model_ram:.1f} GB used, ~{headroom:.1f} GB free headroom)."
+        if allowed
+        else " ".join(reasons)
+    )
+    return {
+        "allowed": allowed,
+        "tier_id": key,
+        "model": tier["model"],
+        "license": tier["license"],
+        "vendor": tier["vendor"],
+        "origin": tier["origin"],
+        "num_ctx": int(tier["num_ctx"]),
+        "total_ram_gb": round(sys_ram, 2),
+        "model_ram_gb": model_ram,
+        "headroom_gb": headroom,
+        "max_allowed_ram_gb": max_allowed,
+        "ram_ceiling_ratio": ratio,
+        "ratio_used": used_ratio,
+        "reason": reason_text,
+    }
+
+
+def recommend_safe_model_tier(
+    ram_ceiling_ratio: float = 0.40,
+    *,
+    total_ram_gb: Optional[float] = None,
+    min_headroom_gb: float = _DEFAULT_MIN_RAM_HEADROOM_GB,
+) -> Dict[str, Any]:
+    """
+    Inspects host RAM and recommends the highest-capability commercial-safe offline
+    model tier that satisfies the 40% RAM ceiling and >=4 GB headroom policy.
+    """
+    sys_ram = float(detect_system_memory_gb() if total_ram_gb is None else total_ram_gb)
+    checks: Dict[str, Dict[str, Any]] = {}
+    for tid in _TIER_ORDER:
+        checks[tid] = check_ram_budget_for_tier(
+            tid,
+            total_ram_gb=sys_ram,
+            ram_ceiling_ratio=ram_ceiling_ratio,
+            min_headroom_gb=min_headroom_gb,
+        )
+
+    recommended_id = "eco"
+    for tid in reversed(_TIER_ORDER):
+        if checks[tid]["allowed"]:
+            recommended_id = tid
+            break
+
+    return {
+        "recommended_tier_id": recommended_id,
+        "tier": dict(OFFLINE_MODEL_TIERS[recommended_id]),
+        "budget": checks[recommended_id],
+        "total_ram_gb": round(sys_ram, 2),
+        "ram_ceiling_ratio": float(ram_ceiling_ratio),
+        "all_tiers": checks,
+    }
+
 # Strict allowlist blocks CLI flag injection (leading '-') and path traversal in model identifiers.
 _SAFE_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 _WORD_TOKEN_RE = re.compile(r"[A-Za-z0-9]{2,}")
@@ -177,14 +427,47 @@ class LocalAIConfig:
     chunk_overlap_chars: int = 200
     max_chunks: int = 20
     max_threads: int = 2       # Eco CPU cap — clamped 1..4 via effective_num_threads()
-    num_ctx: int = 2048        # RAM cap — clamped 512..4096
+    num_ctx: int = 2048        # RAM cap — clamped 512..max_ctx_cap (default 4096)
     num_predict: int = 512     # Generation cap — clamped 64..2048
     cpu_eco_mode: bool = True  # num_gpu: 0 when True — avoids heating laptop GPU
     keep_alive: str = "2m"     # Auto-unloads model after 2 min idle
+    max_ctx_cap: int = 4096    # Default 4096 cap; raised cleanly by LocalAIConfig.from_tier()
 
     @classmethod
     def default_config(cls) -> "LocalAIConfig":
         return cls()
+
+    @classmethod
+    def from_tier(
+        cls,
+        tier_id: str,
+        *,
+        total_ram_gb: Optional[float] = None,
+        ram_ceiling_ratio: float = 0.40,
+        max_threads: int = 2,
+    ) -> "LocalAIConfig":
+        """Builds a RAM-verified LocalAIConfig for a hardware-aware tier; raises ValueError if blocked."""
+        budget = check_ram_budget_for_tier(
+            tier_id,
+            total_ram_gb=total_ram_gb,
+            ram_ceiling_ratio=ram_ceiling_ratio,
+        )
+        if not budget["allowed"]:
+            raise ValueError(f"Tier '{tier_id}' blocked by RAM safety guard: {budget['reason']}")
+        tier = OFFLINE_MODEL_TIERS[budget["tier_id"]]
+        ctx_val = int(tier["num_ctx"])
+        return cls(
+            backend="ollama",
+            endpoint=DEFAULT_OLLAMA_ENDPOINT,
+            model=str(tier["model"]),
+            max_threads=max_threads,
+            num_ctx=ctx_val,
+            max_ctx_cap=ctx_val,
+            num_predict=int(tier["num_predict"]),
+            cpu_eco_mode=bool(tier["cpu_eco_mode"]),
+            keep_alive="2m",
+            allow_remote=False,
+        )
 
     def effective_num_threads(self) -> int:
         """Returns Eco CPU thread cap strictly clamped to 1..4."""
@@ -195,12 +478,16 @@ class LocalAIConfig:
         return max(1, min(4, val))
 
     def effective_num_ctx(self) -> int:
-        """Returns context window RAM cap strictly clamped to 512..4096."""
+        """Returns context window RAM cap strictly clamped to 512..max_ctx_cap."""
         try:
             val = int(self.num_ctx)
         except (TypeError, ValueError):
             val = 2048
-        return max(512, min(4096, val))
+        try:
+            cap = max(512, min(16384, int(self.max_ctx_cap)))
+        except (TypeError, ValueError):
+            cap = 4096
+        return max(512, min(cap, val))
 
     def effective_num_predict(self) -> int:
         """Returns maximum generated token count strictly clamped to 64..2048."""
@@ -982,6 +1269,76 @@ class ProjectContextBuilder:
         r"\*?(?:\[[^\]]*\])*\{[^}]*\}"
     )
     _LATEX_CMD_NAME_RE = re.compile(r"\\[A-Za-z@]+\*?(?:\[[^\]]*\])?")
+    _HEADING_LINE_RE = re.compile(
+        r"^\s*(?:#{1,6}\s+(.+?)\s*#*$|\\(?:chapter|section|subsection|subsubsection)\*?\{([^}]+)\})",
+        re.MULTILINE,
+    )
+
+    @classmethod
+    def _extract_headings(cls, text: str) -> List[str]:
+        """Extracts Markdown (#/##/###) and LaTeX (\\chapter/\\section) headings from prose."""
+        headings: List[str] = []
+        for m in cls._HEADING_LINE_RE.finditer(text or ""):
+            raw_h = (m.group(1) or m.group(2) or "").strip()
+            if raw_h:
+                headings.append(raw_h)
+        return headings
+
+    @classmethod
+    def _chunk_passages_with_headings(
+        cls,
+        text: str,
+        default_heading: str = "",
+        max_passage_chars: int = 900,
+    ) -> List[Tuple[str, str]]:
+        """Splits a document into (active_heading, passage_text) pairs preserving section headers."""
+        clean = (text or "").strip()
+        if not clean:
+            return []
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", clean) if p.strip()]
+        if not paragraphs:
+            return [(default_heading, clean[:max_passage_chars])]
+
+        cur_heading = default_heading
+        sections: List[Tuple[str, List[str]]] = []
+        cur_buf: List[str] = []
+        cur_len = 0
+
+        for para in paragraphs:
+            m_head = cls._HEADING_LINE_RE.match(para)
+            if m_head:
+                new_heading = (m_head.group(1) or m_head.group(2) or "").strip()
+                if cur_buf:
+                    sections.append((cur_heading, cur_buf))
+                    cur_buf = []
+                    cur_len = 0
+                cur_heading = new_heading or cur_heading
+                cur_buf.append(para)
+                cur_len = len(para)
+                continue
+
+            if len(para) > max_passage_chars:
+                if cur_buf:
+                    sections.append((cur_heading, cur_buf))
+                    cur_buf = []
+                    cur_len = 0
+                for i in range(0, len(para), max_passage_chars):
+                    seg = para[i : i + max_passage_chars].strip()
+                    if seg:
+                        sections.append((cur_heading, [seg]))
+                continue
+
+            if cur_buf and cur_len + len(para) + 2 > max_passage_chars:
+                sections.append((cur_heading, cur_buf))
+                cur_buf = [para]
+                cur_len = len(para)
+            else:
+                cur_buf.append(para)
+                cur_len += len(para) + (2 if len(cur_buf) > 1 else 0)
+
+        if cur_buf:
+            sections.append((cur_heading, cur_buf))
+        return [(hd, "\n\n".join(parts)) for hd, parts in sections]
 
     @classmethod
     def _strip_latex_for_bm25(cls, text: str) -> str:
@@ -1079,16 +1436,112 @@ class ProjectContextBuilder:
         return cut.rstrip() + "..."
 
     @classmethod
+    def rank_passages_bm25(
+        cls,
+        docs: Sequence[Dict[str, Any]],
+        query: str,
+        *,
+        top_k: int = 5,
+        k1: float = 1.5,
+        b: float = 0.75,
+        heading_boost: float = 2.5,
+    ) -> List[Dict[str, Any]]:
+        """
+        Pure-Python Okapi BM25 + Heading-Boosted Local RAG passage ranker across
+        arbitrarily large manuscripts (400+ pages, zero GPU/PyTorch deps).
+        Heading and title token matches receive a deterministic `heading_boost`
+        multiplier so dedicated topical sections outrank passing mentions.
+        """
+        if not docs:
+            return []
+        q_tokens = list(dict.fromkeys(cls._tokenize(query)))
+        if not q_tokens:
+            return []
+
+        passages: List[Dict[str, Any]] = []
+        df: Counter = Counter()
+        for doc_idx, doc in enumerate(docs):
+            title = str(doc.get("title", f"Document {doc_idx + 1}") or f"Document {doc_idx + 1}")
+            synopsis = str(doc.get("synopsis", "") or "")
+            notes = str(doc.get("notes", "") or "")
+            text = str(doc.get("text", "") or "")
+            chunks = cls._chunk_passages_with_headings(text, default_heading=title, max_passage_chars=900)
+            if not chunks:
+                chunks = [(title, f"{synopsis} {notes}".strip())]
+            title_toks = set(cls._tokenize(f"{title} {synopsis}"))
+            for p_idx, (heading, p_text) in enumerate(chunks):
+                heading_toks = set(cls._tokenize(heading)) | title_toks
+                body_corpus = f"{title} {synopsis} {notes} {p_text}".strip() if p_idx == 0 else p_text
+                toks = cls._tokenize(body_corpus)
+                tf = Counter(toks)
+                # Ensure heading/title tokens are represented even when body prose is sparse
+                for ht in heading_toks:
+                    if tf[ht] == 0:
+                        tf[ht] = 1
+                passages.append({
+                    "doc_index": doc_idx,
+                    "title": title,
+                    "heading": heading or title,
+                    "passage": p_text,
+                    "tf": tf,
+                    "dl": max(1, len(toks)),
+                    "heading_toks": heading_toks,
+                })
+                for term in tf:
+                    df[term] += 1
+
+        n_passages = max(1, len(passages))
+        avgdl = sum(p["dl"] for p in passages) / n_passages
+        eff_boost = max(1.0, float(heading_boost or 2.5))
+
+        ranked: List[Dict[str, Any]] = []
+        for idx, p in enumerate(passages):
+            tf = p["tf"]
+            dl = p["dl"]
+            h_toks = p["heading_toks"]
+            score = 0.0
+            h_matches = 0
+            for term in q_tokens:
+                f = tf.get(term, 0)
+                if f <= 0:
+                    continue
+                n_qi = df.get(term, 0)
+                idf = math.log(1.0 + (n_passages - n_qi + 0.5) / (n_qi + 0.5))
+                denom = f + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
+                term_score = idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
+                if term in h_toks:
+                    term_score *= eff_boost
+                    h_matches += 1
+                score += term_score
+            if score > 0.0:
+                ranked.append({
+                    "doc_index": p["doc_index"],
+                    "title": p["title"],
+                    "heading": p["heading"],
+                    "score": round(score, 4),
+                    "heading_matched": h_matches > 0,
+                    "passage": p["passage"],
+                    "_tie": idx,
+                })
+
+        ranked.sort(key=lambda r: (-r["score"], r["_tie"]))
+        for r in ranked:
+            r.pop("_tie", None)
+        return ranked[: max(1, int(top_k or 5))]
+
+    @classmethod
     def _bm25_rank_documents(
         cls,
         docs: List[Dict[str, Any]],
         query: str,
         k1: float = 1.5,
         b: float = 0.75,
+        heading_boost: float = 2.5,
     ) -> List[Tuple[float, int, Dict[str, Any]]]:
         """
-        Ranks documents via passage-chunked pure-Python Okapi BM25 over LaTeX-stripped prose,
-        title, synopsis, and notes so long PhD chapters compete fairly with short sections.
+        Ranks documents via passage-chunked pure-Python Okapi BM25 with Heading Boost
+        over LaTeX-stripped prose, headings, title, synopsis, and notes so long PhD
+        chapters compete fairly with short sections and dedicated headings rise to the top.
         """
         if not docs:
             return []
@@ -1096,33 +1549,38 @@ class ProjectContextBuilder:
         if not q_tokens:
             return [(0.0, idx, doc) for idx, doc in enumerate(docs)]
 
-        # Build passage entries: (doc_idx, tf_counter, passage_len)
-        passages_meta: List[Tuple[int, Counter, int]] = []
+        passages_meta: List[Tuple[int, Counter, int, set]] = []
         df: Counter = Counter()
 
         for idx, doc in enumerate(docs):
-            title_meta = " ".join([
-                str(doc.get("title", "")),
-                str(doc.get("synopsis", "")),
-                str(doc.get("notes", "")),
-            ]).strip()
-            chunks = cls._chunk_passages(str(doc.get("text", "")), max_passage_chars=900)
+            title_str = str(doc.get("title", "") or "")
+            syn_str = str(doc.get("synopsis", "") or "")
+            notes_str = str(doc.get("notes", "") or "")
+            title_meta = f"{title_str} {syn_str} {notes_str}".strip()
+            title_toks = set(cls._tokenize(f"{title_str} {syn_str}"))
+            chunks = cls._chunk_passages_with_headings(
+                str(doc.get("text", "")),
+                default_heading=title_str,
+                max_passage_chars=900,
+            )
             if not chunks:
-                chunks = [""]
-            for p_idx, chunk in enumerate(chunks):
-                corpus = f"{title_meta} {chunk}".strip() if p_idx == 0 else f"{doc.get('title', '')} {chunk}".strip()
+                chunks = [(title_str, "")]
+            for p_idx, (heading, chunk) in enumerate(chunks):
+                h_toks = set(cls._tokenize(heading)) | title_toks
+                corpus = f"{title_meta} {chunk}".strip() if p_idx == 0 else f"{title_str} {heading} {chunk}".strip()
                 toks = cls._tokenize(corpus)
                 tf = Counter(toks)
-                passages_meta.append((idx, tf, len(toks)))
+                passages_meta.append((idx, tf, max(1, len(toks)), h_toks))
                 for term in tf:
                     df[term] += 1
 
         n_passages = max(1, len(passages_meta))
-        avgdl = sum(dl for _, _, dl in passages_meta) / n_passages
+        avgdl = sum(dl for _, _, dl, _ in passages_meta) / n_passages
         q_unique = list(dict.fromkeys(q_tokens))
+        eff_boost = max(1.0, float(heading_boost or 2.5))
 
         best_doc_scores: Dict[int, float] = {idx: 0.0 for idx in range(len(docs))}
-        for doc_idx, tf, dl in passages_meta:
+        for doc_idx, tf, dl, h_toks in passages_meta:
             score = 0.0
             for term in q_unique:
                 f = tf.get(term, 0)
@@ -1131,7 +1589,10 @@ class ProjectContextBuilder:
                 n_qi = df.get(term, 0)
                 idf = math.log(1.0 + (n_passages - n_qi + 0.5) / (n_qi + 0.5))
                 denom = f + k1 * (1.0 - b + b * (dl / max(1.0, avgdl)))
-                score += idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
+                term_score = idf * ((f * (k1 + 1.0)) / max(1e-9, denom))
+                if term in h_toks:
+                    term_score *= eff_boost
+                score += term_score
             if score > best_doc_scores[doc_idx]:
                 best_doc_scores[doc_idx] = score
 
@@ -1357,6 +1818,7 @@ class ProjectContextBuilder:
                 "doi": str(d.get("doi", "") or ""),
                 "notes": str(d.get("notes", "") or ""),
                 "abstract": str(d.get("abstract", "") or ""),
+                "highlights": [dict(h) for h in (d.get("highlights") or []) if isinstance(h, dict)],
             })
         return refs
 
@@ -3114,6 +3576,7 @@ class OfflineAIEngine:
         data_studio_state: Any = None,
         plottr_data: Any = None,
         asset_shelf_assets: Any = None,
+        diagnostics: Optional[Dict[str, Any]] = None,
         on_token: Optional[Callable[[str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
     ) -> AIAnalysisResult:
@@ -3170,6 +3633,8 @@ class OfflineAIEngine:
         )
         bundle["project"] = project
         bundle["project_root"] = project_root
+        if diagnostics is not None:
+            bundle["diagnostics"] = dict(diagnostics)
         summary = bundle["summary"]
 
         # 1. Deterministic Python pre-check (zero hallucination grounding)
@@ -3559,3 +4024,624 @@ class OfflineAIEngine:
                 last_speaker = dl.speaker
 
         return dialogue_lines
+
+    def analyze_full_manuscript_mapreduce(
+        self,
+        documents: Any,
+        objective: str = "Synthesize themes, continuity, structure, and key empirical claims across all chapters.",
+        *,
+        progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        max_chunk_chars: int = 2400,
+    ) -> Dict[str, Any]:
+        """Instance wrapper delegating to `analyze_full_manuscript_mapreduce` with this engine."""
+        return analyze_full_manuscript_mapreduce(
+            documents,
+            objective,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+            engine=self,
+            max_chunk_chars=max_chunk_chars,
+        )
+
+
+# ==============================================================================
+# Wave H Engine Upgrades: Map-Reduce Analyzer, Number-Hallucination Guard,
+# CriticMarkup Tracked-Change Patch, and Cross-Editor Diagnostic Collector
+# ==============================================================================
+
+_NUMBER_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?"
+    r"|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?%?)(?![A-Za-z0-9_])"
+)
+_STRUCTURAL_NUM_PREFIX_RE = re.compile(
+    r"(?:^|\n)\s*\d+[.)]\s+$|\b(?:chapter|section|subsection|figure|fig\.|table|tab\.|step|item|part|phase|wave|tier|appendix|page|p\.)\s+$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_numeric_token(raw_tok: str) -> Tuple[str, Optional[float], bool]:
+    """Returns (canonical_str, float_value_or_none, is_percent) for a numeric token."""
+    tok = str(raw_tok or "").strip()
+    is_pct = tok.endswith("%")
+    core = tok[:-1] if is_pct else tok
+    clean = core.replace(",", "").lstrip("+")
+    try:
+        fval = float(clean)
+        if not math.isfinite(fval):
+            return tok, None, is_pct
+    except ValueError:
+        return tok, None, is_pct
+    return (f"{clean}%" if is_pct else clean), fval, is_pct
+
+
+def audit_ai_response_numbers(ai_text: str, source_text: str) -> Dict[str, Any]:
+    """
+    Automatic Number-Hallucination Guard:
+    Deterministically extracts numeric tokens and percentages from `ai_text` and flags
+    any figure that does not appear in `source_text` (checking exact value matches and
+    exact percentage <-> proportion equivalents like 0.95 <-> 95%, while ignoring plain
+    ordered-list bullets `1.` / `2.` and `Chapter 1` / `Figure 2` structural ordinals).
+    """
+    ai_str = str(ai_text or "")
+    src_str = str(source_text or "")
+
+    src_exact_pcts: set = set()
+    src_values: set = set()
+    src_raw_list: List[str] = []
+    for m in _NUMBER_TOKEN_RE.finditer(src_str):
+        raw = m.group(1)
+        canon, fval, is_pct = _normalize_numeric_token(raw)
+        src_raw_list.append(raw)
+        if fval is not None:
+            if is_pct:
+                src_exact_pcts.add(round(fval, 6))
+                src_values.add(round(fval, 6))
+                src_values.add(round(fval / 100.0, 6))
+            else:
+                src_values.add(round(fval, 6))
+                if 0.0 <= fval <= 1.0:
+                    src_exact_pcts.add(round(fval * 100.0, 4))
+
+    ai_numbers: List[str] = []
+    grounded: List[str] = []
+    ungrounded: List[str] = []
+    seen_ungrounded: set = set()
+
+    for m in _NUMBER_TOKEN_RE.finditer(ai_str):
+        raw = m.group(1)
+        start = m.start(1)
+        canon, fval, is_pct = _normalize_numeric_token(raw)
+        if fval is None:
+            continue
+
+        # Skip non-percentage structural enumerations (e.g., markdown list "1. ", "Chapter 2", "Table 1")
+        if not is_pct:
+            prefix_ctx = ai_str[max(0, start - 24) : start]
+            after_ctx = ai_str[m.end(1) : m.end(1) + 2]
+            if (start == 0 or ai_str[start - 1] == "\n") and after_ctx.startswith((". ", ") ")):
+                continue
+            if re.search(r"(?:^|\n)\s*$", prefix_ctx) and after_ctx.startswith((". ", ") ")):
+                continue
+            if _STRUCTURAL_NUM_PREFIX_RE.search(prefix_ctx):
+                continue
+
+        ai_numbers.append(raw)
+        if is_pct:
+            is_match = (round(fval, 6) in src_exact_pcts) or (round(fval, 4) in src_exact_pcts)
+        else:
+            is_match = round(fval, 6) in src_values
+
+        if is_match:
+            grounded.append(raw)
+        else:
+            if canon not in seen_ungrounded:
+                seen_ungrounded.add(canon)
+                ungrounded.append(raw)
+
+    warning_msg = ""
+    if ungrounded:
+        flagged = ", ".join(ungrounded[:10])
+        suffix = f" (+{len(ungrounded) - 10} more)" if len(ungrounded) > 10 else ""
+        warning_msg = (
+            f"Number-Hallucination Guard: {len(ungrounded)} unverified figure(s) in AI response "
+            f"not found in source text/tables: {flagged}{suffix}"
+        )
+
+    return {
+        "passed": len(ungrounded) == 0,
+        "has_hallucinated_numbers": len(ungrounded) > 0,
+        "ai_numbers": ai_numbers,
+        "source_numbers": src_raw_list,
+        "grounded_numbers": grounded,
+        "ungrounded_numbers": ungrounded,
+        "warning_message": warning_msg,
+    }
+
+
+def build_tracked_change_patch(original: str, suggested: str) -> str:
+    """
+    Formats any AI prose rewrite as CriticMarkup (`{--old--}{++new++}`) using
+    word-level `difflib.SequenceMatcher` so authors can Accept/Reject changes
+    safely instead of silently overwriting prose.
+    """
+    orig = str(original or "")
+    sugg = str(suggested or "")
+    if orig == sugg:
+        return orig
+
+    token_re = re.compile(r"\S+|\s+")
+    orig_toks = token_re.findall(orig)
+    sugg_toks = token_re.findall(sugg)
+
+    matcher = difflib.SequenceMatcher(a=orig_toks, b=sugg_toks, autojunk=False)
+    out: List[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            out.append("".join(orig_toks[i1:i2]))
+        elif tag == "delete":
+            deleted = "".join(orig_toks[i1:i2])
+            if deleted:
+                out.append(f"{{--{deleted}--}}")
+        elif tag == "insert":
+            inserted = "".join(sugg_toks[j1:j2])
+            if inserted:
+                out.append(f"{{++{inserted}++}}")
+        elif tag == "replace":
+            old_seg = "".join(orig_toks[i1:i2])
+            new_seg = "".join(sugg_toks[j1:j2])
+            # Preserve shared leading/trailing whitespace outside CriticMarkup braces for readability
+            lead_ws = ""
+            while old_seg and new_seg and old_seg[0].isspace() and old_seg[0] == new_seg[0]:
+                lead_ws += old_seg[0]
+                old_seg = old_seg[1:]
+                new_seg = new_seg[1:]
+            trail_ws = ""
+            while old_seg and new_seg and old_seg[-1].isspace() and old_seg[-1] == new_seg[-1]:
+                trail_ws = old_seg[-1] + trail_ws
+                old_seg = old_seg[:-1]
+                new_seg = new_seg[:-1]
+            patch_mid = ""
+            if old_seg:
+                patch_mid += f"{{--{old_seg}--}}"
+            if new_seg:
+                patch_mid += f"{{++{new_seg}++}}"
+            out.append(f"{lead_ws}{patch_mid}{trail_ws}")
+    return "".join(out)
+
+
+def collect_troubleshooting_context(
+    *,
+    latex_log: str = "",
+    docx_audit: Optional[Dict[str, Any]] = None,
+    pdf_parity: Optional[Dict[str, Any]] = None,
+    mermaid_errors: Optional[Sequence[str]] = None,
+    sql_errors: Optional[Sequence[str]] = None,
+    calc_errors: Optional[Sequence[str]] = None,
+    notebook_errors: Optional[Sequence[str]] = None,
+    health_report: Optional[Dict[str, Any]] = None,
+    project: Any = None,
+    ref_manager: Any = None,
+    max_chars: int = 3200,
+) -> Dict[str, Any]:
+    """
+    Cross-Editor Diagnostic Collector aggregating live LaTeX `.log` errors/warnings,
+    DOCX/PDF parity & OpenXML JSON audit findings, Mermaid/SQL/Calc/Notebook errors,
+    and read-only `run_project_health_check()` output into a structured compact
+    troubleshooting prompt bounded by `max_chars`.
+    """
+    eff_health = health_report
+    if eff_health is None and project is not None:
+        try:
+            from ..core.project_health import run_project_health_check
+
+            eff_health = run_project_health_check(project, ref_manager=ref_manager)
+        except Exception as exc:
+            log_suppressed(_logger, "Project health check failed during diagnostic collection", exc)
+            eff_health = None
+
+    sections: Dict[str, List[str]] = {}
+    issue_count = 0
+
+    # 1. LaTeX .log extraction
+    if latex_log and str(latex_log).strip():
+        tex_lines: List[str] = []
+        raw_lines = str(latex_log).splitlines()
+        for idx, ln in enumerate(raw_lines):
+            stripped = ln.strip()
+            if not stripped:
+                continue
+            if (
+                stripped.startswith("!")
+                or "Undefined control sequence" in stripped
+                or "LaTeX Error:" in stripped
+                or "LaTeX Warning:" in stripped
+                or "Overfull \\hbox" in stripped
+                or "Underfull \\hbox" in stripped
+                or "Missing $" in stripped
+                or "Citation `" in stripped
+                or "Reference `" in stripped
+                or re.match(r"^l\.\d+\s", stripped)
+            ):
+                tex_lines.append(stripped[:180])
+                if len(tex_lines) >= 12:
+                    break
+        if not tex_lines:
+            tex_lines = [ln.strip()[:180] for ln in raw_lines[-5:] if ln.strip()]
+        if tex_lines:
+            sections["LaTeX Log Diagnostics"] = tex_lines
+            issue_count += len(tex_lines)
+
+    # 2. DOCX OpenXML audit findings
+    if isinstance(docx_audit, dict) and docx_audit:
+        docx_lines: List[str] = []
+        if "passed" in docx_audit:
+            docx_lines.append(f"OpenXML Audit Passed: {bool(docx_audit.get('passed'))}")
+        for key in ("errors", "findings", "issues", "warnings"):
+            vals = docx_audit.get(key)
+            if isinstance(vals, list):
+                for item in vals[:8]:
+                    docx_lines.append(f"[{key}] {item}")
+                    issue_count += 1
+        if docx_lines:
+            sections["DOCX / OpenXML Audit"] = docx_lines
+
+    # 3. PDF / Dual-Engine Parity findings
+    if isinstance(pdf_parity, dict) and pdf_parity:
+        par_lines: List[str] = []
+        for k, v in pdf_parity.items():
+            if isinstance(v, list):
+                for item in v[:6]:
+                    par_lines.append(f"[{k}] {item}")
+                    issue_count += 1
+            elif v not in (None, "", True):
+                par_lines.append(f"{k}: {v}")
+        if par_lines:
+            sections["PDF & Dual-Engine Parity"] = par_lines
+
+    # 4. Tool-specific errors (Mermaid, SQL, Calc, Notebook)
+    for title, err_seq in (
+        ("Mermaid Diagram Errors", mermaid_errors),
+        ("SQL Studio Errors", sql_errors),
+        ("Calc Formula Errors", calc_errors),
+        ("Notebook Execution Errors", notebook_errors),
+    ):
+        cleaned = [str(e).strip()[:200] for e in (err_seq or []) if str(e).strip()]
+        if cleaned:
+            sections[title] = cleaned[:8]
+            issue_count += len(cleaned)
+
+    # 5. Project Health Check
+    if isinstance(eff_health, dict) and eff_health:
+        hp_lines: List[str] = [f"Health Status: {eff_health.get('status', 'UNKNOWN')}"]
+        for iss in (eff_health.get("issues") or [])[:8]:
+            hp_lines.append(f"[ISSUE] {iss}")
+            issue_count += 1
+        for wrn in (eff_health.get("warnings") or [])[:8]:
+            hp_lines.append(f"[WARN] {wrn}")
+            issue_count += 1
+        sections["Project Health Check"] = hp_lines
+
+    # Assemble compact structured troubleshooting prompt
+    prompt_lines = [
+        "## Cross-Editor Diagnostic Bundle",
+        f"- Categories active: {len(sections)} | Total flagged items: {issue_count}",
+    ]
+    if not sections:
+        prompt_lines.append("- No active editor errors or warnings detected.")
+    else:
+        for sec_name, entries in sections.items():
+            prompt_lines.append(f"\n### {sec_name}")
+            for entry in entries:
+                prompt_lines.append(f"- {entry}")
+
+    prompt_text = ProjectContextBuilder._truncate_text("\n".join(prompt_lines), max(400, int(max_chars or 3200)))
+    return {
+        "prompt": prompt_text,
+        "sections": sections,
+        "categories": list(sections.keys()),
+        "issue_count": issue_count,
+        "health_report": eff_health,
+    }
+
+
+def _normalize_mapreduce_documents(documents: Any) -> List[Dict[str, str]]:
+    """Normalizes list of dicts/tuples/strings or a MultiWriterProject into [{id, title, text}]."""
+    out: List[Dict[str, str]] = []
+    if documents is None:
+        return out
+    if hasattr(documents, "items") and hasattr(documents, "get_text") and not isinstance(documents, dict):
+        bundle = ProjectContextBuilder._collect_binder_items(documents)
+        for ch in bundle.get("chapters") or []:
+            out.append({
+                "id": str(ch.get("id", "")),
+                "title": str(ch.get("title", "Chapter")),
+                "text": str(ch.get("text", "")),
+            })
+        return out
+    if isinstance(documents, dict):
+        for title, text in documents.items():
+            out.append({"id": str(title), "title": str(title), "text": str(text or "")})
+        return out
+    for idx, item in enumerate(documents, start=1):
+        if isinstance(item, dict):
+            out.append({
+                "id": str(item.get("id", f"doc_{idx}")),
+                "title": str(item.get("title", f"Chapter {idx}")),
+                "text": str(item.get("text", item.get("content", "")) or ""),
+            })
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            out.append({"id": f"doc_{idx}", "title": str(item[0]), "text": str(item[1] or "")})
+        else:
+            out.append({"id": f"doc_{idx}", "title": f"Chapter {idx}", "text": str(item or "")})
+    return out
+
+
+def _build_deterministic_chapter_digest(doc: Dict[str, str], objective: str) -> Dict[str, Any]:
+    """Produces a grounded, zero-RAM structured chapter digest for offline Map-Reduce."""
+    title = doc["title"]
+    text = doc["text"]
+    words = _WORD_TOKEN_RE.findall(text)
+    headings = ProjectContextBuilder._extract_headings(text)
+    toks = [t for t in ProjectContextBuilder._tokenize(text) if len(t) >= 4 and not t.isdigit()]
+    top_terms = [w for w, _cnt in Counter(toks).most_common(6)]
+    numbers = list(dict.fromkeys(m.group(1) for m in _NUMBER_TOKEN_RE.finditer(text)))[:8]
+    cites = list(dict.fromkeys(
+        [m.group(1) for m in _MD_CITE_RE.finditer(text)]
+        + [k.strip() for m in _LATEX_CITE_RE.finditer(text) for k in m.group(1).split(",") if k.strip()]
+    ))[:6]
+    focused_excerpt = ProjectContextBuilder._extract_best_excerpt(text, objective, max_chars=220).replace("\n", " ")
+
+    summary_bits = [f"{len(words):,} words"]
+    if headings:
+        summary_bits.append(f"headings: {', '.join(headings[:3])}")
+    if top_terms:
+        summary_bits.append(f"key terms: {', '.join(top_terms[:5])}")
+    if numbers:
+        summary_bits.append(f"figures: {', '.join(numbers[:5])}")
+    summary_line = "; ".join(summary_bits)
+    if focused_excerpt:
+        summary_line += f". Excerpt: {focused_excerpt}"
+
+    return {
+        "id": doc["id"],
+        "title": title,
+        "word_count": len(words),
+        "headings": headings[:6],
+        "top_terms": top_terms,
+        "key_numbers": numbers,
+        "citations": cites,
+        "digest": summary_line,
+        "source": "heuristic_engine",
+    }
+
+
+def analyze_full_manuscript_mapreduce(
+    documents: Any,
+    objective: str = "Synthesize themes, continuity, structure, and key empirical claims across all chapters.",
+    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+    *,
+    engine: Optional[OfflineAIEngine] = None,
+    max_chunk_chars: int = 2400,
+) -> Dict[str, Any]:
+    """
+    Hierarchical Map-Reduce Whole-Manuscript Analyzer:
+    - **Map Phase**: Sequentially summarizes 100% of chapters/documents in bounded cool
+      chunks via local Ollama (or instant deterministic structured digests when offline),
+      emitting live chapter & elapsed-time progress telemetry and honoring `cancel_event`.
+    - **Reduce Phase**: Synthesizes across ALL chapter digests into a cohesive
+      whole-manuscript report with zero silent truncation.
+    """
+    start_t = time.monotonic()
+    docs = _normalize_mapreduce_documents(documents)
+    total = len(docs)
+    clean_obj = str(objective or "").strip() or "Whole-manuscript continuity and synthesis analysis."
+    eff_engine = engine or OfflineAIEngine(LocalAIConfig.default_config())
+
+    def _emit_progress(phase: str, completed: int, chapter: str) -> None:
+        if callable(progress_cb):
+            try:
+                progress_cb({
+                    "phase": phase,
+                    "completed": completed,
+                    "total": total,
+                    "chapter": chapter,
+                    "elapsed_seconds": round(time.monotonic() - start_t, 3),
+                })
+            except Exception as exc:
+                log_suppressed(_logger, "Map-Reduce progress_cb raised", exc)
+
+    if total == 0:
+        return {
+            "success": False,
+            "cancelled": False,
+            "source": "heuristic_engine",
+            "objective": clean_obj,
+            "total_chapters": 0,
+            "chapters_processed": 0,
+            "coverage_pct": 0.0,
+            "chapter_titles": [],
+            "chapter_digests": [],
+            "report": "No chapters or documents provided for Map-Reduce analysis.",
+            "elapsed_seconds": round(time.monotonic() - start_t, 4),
+        }
+
+    # Probe LLM availability once up-front so offline runs produce instant deterministic digests
+    llm_online = False
+    if eff_engine.config.backend != "heuristic_only":
+        try:
+            st = eff_engine.check_local_model_status()
+            llm_online = bool(st.get("available"))
+        except Exception as exc:
+            log_suppressed(_logger, "Map-Reduce local LLM probe failed; using deterministic digests", exc)
+            llm_online = False
+
+    digests: List[Dict[str, Any]] = []
+    used_llm = False
+
+    # MAP PHASE: process 100% of chapters in bounded cool chunks
+    for idx, doc in enumerate(docs, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            elapsed = round(time.monotonic() - start_t, 4)
+            return {
+                "success": False,
+                "cancelled": True,
+                "source": "cancelled",
+                "objective": clean_obj,
+                "total_chapters": total,
+                "chapters_processed": len(digests),
+                "coverage_pct": round(100.0 * len(digests) / max(1, total), 1),
+                "chapter_titles": [d["title"] for d in digests],
+                "chapter_digests": digests,
+                "report": f"Map-Reduce analysis cancelled after {len(digests)}/{total} chapter(s).",
+                "elapsed_seconds": elapsed,
+            }
+
+        title = doc["title"]
+        _emit_progress("map", idx - 1, title)
+        det_digest = _build_deterministic_chapter_digest(doc, clean_obj)
+
+        if llm_online:
+            chunks, _capped = OfflineAIEngine._chunk_text(
+                doc["text"],
+                chunk_size=max(512, int(max_chunk_chars or 2400)),
+                overlap=160,
+                max_chunks=4,
+            )
+            chunk_summaries: List[str] = []
+            for c_idx, chunk in enumerate(chunks or [doc["text"][:max_chunk_chars]], start=1):
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                map_prompt = (
+                    f"OBJECTIVE: {clean_obj}\n"
+                    f"CHAPTER: {title} (part {c_idx}/{max(1, len(chunks))})\n\n"
+                    f"{chunk}\n\n"
+                    "Summarize key claims, entities, and exact figures in <=3 bullets without inventing numbers."
+                )
+                reply = eff_engine._query_local_llm(
+                    map_prompt,
+                    system_prompt="You are a concise offline chapter summarizer. Never invent numbers or quotes.",
+                    cancel_event=cancel_event,
+                )
+                if reply:
+                    chunk_summaries.append(reply)
+                    used_llm = True
+                elif c_idx == 1:
+                    llm_online = False
+                    break
+            if cancel_event is not None and cancel_event.is_set():
+                elapsed = round(time.monotonic() - start_t, 4)
+                return {
+                    "success": False,
+                    "cancelled": True,
+                    "source": "cancelled",
+                    "objective": clean_obj,
+                    "total_chapters": total,
+                    "chapters_processed": len(digests),
+                    "coverage_pct": round(100.0 * len(digests) / max(1, total), 1),
+                    "chapter_titles": [d["title"] for d in digests],
+                    "chapter_digests": digests,
+                    "report": f"Map-Reduce analysis cancelled during '{title}' ({len(digests)}/{total} completed).",
+                    "elapsed_seconds": elapsed,
+                }
+            if chunk_summaries:
+                det_digest["digest"] = " | ".join(s.replace("\n", " ") for s in chunk_summaries)
+                det_digest["source"] = eff_engine.config.backend
+
+        digests.append(det_digest)
+        _emit_progress("map", idx, title)
+
+    if cancel_event is not None and cancel_event.is_set():
+        elapsed = round(time.monotonic() - start_t, 4)
+        return {
+            "success": False,
+            "cancelled": True,
+            "source": "cancelled",
+            "objective": clean_obj,
+            "total_chapters": total,
+            "chapters_processed": len(digests),
+            "coverage_pct": round(100.0 * len(digests) / max(1, total), 1),
+            "chapter_titles": [d["title"] for d in digests],
+            "chapter_digests": digests,
+            "report": f"Map-Reduce analysis cancelled before Reduce synthesis ({len(digests)}/{total} mapped).",
+            "elapsed_seconds": elapsed,
+        }
+
+    # REDUCE PHASE: synthesize across 100% of chapter digests (zero silent truncation)
+    _emit_progress("reduce", total, "Whole-Manuscript Synthesis")
+    total_words = sum(d["word_count"] for d in digests)
+    all_terms = Counter(t for d in digests for t in d.get("top_terms", []))
+    recurring_themes = [t for t, cnt in all_terms.most_common(10) if cnt >= 2] or [
+        t for t, _cnt in all_terms.most_common(8)
+    ]
+
+    chapter_lines = [
+        f"- **{d['title']}** ({d['word_count']:,}w): {d['digest']}"
+        for d in digests
+    ]
+
+    llm_synthesis = ""
+    if llm_online and used_llm:
+        compact_digests = "\n".join(
+            f"- {d['title']} ({d['word_count']}w): {ProjectContextBuilder._truncate_text(d['digest'], 260)}"
+            for d in digests
+        )
+        reduce_prompt = (
+            f"OBJECTIVE: {clean_obj}\n"
+            f"ALL {total} CHAPTER DIGESTS ({total_words:,} total words):\n"
+            f"{compact_digests}\n\n"
+            "Synthesize an executive whole-manuscript report covering every chapter, recurring themes, "
+            "structural gaps, and concrete next actions without inventing statistics."
+        )
+        reply = eff_engine._query_local_llm(
+            reduce_prompt,
+            system_prompt="You synthesize full-manuscript chapter digests accurately with zero hallucination.",
+            cancel_event=cancel_event,
+        )
+        if cancel_event is not None and cancel_event.is_set():
+            elapsed = round(time.monotonic() - start_t, 4)
+            return {
+                "success": False,
+                "cancelled": True,
+                "source": "cancelled",
+                "objective": clean_obj,
+                "total_chapters": total,
+                "chapters_processed": len(digests),
+                "coverage_pct": 100.0,
+                "chapter_titles": [d["title"] for d in digests],
+                "chapter_digests": digests,
+                "report": "Map-Reduce analysis cancelled during Reduce phase.",
+                "elapsed_seconds": elapsed,
+            }
+        if reply:
+            llm_synthesis = reply
+
+    report_parts = [
+        f"## Whole-Manuscript Map-Reduce Analysis ({total}/{total} Chapters — 100% Coverage)",
+        f"- **Objective:** {clean_obj}",
+        f"- **Scope:** {total} chapter(s) · {total_words:,} total words · Zero silent chapter truncation",
+        f"- **Recurring Cross-Chapter Themes:** {', '.join(recurring_themes) if recurring_themes else 'None extracted'}",
+        "",
+    ]
+    if llm_synthesis:
+        report_parts.append("### Executive Synthesis (Local Offline LLM)")
+        report_parts.append(llm_synthesis)
+        report_parts.append("")
+    report_parts.append("### Per-Chapter Map Digests (100% Coverage)")
+    report_parts.extend(chapter_lines)
+
+    elapsed = round(time.monotonic() - start_t, 4)
+    return {
+        "success": True,
+        "cancelled": False,
+        "source": eff_engine.config.backend if (used_llm and llm_synthesis) else "heuristic_engine",
+        "objective": clean_obj,
+        "total_chapters": total,
+        "chapters_processed": len(digests),
+        "coverage_pct": round(100.0 * len(digests) / max(1, total), 1),
+        "chapter_titles": [d["title"] for d in digests],
+        "chapter_digests": digests,
+        "report": "\n".join(report_parts),
+        "elapsed_seconds": elapsed,
+    }

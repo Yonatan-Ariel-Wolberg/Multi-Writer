@@ -7,13 +7,14 @@ License:      MIT (Commercial-Safe, Clean-Room Open Source)
 Dependencies: stdlib only (os, re, collections, dataclasses) + multi_writer.core.{recovery, security}
 
 Purpose:
-    Defines Multi-Writer's 7 built-in 1B-optimized hybrid editorial skills
+    Defines Multi-Writer's 15 built-in 1B-optimized hybrid editorial skills
     (`BUILTIN_SKILLS`), their deterministic pure-Python pre-check analyzers,
     the custom Markdown skill parser (`parse_custom_skill_markdown`), and the
     filesystem-backed `SkillRegistry`. Pairs exact rule-based pre-checks with
-    compact prompts tailored for Apache-2.0 US/European local models
-    (`smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`) inside `num_ctx=2048`,
-    and manages per-project custom skills under `<project>/ai_skills/*.md`.
+    compact prompts tailored for MIT/Apache-2.0 US/European local models
+    (`smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`, `phi4-mini`,
+    `mistral:7b-instruct`, `mistral-nemo:12b`), and manages per-project custom
+    skills under `<project>/ai_skills/*.md`.
 
 Key Invariants & Design Notes:
     - Prompt Token Economy: Every built-in `system_prompt` stays strictly under
@@ -1279,6 +1280,455 @@ def _precheck_executive_summarizer(bundle: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _precheck_cross_editor_format_troubleshooter(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Inspect attached live diagnostics bundle (LaTeX log, DOCX/PDF parity, Mermaid/SQL/Calc/Notebook)
+    diag = bundle.get("diagnostics")
+    diag_issues = 0
+    diag_cats: List[str] = []
+    if isinstance(diag, dict):
+        diag_issues = int(diag.get("issue_count", 0) or 0)
+        diag_cats = list(diag.get("categories") or [])
+        for cat_name, items in (diag.get("sections") or {}).items():
+            for entry in (items or [])[:4]:
+                findings.append({
+                    "severity": "error" if "error" in cat_name.lower() or "[ISSUE]" in str(entry) else "warn",
+                    "category": cat_name.lower().replace(" ", "_"),
+                    "message": str(entry),
+                })
+
+    # 2. Check Portrait/Landscape section marker balance
+    land_cnt = len(re.findall(r"<!--\s*section:landscape\s*-->", text, re.IGNORECASE))
+    port_cnt = len(re.findall(r"<!--\s*section:portrait\s*-->", text, re.IGNORECASE))
+    if land_cnt > port_cnt:
+        findings.append({
+            "severity": "warn",
+            "category": "orientation_section_balance",
+            "message": f"Found {land_cnt} landscape marker(s) vs {port_cnt} portrait return marker(s); trailing pages may stay landscape.",
+        })
+
+    # 3. Check unclosed fenced code / Mermaid blocks & unbalanced CriticMarkup
+    fence_cnt = len(re.findall(r"^\s*```", text, re.MULTILINE))
+    if fence_cnt % 2 != 0:
+        findings.append({
+            "severity": "error",
+            "category": "unclosed_code_fence",
+            "message": f"Unbalanced Markdown code fences detected ({fence_cnt} ``` markers).",
+        })
+    open_ins = text.count("{++")
+    close_ins = text.count("++}")
+    open_del = text.count("{--")
+    close_del = text.count("--}")
+    if open_ins != close_ins or open_del != close_del:
+        findings.append({
+            "severity": "error",
+            "category": "criticmarkup_balance",
+            "message": f"Unbalanced CriticMarkup tags ({{++ {open_ins}/{close_ins}, {{-- {open_del}/{close_del}).",
+        })
+
+    # 4. Detect raw LaTeX command leaks inside Markdown-formatted chapters
+    raw_tex_hits = re.findall(r"\\(?:textbf|emph|section|begin|end)\{[^}]*\}", text)
+    if raw_tex_hits and "##" in text:
+        findings.append({
+            "severity": "info",
+            "category": "mixed_md_latex",
+            "message": f"Detected {len(raw_tex_hits)} LaTeX command(s) mixed with Markdown headings; verify dual-engine export parity.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "chapters": len(chapters),
+        "diagnostic_issue_count": diag_issues,
+        "diagnostic_categories": diag_cats,
+        "landscape_markers": land_cnt,
+        "portrait_markers": port_cnt,
+        "code_fence_count": fence_cnt,
+    }
+    stats = [
+        f"Scope: **{target_label}** ({len(chapters)} chapter(s)) | Live diagnostic categories: **{len(diag_cats)}** ({diag_issues} item(s))",
+        f"Orientation markers: {land_cnt} landscape / {port_cnt} portrait | Fences: {fence_cnt}",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Cross-Editor Format & Multi-Writer Troubleshooter", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_results_table_narrator(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    ds = bundle.get("data_studio")
+    findings: List[Dict[str, Any]] = []
+    verified_facts: List[str] = []
+
+    if ds and ds.get("has_dataset"):
+        ds_name = str(ds.get("name", "Dataset"))
+        n_rows = int(ds.get("row_count", 0) or 0)
+        cols = list(ds.get("columns") or [])
+        verified_facts.append(f"Dataset `{ds_name}`: {n_rows} rows x {len(cols)} columns ({', '.join(cols[:8])}).")
+        for col, st in (ds.get("numeric_stats") or {}).items():
+            verified_facts.append(
+                f"Column `{col}`: n={st['n']}, mean={st['mean']}, min={st['min']}, max={st['max']}."
+            )
+        if ds.get("last_math_report"):
+            verified_facts.append(f"Math/Stats Report: {str(ds['last_math_report'])[:180]}")
+        for fact in verified_facts[:8]:
+            findings.append({"severity": "info", "category": "verified_table_fact", "message": fact})
+    else:
+        findings.append({
+            "severity": "warn",
+            "category": "no_dataset_loaded",
+            "message": "No active Data Studio table loaded; restrict narration strictly to numbers explicitly present in manuscript prose.",
+        })
+
+    prose_pcts = re.findall(r"\b\d+(?:\.\d+)?%", text)
+    metrics = {
+        "target": target_label,
+        "has_dataset": bool(ds and ds.get("has_dataset")),
+        "verified_fact_count": len(verified_facts),
+        "prose_percentage_count": len(prose_pcts),
+    }
+    stats = [
+        f"Scope: **{target_label}** | Verified Data Studio facts: **{len(verified_facts)}** | Percentages in prose: **{len(prose_pcts)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Zero-Fabrication Results & Data-Table Narrator", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_peer_reviewer_viva_interrogator(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Uncited strong/causal claims
+    causal_sents = [
+        s for s in _split_sentences(text)
+        if re.search(r"\b(?:proves?|proved|guarantees?|outperforms?|eliminates?|superior|significantly)\b", s, re.IGNORECASE)
+        and not _extract_all_citations(s)
+        and not re.search(r"\bp\s*[<=>]\s*0?\.\d+", s, re.IGNORECASE)
+    ]
+    if causal_sents:
+        findings.append({
+            "severity": "warn",
+            "category": "unsupported_strong_claim",
+            "message": f"{len(causal_sents)} strong/causal claim(s) lack an immediate citation or p-value (e.g. \"{causal_sents[0][:95]}\").",
+        })
+
+    # 2. Statistical uncertainty & limitations coverage
+    has_ci = bool(re.search(r"\b(?:95%\s*ci|confidence interval|interquartile|iqr|sd|std)\b", low))
+    has_limitations = "limitation" in low
+    has_ethics = bool(re.search(r"\b(?:ethics|irb|hrec|consent|popia|gdpr|reproducib)\b", low))
+    if not has_ci:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_uncertainty",
+            "message": "No confidence interval / dispersion metrics (95% CI, IQR, SD) detected in manuscript text.",
+        })
+    if not has_limitations:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_limitations",
+            "message": "No explicit Limitations discussion detected; Reviewer #2 will probe methodological threats to validity.",
+        })
+    if not has_ethics:
+        findings.append({
+            "severity": "info",
+            "category": "ethics_reproducibility_check",
+            "message": "Verify ethics clearance, data governance, and code/seed reproducibility statements are explicitly stated.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "chapters": len(chapters),
+        "unsupported_strong_claims": len(causal_sents),
+        "has_uncertainty_metrics": has_ci,
+        "has_limitations": has_limitations,
+        "has_ethics_statement": has_ethics,
+    }
+    stats = [
+        f"Scope: **{target_label}** | Unsupported strong claims: **{len(causal_sents)}** | CI/SD present: **{has_ci}** | Limitations: **{has_limitations}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Hostile Reviewer #2 & Viva Examiner", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_slides_abstract_distiller(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    summary = bundle.get("summary") or {}
+    total_words = int(summary.get("total_words", 0) or 0)
+
+    findings: List[Dict[str, Any]] = []
+    slide_outline: List[str] = []
+    for idx, ch in enumerate(chapters[:12], start=1):
+        ch_title = str(ch.get("title", f"Slide {idx}"))
+        ch_text = str(ch.get("text", ""))
+        sents = _split_sentences(ch_text)
+        anchor = sents[0][:110].rstrip() if sents else "(draft pending)"
+        slide_outline.append(f"Slide {idx}: {ch_title} — {anchor}")
+        findings.append({
+            "severity": "info",
+            "category": "slide_anchor",
+            "message": f"Slide {idx} (**{ch_title}**): {anchor}",
+        })
+
+    est_minutes = max(3, min(45, len(chapters) * 2 + 2))
+    metrics = {
+        "chapter_count": len(chapters),
+        "total_words": total_words,
+        "recommended_slides": max(5, min(20, len(chapters) + 3)),
+        "estimated_talk_minutes": est_minutes,
+        "abstract_word_target": 250,
+    }
+    stats = [
+        f"Chapters: **{len(chapters)}** ({total_words:,} words) | Suggested deck: **{metrics['recommended_slides']} slides** (~{est_minutes} min) | Abstract cap: **250 words**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Slide Deck, Abstract & Cover-Letter Distiller", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_sql_calc_notebook_copilot(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    ds = bundle.get("data_studio")
+    findings: List[Dict[str, Any]] = []
+
+    cols: List[str] = []
+    table_name = ""
+    if ds and ds.get("has_dataset"):
+        table_name = str(ds.get("name", "dataset"))
+        cols = list(ds.get("columns") or [])
+        col_types = ds.get("col_types") or {}
+        schema_str = ", ".join(f"`{c}` ({col_types.get(c, 'text')})" for c in cols[:10])
+        findings.append({
+            "severity": "info",
+            "category": "active_table_schema",
+            "message": f"Active table `{table_name}` ({ds.get('row_count', 0)} rows): {schema_str}.",
+        })
+
+    # Flag dangerous mutating SQL or eval/exec snippets inside prose/notebooks
+    mut_sql = re.findall(r"\b(?:DROP\s+TABLE|DELETE\s+FROM|TRUNCATE\s+TABLE|ALTER\s+TABLE)\b", text, re.IGNORECASE)
+    if mut_sql:
+        findings.append({
+            "severity": "warn",
+            "category": "mutating_sql_detected",
+            "message": f"Detected mutating SQL keyword(s) ({', '.join(set(mut_sql))}); SQL Studio defaults to read-only SELECT.",
+        })
+    unsafe_py = re.findall(r"\b(?:eval|exec)\s*\(", text)
+    if unsafe_py:
+        findings.append({
+            "severity": "warn",
+            "category": "unsafe_eval_pattern",
+            "message": f"Detected {len(unsafe_py)} `eval()`/`exec()` call(s) in code snippets; prefer safe AST/Calc formulas.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "table_name": table_name,
+        "column_count": len(cols),
+        "mutating_sql_hits": len(mut_sql),
+        "unsafe_eval_hits": len(unsafe_py),
+    }
+    stats = [
+        f"Active Dataset: **{table_name or 'None'}** ({len(cols)} cols) | Mutating SQL alerts: **{len(mut_sql)}** | Unsafe eval alerts: **{len(unsafe_py)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("SQL, Calc Formula & Notebook Copilot", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_fiction_continuity_pacing(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    findings: List[Dict[str, Any]] = []
+
+    ch_words: List[int] = []
+    dialogue_pcts: List[float] = []
+    pov_switches: List[str] = []
+
+    for ch in chapters:
+        title = str(ch.get("title", "Chapter"))
+        txt = str(ch.get("text", ""))
+        wc = _word_count(txt)
+        ch_words.append(wc)
+        quotes = _DIALOGUE_QUOTE_RE.findall(txt)
+        d_ratio = round(100.0 * sum(_word_count(q) for q in quotes) / max(1, wc), 1) if wc else 0.0
+        dialogue_pcts.append(d_ratio)
+
+        narr = _DIALOGUE_QUOTE_RE.sub(" ", txt)
+        p1 = len(re.findall(r"\b(?:I|my|me|mine)\b", narr))
+        p3 = len(re.findall(r"\b(?:he|she|him|her|his)\b", narr, re.IGNORECASE))
+        if p1 >= 3 and p3 >= 3:
+            pov_switches.append(title)
+
+    if len(ch_words) >= 2:
+        mean_w = sum(ch_words) / len(ch_words)
+        if mean_w > 0:
+            outliers = [
+                f"`{ch.get('title', 'Ch')}` ({w}w)"
+                for ch, w in zip(chapters, ch_words)
+                if w > mean_w * 1.8 or (w > 0 and w < mean_w * 0.4)
+            ]
+            if outliers:
+                findings.append({
+                    "severity": "info",
+                    "category": "chapter_pacing_outlier",
+                    "message": f"Chapter length pacing swings (avg {int(mean_w)}w): {', '.join(outliers[:5])}.",
+                })
+    if pov_switches:
+        findings.append({
+            "severity": "warn",
+            "category": "pov_voice_shift",
+            "message": f"Mixed 1st/3rd-person narration outside dialogue in: {', '.join(f'`{t}`' for t in pov_switches[:5])}.",
+        })
+
+    all_low = "\n".join(str(c.get("text", "")) for c in chapters).lower()
+    unmentioned_chars = [str(e.get("title", "")) for e in bible if e.get("title") and str(e.get("title", "")).lower() not in all_low]
+    if unmentioned_chars:
+        findings.append({
+            "severity": "info",
+            "category": "bible_continuity",
+            "message": f"{len(unmentioned_chars)} Bible character/place(s) absent from prose: {', '.join(f'`{u}`' for u in unmentioned_chars[:5])}.",
+        })
+
+    avg_dial = round(sum(dialogue_pcts) / max(1, len(dialogue_pcts)), 1) if dialogue_pcts else 0.0
+    metrics = {
+        "chapters": len(chapters),
+        "avg_chapter_words": round(sum(ch_words) / max(1, len(ch_words)), 1) if ch_words else 0.0,
+        "avg_dialogue_pct": avg_dial,
+        "pov_switch_chapters": pov_switches,
+        "unmentioned_bible": unmentioned_chars,
+    }
+    stats = [
+        f"Chapters: **{len(chapters)}** | Avg length: **{metrics['avg_chapter_words']}w** | Avg dialogue: **{avg_dial}%** | POV alerts: **{len(pov_switches)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Fiction Continuity, Pacing & Voice Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_citation_highlight_entailment(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    references = bundle.get("references") or []
+    ref_map = {str(r.get("citekey", "")).strip(): r for r in references if r.get("citekey")}
+    findings: List[Dict[str, Any]] = []
+
+    sentences = _split_sentences(text)
+    checked_claims = 0
+    low_overlap_claims = 0
+    missing_refs: List[str] = []
+    highlights_indexed = sum(len(r.get("highlights") or []) for r in references)
+
+    for sent in sentences:
+        keys = _extract_all_citations(sent)
+        if not keys:
+            continue
+        sent_toks = {w.lower() for w in _WORD_RE.findall(sent) if len(w) >= 4}
+        for key in keys:
+            checked_claims += 1
+            ref = ref_map.get(key)
+            if ref is None:
+                if key not in missing_refs:
+                    missing_refs.append(key)
+                continue
+            hl_texts = [str(h.get("quote", "")) + " " + str(h.get("note", "")) for h in (ref.get("highlights") or [])]
+            evidence_corpus = " ".join([
+                str(ref.get("title", "")),
+                str(ref.get("abstract", "")),
+                str(ref.get("notes", "")),
+                *hl_texts,
+            ])
+            ev_toks = {w.lower() for w in _WORD_RE.findall(evidence_corpus) if len(w) >= 4}
+            overlap = sent_toks & ev_toks
+            if ev_toks and len(overlap) == 0:
+                low_overlap_claims += 1
+                if low_overlap_claims <= 6:
+                    findings.append({
+                        "severity": "warn",
+                        "category": "weak_entailment",
+                        "message": f"Citation `@{key}` has low lexical overlap with saved title/abstract/PDF highlights: \"{sent[:95]}\".",
+                    })
+
+    if missing_refs:
+        findings.append({
+            "severity": "error",
+            "category": "missing_citation_record",
+            "message": f"{len(missing_refs)} cited key(s) absent from local Reference Library: {', '.join(f'`{k}`' for k in missing_refs[:6])}.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "claims_checked": checked_claims,
+        "highlights_indexed": highlights_indexed,
+        "low_overlap_claims": low_overlap_claims,
+        "missing_citation_keys": missing_refs,
+    }
+    stats = [
+        f"Cited claims checked: **{checked_claims}** | Saved PDF highlights indexed: **{highlights_indexed}** | Weak-overlap alerts: **{low_overlap_claims}** | Missing refs: **{len(missing_refs)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Local Citation & PDF-Highlight Entailment Check", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_reviewer_rebuttal_drafter(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, chapters = _select_target_prose(bundle, prefer_active=False)
+    binder = bundle.get("binder") or {}
+    notes_text = "\n\n".join(str(r.get("text", "")) for r in (binder.get("research_notes") or []) if r.get("text"))
+    combined = f"{text}\n\n{notes_text}"
+    findings: List[Dict[str, Any]] = []
+
+    critic_comments = re.findall(r"\{>>([\s\S]*?)<<\}", combined)
+    todo_markers = re.findall(r"\b(?:TODO|FIXME|REVIEWER\s*\d*|COMMENT\s*\d*|SUPERVISOR)\s*[:\-]\s*([^\n]{4,140})", combined, re.IGNORECASE)
+    tracked_edits = len(re.findall(r"\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}", combined))
+
+    for idx, cmt in enumerate(critic_comments[:6], start=1):
+        findings.append({
+            "severity": "info",
+            "category": "critic_comment",
+            "message": f"Comment #{idx}: {cmt.strip()[:120]}",
+        })
+    for idx, marker in enumerate(todo_markers[:6], start=1):
+        findings.append({
+            "severity": "warn",
+            "category": "review_action_item",
+            "message": f"Action #{idx}: {marker.strip()[:120]}",
+        })
+
+    metrics = {
+        "target": target_label,
+        "chapters": len(chapters),
+        "critic_comment_count": len(critic_comments),
+        "review_marker_count": len(todo_markers),
+        "tracked_change_count": tracked_edits,
+    }
+    stats = [
+        f"Review comments found: **{len(critic_comments)}** | Action markers: **{len(todo_markers)}** | Tracked edits: **{tracked_edits}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Supervisor / Reviewer Rebuttal & Schedule-of-Corrections Drafter", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
 def _precheck_generic_custom(bundle: Dict[str, Any]) -> Dict[str, Any]:
     """Lightweight deterministic grounding pre-check for user-defined custom skills."""
     summary = bundle.get("summary") or {}
@@ -1303,7 +1753,7 @@ def _precheck_generic_custom(bundle: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ==============================================================================
-# Built-In 1B-Optimized Offline AI Skill Catalog (7 Skills, each < 220 tokens)
+# Built-In 1B-Optimized Offline AI Skill Catalog (15 Skills, each < 220 tokens)
 # ==============================================================================
 
 BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
@@ -1464,6 +1914,178 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=450,
         builtin=True,
         precheck_fn=_precheck_executive_summarizer,
+    ),
+    OfflineAISkill(
+        skill_id="cross_editor_format_troubleshooter",
+        name="Cross-Editor Format & Multi-Writer Troubleshooter",
+        description=(
+            "Diagnoses LaTeX logs, DOCX/PDF parity & OpenXML findings, Mermaid/SQL/Calc "
+            "errors, section orientation breaks, and project health issues."
+        ),
+        system_prompt=(
+            "You are an offline Multi-Writer cross-editor troubleshooter. Use strictly the "
+            "verified Python diagnostics and log snippets provided; never guess missing line "
+            "numbers or files. Output concise Markdown fixes grouped by severity covering "
+            "(1) LaTeX compile/log errors, (2) DOCX OpenXML & PDF parity issues, "
+            "(3) Mermaid, SQL, Calc, or Notebook errors, and (4) section/CriticMarkup fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "data", "assets"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_cross_editor_format_troubleshooter,
+    ),
+    OfflineAISkill(
+        skill_id="results_table_narrator",
+        name="Zero-Fabrication Results & Data-Table Narrator",
+        description=(
+            "Drafts crisp academic Results prose anchored 100% in verified Data Studio "
+            "table statistics with strict zero-fabrication enforcement."
+        ),
+        system_prompt=(
+            "You are a strict zero-fabrication scientific Results narrator. Cite ONLY exact "
+            "numbers, sample sizes, and statistics present in the verified pre-check and "
+            "Data Studio summary below; NEVER invent percentages, p-values, or confidence "
+            "intervals. Output concise plain-English paragraphs stating exact observations, "
+            "comparative magnitudes, and methodological caveats grounded in the data."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "data", "assets"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_results_table_narrator,
+    ),
+    OfflineAISkill(
+        skill_id="peer_reviewer_viva_interrogator",
+        name="Hostile Reviewer #2 & Viva Examiner",
+        description=(
+            "Stress-tests claims, statistical rigour, limitations, and reproducibility "
+            "with tough peer-reviewer and PhD viva examination questions."
+        ),
+        system_prompt=(
+            "You are a rigorous, sceptical Reviewer #2 and external PhD viva examiner. "
+            "Rely strictly on the verified pre-check findings and excerpts below; never "
+            "fabricate flaws absent from the draft. Produce concise Markdown containing: "
+            "(1) 3-5 penetrating methodological or statistical challenge questions, "
+            "(2) unsupported claims requiring evidence or hedging, and (3) concrete revisions "
+            "needed to survive peer review and oral defence."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "data", "assets"),
+        temperature=0.3,
+        max_predict=480,
+        builtin=True,
+        precheck_fn=_precheck_peer_reviewer_viva_interrogator,
+    ),
+    OfflineAISkill(
+        skill_id="slides_abstract_distiller",
+        name="Slide Deck, Abstract & Cover-Letter Distiller",
+        description=(
+            "Distils long manuscripts into 250-word abstracts, structured slide outlines "
+            "with speaker-note cues, and concise journal cover letters."
+        ),
+        system_prompt=(
+            "You are an offline academic communicator distilling manuscripts into abstracts, "
+            "slides, and cover letters. Ground every number and finding strictly in the "
+            "verified pre-check and outline below; never invent results. Output concise "
+            "Markdown with: (1) a tight <=250-word structured abstract, (2) a slide-by-slide "
+            "bullet outline separated by `---` with speaker-note cues, and (3) a 3-bullet "
+            "editor cover-letter significance pitch."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data", "assets"),
+        temperature=0.25,
+        max_predict=480,
+        builtin=True,
+        precheck_fn=_precheck_slides_abstract_distiller,
+    ),
+    OfflineAISkill(
+        skill_id="sql_calc_notebook_copilot",
+        name="SQL, Calc Formula & Notebook Copilot",
+        description=(
+            "Assists with read-only SQLite SELECT/CTE queries, Excel/Calc formulas "
+            "(XLOOKUP/SUMIFS/FILTER), and clean offline Python notebook snippets."
+        ),
+        system_prompt=(
+            "You are an offline scientific data copilot for SQLite SQL Studio, Calc formulas, "
+            "and Python notebooks. Use ONLY exact table and column names from the verified "
+            "pre-check schema below; never invent columns or write destructive SQL (DROP/DELETE). "
+            "Provide concise, ready-to-run read-only SQL, Excel/Calc formulas (`XLOOKUP`, "
+            "`SUMIFS`, `FILTER`, `IFERROR`), or pure-Python snippets with brief explanations."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_sql_calc_notebook_copilot,
+    ),
+    OfflineAISkill(
+        skill_id="fiction_continuity_pacing",
+        name="Fiction Continuity, Pacing & Voice Auditor",
+        description=(
+            "Audits chapter pacing swings, dialogue rhythm, POV voice consistency, "
+            "and Character/World Bible continuity across fiction manuscripts."
+        ),
+        system_prompt=(
+            "You are an offline developmental fiction editor auditing pacing, voice, and "
+            "continuity across chapters, Character & World Bible, and Plottr timeline. "
+            "Rely strictly on the verified pre-check metrics and excerpts below; never "
+            "invent plot points. Output concise Markdown covering: (1) chapter length and "
+            "pacing balance, (2) POV and narrative voice consistency, (3) dialogue cadence, "
+            "and (4) character/world continuity fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.35,
+        max_predict=460,
+        builtin=True,
+        precheck_fn=_precheck_fiction_continuity_pacing,
+    ),
+    OfflineAISkill(
+        skill_id="citation_highlight_entailment",
+        name="Local Citation & PDF-Highlight Entailment Check",
+        description=(
+            "Verifies whether in-text citations are supported by local Reference Library "
+            "abstracts and saved offline PDF highlights."
+        ),
+        system_prompt=(
+            "You are an offline citation-verification editor checking entailment between "
+            "manuscript claims and saved local Reference Library metadata/PDF highlights. "
+            "Use strictly the verified pre-check findings below; never invent quotes or "
+            "DOIs. Output concise Markdown flagging: (1) claims with weak or missing "
+            "evidence in local highlights/abstracts, (2) missing library keys, and "
+            "(3) exact verification checks the author should confirm in the source PDF."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_citation_highlight_entailment,
+    ),
+    OfflineAISkill(
+        skill_id="reviewer_rebuttal_drafter",
+        name="Supervisor / Reviewer Rebuttal & Schedule-of-Corrections Drafter",
+        description=(
+            "Organises supervisor comments, CriticMarkup notes, and review markers into "
+            "a polite point-by-point rebuttal and Schedule of Corrections table."
+        ),
+        system_prompt=(
+            "You are an offline academic revision specialist drafting polite, evidence-based "
+            "rebuttals and Schedules of Corrections. Ground every item strictly in the "
+            "verified pre-check comments and tracked edits below; never invent experimental "
+            "results or page numbers. Output a concise Markdown table (`Comment | Response | "
+            "Revision Location`) plus polite point-by-point author response paragraphs."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "data"),
+        temperature=0.25,
+        max_predict=480,
+        builtin=True,
+        precheck_fn=_precheck_reviewer_rebuttal_drafter,
     ),
 )
 
@@ -1627,7 +2249,7 @@ class SkillRegistry:
 
     @classmethod
     def list_skills(cls, project_root: Optional[str] = None) -> List[OfflineAISkill]:
-        """Lists all 7 built-in skills followed by custom per-project skills (if any)."""
+        """Lists all 15 built-in skills followed by custom per-project skills (if any)."""
         return list(BUILTIN_SKILLS) + cls.load_custom_skills(project_root)
 
     @classmethod
