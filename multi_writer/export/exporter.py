@@ -409,7 +409,7 @@ class ManuscriptExporter:
             flags=re.DOTALL,
         )
 
-        # 1c. Protect mid-document Portrait <-> Landscape section break markers
+        # 1c. Protect mid-document Portrait <-> Landscape & Per-Section Page Numbering markers
         content_safe = re.sub(
             r'<!--\s*section\s*:\s*landscape\s*-->',
             "\n\uE000MWSECLANDSCAPE\uE001\n",
@@ -421,6 +421,40 @@ class ManuscriptExporter:
             "\n\uE000MWSECPORTRAIT\uE001\n",
             content_safe,
             flags=re.IGNORECASE,
+        )
+
+        pagenum_placeholders: List[Dict[str, Any]] = []
+
+        def _save_titlepage_marker(_m: re.Match) -> str:
+            idx = len(pagenum_placeholders)
+            pagenum_placeholders.append({"kind": "titlepage"})
+            return f"\n\uE000MWSECPGNUM{idx}\uE001\n"
+
+        def _save_pagenum_marker(m: re.Match) -> str:
+            idx = len(pagenum_placeholders)
+            raw_fmt = m.group(1).strip()
+            if raw_fmt in ("roman", "Roman", "alph", "Alph"):
+                norm_fmt = raw_fmt
+            elif raw_fmt.lower() in ("none", "gobble"):
+                norm_fmt = "none"
+            else:
+                norm_fmt = "arabic"
+            start_v = int(m.group(2)) if m.group(2) else None
+            pagenum_placeholders.append({"kind": "page_number", "fmt": norm_fmt, "start": start_v})
+            return f"\n\uE000MWSECPGNUM{idx}\uE001\n"
+
+        content_safe = re.sub(
+            r'<!--\s*section\s*:\s*titlepage-unnumbered\s*-->',
+            _save_titlepage_marker,
+            content_safe,
+            flags=re.IGNORECASE,
+        )
+        content_safe = re.sub(
+            r'<!--\s*[Ss][Ee][Cc][Tt][Ii][Oo][Nn]\s*:\s*[Pp][Aa][Gg][Ee]-[Nn][Uu][Mm][Bb][Ee][Rr]\s+'
+            r'(roman|Roman|arabic|Arabic|alph|Alph|none|None|gobble|Gobble)'
+            r'(?:\s+[Ss][Tt][Aa][Rr][Tt]\s*=\s*(\d+))?\s*-->',
+            _save_pagenum_marker,
+            content_safe,
         )
 
         # 2. Protect inline `code` BEFORE math and Markdown bold/italic regexes so $ / * / _ stay intact
@@ -568,6 +602,7 @@ class ManuscriptExporter:
         body_lines: List[str] = []
         has_code_blocks = bool(code_placeholders)
         uses_landscape = False
+        uses_diagbox = False
         in_landscape = False
         in_code = False
         in_code_env = "verbatim"
@@ -605,6 +640,25 @@ class ManuscriptExporter:
                 if in_landscape:
                     body_lines.append("\\end{landscape}")
                     in_landscape = False
+                continue
+
+            m_pgnum = re.fullmatch(r'\uE000MWSECPGNUM(\d+)\uE001', stripped)
+            if m_pgnum:
+                if in_itemize:
+                    body_lines.append("\\end{itemize}")
+                    in_itemize = False
+                if in_enumerate:
+                    body_lines.append("\\end{enumerate}")
+                    in_enumerate = False
+                pg_spec = pagenum_placeholders[int(m_pgnum.group(1))]
+                if pg_spec["kind"] == "titlepage":
+                    body_lines.append("\\thispagestyle{empty}")
+                else:
+                    fmt = pg_spec["fmt"]
+                    latex_fmt = "gobble" if fmt == "none" else fmt
+                    body_lines.append(f"\\pagenumbering{{{latex_fmt}}}")
+                    if pg_spec.get("start") is not None:
+                        body_lines.append(f"\\setcounter{{page}}{{{max(1, int(pg_spec['start']))}}}")
                 continue
 
             m_tmeta = re.fullmatch(r'\uE000MWTABMETA(\d+)\uE001', stripped)
@@ -645,7 +699,38 @@ class ManuscriptExporter:
                         inner_row = inner_row[1:]
                     if inner_row.endswith("|"):
                         inner_row = inner_row[:-1]
-                    return [c.strip().replace(r"\|", "|") for c in re.split(r'(?<!\\)\|', inner_row)]
+                    cells_out: List[str] = []
+                    buf: List[str] = []
+                    b_depth = 0
+                    c_depth = 0
+                    i_pos = 0
+                    n_len = len(inner_row)
+                    while i_pos < n_len:
+                        ch = inner_row[i_pos]
+                        if ch == "\\" and i_pos + 1 < n_len and inner_row[i_pos + 1] == "|":
+                            buf.append("|")
+                            i_pos += 2
+                            continue
+                        if ch == "[":
+                            b_depth += 1
+                            buf.append(ch)
+                        elif ch == "]" and b_depth > 0:
+                            b_depth -= 1
+                            buf.append(ch)
+                        elif ch == "{":
+                            c_depth += 1
+                            buf.append(ch)
+                        elif ch == "}" and c_depth > 0:
+                            c_depth -= 1
+                            buf.append(ch)
+                        elif ch == "|" and b_depth == 0 and c_depth == 0:
+                            cells_out.append("".join(buf).strip())
+                            buf = []
+                        else:
+                            buf.append(ch)
+                        i_pos += 1
+                    cells_out.append("".join(buf).strip())
+                    return cells_out
 
                 header_cells = _split_md_row(stripped)
                 sep_cells = _split_md_row(raw_lines[line_idx].strip())
@@ -675,9 +760,24 @@ class ManuscriptExporter:
                             inferred.append("l")
                     col_spec = "".join(inferred)
 
+                def _convert_table_cell(raw_cell: str) -> str:
+                    nonlocal uses_diagbox
+                    m_diag = re.fullmatch(
+                        r"\[\[\s*diag\s*:\s*([^|\]]+)\|\s*([^\]]+)\s*\]\]",
+                        raw_cell.strip(),
+                        flags=re.IGNORECASE,
+                    )
+                    if m_diag:
+                        uses_diagbox = True
+                        return f"\\diagbox{{{_convert_inline_md(m_diag.group(1).strip())}}}{{{_convert_inline_md(m_diag.group(2).strip())}}}"
+                    if "\\diagbox" in raw_cell:
+                        uses_diagbox = True
+                        return raw_cell.strip()
+                    return _convert_inline_md(raw_cell)
+
                 def _pad_row(cells: List[str]) -> str:
                     padded = list(cells) + [""] * max(0, ncols - len(cells))
-                    converted = [_convert_inline_md(c) for c in padded[:ncols]]
+                    converted = [_convert_table_cell(c) for c in padded[:ncols]]
                     return " & ".join(converted) + " \\\\"
 
                 tab_outer = "table*" if meta.get("starred") else "table"
@@ -833,6 +933,8 @@ class ManuscriptExporter:
             tex_lines = [preserved_preamble]
             if uses_landscape and "\\usepackage{pdflscape}" not in preserved_preamble and "\\usepackage{lscape}" not in preserved_preamble:
                 tex_lines.append("\\usepackage{pdflscape}")
+            if uses_diagbox and "\\usepackage{diagbox}" not in preserved_preamble:
+                tex_lines.append("\\usepackage{diagbox}")
             if has_code_blocks and "\\usepackage{listings}" not in preserved_preamble:
                 tex_lines.append("\\usepackage{listings}")
                 if "\\usepackage{xcolor}" not in preserved_preamble:
@@ -854,6 +956,8 @@ class ManuscriptExporter:
             ]
             if uses_landscape:
                 tex_lines.append("\\usepackage{pdflscape}")
+            if uses_diagbox:
+                tex_lines.append("\\usepackage{diagbox}")
             if has_code_blocks:
                 tex_lines.append("\\usepackage{listings}")
                 tex_lines.append("\\usepackage{xcolor}")
@@ -1142,10 +1246,73 @@ class ManuscriptExporter:
         # Abstract
         body = re.sub(r'\\begin\{abstract\}(.*?)\\end\{abstract\}', r'> **Abstract:** \1\n\n', body, flags=re.DOTALL)
 
-        # Landscape section breaks: map \begin{landscape} / \end{landscape} to lossless Markdown comments
-        # while keeping inner tables, figures, equations, and prose completely intact!
+        # Landscape section breaks & Per-Section Page Numbering directives:
+        # map \begin{landscape}/\end{landscape}, \thispagestyle{empty}, \frontmatter/\mainmatter/\backmatter,
+        # and \pagenumbering{...} (+ optional \setcounter{page}{N}) to lossless Markdown comments!
         body = re.sub(r'\\begin\{landscape\}', '\n\n\uE000MWLATEXLANDSCAPE\uE001\n\n', body)
         body = re.sub(r'\\end\{landscape\}', '\n\n\uE000MWLATEXPORTRAIT\uE001\n\n', body)
+
+        latex_pagenum_tokens: List[str] = []
+
+        def _stash_pg_md(marker: str) -> str:
+            idx = len(latex_pagenum_tokens)
+            latex_pagenum_tokens.append(marker)
+            return f"\n\n\uE000MWLATEXPGNUM{idx}\uE001\n\n"
+
+        # 1. \pagenumbering{...} optionally followed by \setcounter{page}{N}
+        def _pagenum_tex_to_md(m: re.Match) -> str:
+            raw_fmt = m.group(1).strip()
+            if raw_fmt in ("roman", "Roman", "alph", "Alph"):
+                norm_fmt = raw_fmt
+            elif raw_fmt.lower() in ("gobble", "none"):
+                norm_fmt = "none"
+            else:
+                norm_fmt = "arabic"
+            start_s = m.group(2)
+            if start_s is not None:
+                return _stash_pg_md(f"<!-- section:page-number {norm_fmt} start={max(1, int(start_s))} -->")
+            if norm_fmt == "none":
+                return _stash_pg_md("<!-- section:page-number none -->")
+            return _stash_pg_md(f"<!-- section:page-number {norm_fmt} start=1 -->")
+
+        body = re.sub(
+            r'\\pagenumbering\s*\{\s*(roman|Roman|arabic|Arabic|alph|Alph|gobble|none)\s*\}'
+            r'(?:\s*\\setcounter\s*\{\s*page\s*\}\s*\{\s*(\d+)\s*\})?',
+            _pagenum_tex_to_md,
+            body,
+        )
+        # 2. \frontmatter / \mainmatter / \backmatter (with optional immediately following \setcounter{page}{N})
+        body = re.sub(
+            r'\\frontmatter(?![a-zA-Z])(?:\s*\\setcounter\s*\{\s*page\s*\}\s*\{\s*(\d+)\s*\})?',
+            lambda m: _stash_pg_md(
+                f"<!-- section:page-number roman start={max(1, int(m.group(1))) if m.group(1) else 1} -->"
+            ),
+            body,
+        )
+        body = re.sub(
+            r'\\mainmatter(?![a-zA-Z])(?:\s*\\setcounter\s*\{\s*page\s*\}\s*\{\s*(\d+)\s*\})?',
+            lambda m: _stash_pg_md(
+                f"<!-- section:page-number arabic start={max(1, int(m.group(1))) if m.group(1) else 1} -->"
+            ),
+            body,
+        )
+        body = re.sub(
+            r'\\backmatter(?![a-zA-Z])',
+            lambda _m: _stash_pg_md("<!-- section:page-number arabic -->"),
+            body,
+        )
+        # 3. \thispagestyle{empty}
+        body = re.sub(
+            r'\\thispagestyle\s*\{\s*empty\s*\}',
+            lambda _m: _stash_pg_md("<!-- section:titlepage-unnumbered -->"),
+            body,
+        )
+        # 4. Any remaining standalone \setcounter{page}{N}
+        body = re.sub(
+            r'\\setcounter\s*\{\s*page\s*\}\s*\{\s*(\d+)\s*\}',
+            lambda m: _stash_pg_md(f"<!-- section:page-number arabic start={max(1, int(m.group(1)))} -->"),
+            body,
+        )
 
         # Citations: \cite, Natbib \citep/\citet, and BibLaTeX \parencite(s)/\textcite(s)/\autocite(s)
         # Preserve optional [pre][post] arguments via Pandoc citation syntax while keeping plain keys as [@key]
@@ -1450,6 +1617,8 @@ class ManuscriptExporter:
             body = body.replace(f"\uE000MWLATEXCODE{i}\uE001", cb)
         body = body.replace("\uE000MWLATEXLANDSCAPE\uE001", "<!-- section:landscape -->")
         body = body.replace("\uE000MWLATEXPORTRAIT\uE001", "<!-- section:portrait -->")
+        for i, pg_md in enumerate(latex_pagenum_tokens):
+            body = body.replace(f"\uE000MWLATEXPGNUM{i}\uE001", pg_md)
 
         # Normalize extra blank lines
         body = re.sub(r'\n{3,}', '\n\n', body).strip()

@@ -50,11 +50,14 @@ from multiwriter.parser.latex_ast import (
     expand_user_macros,
     extract_document_layout,
     extract_latex_caption,
+    extract_latex_short_caption,
     extract_user_macros,
+    has_explicit_short_caption,
     parse_latex_document,
     parse_latex_table_block_rich,
     strip_nested_subfloats,
 )
+from multiwriter.parser.bib_resolver import extract_balanced_arg
 from multiwriter.parser.tikz_renderer import extract_tikz_preamble_extras
 from multiwriter.docx_engine.builder import DocxBuilder
 from multiwriter.docx_engine.omml_converter import extract_equation_tag
@@ -1725,11 +1728,48 @@ def compile_overleaf_docx(
         all_cited_keys: List[str] = []
         segment_cited_keys: Optional[List[str]] = None
 
-        # Pre-populate fallback LOF/LOT entries directly from post-macro-expansion parsed AST elements
-        # so \listoffigures / \listoftables ALWAYS populate even without native TeX .aux/.lof/.lot files.
-        def _derive_lof_lot_from_elements() -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
-            der_lof: List[Dict[str, str]] = []
-            der_lot: List[Dict[str, str]] = []
+        # Optionally read exact page numbers (Roman i..N / Arabic 1..N) from .aux / .toc / .lof / .lot if present
+        aux_page_map: Dict[str, str] = {}
+        eff_aux = aux_path if (aux_path and os.path.isfile(aux_path)) else (os.path.splitext(project.main_tex)[0] + ".aux")
+        if eff_aux and os.path.isfile(eff_aux):
+            try:
+                with open(eff_aux, "r", encoding="utf-8", errors="ignore") as fh_aux:
+                    aux_txt = fh_aux.read()
+                ap = 0
+                while True:
+                    idx_nl = aux_txt.find(r"\newlabel{", ap)
+                    if idx_nl == -1:
+                        break
+                    k_arg, p1 = extract_balanced_arg(aux_txt, idx_nl + len(r"\newlabel"))
+                    if k_arg is None:
+                        ap = idx_nl + 9
+                        continue
+                    pay_arg, p2 = extract_balanced_arg(aux_txt, p1)
+                    ap = p2 if pay_arg is not None else p1
+                    if not pay_arg or k_arg.endswith("@cref"):
+                        continue
+                    f_vals: List[str] = []
+                    fp = 0
+                    while fp < len(pay_arg) and len(f_vals) < 2:
+                        while fp < len(pay_arg) and pay_arg[fp].isspace():
+                            fp += 1
+                        if fp < len(pay_arg) and pay_arg[fp] == "{":
+                            fv, fp = extract_balanced_arg(pay_arg, fp)
+                            f_vals.append((fv or "").strip())
+                        else:
+                            break
+                    if len(f_vals) >= 2 and f_vals[1]:
+                        pg_clean = re.sub(r"\\relax\b", "", f_vals[1]).replace("{", "").replace("}", "").strip()
+                        if pg_clean:
+                            aux_page_map[k_arg.strip()] = pg_clean
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed reading page numbers from .aux file {eff_aux!r}", exc)
+
+        # Pre-populate LOF/LOT entries using short captions (\caption[Short]{Full} or concise first sentence)
+        # so \listoffigures / \listoftables NEVER dump 200-word multi-sentence body legends into LOF/LOT.
+        def _derive_lof_lot_from_elements() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+            der_lof: List[Dict[str, Any]] = []
+            der_lot: List[Dict[str, Any]] = []
             d_app = False
             d_ch = 0
             d_ap = 0
@@ -1760,40 +1800,110 @@ def compile_overleaf_docx(
                 elif et == "tikz" and elm.get("is_figure"):
                     d_fig += 1
                     tb_o = elm.get("tikz_block")
+                    ec = elm.get("content", "")
                     raw_c = tb_o.raw_caption if isinstance(tb_o, TikzBlock) else ""
+                    raw_sc = (
+                        (tb_o.raw_short_caption or extract_latex_short_caption(ec))
+                        if isinstance(tb_o, TikzBlock)
+                        else extract_latex_short_caption(ec)
+                    )
                     lbls = tb_o.labels if isinstance(tb_o, TikzBlock) else []
                     chs = _d_ch_s()
                     fnum = next((label_map[lb] for lb in lbls if lb in label_map), f"{chs}.{d_fig}" if chs else str(d_fig))
-                    cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
-                    if cc:
-                        der_lof.append({"number": f"Figure {fnum}", "caption": cc})
+                    pg = next((aux_page_map[lb] for lb in lbls if lb in aux_page_map), "")
+                    full_cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
+                    short_cc = clean_plain_text(raw_sc, bib_db, None, label_map, nameref_map) if raw_sc else full_cc
+                    if short_cc:
+                        use_tc = has_explicit_short_caption(ec) or (short_cc != full_cc)
+                        der_lof.append({
+                            "number": f"Figure {fnum}",
+                            "caption": short_cc,
+                            "short_caption": short_cc,
+                            "page": pg,
+                            "use_tc_field": use_tc,
+                        })
                 elif et == "figure":
                     d_fig += 1
                     ec = elm.get("content", "")
                     raw_c = extract_latex_caption(ec)
+                    raw_sc = extract_latex_short_caption(ec)
                     pfb = strip_nested_subfloats(ec)
                     lbls = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", pfb)]
                     chs = _d_ch_s()
                     fnum = next((label_map[lb] for lb in lbls if lb in label_map), f"{chs}.{d_fig}" if chs else str(d_fig))
-                    cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
-                    if cc:
-                        der_lof.append({"number": f"Figure {fnum}", "caption": cc})
+                    pg = next((aux_page_map[lb] for lb in lbls if lb in aux_page_map), "")
+                    full_cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
+                    short_cc = clean_plain_text(raw_sc, bib_db, None, label_map, nameref_map) if raw_sc else full_cc
+                    if short_cc:
+                        use_tc = has_explicit_short_caption(ec) or (short_cc != full_cc)
+                        der_lof.append({
+                            "number": f"Figure {fnum}",
+                            "caption": short_cc,
+                            "short_caption": short_cc,
+                            "page": pg,
+                            "use_tc_field": use_tc,
+                        })
                 elif et == "table" and not elm.get("standalone_tabular"):
                     d_tab += 1
                     ec = elm.get("content", "")
                     raw_c = extract_latex_caption(ec)
+                    raw_sc = extract_latex_short_caption(ec)
                     pfb = strip_nested_subfloats(ec)
                     lbls = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", pfb)]
                     chs = _d_ch_s()
                     tnum = next((label_map[lb] for lb in lbls if lb in label_map), f"{chs}.{d_tab}" if chs else str(d_tab))
-                    cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
-                    if cc:
-                        der_lot.append({"number": f"Table {tnum}", "caption": cc})
+                    pg = next((aux_page_map[lb] for lb in lbls if lb in aux_page_map), "")
+                    full_cc = clean_plain_text(raw_c, bib_db, None, label_map, nameref_map) if raw_c else ""
+                    short_cc = clean_plain_text(raw_sc, bib_db, None, label_map, nameref_map) if raw_sc else full_cc
+                    if short_cc:
+                        use_tc = has_explicit_short_caption(ec) or (short_cc != full_cc)
+                        der_lot.append({
+                            "number": f"Table {tnum}",
+                            "caption": short_cc,
+                            "short_caption": short_cc,
+                            "page": pg,
+                            "use_tc_field": use_tc,
+                        })
             return der_lof, der_lot
 
         derived_lof, derived_lot = _derive_lof_lot_from_elements()
-        effective_lof_entries = project.lof_entries if len(project.lof_entries) >= len(derived_lof) else derived_lof
-        effective_lot_entries = project.lot_entries if len(project.lot_entries) >= len(derived_lot) else derived_lot
+
+        def _merge_float_entries(derived: List[Dict[str, Any]], proj_entries: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+            if not derived:
+                return [dict(e) for e in proj_entries]
+            proj_by_num = {str(e.get("number") or "").strip(): e for e in proj_entries}
+            merged: List[Dict[str, Any]] = []
+            for idx_e, d_ent in enumerate(derived):
+                ent = dict(d_ent)
+                if not ent.get("page"):
+                    p_match = proj_by_num.get(ent.get("number", "")) or (
+                        proj_entries[idx_e] if idx_e < len(proj_entries) else None
+                    )
+                    if p_match and p_match.get("page"):
+                        ent["page"] = str(p_match["page"])
+                merged.append(ent)
+            return merged
+
+        effective_lof_entries = _merge_float_entries(derived_lof, project.lof_entries)
+        effective_lot_entries = _merge_float_entries(derived_lot, project.lot_entries)
+
+        # Enrich TOC entries with exact .aux page numbers (matching heading labels) when available
+        effective_toc_entries: List[Dict[str, Any]] = [dict(e) for e in project.toc_entries]
+        if aux_page_map and effective_toc_entries:
+            heading_pages_by_title: Dict[str, str] = {}
+            for elm in elements:
+                if elm.get("type") == "heading":
+                    h_lbls = elm.get("labels") or []
+                    h_pg = next((aux_page_map[lb] for lb in h_lbls if lb in aux_page_map), "")
+                    if h_pg:
+                        h_clean = clean_plain_text(elm.get("title", ""), bib_db, None, label_map, nameref_map).strip()
+                        if h_clean:
+                            heading_pages_by_title[h_clean] = h_pg
+            for t_ent in effective_toc_entries:
+                if not t_ent.get("page"):
+                    t_title = str(t_ent.get("title") or "").strip()
+                    if t_title in heading_pages_by_title:
+                        t_ent["page"] = heading_pages_by_title[t_title]
 
         thm_counters: Dict[str, int] = {}
 
@@ -1890,6 +2000,13 @@ def compile_overleaf_docx(
             elif t == "pagebreak":
                 builder.add_page_break()
 
+            elif t == "page_numbering":
+                builder.apply_page_numbering(
+                    fmt=el.get("fmt"),
+                    start=el.get("start"),
+                    suppress_first_page=bool(el.get("suppress_first_page", False)),
+                )
+
             elif t == "setcounter":
                 cnt = el.get("counter")
                 val = int(el.get("value", 0))
@@ -1901,7 +2018,7 @@ def compile_overleaf_docx(
                     eq_idx = val
 
             elif t == "tableofcontents":
-                builder.add_toc_section("Table of Contents", project.toc_entries)
+                builder.add_toc_section("Table of Contents", effective_toc_entries)
 
             elif t == "listoffigures":
                 builder.add_toc_section("List of Figures", effective_lof_entries)
@@ -2077,6 +2194,8 @@ def compile_overleaf_docx(
                     force_landscape=tb.is_landscape,
                     labels=tb.labels,
                     header_row_count=tb.header_row_count,
+                    diag_cells=tb.diag_cells,
+                    short_caption=tb.raw_short_caption or tb.short_caption or None,
                 )
                 if tb.rows:
                     stats["tables"] += 1

@@ -40,6 +40,7 @@ import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
+from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
@@ -52,8 +53,10 @@ from multiwriter.docx_engine.styles import (
     setup_document_styles,
 )
 from multiwriter.docx_engine.page_layout import (
+    apply_layout_margins_and_size,
     enable_update_fields_on_open,
     setup_page_geometry,
+    setup_section_header_footer,
     start_landscape_section,
     end_landscape_section,
 )
@@ -100,6 +103,7 @@ from multiwriter.parser.latex_ast import (
     TikzBlock,
     clean_plain_text,
     extract_latex_caption,
+    extract_latex_short_caption,
     extract_subfigures,
     parse_latex_table_block_rich,
     parse_latex_to_runs,
@@ -223,6 +227,153 @@ def _append_instr_text(paragraph, instr: str) -> None:
     paragraph._p.append(r_el)
 
 
+def _append_tc_field(paragraph, entry_text: str, list_id: str, level: int = 1) -> None:
+    """Append a hidden native Word `TC` field (`TC "<text>" \\f <id> \\l <lvl>`) for short LOF/LOT refresh."""
+    clean_entry = re.sub(r"\s+", " ", str(entry_text or "")).strip()
+    if not clean_entry:
+        return
+    escaped = clean_entry.replace("\\", "\\\\").replace('"', '\\"')
+    instr = f'TC "{escaped}" \\f {list_id} \\l {max(1, int(level))}'
+
+    def _vanished_run() -> Any:
+        r_el = OxmlElement("w:r")
+        rPr = OxmlElement("w:rPr")
+        rPr.append(OxmlElement("w:vanish"))
+        r_el.append(rPr)
+        return r_el
+
+    r_beg = _vanished_run()
+    fc_beg = OxmlElement("w:fldChar")
+    fc_beg.set(qn("w:fldCharType"), "begin")
+    r_beg.append(fc_beg)
+    paragraph._p.append(r_beg)
+
+    r_ins = _vanished_run()
+    it = OxmlElement("w:instrText")
+    it.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    it.text = f" {instr} "
+    r_ins.append(it)
+    paragraph._p.append(r_ins)
+
+    r_end = _vanished_run()
+    fc_end = OxmlElement("w:fldChar")
+    fc_end.set(qn("w:fldCharType"), "end")
+    r_end.append(fc_end)
+    paragraph._p.append(r_end)
+
+
+_PAGENUM_FMT_TO_OOXML: Dict[str, Optional[str]] = {
+    "roman": "lowerRoman",
+    "Roman": "upperRoman",
+    "arabic": "decimal",
+    "alph": "lowerLetter",
+    "Alph": "upperLetter",
+    "none": None,
+    "gobble": None,
+}
+
+_SECTPR_AFTER_PGNUMTYPE = frozenset({
+    qn("w:cols"),
+    qn("w:formProt"),
+    qn("w:vAlign"),
+    qn("w:noEndnote"),
+    qn("w:titlePg"),
+    qn("w:textDirection"),
+    qn("w:bidi"),
+    qn("w:rtlGutter"),
+    qn("w:docGrid"),
+    qn("w:printerSettings"),
+    qn("w:sectPrChange"),
+})
+
+
+def _set_section_pg_num_type(sec, fmt: Optional[str], start: Optional[int]) -> None:
+    """Write ISO/IEC 29500 `<w:pgNumType w:fmt="..." w:start="..."/>` in valid `<w:sectPr>` schema order."""
+    sectPr = sec._sectPr
+    for old in list(sectPr.findall(qn("w:pgNumType"))):
+        sectPr.remove(old)
+
+    ooxml_fmt = _PAGENUM_FMT_TO_OOXML.get(fmt) if fmt is not None else None
+    if ooxml_fmt is None and start is None:
+        return
+
+    pg_num = OxmlElement("w:pgNumType")
+    if ooxml_fmt is not None:
+        pg_num.set(qn("w:fmt"), ooxml_fmt)
+    if start is not None:
+        pg_num.set(qn("w:start"), str(max(1, int(start))))
+
+    children = list(sectPr)
+    insert_idx = len(children)
+    for idx, child in enumerate(children):
+        if child.tag in _SECTPR_AFTER_PGNUMTYPE:
+            insert_idx = idx
+            break
+    sectPr.insert(insert_idx, pg_num)
+
+
+def _clear_header_or_footer_story(story) -> None:
+    """Clear all runs/fields from a header or footer story while keeping one clean empty paragraph."""
+    for p in list(story.paragraphs):
+        p_el = p._p
+        for child in list(p_el):
+            if child.tag != qn("w:pPr"):
+                p_el.remove(child)
+
+
+def _configure_section_footer_for_numbering(
+    sec,
+    title: str,
+    fmt: Optional[str],
+    *,
+    suppress_first_page: bool = False,
+) -> None:
+    """Configure unlinked section header/footer and `<w:titlePg/>` according to page-numbering mode."""
+    sec.header.is_linked_to_previous = False
+    sec.footer.is_linked_to_previous = False
+    sec.first_page_header.is_linked_to_previous = False
+    sec.first_page_footer.is_linked_to_previous = False
+
+    if suppress_first_page:
+        sec.different_first_page_header_footer = True
+        _clear_header_or_footer_story(sec.first_page_header)
+        _clear_header_or_footer_story(sec.first_page_footer)
+    else:
+        sec.different_first_page_header_footer = False
+        for old_tp in list(sec._sectPr.findall(qn("w:titlePg"))):
+            sec._sectPr.remove(old_tp)
+
+    # Always write crisp running header on default pages
+    hdr_p = sec.header.paragraphs[0]
+    hdr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    for child in list(hdr_p._p):
+        if child.tag != qn("w:pPr"):
+            hdr_p._p.remove(child)
+    if title:
+        r_hdr = hdr_p.add_run(title)
+        r_hdr.font.name = "Calibri"
+        r_hdr.font.size = Pt(8.5)
+        r_hdr.font.color.rgb = RGBColor(148, 163, 184)
+
+    # Footer: omit page field when fmt is none/gobble; emit dynamic PAGE field otherwise
+    ftr_p = sec.footer.paragraphs[0]
+    ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    for child in list(ftr_p._p):
+        if child.tag != qn("w:pPr"):
+            ftr_p._p.remove(child)
+
+    if fmt in ("none", "gobble"):
+        return
+
+    fld_page = parse_xml(
+        f'<w:fldSimple {nsdecls("w")} w:instr="PAGE">'
+        '<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>'
+        '<w:sz w:val="18"/><w:color w:val="64748B"/></w:rPr><w:t></w:t></w:r>'
+        "</w:fldSimple>"
+    )
+    ftr_p._p.append(fld_page)
+
+
 class DocxBuilder:
     """Master OpenXML Document Builder for academic dissertations and papers."""
 
@@ -260,6 +411,7 @@ class DocxBuilder:
         self._has_body_content: bool = False
         self._seen_heading: bool = False
         self._at_fresh_page: bool = True
+        self._current_page_num_fmt: Optional[str] = None
         self._bookmark_state: Dict[str, Any] = {"next_id": 1, "seen": set()}
         self._cache_tmp = tempfile.TemporaryDirectory(prefix="multiwriter_figs_")
         self._init_layout()
@@ -393,6 +545,7 @@ class DocxBuilder:
         rows: List[Any],
         header_row_count: Optional[int] = None,
         has_footnotes: bool = False,
+        diag_cells: Optional[Dict[Tuple[int, int], Dict[str, str]]] = None,
     ) -> None:
         """Upgrade a rendered data table to publication-grade DXA fixed widths, booktabs rules, and panel styling."""
         # 1. Prune redundant empty TableNote spacer paragraph emitted by format_docx_table when no footnotes exist
@@ -502,6 +655,22 @@ class DocxBuilder:
             body_sz_half = "19"   # 9.5 pt
             mono_sz_half = "17"   # 8.5 pt
 
+        # Collect diagonal header cell coordinates from both explicit diag_cells and 4-tuple row entries
+        eff_diag_cells: Dict[Tuple[int, int], Dict[str, str]] = dict(diag_cells or {})
+        for r_i, r_meta in enumerate(rows):
+            row_cells_seq = (
+                r_meta.get("cells", [])
+                if (isinstance(r_meta, dict) and r_meta.get("is_highlighted"))
+                else (r_meta if isinstance(r_meta, list) else [])
+            )
+            c_cur = 0
+            for c_item in row_cells_seq:
+                cspan_i = int(c_item[1]) if (isinstance(c_item, tuple) and len(c_item) >= 2) else 1
+                if isinstance(c_item, tuple) and len(c_item) >= 4 and isinstance(c_item[3], dict):
+                    if "diag_row" in c_item[3] or "diag_col" in c_item[3]:
+                        eff_diag_cells[(r_i, c_cur)] = c_item[3]
+                c_cur += max(1, cspan_i)
+
         eff_hdr_rows = max(1, int(header_row_count or 1))
         for r_idx, tr in enumerate(tr_els):
             trPr = tr.find(qn("w:trPr"))
@@ -517,11 +686,22 @@ class DocxBuilder:
             if r_idx < eff_hdr_rows and trPr.find(qn("w:tblHeader")) is None:
                 trPr.append(OxmlElement("w:tblHeader"))
 
+            c_col_cursor = 0
             for tc in tr.findall(qn("w:tc")):
                 tcPr = tc.find(qn("w:tcPr"))
                 if tcPr is None:
                     tcPr = OxmlElement("w:tcPr")
                     tc.insert(0, tcPr)
+
+                gs_el_d = tcPr.find(qn("w:gridSpan"))
+                tc_span = 1
+                if gs_el_d is not None:
+                    try:
+                        tc_span = max(1, int(gs_el_d.get(qn("w:val"), "1")))
+                    except ValueError as exc:
+                        log_suppressed(_logger, "Failed parsing gridSpan in table polish", exc)
+
+                is_diag_cell = (r_idx, c_col_cursor) in eff_diag_cells
 
                 if is_panel_row:
                     # Subtle #EDF2F7 panel banner fill with crisp #003366 bold text
@@ -563,6 +743,19 @@ class DocxBuilder:
                             )
                         )
 
+                if is_diag_cell:
+                    tc_borders = tcPr.find(qn("w:tcBorders"))
+                    if tc_borders is None:
+                        tc_borders = OxmlElement("w:tcBorders")
+                        tcPr.append(tc_borders)
+                    for old_diag in list(tc_borders.findall(qn("w:tl2br"))):
+                        tc_borders.remove(old_diag)
+                    tc_borders.append(
+                        parse_xml(
+                            f'<w:tl2br {nsdecls("w")} w:val="single" w:sz="4" w:space="0" w:color="64748B"/>'
+                        )
+                    )
+
                 for r_el in tc.iter(qn("w:r")):
                     rPr = r_el.find(qn("w:rPr"))
                     if rPr is None:
@@ -593,6 +786,8 @@ class DocxBuilder:
                             col_el = OxmlElement("w:color")
                             rPr.append(col_el)
                         col_el.set(qn("w:val"), "FFFFFF")
+
+                c_col_cursor += tc_span
 
     def cleanup(self) -> None:
         try:
@@ -646,15 +841,104 @@ class DocxBuilder:
         self.doc.add_page_break()
         self._at_fresh_page = True
 
+    def _strip_trailing_empty_pagebreak_paragraph(self) -> None:
+        """Remove a trailing empty page-break-only `<w:p>` before starting a `WD_SECTION.NEW_PAGE` section."""
+        body = self.doc.element.body
+        non_sect = [el for el in body if el.tag != qn("w:sectPr")]
+        if not non_sect or non_sect[-1].tag != qn("w:p"):
+            return
+        last_p = non_sect[-1]
+        pPr = last_p.find(qn("w:pPr"))
+        if pPr is not None and pPr.find(qn("w:sectPr")) is not None:
+            return
+        txt = "".join(t.text or "" for t in last_p.iter(qn("w:t"))).strip()
+        has_page_br = any(br.get(qn("w:type")) == "page" for br in last_p.findall(f".//{qn('w:br')}"))
+        has_other = (
+            last_p.find(f".//{qn('w:drawing')}") is not None
+            or last_p.find(f".//{qn('w:bookmarkStart')}") is not None
+        )
+        if has_page_br and not txt and not has_other:
+            body.remove(last_p)
+
+    def apply_page_numbering(
+        self,
+        fmt: Optional[Any] = None,
+        start: Optional[int] = None,
+        suppress_first_page: bool = False,
+    ) -> None:
+        """Configure per-section OOXML `<w:pgNumType>` and `<w:titlePg/>` (accepts kwargs or AST dict)."""
+        if isinstance(fmt, dict):
+            node = fmt
+            fmt = node.get("fmt")
+            start = node.get("start")
+            suppress_first_page = bool(node.get("suppress_first_page", False))
+
+        # Normalize format token preserving Roman vs roman and Alph vs alph case distinction
+        norm_fmt: Optional[str] = None
+        if fmt is not None:
+            raw_s = str(fmt).strip()
+            if raw_s in ("roman", "Roman", "arabic", "alph", "Alph", "none", "gobble"):
+                norm_fmt = "none" if raw_s == "gobble" else raw_s
+            elif raw_s.lower() == "arabic":
+                norm_fmt = "arabic"
+
+        # Case 1: Pure \thispagestyle{empty} suppression on the active section (no section break forced)
+        if suppress_first_page and norm_fmt is None and start is None:
+            sec = self.doc.sections[-1]
+            sec.different_first_page_header_footer = True
+            sec.first_page_header.is_linked_to_previous = False
+            sec.first_page_footer.is_linked_to_previous = False
+            _clear_header_or_footer_story(sec.first_page_header)
+            _clear_header_or_footer_story(sec.first_page_footer)
+            return
+
+        eff_fmt = norm_fmt if norm_fmt is not None else (self._current_page_num_fmt or "arabic")
+
+        if self._has_body_content:
+            self._strip_trailing_empty_pagebreak_paragraph()
+            sec = self.doc.add_section(WD_SECTION.NEW_PAGE)
+            apply_layout_margins_and_size(sec, layout=self.layout or None, landscape=self.is_landscape)
+        else:
+            sec = self.doc.sections[-1]
+
+        _set_section_pg_num_type(sec, eff_fmt, start)
+        _configure_section_footer_for_numbering(
+            sec,
+            self.title,
+            eff_fmt,
+            suppress_first_page=bool(suppress_first_page),
+        )
+        self._current_page_num_fmt = eff_fmt
+        self._at_fresh_page = True
+
+    def set_page_numbering(
+        self,
+        fmt: Optional[Any] = None,
+        start: Optional[int] = None,
+        suppress_first_page: bool = False,
+    ) -> None:
+        """Alias for `apply_page_numbering()`."""
+        self.apply_page_numbering(fmt=fmt, start=start, suppress_first_page=suppress_first_page)
+
     def start_landscape(self) -> None:
         if not self.is_landscape:
-            start_landscape_section(self.doc, self.title, layout=self.layout or None)
+            sec = start_landscape_section(self.doc, self.title, layout=self.layout or None)
+            if self._current_page_num_fmt is not None:
+                _set_section_pg_num_type(sec, self._current_page_num_fmt, None)
+                _configure_section_footer_for_numbering(
+                    sec, self.title, self._current_page_num_fmt, suppress_first_page=False
+                )
             self.is_landscape = True
             self._at_fresh_page = True
 
     def end_landscape(self) -> None:
         if self.is_landscape:
-            end_landscape_section(self.doc, self.title, layout=self.layout or None)
+            sec = end_landscape_section(self.doc, self.title, layout=self.layout or None)
+            if self._current_page_num_fmt is not None:
+                _set_section_pg_num_type(sec, self._current_page_num_fmt, None)
+                _configure_section_footer_for_numbering(
+                    sec, self.title, self._current_page_num_fmt, suppress_first_page=False
+                )
             self.is_landscape = False
             self._at_fresh_page = True
 
@@ -1168,6 +1452,41 @@ class DocxBuilder:
                 nameref_map=nameref_map,
             )
 
+    def _attach_table_tc_marker(
+        self,
+        tbl,
+        tab_num: Optional[str],
+        short_caption: Optional[str],
+        fallback_caption: Optional[str],
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Append a hidden Word `TC "Table X.Y: Short Title" \\f T \\l 1` field to the table's caption paragraph."""
+        if not tab_num:
+            return
+        cap_src = short_caption if (short_caption and short_caption.strip()) else fallback_caption
+        if not cap_src:
+            return
+        clean_short = clean_plain_text(cap_src, bib_db, None, label_map, nameref_map)
+        if not clean_short:
+            return
+        body = self.doc.element.body
+        tbl_el = tbl._tbl
+        children = list(body)
+        try:
+            t_idx = children.index(tbl_el)
+        except ValueError:
+            return
+        if t_idx <= 0:
+            return
+        prev_el = children[t_idx - 1]
+        if prev_el.tag != qn("w:p"):
+            return
+        from docx.text.paragraph import Paragraph
+        p_cap = Paragraph(prev_el, self.doc)
+        _append_tc_field(p_cap, f"Table {tab_num}: {clean_short}", "T", level=1)
+
     def add_table(
         self,
         caption: Optional[str],
@@ -1182,6 +1501,8 @@ class DocxBuilder:
         force_landscape: bool = False,
         labels: Optional[List[str]] = None,
         header_row_count: Optional[int] = None,
+        diag_cells: Optional[Dict[Tuple[int, int], Dict[str, str]]] = None,
+        short_caption: Optional[str] = None,
     ) -> None:
         """Add a styled OpenXML table, auto-rotating to landscape when wide (>= 6 cols)."""
         if not rows:
@@ -1226,6 +1547,16 @@ class DocxBuilder:
                     rows=rows,
                     header_row_count=header_row_count,
                     has_footnotes=bool(footnotes),
+                    diag_cells=diag_cells,
+                )
+                self._attach_table_tc_marker(
+                    self.doc.tables[-1],
+                    tab_num=tab_num,
+                    short_caption=short_caption,
+                    fallback_caption=raw_caption or caption,
+                    bib_db=bib_db,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
                 )
             self.end_landscape()
         else:
@@ -1254,6 +1585,16 @@ class DocxBuilder:
                     rows=rows,
                     header_row_count=header_row_count,
                     has_footnotes=bool(footnotes),
+                    diag_cells=diag_cells,
+                )
+                self._attach_table_tc_marker(
+                    self.doc.tables[-1],
+                    tab_num=tab_num,
+                    short_caption=short_caption,
+                    fallback_caption=raw_caption or caption,
+                    bib_db=bib_db,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
                 )
         self._has_body_content = True
         self._at_fresh_page = False
@@ -1839,6 +2180,7 @@ class DocxBuilder:
         keep_with_next: bool = False,
         seq_label: Optional[str] = None,
         seq_num: Optional[str] = None,
+        short_caption: Optional[str] = None,
     ) -> None:
         p_cap = self.doc.add_paragraph(style="Caption")
         p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1883,6 +2225,12 @@ class DocxBuilder:
             nameref_map=nameref_map,
         )
         self._apply_runs(p_cap, runs, font_name="Calibri", font_size_pt=9.5, mono_size_pt=9.0, color_rgb=(71, 85, 105))
+        if eff_seq_label in ("Figure", "Table") and eff_seq_num:
+            short_src = short_caption if (short_caption and short_caption.strip()) else cap_source
+            short_txt = clean_plain_text(short_src, bib_db, None, label_map, nameref_map)
+            if short_txt:
+                tc_list_id = "F" if eff_seq_label == "Figure" else "T"
+                _append_tc_field(p_cap, f"{eff_seq_label} {eff_seq_num}: {short_txt}", tc_list_id, level=1)
         if labels:
             add_bookmarks_to_paragraph(p_cap, labels, self._bookmark_state)
         self._has_body_content = True
@@ -1901,6 +2249,7 @@ class DocxBuilder:
         width_override_in: Optional[float] = None,
         labels: Optional[List[str]] = None,
         caption_prefix_override: Optional[str] = None,
+        short_caption: Optional[str] = None,
     ) -> None:
         """Add an image with aspect-safe bounds, keep_with_next, widow_control, bookmarks, and styled caption."""
         cap_source = raw_caption if raw_caption is not None else caption
@@ -1916,6 +2265,7 @@ class DocxBuilder:
                     label_map=label_map,
                     nameref_map=nameref_map,
                     labels=labels,
+                    short_caption=short_caption,
                 )
             elif labels:
                 p_bm = self.doc.add_paragraph(style="Caption")
@@ -1949,6 +2299,7 @@ class DocxBuilder:
                 label_map=label_map,
                 nameref_map=nameref_map,
                 labels=labels,
+                short_caption=short_caption,
             )
         elif labels:
             add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
@@ -1962,16 +2313,19 @@ class DocxBuilder:
         label_map: Optional[Dict[str, str]] = None,
         nameref_map: Optional[Dict[str, str]] = None,
         labels: Optional[List[str]] = None,
+        short_caption: Optional[str] = None,
     ) -> Optional[str]:
         """Render an inline `TikzBlock` (or raw TikZ code) to a 300-DPI PNG and embed cleanly into Word."""
         if isinstance(tikz_block, TikzBlock):
             code = tikz_block.code
             raw_cap = tikz_block.raw_caption or tikz_block.caption
+            raw_short_cap = short_caption or tikz_block.raw_short_caption or tikz_block.short_caption or None
             eff_labels = list(labels) if labels is not None else list(tikz_block.labels)
             is_land = bool(tikz_block.is_landscape)
         else:
             code = str(tikz_block or "")
             raw_cap = ""
+            raw_short_cap = short_caption
             eff_labels = list(labels or [])
             is_land = False
 
@@ -2001,6 +2355,7 @@ class DocxBuilder:
             label_map=label_map,
             nameref_map=nameref_map,
             labels=eff_labels,
+            short_caption=raw_short_cap,
         )
 
         if opened_land:
@@ -2019,6 +2374,7 @@ class DocxBuilder:
     ) -> None:
         """Parse and embed a LaTeX `figure` / `sidewaysfigure` block (with full subfigure & TikZ isolation)."""
         raw_cap = extract_latex_caption(figure_block)
+        raw_short_cap = extract_latex_short_caption(figure_block) or None
         subfigs = extract_subfigures(figure_block)
         is_sideways = "sidewaysfigure" in figure_block
 
@@ -2054,6 +2410,7 @@ class DocxBuilder:
                     label_map=label_map,
                     nameref_map=nameref_map,
                     labels=labels,
+                    short_caption=raw_short_cap,
                 )
             elif labels:
                 p_bm = self.doc.add_paragraph(style="Caption")
@@ -2071,6 +2428,7 @@ class DocxBuilder:
                     env=tm.group(1),
                     code=tm.group(0),
                     raw_caption=raw_cap if is_last else "",
+                    raw_short_caption=(raw_short_cap or "") if is_last else "",
                     labels=list(labels or []) if is_last else [],
                     is_landscape=False,
                 )
@@ -2082,6 +2440,7 @@ class DocxBuilder:
                     label_map=label_map,
                     nameref_map=nameref_map,
                     labels=labels if is_last else None,
+                    short_caption=raw_short_cap if is_last else None,
                 )
             if opened_land:
                 self.end_landscape()
@@ -2101,6 +2460,7 @@ class DocxBuilder:
                         label_map=label_map,
                         nameref_map=nameref_map,
                         labels=labels,
+                        short_caption=raw_short_cap,
                     )
             elif raw_cap:
                 self.add_image(
@@ -2112,6 +2472,7 @@ class DocxBuilder:
                     label_map=label_map,
                     nameref_map=nameref_map,
                     labels=labels,
+                    short_caption=raw_short_cap,
                 )
             if opened_land:
                 self.end_landscape()
@@ -2132,6 +2493,7 @@ class DocxBuilder:
                 label_map=label_map,
                 nameref_map=nameref_map,
                 labels=labels if is_last else None,
+                short_caption=raw_short_cap if show_cap else None,
             )
 
         for idx, tm in enumerate(tikz_matches):
@@ -2140,6 +2502,7 @@ class DocxBuilder:
                 env=tm.group(1),
                 code=tm.group(0),
                 raw_caption=raw_cap if is_last else "",
+                raw_short_caption=(raw_short_cap or "") if is_last else "",
                 labels=list(labels or []) if is_last else [],
                 is_landscape=False,
             )
@@ -2151,6 +2514,7 @@ class DocxBuilder:
                 label_map=label_map,
                 nameref_map=nameref_map,
                 labels=labels if is_last else None,
+                short_caption=raw_short_cap if is_last else None,
             )
 
         if opened_land:
@@ -2165,6 +2529,12 @@ class DocxBuilder:
         nameref_map: Optional[Dict[str, str]] = None,
     ) -> None:
         """Render a LaTeX `\\begin{titlepage}...\\end{titlepage}` block cleanly on page 1."""
+        # Always suppress running header/footer on the title page via ISO/IEC 29500 <w:titlePg/>
+        cur_sec = self.doc.sections[-1]
+        cur_sec.different_first_page_header_footer = True
+        _clear_header_or_footer_story(cur_sec.first_page_header)
+        _clear_header_or_footer_story(cur_sec.first_page_footer)
+
         body = re.sub(r"^\s*\\begin\{titlepage\}", "", titlepage_block)
         body = re.sub(r"\\end\{titlepage\}\s*$", "", body)
         body = re.sub(r"\\begin\{center\}|\\end\{center\}", "", body)
@@ -2251,24 +2621,35 @@ class DocxBuilder:
     def add_toc_section(
         self,
         title: str,
-        entries: List[Dict[str, str]],
+        entries: List[Dict[str, Any]],
         field_instr: Optional[str] = None,
     ) -> None:
-        """Render Table of Contents / List of Figures / List of Tables with real Word TOC fields."""
+        """Render Table of Contents / List of Figures / List of Tables with dot-leader tabs and Word fields."""
         self.add_heading(title, level=1)
         enable_update_fields_on_open(self.doc)
 
+        tl = title.lower()
+        is_lof = "figure" in tl
+        is_lot = ("table" in tl) and ("content" not in tl)
+
         if field_instr is None:
-            tl = title.lower()
-            if "figure" in tl:
-                field_instr = 'TOC \\h \\z \\c "Figure"'
-            elif "table" in tl and "content" not in tl:
-                field_instr = 'TOC \\h \\z \\c "Table"'
+            if is_lof:
+                if entries and all(ent.get("use_tc_field") is False for ent in entries):
+                    field_instr = 'TOC \\h \\z \\c "Figure"'
+                else:
+                    field_instr = 'TOC \\h \\z \\f F'
+            elif is_lot:
+                if entries and all(ent.get("use_tc_field") is False for ent in entries):
+                    field_instr = 'TOC \\h \\z \\c "Table"'
+                else:
+                    field_instr = 'TOC \\h \\z \\f T'
             else:
                 field_instr = 'TOC \\o "1-3" \\h \\z \\u'
 
         if not entries:
             p = self.doc.add_paragraph(style="TOCEntry")
+            pPr = p._p.get_or_add_pPr()
+            pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
             _append_fld_char(p, "begin", dirty=True)
             _append_instr_text(p, field_instr)
             _append_fld_char(p, "separate")
@@ -2281,29 +2662,92 @@ class DocxBuilder:
             self.add_page_break()
             return
 
+        printable_width_dxa = self._available_content_width_dxa()
         last_p = None
         for idx, ent in enumerate(entries):
             p = self.doc.add_paragraph(style="TOCEntry")
+            pPr = p._p.get_or_add_pPr()
+            if pPr.find(qn("w:widowControl")) is None:
+                pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+            # Genuine right-aligned dot-leader tab stop at printable page width
+            pPr.append(
+                parse_xml(
+                    f'<w:tabs {nsdecls("w")}>'
+                    f'<w:tab w:val="right" w:leader="dot" w:pos="{printable_width_dxa}"/>'
+                    f"</w:tabs>"
+                )
+            )
+
             if idx == 0:
-                _append_fld_char(p, "begin", dirty=True)
+                # dirty=False preserves crisp pre-populated short-caption dot-leader entries immediately on open
+                _append_fld_char(p, "begin", dirty=False)
                 _append_instr_text(p, field_instr)
                 _append_fld_char(p, "separate")
+
             lvl = int(ent.get("level", "1")) if ent.get("level") else 1
-            if lvl > 1:
-                p.paragraph_format.left_indent = Inches(0.22 * (lvl - 1))
-            num = ent.get("number", "")
-            txt = ent.get("title") or ent.get("caption") or ""
+            num = str(ent.get("number") or "").strip()
+            txt = str(ent.get("short_caption") or ent.get("title") or ent.get("caption") or "").strip()
+            page_str = str(ent.get("page") or "").strip()
+
+            p.paragraph_format.right_indent = Inches(0.55)
+            is_float_list = is_lof or is_lot or num.startswith(("Figure ", "Table "))
+            if is_float_list:
+                p.paragraph_format.left_indent = Inches(0.85)
+                p.paragraph_format.first_line_indent = Inches(-0.85)
+                p.paragraph_format.space_before = Pt(3)
+                p.paragraph_format.space_after = Pt(2)
+                entry_pt = 9.5
+                txt_bold = False
+                txt_color = RGBColor(31, 41, 55)
+            elif lvl <= 1:
+                p.paragraph_format.left_indent = Inches(0.30)
+                p.paragraph_format.first_line_indent = Inches(-0.30)
+                p.paragraph_format.space_before = Pt(6)
+                p.paragraph_format.space_after = Pt(2)
+                entry_pt = 10.0
+                txt_bold = True
+                txt_color = RGBColor(30, 58, 138)
+            elif lvl == 2:
+                p.paragraph_format.left_indent = Inches(0.47)
+                p.paragraph_format.first_line_indent = Inches(-0.25)
+                p.paragraph_format.space_before = Pt(2)
+                p.paragraph_format.space_after = Pt(1.5)
+                entry_pt = 10.0
+                txt_bold = False
+                txt_color = RGBColor(31, 41, 55)
+            else:
+                extra_indent = 0.22 * (lvl - 1)
+                p.paragraph_format.left_indent = Inches(extra_indent + 0.25)
+                p.paragraph_format.first_line_indent = Inches(-0.25)
+                p.paragraph_format.space_before = Pt(1)
+                p.paragraph_format.space_after = Pt(1)
+                entry_pt = 9.5
+                txt_bold = False
+                txt_color = RGBColor(51, 65, 85)
+
             if num:
                 rn = p.add_run(f"{num}   ")
-                rn.bold = (lvl == 1)
+                rn.bold = True if (is_float_list or lvl <= 1) else False
                 rn.font.name = "Calibri"
-                rn.font.size = Pt(10.0)
+                rn.font.size = Pt(entry_pt)
                 rn.font.color.rgb = RGBColor(30, 58, 138)
+
             rt = p.add_run(txt)
-            rt.bold = (lvl == 1)
+            rt.bold = txt_bold
             rt.font.name = "Calibri"
-            rt.font.size = Pt(10.0)
-            rt.font.color.rgb = RGBColor(31, 41, 55)
+            rt.font.size = Pt(entry_pt)
+            rt.font.color.rgb = txt_color
+
+            if page_str:
+                r_tab = p.add_run("\t")
+                r_tab.font.name = "Calibri"
+                r_tab.font.size = Pt(entry_pt)
+                r_pg = p.add_run(page_str)
+                r_pg.bold = (lvl <= 1 and not is_float_list)
+                r_pg.font.name = "Calibri"
+                r_pg.font.size = Pt(entry_pt)
+                r_pg.font.color.rgb = RGBColor(30, 58, 138) if (lvl <= 1 and not is_float_list) else RGBColor(71, 85, 105)
+
             last_p = p
 
         if last_p is not None:

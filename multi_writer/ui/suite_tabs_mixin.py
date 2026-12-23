@@ -1,11 +1,11 @@
 """
-Multi-Writer — Suite Tabs Mixin (Slide/Notebook/SQL/Scrivener + Wave H Collab, LAN Sync, i18n & Accessibility)
+Multi-Writer — Suite Tabs Mixin (Slide/Notebook/SQL/Scrivener + Wave H/J Shell Wiring)
 ======================================================================
 Module:       multi_writer.ui.suite_tabs_mixin
 Layer:        Desktop UI
 License:      MIT (Commercial-Safe, Clean-Room Open Source)
 Dependencies: Python stdlib (os, re); multi_writer.core.logging_utils;
-              multi_writer.ui.{headless_qt,theme}; lazy Wave F/G/H modules
+              multi_writer.ui.{headless_qt,theme}; lazy Wave F/G/H/J modules
 
 Purpose:
     Keeps `multi_writer/ui/main_window.py` strictly modular (< 4,500 LOC) by
@@ -13,9 +13,12 @@ Purpose:
     SQL Studio shortcut wiring, Scrivener (`.scriv`) import/export, Wave H
     Local Git Collaboration Panel, Encrypted LAN Peer Sync controls, JSON
     i18n/RTL language switching, Qt Accessibility audit/metadata pass,
-    active-document sync hooks, 3-theme propagation (Light / Dark / Book Sepia),
-    Command Palette entries, menu bar actions, quick export helpers, and
-    clean shutdown cleanup in a dedicated mixin.
+    Wave J Tools/Insert menu & Command Palette wiring (Complex Table Builder,
+    SVG Figure Annotator, PDF/A-2b & Print Preflight, Insert Page Numbering
+    Break, Encrypted Vault Lock/Unlock, Privacy & Secret Pre-Flight Scan,
+    Read Aloud Offline TTS, and Local Plugin Manager), active-document sync
+    hooks, 3-theme propagation (Light / Dark / Book Sepia), quick export
+    helpers, and clean shutdown cleanup in a dedicated mixin.
 
 Key Invariants & Design Notes:
     - Uses defensive lazy imports with structured logging (`log_suppressed`) so
@@ -38,6 +41,7 @@ from ..core.logging_utils import get_logger, log_suppressed
 from .headless_qt import (
     QAction,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -45,10 +49,14 @@ from .headless_qt import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
+    Qt,
     _HeadlessStubWidget,
 )
 from .theme import get_theme_tokens
@@ -323,6 +331,486 @@ class _LanguageSwitcherDialog(QDialog):
             self.selected_locale = str(code)
             self._host_window.switch_ui_language(self.selected_locale)
         self.accept()
+
+
+class _PageNumberingBreakDialog(QDialog):
+    """Dialog for inserting per-section page numbering breaks (Roman/Arabic/Letter/Unnumbered)."""
+
+    _FORMATS = (
+        ("Lowercase Roman (i, ii, iii...)", "roman"),
+        ("Uppercase Roman (I, II, III...)", "Roman"),
+        ("Arabic Decimal (1, 2, 3...)", "arabic"),
+        ("Lowercase Letters (a, b, c...)", "alph"),
+        ("Uppercase Letters (A, B, C...)", "Alph"),
+        ("No Page Number (none / gobble)", "none"),
+    )
+
+    def __init__(self, host_window: Any, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self.inserted_snippet: str = ""
+        self.setObjectName("PageNumberingBreakDialog")
+        self.setWindowTitle("Insert Page Numbering Break")
+        self.resize(440, 220)
+
+        root = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.fmt_combo = QComboBox(self)
+        self.fmt_combo.setObjectName("PageNumFormatCombo")
+        self.fmt_combo.setToolTip("Select page number format for the new document section")
+        for label, code in self._FORMATS:
+            self.fmt_combo.addItem(label, code)
+        self.fmt_combo.setCurrentIndex(2)  # arabic default
+
+        self.start_spin = QSpinBox(self)
+        self.start_spin.setObjectName("PageNumStartSpin")
+        self.start_spin.setRange(1, 9999)
+        self.start_spin.setValue(1)
+        self.start_spin.setToolTip("Starting page number for this section")
+
+        self.chk_titlepage = QCheckBox("Unnumbered Title / First Page (suppress page number)", self)
+        self.chk_titlepage.setObjectName("PageNumTitlePageCheck")
+        self.chk_titlepage.setToolTip("Insert an unnumbered title-page directive instead of a numbered break")
+
+        form.addRow("Numbering Format:", self.fmt_combo)
+        form.addRow("Restart At Page:", self.start_spin)
+        root.addLayout(form)
+        root.addWidget(self.chk_titlepage)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.btn_insert = QPushButton("Insert Break", self)
+        self.btn_insert.setObjectName("PageNumInsertBtn")
+        self.btn_insert.clicked.connect(self._on_insert)
+        self.btn_cancel = QPushButton("Cancel", self)
+        self.btn_cancel.setObjectName("PageNumCancelBtn")
+        self.btn_cancel.clicked.connect(lambda _c=False: self.reject())
+        btn_row.addWidget(self.btn_insert)
+        btn_row.addWidget(self.btn_cancel)
+        root.addLayout(btn_row)
+
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _PageNumberingBreakDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#PageNumberingBreakDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QComboBox, QSpinBox {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 4px 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def _on_insert(self, _checked: bool = False) -> None:
+        fmt = str(self.fmt_combo.currentData() or "arabic")
+        start = int(self.start_spin.value())
+        suppress = bool(self.chk_titlepage.isChecked())
+        self.inserted_snippet = self._host_window.insert_page_numbering_break(
+            fmt=fmt,
+            start=start,
+            suppress_first_page=suppress,
+        )
+        self.accept()
+
+
+class _EncryptedVaultDialog(QDialog):
+    """Offline AES-256-GCM / Encrypt-then-MAC Project Vault Lock/Unlock dialog."""
+
+    def __init__(self, host_window: Any, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self.last_result: Optional[Dict[str, Any]] = None
+        self.setObjectName("EncryptedVaultDialog")
+        self.setWindowTitle("Encrypted Project Vault (Lock / Unlock)")
+        self.resize(480, 240)
+
+        root = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.passphrase_edit = QLineEdit(self)
+        self.passphrase_edit.setObjectName("VaultPassphraseEdit")
+        self.passphrase_edit.setPlaceholderText("Strong vault passphrase (PBKDF2 600k + AEAD)")
+        self.passphrase_edit.setToolTip("Passphrase used to encrypt or decrypt the portable .mwvault archive")
+        if hasattr(self.passphrase_edit, "setEchoMode"):
+            self.passphrase_edit.setEchoMode(QLineEdit.EchoMode.Password)
+
+        form.addRow("Vault Passphrase:", self.passphrase_edit)
+        root.addLayout(form)
+
+        self.lbl_status = QLabel("Ready to lock active project or unlock a .mwvault archive offline.", self)
+        self.lbl_status.setObjectName("VaultStatusLabel")
+        root.addWidget(self.lbl_status)
+
+        btn_row = QHBoxLayout()
+        self.btn_lock = QPushButton("Lock Project (.mwvault)...", self)
+        self.btn_lock.setObjectName("VaultLockBtn")
+        self.btn_lock.clicked.connect(self._on_lock_project)
+
+        self.btn_unlock = QPushButton("Unlock Vault (.mwvault)...", self)
+        self.btn_unlock.setObjectName("VaultUnlockBtn")
+        self.btn_unlock.clicked.connect(self._on_unlock_vault)
+
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.setObjectName("VaultCloseBtn")
+        self.btn_close.clicked.connect(lambda _c=False: self.accept())
+
+        btn_row.addWidget(self.btn_lock)
+        btn_row.addWidget(self.btn_unlock)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_close)
+        root.addLayout(btn_row)
+
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _EncryptedVaultDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#EncryptedVaultDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QLineEdit {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 4px 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def _on_lock_project(self, _checked: bool = False) -> None:
+        passphrase = self.passphrase_edit.text()
+        if not passphrase:
+            QMessageBox.warning(self, "Encrypted Vault", "Enter a non-empty passphrase before locking.")
+            return
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Encrypted Project Vault",
+            self._host_window._default_suite_export_path(".mwvault"),
+            "Multi-Writer Vault (*.mwvault);;All Files (*)",
+        )
+        if not out_path:
+            return
+        if not str(out_path).lower().endswith(".mwvault"):
+            out_path = f"{out_path}.mwvault"
+        try:
+            res = self._host_window.lock_project_to_vault(out_path, passphrase)
+            self.last_result = res
+            self.lbl_status.setText(
+                f"Locked {res.get('file_count', 0)} files ({res.get('cipher', 'aead')}) -> {os.path.basename(out_path)}"
+            )
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed locking project to vault {out_path!r}", exc)
+            QMessageBox.critical(self, "Vault Lock Error", str(exc))
+
+    def _on_unlock_vault(self, _checked: bool = False) -> None:
+        passphrase = self.passphrase_edit.text()
+        if not passphrase:
+            QMessageBox.warning(self, "Encrypted Vault", "Enter the vault passphrase before unlocking.")
+            return
+        vault_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Encrypted Project Vault",
+            "",
+            "Multi-Writer Vault (*.mwvault);;All Files (*)",
+        )
+        if not vault_path:
+            return
+        dest_dir = QFileDialog.getExistingDirectory(self, "Select Destination Directory for Decrypted Vault")
+        if not dest_dir:
+            return
+        try:
+            res = self._host_window.unlock_vault_to_directory(vault_path, dest_dir, passphrase)
+            self.last_result = res
+            self.lbl_status.setText(f"Unlocked {res.get('file_count', 0)} files into {dest_dir}")
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed unlocking vault {vault_path!r}", exc)
+            QMessageBox.critical(self, "Vault Unlock Error", str(exc))
+
+
+class _PdfaPreflightDialog(QDialog):
+    """Offline Archival PDF/A-2b Conversion, Visual PDF Preflight & Paperback Cover Calculator."""
+
+    def __init__(self, host_window: Any, pdf_path: Optional[str] = None, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self.setObjectName("PdfaPreflightDialog")
+        self.setWindowTitle("PDF/A-2b Archival & Print-Shop Preflight")
+        self.resize(580, 420)
+
+        root = QVBoxLayout(self)
+        form = QFormLayout()
+
+        pdf_row = QHBoxLayout()
+        self.pdf_edit = QLineEdit(self)
+        self.pdf_edit.setObjectName("PreflightPdfPathEdit")
+        self.pdf_edit.setText(str(pdf_path or ""))
+        self.pdf_edit.setPlaceholderText("Path to compiled manuscript PDF...")
+        self.btn_browse = QPushButton("Browse...", self)
+        self.btn_browse.setObjectName("PreflightBrowseBtn")
+        self.btn_browse.clicked.connect(self._on_browse_pdf)
+        pdf_row.addWidget(self.pdf_edit, 1)
+        pdf_row.addWidget(self.btn_browse)
+
+        self.pages_spin = QSpinBox(self)
+        self.pages_spin.setObjectName("PreflightPageCountSpin")
+        self.pages_spin.setRange(24, 1200)
+        self.pages_spin.setValue(240)
+        self.pages_spin.setToolTip("Paperback page count for KDP / IngramSpark spine width calculation")
+
+        self.stock_combo = QComboBox(self)
+        self.stock_combo.setObjectName("PreflightPaperStockCombo")
+        self.stock_combo.setToolTip("Paperback paper stock thickness profile")
+        for label, key in (
+            ("White Paper (0.002252 in/page)", "white"),
+            ("Cream Paper (0.002500 in/page)", "cream"),
+            ("Premium Color (0.002347 in/page)", "color"),
+            ("Standard Color (0.002252 in/page)", "standard_color"),
+        ):
+            self.stock_combo.addItem(label, key)
+
+        form.addRow("Target PDF:", pdf_row)
+        form.addRow("Paperback Pages:", self.pages_spin)
+        form.addRow("Paper Stock:", self.stock_combo)
+        root.addLayout(form)
+
+        action_row = QHBoxLayout()
+        self.btn_run_preflight = QPushButton("Run Visual Preflight", self)
+        self.btn_run_preflight.setObjectName("PreflightRunAuditBtn")
+        self.btn_run_preflight.clicked.connect(self._on_run_preflight)
+
+        self.btn_convert_pdfa = QPushButton("Convert to PDF/A-2b...", self)
+        self.btn_convert_pdfa.setObjectName("PreflightConvertPdfaBtn")
+        self.btn_convert_pdfa.clicked.connect(self._on_convert_pdfa)
+
+        self.btn_calc_spine = QPushButton("Calculate Cover Spine", self)
+        self.btn_calc_spine.setObjectName("PreflightCalcSpineBtn")
+        self.btn_calc_spine.clicked.connect(self._on_calc_spine)
+
+        action_row.addWidget(self.btn_run_preflight)
+        action_row.addWidget(self.btn_convert_pdfa)
+        action_row.addWidget(self.btn_calc_spine)
+        root.addLayout(action_row)
+
+        self.output_view = QPlainTextEdit(self)
+        self.output_view.setObjectName("PreflightOutputView")
+        self.output_view.setReadOnly(True)
+        self.output_view.setPlaceholderText("Preflight audit results, PDF/A-2b status, and cover specs appear here.")
+        root.addWidget(self.output_view, 1)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch(1)
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.setObjectName("PreflightCloseBtn")
+        self.btn_close.clicked.connect(lambda _c=False: self.accept())
+        close_row.addWidget(self.btn_close)
+        root.addLayout(close_row)
+
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _PdfaPreflightDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#PdfaPreflightDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 4px 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def _on_browse_pdf(self, _checked: bool = False) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select PDF Document", "", "PDF Files (*.pdf);;All Files (*)")
+        if path:
+            self.pdf_edit.setText(path)
+
+    def _on_run_preflight(self, _checked: bool = False) -> None:
+        pdf_path = self.pdf_edit.text().strip()
+        if not pdf_path:
+            self.output_view.setPlainText("Select a PDF file first.")
+            return
+        try:
+            from ..export.pdfa_preflight import run_pdf_visual_preflight
+
+            res = run_pdf_visual_preflight(pdf_path)
+            lines = [f"Visual Preflight Status: {res.get('status', 'UNKNOWN')}"]
+            for finding in res.get("findings", []):
+                lines.append(f"  - {finding}")
+            self.output_view.setPlainText("\n".join(lines))
+        except Exception as exc:
+            log_suppressed(_logger, "PDF visual preflight failed", exc)
+            self.output_view.setPlainText(f"PDF preflight error: {exc}")
+
+    def _on_convert_pdfa(self, _checked: bool = False) -> None:
+        in_pdf = self.pdf_edit.text().strip()
+        if not in_pdf:
+            self.output_view.setPlainText("Select an input PDF file first.")
+            return
+        out_pdf, _ = QFileDialog.getSaveFileName(
+            self, "Save Archival PDF/A-2b", in_pdf.replace(".pdf", "_pdfa2b.pdf"), "PDF Files (*.pdf)"
+        )
+        if not out_pdf:
+            return
+        try:
+            from ..export.pdfa_preflight import convert_to_pdfa2b
+
+            res = convert_to_pdfa2b(in_pdf, out_pdf)
+            if res.get("ok"):
+                self.output_view.setPlainText(
+                    f"Converted cleanly to PDF/A-2b:\n{res.get('output_pdf')} ({res.get('size_bytes', 0)} bytes)"
+                )
+            else:
+                self.output_view.setPlainText(f"PDF/A-2b conversion unavailable: {res.get('error')}")
+        except Exception as exc:
+            log_suppressed(_logger, "PDF/A-2b conversion failed", exc)
+            self.output_view.setPlainText(f"PDF/A-2b conversion error: {exc}")
+
+    def _on_calc_spine(self, _checked: bool = False) -> None:
+        try:
+            from ..export.pdfa_preflight import calculate_paperback_cover_specs
+
+            specs = calculate_paperback_cover_specs(
+                page_count=int(self.pages_spin.value()),
+                paper_stock=str(self.stock_combo.currentData() or "white"),
+            )
+            self.output_view.setPlainText(
+                f"Spine Width: {specs.get('spine_width_in', 0):.4f} in ({specs.get('spine_width_mm', 0):.2f} mm)\n"
+                f"Full Cover (incl. bleed): {specs.get('full_cover_width_in', 0):.4f} x "
+                f"{specs.get('full_cover_height_in', 0):.4f} in\n"
+                f"Spine Text Allowed (>= 79 pages): {specs.get('spine_text_allowed')}"
+            )
+        except Exception as exc:
+            log_suppressed(_logger, "Paperback spine calculation failed", exc)
+            self.output_view.setPlainText(f"Cover spec error: {exc}")
+
+
+class _PluginManagerDialog(QDialog):
+    """Offline Local Plugin Manager with Strict SHA-256 Trust Gate controls."""
+
+    def __init__(self, host_window: Any, parent: Any = None) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self._descriptors: List[Any] = []
+        self.setObjectName("PluginManagerDialog")
+        self.setWindowTitle("Local Plugin Manager (Strict SHA-256 Trust Gate)")
+        self.resize(580, 380)
+
+        root = QVBoxLayout(self)
+        self.lbl_info = QLabel(
+            "Project-local plugins are NEVER auto-executed until explicitly trusted by SHA-256.",
+            self,
+        )
+        self.lbl_info.setObjectName("PluginInfoLabel")
+        root.addWidget(self.lbl_info)
+
+        self.plugin_list = QListWidget(self)
+        self.plugin_list.setObjectName("PluginDiscoveredList")
+        self.plugin_list.setToolTip("Discovered local user and project plugins with trust status")
+        root.addWidget(self.plugin_list, 1)
+
+        btn_row = QHBoxLayout()
+        self.btn_refresh = QPushButton("Discover", self)
+        self.btn_refresh.setObjectName("PluginDiscoverBtn")
+        self.btn_refresh.clicked.connect(lambda _c=False: self.refresh_plugins())
+
+        self.btn_trust = QPushButton("Trust Selected (Pin SHA-256)", self)
+        self.btn_trust.setObjectName("PluginTrustBtn")
+        self.btn_trust.clicked.connect(self._on_trust_selected)
+
+        self.btn_revoke = QPushButton("Revoke Trust", self)
+        self.btn_revoke.setObjectName("PluginRevokeBtn")
+        self.btn_revoke.clicked.connect(self._on_revoke_selected)
+
+        self.btn_load = QPushButton("Load Trusted", self)
+        self.btn_load.setObjectName("PluginLoadTrustedBtn")
+        self.btn_load.clicked.connect(self._on_load_trusted)
+
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.setObjectName("PluginCloseBtn")
+        self.btn_close.clicked.connect(lambda _c=False: self.accept())
+
+        btn_row.addWidget(self.btn_refresh)
+        btn_row.addWidget(self.btn_trust)
+        btn_row.addWidget(self.btn_revoke)
+        btn_row.addWidget(self.btn_load)
+        btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_close)
+        root.addLayout(btn_row)
+
+        self.refresh_plugins()
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _PluginManagerDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#PluginManagerDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QListWidget {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def refresh_plugins(self) -> List[Any]:
+        pm = self._host_window.get_plugin_manager()
+        self._descriptors = pm.discover_plugins()
+        self.plugin_list.clear()
+        for desc in self._descriptors:
+            state = "TRUSTED" if desc.trusted else ("TAMPERED" if desc.tampered else "UNTRUSTED")
+            caps = ",".join(desc.capabilities)
+            item = QListWidgetItem(
+                f"[{state}] {desc.id} v{desc.version} ({desc.scope}) — {caps} [sha256:{desc.sha256[:12]}]"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, desc.id)
+            self.plugin_list.addItem(item)
+        return self._descriptors
+
+    def _selected_descriptor(self) -> Any:
+        row = self.plugin_list.currentRow()
+        if 0 <= row < len(self._descriptors):
+            return self._descriptors[row]
+        return None
+
+    def _on_trust_selected(self, _checked: bool = False) -> None:
+        desc = self._selected_descriptor()
+        if desc is None:
+            return
+        pm = self._host_window.get_plugin_manager()
+        pm.trust_plugin(desc.id, desc.sha256)
+        self.refresh_plugins()
+
+    def _on_revoke_selected(self, _checked: bool = False) -> None:
+        desc = self._selected_descriptor()
+        if desc is None:
+            return
+        pm = self._host_window.get_plugin_manager()
+        pm.revoke_trust(desc.id)
+        self.refresh_plugins()
+
+    def _on_load_trusted(self, _checked: bool = False) -> None:
+        pm = self._host_window.get_plugin_manager()
+        summary = pm.load_all_trusted()
+        self.lbl_info.setText(
+            f"Loaded {len(summary['loaded'])} trusted plugin(s); blocked {len(summary['blocked'])}."
+        )
+        self.refresh_plugins()
 
 
 class SuiteTabsMixin:
@@ -664,13 +1152,14 @@ class SuiteTabsMixin:
                 log_suppressed(_logger, "Failed shutting down SlideDeckStudioTab", exc)
 
         self.stop_lan_sync_server()
+        self.stop_read_aloud_tts()
 
     # ------------------------------------------------------------------
     # Command Palette & Menu Bar Actions
     # ------------------------------------------------------------------
 
     def _build_suite_command_palette_entries(self) -> List[Dict[str, Any]]:
-        """Return Wave F Command Palette commands for Slides, Notebook, SQL & direct exports."""
+        """Return Wave F/G/H/J Command Palette commands for studios, security, accessibility & plugins."""
         return [
             {
                 "id": "ws:slides",
@@ -767,6 +1256,70 @@ class SuiteTabsMixin:
                 "shortcut": "",
                 "keywords": "accessibility a11y screen reader labels keyboard audit wcag",
                 "callback": lambda: self.run_accessibility_audit(),
+            },
+            {
+                "id": "insert:page_numbering",
+                "category": "Insert",
+                "label": "Insert Page Numbering Break",
+                "shortcut": "",
+                "keywords": "page number roman arabic frontmatter mainmatter section break titlepage",
+                "callback": lambda: self.open_page_numbering_break_dialog(),
+            },
+            {
+                "id": "tool:complex_table_builder",
+                "category": "Insert",
+                "label": "Complex Table Builder",
+                "shortcut": "",
+                "keywords": "table builder merge split colspan rowspan diagbox booktabs threeparttable",
+                "callback": lambda: self.open_complex_table_builder(),
+            },
+            {
+                "id": "tool:svg_annotator",
+                "category": "Insert",
+                "label": "SVG Figure Annotator",
+                "shortcut": "",
+                "keywords": "svg figure annotator arrow bezier callout badge stencil vector 600dpi",
+                "callback": lambda: self.open_svg_figure_annotator(),
+            },
+            {
+                "id": "tool:pdfa_preflight",
+                "category": "Export",
+                "label": "PDF/A-2b & Print Preflight",
+                "shortcut": "",
+                "keywords": "pdfa pdf/a archival ghostscript print kdp ingramspark spine visual preflight",
+                "callback": lambda: self.open_pdfa_preflight_dialog(),
+            },
+            {
+                "id": "security:encrypted_vault",
+                "category": "Security",
+                "label": "Encrypted Vault (Lock/Unlock)",
+                "shortcut": "",
+                "keywords": "vault encrypt decrypt aes256 gcm mwvault lock unlock offline password",
+                "callback": lambda: self.open_encrypted_vault_dialog(),
+            },
+            {
+                "id": "security:privacy_preflight",
+                "category": "Security",
+                "label": "Privacy & Secret Pre-Flight Scan",
+                "shortcut": "",
+                "keywords": "privacy phi popia secret scan redaction luhn egaf api key preflight",
+                "callback": lambda: self.run_privacy_preflight_scan(),
+            },
+            {
+                "id": "tool:read_aloud_tts",
+                "category": "Accessibility",
+                "label": "Read Aloud (Offline TTS)",
+                "shortcut": "",
+                "keywords": "read aloud tts speech espeak say offline voice narration accessibility",
+                "callback": lambda: self.toggle_read_aloud_tts(),
+            },
+            {
+                "id": "tool:plugin_manager",
+                "category": "Tools",
+                "label": "Local Plugin Manager",
+                "shortcut": "",
+                "keywords": "plugin sdk extensions trust sha256 template chart exporter linter",
+                "callback": lambda: self.open_plugin_manager_dialog(),
             },
         ]
 
@@ -915,6 +1468,408 @@ class SuiteTabsMixin:
         act_a11y.triggered.connect(lambda _c=False: self.run_accessibility_audit())
         menu_tools.addAction(act_a11y)
         self._act_a11y_audit = act_a11y
+
+        # Wave J Tools menu items (zero edits to main_window.py)
+        menu_tools.addSeparator()
+
+        act_pdfa = QAction("PDF/A-2b & Print Preflight...", self)
+        act_pdfa.triggered.connect(lambda _c=False: self.open_pdfa_preflight_dialog())
+        menu_tools.addAction(act_pdfa)
+        self._act_pdfa_preflight = act_pdfa
+
+        act_vault = QAction("Encrypted Vault (Lock/Unlock)...", self)
+        act_vault.triggered.connect(lambda _c=False: self.open_encrypted_vault_dialog())
+        menu_tools.addAction(act_vault)
+        self._act_encrypted_vault = act_vault
+
+        act_privacy = QAction("Privacy & Secret Pre-Flight Scan...", self)
+        act_privacy.triggered.connect(lambda _c=False: self.run_privacy_preflight_scan())
+        menu_tools.addAction(act_privacy)
+        self._act_privacy_preflight = act_privacy
+
+        act_tts = QAction("Read Aloud (Offline TTS)", self)
+        act_tts.triggered.connect(lambda _c=False: self.toggle_read_aloud_tts())
+        menu_tools.addAction(act_tts)
+        self._act_read_aloud_tts = act_tts
+
+        act_plugins = QAction("Local Plugin Manager...", self)
+        act_plugins.triggered.connect(lambda _c=False: self.open_plugin_manager_dialog())
+        menu_tools.addAction(act_plugins)
+        self._act_plugin_manager = act_plugins
+
+        # Wave J Insert menu wiring (added cleanly to menuBar without touching main_window.py)
+        self._populate_suite_insert_menu()
+
+    def _populate_suite_insert_menu(self) -> Any:
+        """Locate or create the `&Insert` top-level menu and wire Wave J insert builders cleanly."""
+        if not callable(getattr(self, "menuBar", None)):
+            return None
+        try:
+            mb = self.menuBar()
+            top_menus: List[Any] = []
+            if hasattr(mb, "_menus"):
+                top_menus = list(mb._menus)
+            elif hasattr(mb, "actions"):
+                top_menus = [
+                    act.menu()
+                    for act in mb.actions()
+                    if hasattr(act, "menu") and act.menu() is not None
+                ]
+            menu_insert = next(
+                (
+                    m
+                    for m in top_menus
+                    if str(m.title() if callable(getattr(m, "title", None)) else "")
+                    .replace("&", "")
+                    .strip()
+                    .lower()
+                    == "insert"
+                ),
+                None,
+            )
+            if menu_insert is None and hasattr(mb, "addMenu"):
+                menu_insert = mb.addMenu("&Insert")
+        except Exception as exc:
+            log_suppressed(_logger, "Failed locating or creating Insert menu", exc)
+            return None
+
+        if menu_insert is None:
+            return None
+
+        self._menu_insert = menu_insert
+        existing_labels: set = set()
+        if hasattr(menu_insert, "actions"):
+            try:
+                existing_labels = {
+                    str(a.text() if callable(getattr(a, "text", None)) else "")
+                    for a in menu_insert.actions()
+                }
+            except Exception as exc:
+                log_suppressed(_logger, "Failed inspecting Insert menu actions", exc)
+
+        if "Insert Page Numbering Break..." not in existing_labels:
+            act_pgnum = QAction("Insert Page Numbering Break...", self)
+            act_pgnum.triggered.connect(lambda _c=False: self.open_page_numbering_break_dialog())
+            menu_insert.addAction(act_pgnum)
+            self._act_insert_page_numbering = act_pgnum
+
+        if "Complex Table Builder..." not in existing_labels:
+            act_table = QAction("Complex Table Builder...", self)
+            act_table.triggered.connect(lambda _c=False: self.open_complex_table_builder())
+            menu_insert.addAction(act_table)
+            self._act_complex_table_builder = act_table
+
+        if "SVG Figure Annotator..." not in existing_labels:
+            act_svg = QAction("SVG Figure Annotator...", self)
+            act_svg.triggered.connect(lambda _c=False: self.open_svg_figure_annotator())
+            menu_insert.addAction(act_svg)
+            self._act_svg_figure_annotator = act_svg
+
+        return menu_insert
+
+    # ------------------------------------------------------------------
+    # Wave J Handlers (Page Numbering, Complex Table, SVG Annotator,
+    # PDF/A Preflight, Encrypted Vault, Privacy Scan, Offline TTS, Plugins)
+    # ------------------------------------------------------------------
+
+    def _active_wavej_editor_mode(self) -> str:
+        active_id = getattr(self, "active_doc_id", None)
+        mode_map = getattr(self, "_doc_editor_modes", None)
+        if active_id and isinstance(mode_map, dict):
+            return str(mode_map.get(active_id, "markdown") or "markdown").lower()
+        return "markdown"
+
+    def _insert_wavej_snippet(self, snippet: str) -> None:
+        if not snippet:
+            return
+        mode = self._active_wavej_editor_mode()
+        if mode == "latex" and hasattr(self, "_insert_data_to_latex_editor"):
+            self._insert_data_to_latex_editor(snippet)
+        elif hasattr(self, "_insert_data_to_markdown_editor"):
+            self._insert_data_to_markdown_editor(snippet)
+        elif hasattr(self, "editor_tab") and self.editor_tab is not None and hasattr(self.editor_tab, "insert_text_at_cursor"):
+            self.editor_tab.insert_text_at_cursor(snippet)
+
+    def insert_page_numbering_break(
+        self,
+        fmt: str = "arabic",
+        start: int = 1,
+        *,
+        suppress_first_page: bool = False,
+    ) -> str:
+        """Insert a per-section page numbering break into the active editor (LaTeX or Markdown)."""
+        valid_fmts = ("roman", "Roman", "arabic", "alph", "Alph", "none", "gobble")
+        norm_fmt = fmt if fmt in valid_fmts else "arabic"
+        start_num = max(1, int(start))
+        mode = self._active_wavej_editor_mode()
+
+        if mode == "latex":
+            if suppress_first_page:
+                snippet = "\\thispagestyle{empty}\n"
+            elif norm_fmt in ("none", "gobble"):
+                snippet = "\\pagenumbering{gobble}\n"
+            else:
+                snippet = f"\\pagenumbering{{{norm_fmt}}}\n\\setcounter{{page}}{{{start_num}}}\n"
+        else:
+            if suppress_first_page:
+                snippet = "<!-- section:titlepage-unnumbered -->\n"
+            else:
+                md_fmt = "none" if norm_fmt == "gobble" else norm_fmt
+                snippet = f"<!-- section:page-number {md_fmt} start={start_num} -->\n"
+
+        self._insert_wavej_snippet(snippet)
+        self._on_suite_status_message(f"Inserted page numbering break ({norm_fmt}, start={start_num})")
+        return snippet
+
+    def open_page_numbering_break_dialog(self, *, exec_dialog: bool = True) -> Any:
+        """Open the Insert Page Numbering Break dialog."""
+        dlg = _PageNumberingBreakDialog(self, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def open_complex_table_builder(self, *, exec_dialog: bool = True) -> Any:
+        """Launch the visual Complex Table Builder dialog and insert generated LaTeX/Markdown."""
+        try:
+            from .table_builder_dialog import ComplexTableBuilderDialog
+        except Exception as exc:
+            log_suppressed(_logger, "ComplexTableBuilderDialog is unavailable", exc)
+            self._on_suite_status_message("Complex Table Builder module unavailable")
+            return None
+
+        dlg = ComplexTableBuilderDialog(parent=self)
+        if hasattr(dlg, "apply_theme"):
+            try:
+                dlg.apply_theme(getattr(self, "theme_mode", "light"))
+            except Exception as exc:
+                log_suppressed(_logger, "Failed applying theme to ComplexTableBuilderDialog", exc)
+
+        if hasattr(dlg, "table_inserted"):
+            try:
+                dlg.table_inserted.connect(self._insert_wavej_snippet)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed connecting table_inserted signal", exc)
+
+        if exec_dialog:
+            accepted = dlg.exec()
+            if accepted and not hasattr(dlg, "table_inserted"):
+                mode = self._active_wavej_editor_mode()
+                snippet = ""
+                for getter in (
+                    ("get_latex", "to_latex") if mode == "latex" else ("get_markdown", "to_markdown")
+                ):
+                    fn = getattr(dlg, getter, None)
+                    if callable(fn):
+                        snippet = str(fn() or "")
+                        break
+                if not snippet and hasattr(dlg, "model"):
+                    model = dlg.model
+                    mfn = getattr(model, "to_latex" if mode == "latex" else "to_markdown", None)
+                    if callable(mfn):
+                        snippet = str(mfn() or "")
+                if snippet:
+                    self._insert_wavej_snippet(snippet)
+        return dlg
+
+    def open_svg_figure_annotator(
+        self,
+        svg_content: Optional[str] = None,
+        *,
+        exec_dialog: bool = True,
+    ) -> Any:
+        """Launch the offline SVG Figure Annotator inside a themed dialog."""
+        try:
+            from ..data_studio.svg_annotator import SvgAnnotatorWidget
+        except Exception as exc:
+            log_suppressed(_logger, "SvgAnnotatorWidget is unavailable", exc)
+            self._on_suite_status_message("SVG Figure Annotator module unavailable")
+            return None
+
+        dlg = QDialog(self)
+        dlg.setObjectName("SvgAnnotatorHostDialog")
+        dlg.setWindowTitle("Offline SVG Figure Annotator")
+        dlg.resize(960, 680)
+        layout = QVBoxLayout(dlg)
+        widget = SvgAnnotatorWidget(parent=dlg)
+        dlg.annotator_widget = widget
+        if svg_content and hasattr(widget, "load_svg"):
+            try:
+                widget.load_svg(svg_content)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed loading initial SVG into SvgAnnotatorWidget", exc)
+        if hasattr(widget, "apply_theme"):
+            try:
+                widget.apply_theme(getattr(self, "theme_mode", "light"))
+            except Exception as exc:
+                log_suppressed(_logger, "Failed applying theme to SvgAnnotatorWidget", exc)
+        if hasattr(widget, "figure_exported"):
+            try:
+                widget.figure_exported.connect(self._on_svg_figure_exported)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed connecting SvgAnnotatorWidget.figure_exported", exc)
+        layout.addWidget(widget)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def _on_svg_figure_exported(self, path_or_svg: str) -> None:
+        val = str(path_or_svg or "").strip()
+        if not val:
+            return
+        mode = self._active_wavej_editor_mode()
+        if mode == "latex":
+            snippet = f"\\includegraphics[width=\\linewidth]{{{val}}}\n"
+        else:
+            snippet = f"![Annotated Figure]({val})\n"
+        self._insert_wavej_snippet(snippet)
+        self._on_suite_status_message(f"Inserted annotated figure: {os.path.basename(val)}")
+
+    def open_pdfa_preflight_dialog(
+        self,
+        pdf_path: Optional[str] = None,
+        *,
+        exec_dialog: bool = True,
+    ) -> Any:
+        """Open the PDF/A-2b Archival & Print-Shop Visual Preflight dialog."""
+        dlg = _PdfaPreflightDialog(self, pdf_path=pdf_path, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def lock_project_to_vault(self, output_vault_path: str, passphrase: str) -> Dict[str, Any]:
+        """Encrypt the active project directory into a portable `.mwvault` archive via `ProjectVault`."""
+        from ..core.vault_privacy import ProjectVault
+
+        proj = getattr(self, "project", None)
+        proj_root = getattr(proj, "root_dir", None) if proj is not None else None
+        if not proj_root or not os.path.isdir(proj_root):
+            raise ValueError("No active project directory loaded to lock into a vault.")
+        if hasattr(self, "save_project"):
+            try:
+                self.save_project()
+            except Exception as exc:
+                log_suppressed(_logger, "Saving project before vault lock raised an exception", exc)
+        res = ProjectVault.encrypt_directory(proj_root, output_vault_path, passphrase)
+        self._on_suite_status_message(
+            f"Locked vault: {os.path.basename(output_vault_path)} ({res.get('file_count', 0)} files)"
+        )
+        return res
+
+    def unlock_vault_to_directory(
+        self,
+        vault_path: str,
+        output_dir: str,
+        passphrase: str,
+    ) -> Dict[str, Any]:
+        """Decrypt and safely unpack a `.mwvault` archive via `ProjectVault`."""
+        from ..core.vault_privacy import ProjectVault
+
+        res = ProjectVault.decrypt_directory(vault_path, output_dir, passphrase)
+        self._on_suite_status_message(
+            f"Unlocked vault into {os.path.basename(os.path.normpath(output_dir))}"
+        )
+        return res
+
+    def open_encrypted_vault_dialog(self, *, exec_dialog: bool = True) -> Any:
+        """Open the Encrypted Project Vault (Lock / Unlock) dialog."""
+        dlg = _EncryptedVaultDialog(self, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def run_privacy_preflight_scan(
+        self,
+        *,
+        text: Optional[str] = None,
+        project_dir: Optional[str] = None,
+        show_dialog: bool = True,
+    ) -> Dict[str, Any]:
+        """Run a strictly read-only Privacy, PHI & Secret Pre-Flight Scan with full redaction."""
+        from ..core.vault_privacy import PrivacyPreflightScanner
+
+        scanner = PrivacyPreflightScanner()
+        if text is not None:
+            report = scanner.scan_text(text, source="<active document>")
+        elif project_dir is not None:
+            report = scanner.scan_project(project_dir)
+        else:
+            active_text = self._get_suite_active_markdown()
+            proj_root = getattr(getattr(self, "project", None), "root_dir", None)
+            if proj_root and os.path.isdir(proj_root):
+                proj_report = scanner.scan_project(proj_root)
+                doc_report = scanner.scan_text(active_text, source="<active document>") if active_text else None
+                findings = list(proj_report["findings"])
+                if doc_report and doc_report["findings"]:
+                    findings.extend(doc_report["findings"])
+                report = scanner._summarize_findings(
+                    findings,
+                    files_scanned=proj_report["files_scanned"] + (1 if doc_report else 0),
+                )
+            else:
+                report = scanner.scan_text(active_text, source="<active document>")
+
+        summary_text = PrivacyPreflightScanner.format_report(report)
+        self._on_suite_status_message(
+            f"Privacy Pre-Flight: {report['status']} ({report['finding_count']} findings)"
+        )
+        if show_dialog:
+            if report["status"] == "BLOCKED":
+                QMessageBox.warning(self, "Privacy & Secret Pre-Flight Scan (BLOCKED)", summary_text)
+            else:
+                QMessageBox.information(self, f"Privacy & Secret Pre-Flight Scan ({report['status']})", summary_text)
+        return report
+
+    def _get_tts_reader(self) -> Any:
+        reader = getattr(self, "_tts_reader", None)
+        if reader is None:
+            from ..editors.spellcheck import OfflineTtsReader
+
+            reader = OfflineTtsReader()
+            self._tts_reader = reader
+        return reader
+
+    def toggle_read_aloud_tts(
+        self,
+        text: Optional[str] = None,
+        *,
+        rate_wpm: int = 170,
+    ) -> Dict[str, Any]:
+        """Toggle 100% offline local OS Read Aloud (TTS) for the active manuscript."""
+        reader = self._get_tts_reader()
+        if reader.is_speaking():
+            reader.stop()
+            self._on_suite_status_message("Read Aloud (Offline TTS) stopped")
+            return {"speaking": False, "engine": reader.detect_tts_engine(), "status": reader.last_status}
+
+        content = text if text is not None else self._get_suite_active_markdown()
+        started = reader.speak_async(content, rate_wpm=rate_wpm)
+        self._on_suite_status_message(reader.last_status or ("Reading aloud offline" if started else "Offline TTS unavailable"))
+        return {"speaking": started, "engine": reader.detect_tts_engine(), "status": reader.last_status}
+
+    def stop_read_aloud_tts(self) -> bool:
+        """Stop any active offline OS TTS read-aloud subprocess cleanly."""
+        reader = getattr(self, "_tts_reader", None)
+        if reader is None:
+            return False
+        return bool(reader.stop())
+
+    def get_plugin_manager(self) -> Any:
+        """Return (or lazily initialize) the local trust-gated `PluginManager`."""
+        from ..core.plugin_sdk import PluginManager
+
+        proj_root = getattr(getattr(self, "project", None), "root_dir", None)
+        pm = getattr(self, "_plugin_manager", None)
+        if pm is None or (proj_root and pm.project_dir != os.path.abspath(proj_root)):
+            pm = PluginManager(project_dir=proj_root)
+            self._plugin_manager = pm
+        return pm
+
+    def open_plugin_manager_dialog(self, *, exec_dialog: bool = True) -> Any:
+        """Open the Local Plugin Manager dialog (strict SHA-256 trust gate)."""
+        dlg = _PluginManagerDialog(self, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
 
     # ------------------------------------------------------------------
     # Wave H Local Git, Encrypted LAN Sync, JSON i18n/RTL & Accessibility

@@ -1,15 +1,20 @@
 """
-Multi-Writer — Pure-Python Offline Spellcheck & Inline Highlighter
+Multi-Writer — Pure-Python Offline Spellcheck, Inline Highlighter & OS TTS
 ======================================================================
 Module:       multi_writer.editors.spellcheck
 Layer:        Editors
 License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (bisect, os, re); multi_writer.core.recovery; optional PySide6 via qt_compat
+Dependencies: Python stdlib (base64, bisect, os, re, shutil, subprocess, sys,
+              threading); multi_writer.core.{logging_utils,recovery};
+              optional PySide6 via qt_compat
 
 Purpose:
-    Provides an offline, markup-aware English + academic spellchecker and live
-    red-wavy-underline `SpellCheckHighlighter` that skips LaTeX commands, math,
-    code blocks, URLs, Pandoc citations, numbers, and uppercase acronyms.
+    Provides an offline, markup-aware English + scientific/academic/bioinformatics
+    spellchecker with British/South African (`en_GB`) vs US (`en_US`) variant
+    locking, persistent per-project custom dictionaries, a live red-wavy-underline
+    `SpellCheckHighlighter` (Light/Dark/Book Sepia safe), and `OfflineTtsReader`
+    for 100% offline local OS read-aloud (`espeak-ng`, `espeak`, macOS `say`,
+    Windows PowerShell `System.Speech`, zero cloud).
 
 Key Invariants & Design Notes:
     - Accelerates Levenshtein-2 suggestions (~180x cold / ~3,500x warm) via
@@ -17,15 +22,25 @@ Key Invariants & Design Notes:
       popcount pruning, and an exact 3-slice pigeonhole bigram inverted index
       with zero false negatives on priority (core + project) words.
     - Persists per-project custom dictionaries atomically via `atomic_write` to
-      `<project>/dictionary.txt` and invalidates bounded caches on every mutation.
+      `<project>/dictionary.txt` (or an explicit `dict_path`) and invalidates
+      bounded caches on every mutation.
+    - Zero silent `except ...: pass` handlers and zero `shell=True` subprocesses.
 """
 
+import base64
 from bisect import bisect_right
 import os
 import re
+import shutil
+import subprocess
+import sys
+import threading
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
+
+_logger = get_logger("editors.spellcheck")
 
 
 # Compact built-in English & Academic lexicon (clean-room curated core words)
@@ -298,6 +313,221 @@ _CORE_ENGLISH_WORDS.update({
     "supervised", "multimodal", "crossref", "citekey", "citekeys",
 })
 
+# Built-in scientific, academic, statistical, and bioinformatics domain lexicon
+_SCIENTIFIC_BIOINFORMATICS_WORDS: Set[str] = {
+    "amplicon", "amplicons", "annotsv", "bioinformatic", "bioinformatician",
+    "biophysical", "chromosomal", "cram", "cytogenetic", "cytogenetics",
+    "dendrogram", "epigenetic", "epigenomics", "epistasis", "exonic",
+    "fastq", "genotyping", "haplotype", "haplotypes", "haploinsufficiency",
+    "indel", "indels", "intronic", "karyotype", "kinship", "lognormal",
+    "mendelian", "metagenomics", "microarray", "missense", "monogenic",
+    "mutagenesis", "nonsense", "nucleotide", "nucleotides", "oligogenic",
+    "ortholog", "orthologs", "orthologue", "orthologues", "paralog",
+    "paralogs", "paralogue", "paralogues", "pedigree", "penetrance",
+    "pharmacogenomics", "phenotype", "phenotypes", "phenotypic",
+    "phylogenetic", "phylogeny", "pleiotropy", "ploidy", "polygenic",
+    "polymorphism", "polymorphisms", "proteomics", "pseudogene",
+    "recombination", "segregation", "subtelomeric", "synonymous",
+    "telomeric", "transcriptome", "transcriptomics", "triplosensitivity",
+    "zygosity", "bibliometric", "bootstrapping", "collinearity",
+    "confounder", "confounders", "counterfactual", "covariation",
+    "eigenvalue", "eigenvalues", "eigenvector", "eigenvectors",
+    "epistemological", "falsifiability", "heteroscedasticity",
+    "homoscedasticity", "interpolated", "interpolation", "isomorphic",
+    "jacobian", "kruskal", "kurtosis", "laplacian", "markov", "martingale",
+    "monotone", "monotonicity", "multicollinearity", "nonparametric",
+    "orthogonal", "orthogonality", "overdispersion", "parametric",
+    "parsimony", "parsimonious", "permutational", "posterior", "priors",
+    "regularisation", "regularization", "resampling", "skewness",
+    "stratification", "variational", "wilcoxon", "brier", "shap",
+    "treeshap", "auprc", "auroc", "concordance", "discordance",
+    "pseudonymisation", "pseudonymization", "anonymisation", "anonymization",
+    "luhn", "popia", "overfull", "underfull", "booktab", "threeparttable",
+}
+_CORE_ENGLISH_WORDS.update(_SCIENTIFIC_BIOINFORMATICS_WORDS)
+
+# Curated unambiguous British/South African (en_GB) <-> US (en_US) spelling pairs
+# Format: (gb_root, us_root, inflection_kind)
+_GB_US_VARIANT_ROOTS: Tuple[Tuple[str, str, str], ...] = (
+    # -our / -or
+    ("colour", "color", "our"),
+    ("behaviour", "behavior", "our_al"),
+    ("favour", "favor", "our"),
+    ("flavour", "flavor", "our"),
+    ("harbour", "harbor", "our"),
+    ("honour", "honor", "our"),
+    ("humour", "humor", "our"),
+    ("labour", "labor", "our"),
+    ("neighbour", "neighbor", "our"),
+    ("tumour", "tumor", "noun"),
+    ("vapour", "vapor", "noun"),
+    ("vigour", "vigor", "plain"),
+    ("odour", "odor", "noun"),
+    ("rigour", "rigor", "plain"),
+    ("armour", "armor", "our"),
+    ("endeavour", "endeavor", "our"),
+    ("parlour", "parlor", "noun"),
+    ("rumour", "rumor", "our"),
+    ("saviour", "savior", "noun"),
+    ("splendour", "splendor", "plain"),
+    # -ise / -ize
+    ("analyse", "analyze", "ise"),
+    ("characterise", "characterize", "ise_ation"),
+    ("emphasise", "emphasize", "ise"),
+    ("minimise", "minimize", "ise_ation"),
+    ("maximise", "maximize", "ise_ation"),
+    ("optimise", "optimize", "ise_ation"),
+    ("organise", "organize", "ise_ation"),
+    ("prioritise", "prioritize", "ise_ation"),
+    ("realise", "realize", "ise_ation"),
+    ("recognise", "recognize", "ise"),
+    ("standardise", "standardize", "ise_ation"),
+    ("summarise", "summarize", "ise"),
+    ("synthesise", "synthesize", "ise"),
+    ("utilise", "utilize", "ise_ation"),
+    ("visualise", "visualize", "ise_ation"),
+    ("normalise", "normalize", "ise_ation"),
+    ("generalise", "generalize", "ise_ation"),
+    ("categorise", "categorize", "ise_ation"),
+    ("stabilise", "stabilize", "ise_ation"),
+    ("customise", "customize", "ise_ation"),
+    ("finalise", "finalize", "ise_ation"),
+    ("authorise", "authorize", "ise_ation"),
+    ("specialise", "specialize", "ise_ation"),
+    ("localise", "localize", "ise_ation"),
+    ("synchronise", "synchronize", "ise_ation"),
+    ("parameterise", "parameterize", "ise_ation"),
+    ("penalise", "penalize", "ise_ation"),
+    ("anonymise", "anonymize", "ise_ation"),
+    ("pseudonymise", "pseudonymize", "ise_ation"),
+    ("randomise", "randomize", "ise_ation"),
+    ("regularise", "regularize", "ise_ation"),
+    ("catalyse", "catalyze", "ise"),
+    ("hydrolyse", "hydrolyze", "ise"),
+    ("paralyse", "paralyze", "ise"),
+    ("generalisability", "generalizability", "plain"),
+    ("nominalisation", "nominalization", "noun"),
+    # -re / -er
+    ("centre", "center", "re"),
+    ("fibre", "fiber", "noun"),
+    ("litre", "liter", "noun"),
+    ("metre", "meter", "noun"),
+    ("theatre", "theater", "noun"),
+    ("calibre", "caliber", "noun"),
+    ("manoeuvre", "maneuver", "re"),
+    ("meagre", "meager", "plain"),
+    ("sombre", "somber", "plain"),
+    ("spectre", "specter", "noun"),
+    # -ence / -ense
+    ("defence", "defense", "noun"),
+    ("offence", "offense", "noun"),
+    ("pretence", "pretense", "noun"),
+    # ae / oe -> e
+    ("paediatric", "pediatric", "plain"),
+    ("paediatrics", "pediatrics", "plain"),
+    ("anaemia", "anemia", "plain"),
+    ("anaesthetic", "anesthetic", "noun"),
+    ("archaeology", "archeology", "plain"),
+    ("foetus", "fetus", "plain"),
+    ("gynaecology", "gynecology", "plain"),
+    ("haematology", "hematology", "plain"),
+    ("haemoglobin", "hemoglobin", "plain"),
+    ("leukaemia", "leukemia", "plain"),
+    ("oestrogen", "estrogen", "plain"),
+    ("oesophagus", "esophagus", "plain"),
+    ("orthopaedic", "orthopedic", "plain"),
+    ("oedema", "edema", "plain"),
+    ("aetiology", "etiology", "plain"),
+    # -ogue / -og
+    ("catalogue", "catalog", "noun"),
+    ("dialogue", "dialog", "noun"),
+    ("orthologue", "ortholog", "noun"),
+    ("paralogue", "paralog", "noun"),
+    # doubled-l & other unambiguous pairs
+    ("modelled", "modeled", "plain"),
+    ("modelling", "modeling", "plain"),
+    ("labelled", "labeled", "plain"),
+    ("labelling", "labeling", "plain"),
+    ("cancelled", "canceled", "plain"),
+    ("cancelling", "canceling", "plain"),
+    ("travelled", "traveled", "plain"),
+    ("travelling", "traveling", "plain"),
+    ("grey", "gray", "plain"),
+    ("artefact", "artifact", "noun"),
+    ("sulphur", "sulfur", "plain"),
+    ("aluminium", "aluminum", "plain"),
+    ("sceptical", "skeptical", "plain"),
+    ("judgement", "judgment", "noun"),
+    ("acknowledgement", "acknowledgment", "noun"),
+    ("instalment", "installment", "noun"),
+    ("fulfil", "fulfill", "plain"),
+    ("skilful", "skillful", "plain"),
+    ("wilful", "willful", "plain"),
+    ("enrol", "enroll", "plain"),
+    ("cosy", "cozy", "plain"),
+    ("woollen", "woolen", "plain"),
+    ("pyjamas", "pajamas", "plain"),
+    ("plough", "plow", "noun"),
+)
+
+
+def _build_locale_variant_maps() -> Tuple[Dict[str, str], Dict[str, str]]:
+    """Expand curated GB<->US roots into O(1) lookup tables (us->gb and gb->us)."""
+    us_to_gb: Dict[str, str] = {}
+    gb_to_us: Dict[str, str] = {}
+
+    def _add(gb_w: str, us_w: str) -> None:
+        if gb_w != us_w:
+            us_to_gb[us_w] = gb_w
+            gb_to_us[gb_w] = us_w
+            _CORE_ENGLISH_WORDS.add(gb_w)
+            _CORE_ENGLISH_WORDS.add(us_w)
+
+    for gb, us, kind in _GB_US_VARIANT_ROOTS:
+        _add(gb, us)
+        if kind == "noun":
+            _add(gb + "s", us + "s")
+        elif kind == "our":
+            for suf in ("s", "ed", "ing", "ful", "less"):
+                _add(gb + suf, us + suf)
+        elif kind == "our_al":
+            for suf in ("s", "al", "ally"):
+                _add(gb + suf, us + suf)
+        elif kind in ("ise", "ise_ation"):
+            _add(gb + "s", us + "s")
+            _add(gb + "d", us + "d")
+            _add(gb[:-1] + "ing", us[:-1] + "ing")
+            _add(gb + "r", us + "r")
+            _add(gb + "rs", us + "rs")
+            if kind == "ise_ation":
+                _add(gb[:-1] + "ation", us[:-1] + "ation")
+                _add(gb[:-1] + "ations", us[:-1] + "ations")
+        elif kind == "re":
+            _add(gb + "s", us + "s")
+            _add(gb + "d", us + "ed")
+            _add(gb[:-1] + "ing", us + "ing")
+
+    return us_to_gb, gb_to_us
+
+
+_US_TO_GB_VARIANTS, _GB_TO_US_VARIANTS = _build_locale_variant_maps()
+
+
+def normalize_spellcheck_locale(locale: Optional[str]) -> Optional[str]:
+    """Normalize locale string to `'en_GB'`, `'en_US'`, or `None` (permissive dual-variant)."""
+    if locale is None:
+        return None
+    raw = str(locale).strip().lower().replace("-", "_")
+    if not raw or raw in ("both", "any", "default"):
+        return None
+    if raw in ("en_gb", "en_za", "gb", "uk", "za", "british"):
+        return "en_GB"
+    if raw in ("en_us", "us", "american"):
+        return "en_US"
+    raise ValueError(
+        f"Unsupported spellcheck locale {locale!r}; expected 'en_GB', 'en_ZA', 'en_US', or None."
+    )
+
 _SYSTEM_DICT_CANDIDATES: Tuple[str, ...] = (
     "/usr/share/dict/words",
     "/usr/share/dict/british-english",
@@ -434,6 +664,7 @@ class OfflineSpellChecker:
         load_system_dict: bool = True,
         extra_dict_paths: Optional[Iterable[str]] = None,
         custom_words: Optional[Iterable[str]] = None,
+        locale: Optional[str] = None,
     ):
         self.project_root = os.path.abspath(project_root) if project_root else None
         self.dictionary_path = (
@@ -441,6 +672,8 @@ class OfflineSpellChecker:
             if self.project_root
             else None
         )
+        self._locale: Optional[str] = normalize_spellcheck_locale(locale)
+        self._blocked_variants: Dict[str, str] = self._variant_map_for_locale(self._locale)
         self._core_words: Set[str] = set(_CORE_ENGLISH_WORDS)
         self._system_words: Set[str] = set()
         self._project_words: Set[str] = set()
@@ -467,6 +700,58 @@ class OfflineSpellChecker:
                     self._project_words.add(cleaned)
 
         self._rebuild_index()
+
+    @staticmethod
+    def _variant_map_for_locale(locale: Optional[str]) -> Dict[str, str]:
+        if locale == "en_GB":
+            return _US_TO_GB_VARIANTS
+        if locale == "en_US":
+            return _GB_TO_US_VARIANTS
+        return {}
+
+    @property
+    def locale(self) -> Optional[str]:
+        return self._locale
+
+    def get_locale(self) -> Optional[str]:
+        return self._locale
+
+    def set_locale(self, locale: Optional[str]) -> Optional[str]:
+        """Switch spelling-variant lock (`'en_GB'`, `'en_US'`, or `None`) and clear caches."""
+        self._locale = normalize_spellcheck_locale(locale)
+        self._blocked_variants = self._variant_map_for_locale(self._locale)
+        self._suggest_cache.clear()
+        self._is_correct_cache.clear()
+        return self._locale
+
+    def load_custom_dictionary(self, dict_path: Optional[str] = None) -> Set[str]:
+        """Load custom words from `dict_path` (or `<project_root>/dictionary.txt`) into memory."""
+        target_path = os.path.abspath(dict_path) if dict_path else self.dictionary_path
+        loaded_words: Set[str] = set()
+        if target_path and os.path.isfile(target_path):
+            self._load_word_file(target_path, target=loaded_words)
+            if loaded_words:
+                self._project_words.update(loaded_words)
+                self._rebuild_index()
+        return loaded_words
+
+    def add_to_dictionary(self, word: str, dict_path: Optional[str] = None) -> bool:
+        """Add `word` to the active lexicon and atomically persist it to `dict_path` (or project dict)."""
+        cleaned = str(word or "").strip().lower()
+        if not cleaned or not _ADD_WORD_RE.fullmatch(cleaned):
+            return False
+        target_path = os.path.abspath(dict_path) if dict_path else self.dictionary_path
+        if target_path and target_path != self.dictionary_path:
+            existing: Set[str] = set()
+            if os.path.isfile(target_path):
+                self._load_word_file(target_path, target=existing)
+            existing.add(cleaned)
+            content = "\n".join(sorted(existing)) + "\n"
+            atomic_write(target_path, content)
+            self._project_words.add(cleaned)
+            self._rebuild_index()
+            return True
+        return self.add_word(cleaned)
 
     def _load_word_file(self, path: str, *, target: Set[str], max_words: int = 250000) -> int:
         if not path or not os.path.isfile(path):
@@ -663,7 +948,7 @@ class OfflineSpellChecker:
         return False
 
     def is_correct(self, word: str) -> bool:
-        """Return True if `word` is correctly spelled or an ignored token (acronym/number)."""
+        """Return True if `word` is correctly spelled under the active locale or an ignored token."""
         raw = str(word or "").strip()
         if not raw or len(raw) <= 1:
             return True
@@ -681,11 +966,20 @@ class OfflineSpellChecker:
                 result = True
             else:
                 low = norm.lower()
-                if self._matches_known_stem(low):
+                blocked = self._blocked_variants
+                if low in self._project_words:
+                    result = True
+                elif blocked and low in blocked:
+                    result = False
+                elif self._matches_known_stem(low):
                     result = True
                 elif "-" in low:
                     parts = [p for p in low.split("-") if p]
-                    if parts and all(self._matches_known_stem(p) for p in parts):
+                    if parts and all(
+                        (p in self._project_words)
+                        or ((not blocked or p not in blocked) and self._matches_known_stem(p))
+                        for p in parts
+                    ):
                         result = True
 
         if len(self._is_correct_cache) >= 16384:
@@ -696,7 +990,8 @@ class OfflineSpellChecker:
     def suggest(self, word: str, max_suggestions: int = 5) -> List[str]:
         """
         Return up to `max_suggestions` spelling suggestions within Levenshtein distance 1 or 2,
-        ranked by edit distance, common-word priority, prefix similarity, and alphabetical order.
+        ranked by locale-variant match, edit distance, common-word priority, prefix similarity,
+        and alphabetical order.
         """
         raw = str(word or "").strip()
         if not raw or max_suggestions <= 0:
@@ -719,10 +1014,18 @@ class OfflineSpellChecker:
         words_set = self._words
         core_words = self._core_words
         project_words = self._project_words
+        blocked_variants = self._blocked_variants
         first_ch = low[:1]
+
+        # Exact dialect counterpart gets top priority (dist=0) under locale lock
+        preferred_variant = blocked_variants.get(low) if blocked_variants else None
+        if preferred_variant:
+            scored[preferred_variant] = (0, 0, 0, preferred_variant)
 
         def _register(cand: str, dist: int) -> None:
             if cand == low:
+                return
+            if blocked_variants and cand in blocked_variants and cand not in project_words:
                 return
             # Prefer core + project words over rare system dictionary entries
             tier = 0 if (cand in project_words or cand in core_words) else 1
@@ -930,33 +1233,86 @@ else:
     QColor = None  # type: ignore
 
 
+_THEME_UNDERLINE_COLORS: Dict[str, str] = {
+    "light": "#ef4444",
+    "dark": "#f87171",
+    "sepia": "#b91c1c",
+}
+
+
+def load_custom_dictionary(dict_path: str) -> Set[str]:
+    """Read custom dictionary words cleanly from `dict_path` without mutating disk."""
+    words: Set[str] = set()
+    if not dict_path or not os.path.isfile(dict_path):
+        return words
+    try:
+        with open(dict_path, "r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                w = line.strip()
+                if not w or w.startswith("#"):
+                    continue
+                low = w.lower()
+                if _WORD_FILE_RE.fullmatch(low):
+                    words.add(low)
+    except OSError as exc:
+        log_suppressed(_logger, f"Failed reading custom dictionary {dict_path!r}", exc)
+    return words
+
+
+def add_to_dictionary(word: str, dict_path: str) -> bool:
+    """Atomically append `word` to a custom dictionary file at `dict_path`."""
+    cleaned = str(word or "").strip().lower()
+    if not cleaned or not _ADD_WORD_RE.fullmatch(cleaned):
+        return False
+    if not dict_path:
+        return False
+    words = load_custom_dictionary(dict_path)
+    words.add(cleaned)
+    atomic_write(dict_path, "\n".join(sorted(words)) + "\n")
+    return True
+
+
 if QSyntaxHighlighter is not None:
 
     class SpellCheckHighlighter(QSyntaxHighlighter):
-        """Live inline spellcheck highlighter with red wavy underlines (PyQt6 / PySide6 safe)."""
+        """Live inline spellcheck highlighter with red wavy underlines (PySide6 / PyQt6 safe)."""
 
         def __init__(
             self,
             document=None,
             spellchecker: Optional[OfflineSpellChecker] = None,
             enabled: bool = False,
+            theme_mode: str = "light",
         ):
             super().__init__(document)
             self.spellchecker = spellchecker or OfflineSpellChecker()
             self._enabled = bool(enabled)
+            self._theme_mode = "light"
+            self._underline_color = _THEME_UNDERLINE_COLORS["light"]
             self._error_format = QTextCharFormat()
-            self._error_format.setUnderlineColor(QColor("#ef4444"))
+            self.apply_theme(theme_mode)
             try:
                 self._error_format.setUnderlineStyle(
                     QTextCharFormat.UnderlineStyle.SpellCheckUnderline
                 )
-            except AttributeError:
+            except AttributeError as exc:
+                log_suppressed(_logger, "SpellCheckUnderline unavailable; falling back to WaveUnderline", exc)
                 try:
                     self._error_format.setUnderlineStyle(
                         QTextCharFormat.UnderlineStyle.WaveUnderline
                     )
-                except Exception:
-                    pass
+                except Exception as exc2:
+                    log_suppressed(_logger, "WaveUnderline unavailable on QTextCharFormat", exc2)
+
+        def apply_theme(self, mode: str = "light") -> None:
+            norm = str(mode or "light").strip().lower()
+            if norm not in _THEME_UNDERLINE_COLORS:
+                norm = "light"
+            self._theme_mode = norm
+            self._underline_color = _THEME_UNDERLINE_COLORS[norm]
+            self._error_format.setUnderlineColor(QColor(self._underline_color))
+            if self._enabled:
+                self.rehighlight()
 
         def set_enabled(self, enabled: bool) -> None:
             self._enabled = bool(enabled)
@@ -990,11 +1346,22 @@ else:
             document=None,
             spellchecker: Optional[OfflineSpellChecker] = None,
             enabled: bool = False,
+            theme_mode: str = "light",
         ):
             self._document = document
             self.spellchecker = spellchecker or OfflineSpellChecker()
             self._enabled = bool(enabled)
+            self._theme_mode = "light"
+            self._underline_color = _THEME_UNDERLINE_COLORS["light"]
             self.last_highlighted_spans: List[Tuple[int, int, str]] = []
+            self.apply_theme(theme_mode)
+
+        def apply_theme(self, mode: str = "light") -> None:
+            norm = str(mode or "light").strip().lower()
+            if norm not in _THEME_UNDERLINE_COLORS:
+                norm = "light"
+            self._theme_mode = norm
+            self._underline_color = _THEME_UNDERLINE_COLORS[norm]
 
         def set_enabled(self, enabled: bool) -> None:
             self._enabled = bool(enabled)
@@ -1018,3 +1385,187 @@ else:
             spans = [(it["start"], it["end"], it["word"]) for it in issues]
             self.last_highlighted_spans = spans
             return spans
+
+
+# ==============================================================================
+# 100% Offline Local OS Text-to-Speech Read-Aloud Engine
+# ==============================================================================
+
+
+class OfflineTtsReader:
+    """
+    100% offline local OS speech reader using native OS engines only
+    (`espeak-ng`, `espeak`, macOS `say`, Windows PowerShell `System.Speech`).
+
+    Security & Safety Guarantees:
+      - Zero cloud APIs, zero network traffic, zero `shell=True`.
+      - Strips control characters and passes `--` option terminators before text
+        for CLI TTS engines (`espeak-ng`, `espeak`, `say`).
+      - Encodes text as UTF-8 Base64 for Windows PowerShell `System.Speech` so
+        arbitrary quotes/metacharacters can NEVER execute shell/PowerShell code.
+      - Never crashes when no OS TTS engine is installed.
+    """
+
+    MIN_WPM: int = 80
+    MAX_WPM: int = 400
+    MAX_CHARS: int = 25_000
+
+    _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+    _WHITESPACE_RE = re.compile(r"\s+")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._process: Optional[subprocess.Popen] = None
+        self.last_status: str = ""
+
+    @staticmethod
+    def detect_tts_engine(
+        *,
+        platform_name: Optional[str] = None,
+        which_fn: Any = None,
+    ) -> Optional[str]:
+        """Detect an available local offline OS TTS engine, or return `None`."""
+        plat = (platform_name or sys.platform).lower()
+        resolver = which_fn or shutil.which
+
+        if plat == "darwin":
+            order = ("say", "espeak-ng", "espeak")
+        elif plat.startswith("win"):
+            order = ("powershell", "pwsh", "espeak-ng", "espeak")
+        else:
+            order = ("espeak-ng", "espeak", "say")
+
+        for cand in order:
+            found = resolver(cand)
+            if found:
+                if cand in ("powershell", "pwsh"):
+                    return "powershell_sapi"
+                return cand
+        return None
+
+    @classmethod
+    def sanitize_text(cls, text: str, max_chars: int = MAX_CHARS) -> str:
+        """Sanitize prose for safe offline OS speech synthesis (strips NUL/control chars)."""
+        if not text:
+            return ""
+        cleaned = cls._CONTROL_CHARS_RE.sub(" ", str(text))
+        cleaned = cls._WHITESPACE_RE.sub(" ", cleaned).strip()
+        if max_chars > 0 and len(cleaned) > max_chars:
+            cleaned = cleaned[:max_chars].rstrip()
+        return cleaned
+
+    @classmethod
+    def clamp_rate_wpm(cls, rate_wpm: int) -> int:
+        try:
+            rate = int(rate_wpm)
+        except (TypeError, ValueError):
+            rate = 170
+        return max(cls.MIN_WPM, min(cls.MAX_WPM, rate))
+
+    def build_tts_command(
+        self,
+        text: str,
+        rate_wpm: int = 170,
+        *,
+        engine: Optional[str] = None,
+        platform_name: Optional[str] = None,
+        which_fn: Any = None,
+    ) -> List[str]:
+        """Build a safe, non-shell argv command list for local OS TTS, or `[]` if unavailable."""
+        cleaned = self.sanitize_text(text)
+        if not cleaned:
+            return []
+
+        resolver = which_fn or shutil.which
+        selected = engine or self.detect_tts_engine(platform_name=platform_name, which_fn=resolver)
+        if not selected:
+            return []
+
+        rate = self.clamp_rate_wpm(rate_wpm)
+
+        if selected in ("espeak-ng", "espeak"):
+            exe = resolver(selected) or selected
+            return [exe, "-s", str(rate), "--", cleaned]
+
+        if selected == "say":
+            exe = resolver("say") or "say"
+            return [exe, "-r", str(rate), "--", cleaned]
+
+        if selected == "powershell_sapi":
+            exe = resolver("powershell") or resolver("pwsh") or "powershell"
+            # Map WPM (80..400, default 170) to SAPI Rate (-10..10, default 0)
+            sapi_rate = max(-10, min(10, round((rate - 170) / 20.0)))
+            b64_payload = base64.b64encode(cleaned.encode("utf-8")).decode("ascii")
+            ps_script = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                f"$s.Rate = {sapi_rate}; "
+                f"$t = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64_payload}')); "
+                "$s.Speak($t)"
+            )
+            return [exe, "-NoProfile", "-NonInteractive", "-Command", ps_script]
+
+        raise ValueError(f"Unsupported offline TTS engine: {selected!r}")
+
+    def is_speaking(self) -> bool:
+        """Return True while an offline TTS subprocess is actively speaking."""
+        with self._lock:
+            return self._process is not None and self._process.poll() is None
+
+    def speak_async(self, text: str, rate_wpm: int = 170) -> bool:
+        """Launch non-blocking offline OS speech synthesis; safely returns False if unavailable."""
+        self.stop()
+        cleaned = self.sanitize_text(text)
+        if not cleaned:
+            self.last_status = "No text available to read aloud."
+            return False
+
+        engine = self.detect_tts_engine()
+        if not engine:
+            self.last_status = (
+                "No local offline TTS engine found (install espeak-ng, espeak, or use macOS say / Windows Speech)."
+            )
+            return False
+
+        cmd = self.build_tts_command(cleaned, rate_wpm=rate_wpm, engine=engine)
+        if not cmd:
+            self.last_status = "Unable to build offline TTS command."
+            return False
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                shell=False,
+            )
+        except OSError as exc:
+            log_suppressed(_logger, f"Failed launching offline TTS engine {engine!r}", exc)
+            self.last_status = f"Offline TTS launch failed ({engine}): {exc}"
+            return False
+
+        with self._lock:
+            self._process = proc
+        self.last_status = f"Reading aloud offline via {engine} ({self.clamp_rate_wpm(rate_wpm)} WPM)."
+        return True
+
+    def stop(self) -> bool:
+        """Stop any running offline TTS subprocess cleanly."""
+        with self._lock:
+            proc = self._process
+            self._process = None
+        if proc is None:
+            return False
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+        except OSError as exc:
+            log_suppressed(_logger, "Failed terminating offline TTS subprocess cleanly", exc)
+        self.last_status = "Offline TTS stopped."
+        return True

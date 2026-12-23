@@ -74,6 +74,96 @@ _SECTION_ORIENT_RE = re.compile(
     r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
     re.IGNORECASE,
 )
+_SECTION_PAGENUM_RE = re.compile(
+    r"^<!--\s*[Ss][Ee][Cc][Tt][Ii][Oo][Nn]\s*:\s*[Pp][Aa][Gg][Ee]-[Nn][Uu][Mm][Bb][Ee][Rr]\s+"
+    r"(roman|Roman|arabic|Arabic|alph|Alph|none|None|gobble|Gobble)"
+    r"(?:\s+[Ss][Tt][Aa][Rr][Tt]\s*=\s*(\d+))?\s*-->$"
+)
+_SECTION_TITLEPAGE_UNNUMBERED_RE = re.compile(
+    r"^<!--\s*section\s*:\s*titlepage-unnumbered\s*-->$",
+    re.IGNORECASE,
+)
+_PAGENUM_FMT_TO_ODF: Dict[str, Optional[str]] = {
+    "roman": "i",
+    "Roman": "I",
+    "arabic": "1",
+    "alph": "a",
+    "Alph": "A",
+    "none": None,
+    "gobble": None,
+}
+_ODF_TO_PAGENUM_FMT: Dict[str, str] = {
+    "i": "roman",
+    "I": "Roman",
+    "1": "arabic",
+    "a": "alph",
+    "A": "Alph",
+}
+_DIAG_TOKEN_ODT_RE = re.compile(r"\[\[diag\s*:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]\]", re.IGNORECASE)
+
+
+def _normalize_odt_pagenum_fmt(raw_fmt: str) -> str:
+    s = (raw_fmt or "").strip()
+    if s in ("roman", "Roman", "alph", "Alph"):
+        return s
+    if s.lower() in ("none", "gobble"):
+        return "none"
+    return "arabic"
+
+
+def _split_odt_pipe_row(raw_row: str) -> List[str]:
+    """Split a Markdown pipe-table row safely without breaking `[[diag:Row|Col]]`."""
+    inner = (raw_row or "").strip()
+    if inner.startswith("|"):
+        inner = inner[1:]
+    if inner.endswith("|"):
+        inner = inner[:-1]
+    cells: List[str] = []
+    buf: List[str] = []
+    i = 0
+    n = len(inner)
+    b_depth = 0
+    c_depth = 0
+    while i < n:
+        ch = inner[i]
+        if ch == "\\" and i + 1 < n:
+            if inner[i + 1] == "|":
+                buf.append("|")
+            else:
+                buf.append(inner[i : i + 2])
+            i += 2
+            continue
+        if ch == "[":
+            b_depth += 1
+            buf.append(ch)
+        elif ch == "]":
+            b_depth = max(0, b_depth - 1)
+            buf.append(ch)
+        elif ch == "{":
+            c_depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            c_depth = max(0, c_depth - 1)
+            buf.append(ch)
+        elif ch == "|" and b_depth == 0 and c_depth == 0:
+            cells.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _clean_odt_diag_cell(cell_text: str) -> str:
+    s = (cell_text or "").strip()
+    m = _DIAG_TOKEN_ODT_RE.search(s)
+    if m:
+        return (s[: m.start()] + f"{m.group(2).strip()} / {m.group(1).strip()}" + s[m.end() :]).strip()
+    m_db = re.search(r"\\diagbox(?:\[[^\]]*\])?\s*\{([^{}]*)\}\s*\{([^{}]*)\}", s)
+    if m_db:
+        return (s[: m_db.start()] + f"{m_db.group(2).strip()} / {m_db.group(1).strip()}" + s[m_db.end() :]).strip()
+    return cell_text
 _MERMAID_CAPTION_COMMENT_RE = re.compile(
     r"^<!--\s*(?:caption|figure)\s*:\s*(.+?)\s*-->$",
     re.IGNORECASE,
@@ -482,7 +572,11 @@ class OdtExporter:
         )
 
     @classmethod
-    def _build_styles_xml(cls) -> str:
+    def _build_styles_xml(
+        cls,
+        used_page_modes: Optional[List[Tuple[str, str]]] = None,
+        uses_titlepage: bool = False,
+    ) -> str:
         heading_sizes = {1: "20pt", 2: "16pt", 3: "13pt", 4: "12pt", 5: "11pt", 6: "10.5pt"}
         heading_colors = {
             1: "#1e3a8a",
@@ -503,6 +597,56 @@ class OdtExporter:
                 "    </style:style>"
             )
 
+        extra_layouts: List[str] = []
+        extra_masters: List[str] = []
+        if uses_titlepage:
+            extra_layouts.append(
+                '    <style:page-layout style:name="MpmTitlePage">\n'
+                '      <style:page-layout-properties fo:page-width="210mm" fo:page-height="297mm" '
+                'style:print-orientation="portrait" fo:margin-top="25.4mm" fo:margin-bottom="25.4mm" '
+                'fo:margin-left="25.4mm" fo:margin-right="25.4mm"/>\n'
+                "    </style:page-layout>"
+            )
+            extra_masters.append(
+                '    <style:master-page style:name="TitlePage" style:page-layout-name="MpmTitlePage"/>'
+            )
+
+        seen_modes = set()
+        for orient, fmt in (used_page_modes or []):
+            key = (orient, fmt)
+            if key in seen_modes:
+                continue
+            seen_modes.add(key)
+            o_tag = "Landscape" if orient == "landscape" else "Portrait"
+            w_mm, h_mm = ("297mm", "210mm") if orient == "landscape" else ("210mm", "297mm")
+            pl_name = f"Mpm{o_tag}_{fmt}"
+            mp_name = f"MP_{o_tag}_{fmt}"
+            odf_num_fmt = _PAGENUM_FMT_TO_ODF.get(fmt)
+            num_fmt_attr = f' style:num-format="{odf_num_fmt}"' if odf_num_fmt else ""
+            extra_layouts.append(
+                f'    <style:page-layout style:name="{pl_name}">\n'
+                f'      <style:page-layout-properties fo:page-width="{w_mm}" fo:page-height="{h_mm}" '
+                f'style:print-orientation="{orient}"{num_fmt_attr} '
+                'fo:margin-top="25.4mm" fo:margin-bottom="25.4mm" '
+                'fo:margin-left="25.4mm" fo:margin-right="25.4mm"/>\n'
+                "    </style:page-layout>"
+            )
+            if odf_num_fmt:
+                extra_masters.append(
+                    f'    <style:master-page style:name="{mp_name}" style:page-layout-name="{pl_name}">\n'
+                    "      <style:footer>\n"
+                    f'        <text:p text:style-name="Footer"><text:page-number style:num-format="{odf_num_fmt}">1</text:page-number></text:p>\n'
+                    "      </style:footer>\n"
+                    "    </style:master-page>"
+                )
+            else:
+                extra_masters.append(
+                    f'    <style:master-page style:name="{mp_name}" style:page-layout-name="{pl_name}"/>'
+                )
+
+        extra_layouts_xml = ("\n" + "\n".join(extra_layouts)) if extra_layouts else ""
+        extra_masters_xml = ("\n" + "\n".join(extra_masters)) if extra_masters else ""
+
         return (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<office:document-styles xmlns:office="{OFFICE_NS}" '
@@ -521,6 +665,10 @@ class OdtExporter:
             '    <style:style style:name="Standard" style:family="paragraph" style:class="text">\n'
             '      <style:paragraph-properties fo:margin-top="0mm" fo:margin-bottom="3mm" fo:line-height="120%"/>\n'
             '      <style:text-properties style:font-name="Georgia" fo:font-size="11pt" fo:color="#1e293b"/>\n'
+            "    </style:style>\n"
+            '    <style:style style:name="Footer" style:family="paragraph" style:parent-style-name="Standard">\n'
+            '      <style:paragraph-properties fo:text-align="center" fo:margin-top="0mm" fo:margin-bottom="0mm"/>\n'
+            '      <style:text-properties style:font-name="Georgia" fo:font-size="9pt" fo:color="#475569"/>\n'
             "    </style:style>\n"
             '    <style:style style:name="Title" style:family="paragraph" style:parent-style-name="Standard">\n'
             '      <style:paragraph-properties fo:text-align="center" fo:margin-top="0mm" fo:margin-bottom="3mm" fo:keep-with-next="always"/>\n'
@@ -595,17 +743,19 @@ class OdtExporter:
             '      <style:page-layout-properties fo:page-width="297mm" fo:page-height="210mm" '
             'style:print-orientation="landscape" fo:margin-top="25.4mm" fo:margin-bottom="25.4mm" '
             'fo:margin-left="25.4mm" fo:margin-right="25.4mm"/>\n'
-            "    </style:page-layout>\n"
+            "    </style:page-layout>"
+            f"{extra_layouts_xml}\n"
             "  </office:automatic-styles>\n"
             "  <office:master-styles>\n"
             '    <style:master-page style:name="Standard" style:page-layout-name="MpmPortrait"/>\n'
-            '    <style:master-page style:name="Landscape" style:page-layout-name="MpmLandscape"/>\n'
+            '    <style:master-page style:name="Landscape" style:page-layout-name="MpmLandscape"/>'
+            f"{extra_masters_xml}\n"
             "  </office:master-styles>\n"
             "</office:document-styles>\n"
         )
 
     @classmethod
-    def _build_content_automatic_styles_xml(cls) -> str:
+    def _build_content_automatic_styles_xml(cls, extra_styles: Optional[List[str]] = None) -> str:
         """Build `content.xml` `<office:automatic-styles>` for master-page transitions, tables, code, and images."""
         styles: List[str] = [
             '    <style:style style:name="P_LandscapeBreak" style:family="paragraph" '
@@ -651,6 +801,8 @@ class OdtExporter:
                 f'    <style:style style:name="H{lvl}_Portrait" style:family="paragraph" '
                 f'style:parent-style-name="Heading_20_{lvl}" style:master-page-name="Standard"/>'
             )
+        if extra_styles:
+            styles.extend(extra_styles)
         return "  <office:automatic-styles>\n" + "\n".join(styles) + "\n  </office:automatic-styles>\n"
 
     @classmethod
@@ -795,41 +947,168 @@ class OdtExporter:
         table_counter = [0]
 
         current_orientation = "portrait"
+        current_pagenum_fmt: Optional[str] = None
         pending_orient_switch: Optional[str] = None
+        pending_pagenum_switch: Optional[Tuple[str, Optional[int]]] = None
+        pending_titlepage: bool = False
+        uses_titlepage = False
+        used_page_modes: List[Tuple[str, str]] = []
+        dynamic_auto_styles: List[str] = []
+        dyn_style_counter = [0]
+
+        def _alloc_section_style(
+            parent_style: str,
+            master_page_name: str,
+            page_start: Optional[int] = None,
+            *,
+            family: str = "paragraph",
+        ) -> str:
+            dyn_style_counter[0] += 1
+            sname = f"MW_Sec_{dyn_style_counter[0]}"
+            if family == "table":
+                pnum_attr = f' style:page-number="{max(1, int(page_start))}"' if page_start is not None else ""
+                dynamic_auto_styles.append(
+                    f'    <style:style style:name="{sname}" style:family="table" '
+                    f'style:master-page-name="{master_page_name}">\n'
+                    f'      <style:table-properties table:align="margins" fo:margin-top="3mm" '
+                    f'fo:margin-bottom="3mm"{pnum_attr}/>\n'
+                    "    </style:style>"
+                )
+            else:
+                if page_start is not None:
+                    dynamic_auto_styles.append(
+                        f'    <style:style style:name="{sname}" style:family="paragraph" '
+                        f'style:parent-style-name="{parent_style}" '
+                        f'style:master-page-name="{master_page_name}">\n'
+                        f'      <style:paragraph-properties style:page-number="{max(1, int(page_start))}"/>\n'
+                        "    </style:style>"
+                    )
+                else:
+                    dynamic_auto_styles.append(
+                        f'    <style:style style:name="{sname}" style:family="paragraph" '
+                        f'style:parent-style-name="{parent_style}" '
+                        f'style:master-page-name="{master_page_name}"/>'
+                    )
+            return sname
 
         def _consume_pending_for_paragraph(default_style: str) -> str:
-            nonlocal pending_orient_switch
+            nonlocal pending_orient_switch, pending_pagenum_switch, pending_titlepage, uses_titlepage
+            if pending_titlepage:
+                pending_titlepage = False
+                pending_orient_switch = None
+                uses_titlepage = True
+                return _alloc_section_style(default_style, "TitlePage", None, family="paragraph")
+            if pending_pagenum_switch is not None:
+                fmt, pstart = pending_pagenum_switch
+                pending_pagenum_switch = None
+                pending_orient_switch = None
+                o_tag = "Landscape" if current_orientation == "landscape" else "Portrait"
+                used_page_modes.append((current_orientation, fmt))
+                mp_name = f"MP_{o_tag}_{fmt}"
+                return _alloc_section_style(default_style, mp_name, pstart, family="paragraph")
             if pending_orient_switch == "landscape":
                 pending_orient_switch = None
+                if current_pagenum_fmt is not None:
+                    used_page_modes.append(("landscape", current_pagenum_fmt))
+                    return _alloc_section_style(
+                        default_style, f"MP_Landscape_{current_pagenum_fmt}", None, family="paragraph"
+                    )
                 return "P_LandscapeBreak" if default_style == "Standard" else default_style
             if pending_orient_switch == "portrait":
                 pending_orient_switch = None
+                if current_pagenum_fmt is not None:
+                    used_page_modes.append(("portrait", current_pagenum_fmt))
+                    return _alloc_section_style(
+                        default_style, f"MP_Portrait_{current_pagenum_fmt}", None, family="paragraph"
+                    )
                 return "P_PortraitBreak" if default_style == "Standard" else default_style
             return default_style
 
-        def _flush_pending_orient_if_needed() -> None:
-            nonlocal pending_orient_switch
+        def _consume_pending_for_heading(lvl: int) -> str:
+            nonlocal pending_orient_switch, pending_pagenum_switch, pending_titlepage, uses_titlepage
+            parent = f"Heading_20_{lvl}"
+            if pending_titlepage:
+                pending_titlepage = False
+                pending_orient_switch = None
+                uses_titlepage = True
+                return _alloc_section_style(parent, "TitlePage", None, family="paragraph")
+            if pending_pagenum_switch is not None:
+                fmt, pstart = pending_pagenum_switch
+                pending_pagenum_switch = None
+                pending_orient_switch = None
+                o_tag = "Landscape" if current_orientation == "landscape" else "Portrait"
+                used_page_modes.append((current_orientation, fmt))
+                mp_name = f"MP_{o_tag}_{fmt}"
+                return _alloc_section_style(parent, mp_name, pstart, family="paragraph")
             if pending_orient_switch == "landscape":
-                body_elements.append('      <text:p text:style-name="P_LandscapeBreak"/>')
                 pending_orient_switch = None
+                if current_pagenum_fmt is not None:
+                    used_page_modes.append(("landscape", current_pagenum_fmt))
+                    return _alloc_section_style(
+                        parent, f"MP_Landscape_{current_pagenum_fmt}", None, family="paragraph"
+                    )
+                return f"H{lvl}_Landscape"
+            if pending_orient_switch == "portrait":
+                pending_orient_switch = None
+                if current_pagenum_fmt is not None:
+                    used_page_modes.append(("portrait", current_pagenum_fmt))
+                    return _alloc_section_style(
+                        parent, f"MP_Portrait_{current_pagenum_fmt}", None, family="paragraph"
+                    )
+                return f"H{lvl}_Portrait"
+            return parent
+
+        def _flush_pending_orient_if_needed() -> None:
+            nonlocal pending_orient_switch, pending_pagenum_switch, pending_titlepage
+            if pending_titlepage or pending_pagenum_switch is not None:
+                st_nm = _consume_pending_for_paragraph("Standard")
+                body_elements.append(f'      <text:p text:style-name="{st_nm}"/>')
+            elif pending_orient_switch == "landscape":
+                st_nm = _consume_pending_for_paragraph("Standard")
+                body_elements.append(f'      <text:p text:style-name="{st_nm}"/>')
             elif pending_orient_switch == "portrait":
-                body_elements.append('      <text:p text:style-name="P_PortraitBreak"/>')
-                pending_orient_switch = None
+                st_nm = _consume_pending_for_paragraph("Standard")
+                body_elements.append(f'      <text:p text:style-name="{st_nm}"/>')
+
+        # Pre-check leading titlepage / page-numbering directives before emitting Title/Author block
+        lead_idx = 0
+        while lead_idx < len(body_lines):
+            ls = body_lines[lead_idx].strip()
+            if not ls:
+                lead_idx += 1
+                continue
+            if _SECTION_TITLEPAGE_UNNUMBERED_RE.match(ls):
+                pending_titlepage = True
+                lead_idx += 1
+                continue
+            m_lpg = _SECTION_PAGENUM_RE.match(ls)
+            if m_lpg:
+                l_fmt = _normalize_odt_pagenum_fmt(m_lpg.group(1))
+                l_start = int(m_lpg.group(2)) if m_lpg.group(2) else None
+                current_pagenum_fmt = l_fmt
+                pending_pagenum_switch = (l_fmt, l_start)
+                lead_idx += 1
+                continue
+            break
+        if lead_idx > 0:
+            body_lines = body_lines[lead_idx:]
 
         # Emit Title & Author header block if non-duplicate
         first_non_empty = next((ln.strip() for ln in body_lines if ln.strip()), "")
         first_h1 = first_non_empty[2:].strip() if first_non_empty.startswith("# ") else ""
         clean_title = (title or "").strip()
         if clean_title and clean_title != first_h1 and (clean_title != "Document" or not first_h1):
-            body_elements.append(f'      <text:p text:style-name="Title">{_encode_odf_text(clean_title)}</text:p>')
+            t_style = _consume_pending_for_paragraph("Title")
+            body_elements.append(f'      <text:p text:style-name="{t_style}">{_encode_odf_text(clean_title)}</text:p>')
         if (author or "").strip():
-            body_elements.append(f'      <text:p text:style-name="Subtitle">{_encode_odf_text(author.strip())}</text:p>')
+            a_style = _consume_pending_for_paragraph("Subtitle")
+            body_elements.append(f'      <text:p text:style-name="{a_style}">{_encode_odf_text(author.strip())}</text:p>')
 
         def _emit_table(raw_rows: List[str]) -> None:
-            nonlocal pending_orient_switch
+            nonlocal pending_orient_switch, pending_pagenum_switch, pending_titlepage, uses_titlepage
             parsed_rows: List[List[str]] = []
             for r in raw_rows:
-                cells = [c.strip() for c in r.strip()[1:-1].split("|")]
+                cells = [_clean_odt_diag_cell(c) for c in _split_odt_pipe_row(r)]
                 if cells and all(_TABLE_SEP_CELL_RE.match(c) or set(c).issubset({"-", ":", " "}) for c in cells):
                     continue
                 if cells:
@@ -842,12 +1121,36 @@ class OdtExporter:
             table_counter[0] += 1
             tname = f"Table{table_counter[0]}"
             tbl_style = "MW_Table"
-            if pending_orient_switch == "landscape":
-                tbl_style = "MW_Table_Landscape"
+            if pending_titlepage:
+                pending_titlepage = False
                 pending_orient_switch = None
+                uses_titlepage = True
+                tbl_style = _alloc_section_style("MW_Table", "TitlePage", None, family="table")
+            elif pending_pagenum_switch is not None:
+                fmt, pstart = pending_pagenum_switch
+                pending_pagenum_switch = None
+                pending_orient_switch = None
+                o_tag = "Landscape" if current_orientation == "landscape" else "Portrait"
+                used_page_modes.append((current_orientation, fmt))
+                tbl_style = _alloc_section_style("MW_Table", f"MP_{o_tag}_{fmt}", pstart, family="table")
+            elif pending_orient_switch == "landscape":
+                pending_orient_switch = None
+                if current_pagenum_fmt is not None:
+                    used_page_modes.append(("landscape", current_pagenum_fmt))
+                    tbl_style = _alloc_section_style(
+                        "MW_Table", f"MP_Landscape_{current_pagenum_fmt}", None, family="table"
+                    )
+                else:
+                    tbl_style = "MW_Table_Landscape"
             elif pending_orient_switch == "portrait":
-                tbl_style = "MW_Table_Portrait"
                 pending_orient_switch = None
+                if current_pagenum_fmt is not None:
+                    used_page_modes.append(("portrait", current_pagenum_fmt))
+                    tbl_style = _alloc_section_style(
+                        "MW_Table", f"MP_Portrait_{current_pagenum_fmt}", None, family="table"
+                    )
+                else:
+                    tbl_style = "MW_Table_Portrait"
 
             out = [
                 f'      <table:table table:name="{tname}" table:style-name="{tbl_style}">',
@@ -1074,6 +1377,26 @@ class OdtExporter:
                         pending_orient_switch = target_orient
                     continue
 
+                # Unnumbered Title Page & Per-Section Page Numbering markers
+                tp_m = _SECTION_TITLEPAGE_UNNUMBERED_RE.match(stripped)
+                if tp_m:
+                    if list_mode:
+                        _flush_list()
+                    pending_caption = None
+                    pending_titlepage = True
+                    continue
+
+                pg_m = _SECTION_PAGENUM_RE.match(stripped)
+                if pg_m:
+                    if list_mode:
+                        _flush_list()
+                    pending_caption = None
+                    target_fmt = _normalize_odt_pagenum_fmt(pg_m.group(1))
+                    target_start = int(pg_m.group(2)) if pg_m.group(2) else None
+                    current_pagenum_fmt = target_fmt
+                    pending_pagenum_switch = (target_fmt, target_start)
+                    continue
+
                 cap_m = _MERMAID_CAPTION_COMMENT_RE.match(stripped)
                 if cap_m:
                     pending_caption = cap_m.group(1).strip()
@@ -1142,14 +1465,7 @@ class OdtExporter:
                 h_m = _HEADING_RE.match(stripped)
                 if h_m:
                     lvl = min(6, max(1, len(h_m.group(1))))
-                    if pending_orient_switch == "landscape":
-                        h_style = f"H{lvl}_Landscape"
-                        pending_orient_switch = None
-                    elif pending_orient_switch == "portrait":
-                        h_style = f"H{lvl}_Portrait"
-                        pending_orient_switch = None
-                    else:
-                        h_style = f"Heading_20_{lvl}"
+                    h_style = _consume_pending_for_heading(lvl)
                     body_elements.append(
                         f'      <text:h text:style-name="{h_style}" text:outline-level="{lvl}">'
                         f"{_render_inline_odf(h_m.group(2).strip())}</text:h>"
@@ -1215,7 +1531,7 @@ class OdtExporter:
                 f'xmlns:fo="{FO_NS}" xmlns:xlink="{XLINK_NS}" '
                 f'xmlns:dc="{DC_NS}" xmlns:meta="{META_NS}" '
                 f'xmlns:svg="{SVG_NS}" office:version="1.2">\n'
-                + cls._build_content_automatic_styles_xml()
+                + cls._build_content_automatic_styles_xml(extra_styles=dynamic_auto_styles)
                 + "  <office:body>\n"
                 + "    <office:text>\n"
                 + "\n".join(body_elements)
@@ -1225,7 +1541,10 @@ class OdtExporter:
             )
 
             meta_xml = cls._build_meta_xml(title=title, author=author, now_iso=now_iso)
-            styles_xml = cls._build_styles_xml()
+            styles_xml = cls._build_styles_xml(
+                used_page_modes=used_page_modes,
+                uses_titlepage=uses_titlepage,
+            )
             manifest_xml = cls._build_manifest_xml(picture_manifest)
 
             buf = io.BytesIO()
@@ -1258,10 +1577,14 @@ class OdtExporter:
         content_root: ET.Element,
         styles_root: Optional[ET.Element],
     ) -> Dict[str, Any]:
-        """Parse `styles.xml` and `content.xml` style trees for page orientation, inline emphasis, and list types."""
+        """Parse `styles.xml` and `content.xml` style trees for page orientation, numbering, inline emphasis, and list types."""
         page_layout_orient: Dict[str, str] = {}
+        page_layout_num_fmt: Dict[str, Optional[str]] = {}
         master_page_orient: Dict[str, str] = {}
+        master_page_num_fmt: Dict[str, Optional[str]] = {}
+        master_page_is_titlepage: Dict[str, bool] = {}
         style_master_page: Dict[str, str] = {}
+        style_page_number: Dict[str, int] = {}
         style_parent: Dict[str, str] = {}
         text_style_flags: Dict[str, Dict[str, bool]] = {}
         list_style_ordered: Dict[str, bool] = {}
@@ -1280,6 +1603,11 @@ class OdtExporter:
                     h_mm = _parse_dimension_mm(props.get(f"{{{FO_NS}}}page-height") or "")
                     orient = "landscape" if (w_mm > 0 and h_mm > 0 and w_mm > h_mm) else "portrait"
                 page_layout_orient[pl_name] = orient
+                raw_nfmt = (props.get(f"{{{STYLE_NS}}}num-format") or "").strip()
+                if raw_nfmt in _ODF_TO_PAGENUM_FMT:
+                    page_layout_num_fmt[pl_name] = _ODF_TO_PAGENUM_FMT[raw_nfmt]
+                elif pl_name.endswith("_none"):
+                    page_layout_num_fmt[pl_name] = "none"
 
             for mp in root.findall(f".//{{{STYLE_NS}}}master-page"):
                 mp_name = mp.get(f"{{{STYLE_NS}}}name") or ""
@@ -1290,6 +1618,19 @@ class OdtExporter:
                         "landscape" if "landscape" in mp_name.lower() else "portrait",
                     )
                     master_page_orient[mp_name] = inferred
+                    if mp_name in ("TitlePage", "First_20_Page", "MP_TitlePage"):
+                        master_page_is_titlepage[mp_name] = True
+                    elif pl_ref in page_layout_num_fmt:
+                        master_page_num_fmt[mp_name] = page_layout_num_fmt[pl_ref]
+                    elif mp_name.endswith("_none"):
+                        master_page_num_fmt[mp_name] = "none"
+                    else:
+                        # Check footer <text:page-number style:num-format="..."/> as fallback
+                        pg_el = mp.find(f".//{{{TEXT_NS}}}page-number")
+                        if pg_el is not None:
+                            fnf = (pg_el.get(f"{{{STYLE_NS}}}num-format") or "").strip()
+                            if fnf in _ODF_TO_PAGENUM_FMT:
+                                master_page_num_fmt[mp_name] = _ODF_TO_PAGENUM_FMT[fnf]
 
             for st in root.findall(f".//{{{STYLE_NS}}}style"):
                 s_name = st.get(f"{{{STYLE_NS}}}name") or ""
@@ -1301,6 +1642,18 @@ class OdtExporter:
                 parent_ref = st.get(f"{{{STYLE_NS}}}parent-style-name")
                 if parent_ref:
                     style_parent[s_name] = parent_ref
+
+                pprops = st.find(f"{{{STYLE_NS}}}paragraph-properties")
+                if pprops is not None:
+                    raw_pnum = (pprops.get(f"{{{STYLE_NS}}}page-number") or "").strip()
+                    if raw_pnum.isdigit():
+                        style_page_number[s_name] = int(raw_pnum)
+
+                tblprops = st.find(f"{{{STYLE_NS}}}table-properties")
+                if tblprops is not None:
+                    raw_tnum = (tblprops.get(f"{{{STYLE_NS}}}page-number") or "").strip()
+                    if raw_tnum.isdigit():
+                        style_page_number[s_name] = int(raw_tnum)
 
                 tprops = st.find(f"{{{STYLE_NS}}}text-properties")
                 if tprops is not None:
@@ -1330,7 +1683,10 @@ class OdtExporter:
 
         return {
             "master_page_orient": master_page_orient,
+            "master_page_num_fmt": master_page_num_fmt,
+            "master_page_is_titlepage": master_page_is_titlepage,
             "style_master_page": style_master_page,
+            "style_page_number": style_page_number,
             "style_parent": style_parent,
             "text_style_flags": text_style_flags,
             "list_style_ordered": list_style_ordered,
@@ -1455,14 +1811,26 @@ class OdtExporter:
         md_blocks: List[str] = []
         footnotes_out: Dict[str, str] = {}
         active_orient = "portrait"
+        active_pagenum_fmt: Optional[str] = None
 
         def _maybe_switch_orientation(style_name: str) -> None:
-            nonlocal active_orient
+            nonlocal active_orient, active_pagenum_fmt
             if not style_name:
                 return
             mp_name = style_maps["style_master_page"].get(style_name)
+            start_num = style_maps["style_page_number"].get(style_name)
             if not mp_name:
                 return
+            if style_maps["master_page_is_titlepage"].get(mp_name):
+                md_blocks.append("<!-- section:titlepage-unnumbered -->")
+            else:
+                target_fmt = style_maps["master_page_num_fmt"].get(mp_name)
+                if target_fmt and (target_fmt != active_pagenum_fmt or start_num is not None):
+                    if start_num is not None:
+                        md_blocks.append(f"<!-- section:page-number {target_fmt} start={start_num} -->")
+                    else:
+                        md_blocks.append(f"<!-- section:page-number {target_fmt} -->")
+                    active_pagenum_fmt = target_fmt
             target_orient = style_maps["master_page_orient"].get(
                 mp_name,
                 "landscape" if "landscape" in mp_name.lower() else "portrait",

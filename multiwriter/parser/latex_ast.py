@@ -57,15 +57,18 @@ from multiwriter.parser.math_extractor import parse_math_to_runs
 
 @dataclass
 class TableBlock:
-    """Rich parsed LaTeX table representation preserving spans, panels, and footnotes."""
+    """Rich parsed LaTeX table representation preserving spans, panels, diagbox, and footnotes."""
 
     caption: str = ""
     raw_caption: str = ""
+    short_caption: str = ""
+    raw_short_caption: str = ""
     rows: List[Any] = field(default_factory=list)
     footnotes: List[str] = field(default_factory=list)
     labels: List[str] = field(default_factory=list)
     is_landscape: bool = False
     header_row_count: int = 1
+    diag_cells: Dict[Tuple[int, int], Dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -76,6 +79,8 @@ class TikzBlock:
     code: str = ""
     caption: str = ""
     raw_caption: str = ""
+    short_caption: str = ""
+    raw_short_caption: str = ""
     labels: List[str] = field(default_factory=list)
     is_landscape: bool = False
 
@@ -124,6 +129,8 @@ _PROTECTED_BUILTIN_COMMANDS = frozenset({
     "setlength", "addtolength", "setcounter", "addtocounter", "definecolor", "colorlet",
     "usetikzlibrary", "usepgfplotslibrary", "pgfplotsset", "tikzset", "tikzstyle",
     "newpage", "clearpage", "cleardoublepage", "pagebreak", "noindent", "centering",
+    "frontmatter", "mainmatter", "backmatter", "pagenumbering", "thispagestyle", "pagestyle",
+    "diagbox",
     "raggedright", "raggedleft", "par", "vspace", "hspace", "hfill", "vfill",
     "quad", "qquad", "xspace", "relax", "protect",
 })
@@ -1940,6 +1947,44 @@ def parse_latex_to_runs(
                         i = end_p
                         continue
 
+                # \diagbox[opts]{Row}{Col} (and optional 3rd {Mid} arg) -> formatted "Col / Row" without leaking raw \diagbox
+                if cmd == "diagbox":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                    row_a, p1 = extract_balanced_arg(s, cur)
+                    if row_a is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        col_a, p2 = extract_balanced_arg(s, cur)
+                        if col_a is not None:
+                            cur = p2
+                            while cur < n and s[cur].isspace():
+                                cur += 1
+                            third_a = None
+                            if cur < n and s[cur] == "{":
+                                third_a, p3 = extract_balanced_arg(s, cur)
+                                if third_a is not None:
+                                    cur = p3
+                            _flush_plain()
+                            if third_a is not None:
+                                _parse(third_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                                _parse(col_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                                _parse(row_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            else:
+                                _parse(col_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                                _emit(" / ", bold=bold, italic=italic, mono=mono, uppercase=uppercase, url=url)
+                                _parse(row_a, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = cur
+                            continue
+
                 # \shortstack[align]{a \\ b} / \makecell[align]{a \\ b}
                 if cmd in ("shortstack", "makecell"):
                     cur = after_cmd
@@ -2208,14 +2253,180 @@ def extract_subfigures(block: str) -> List[Dict[str, Any]]:
     return subfigs
 
 
+_SHORT_CAP_ABBREV_RE = re.compile(
+    r"(?:^|[\s(])(?:Fig|Figs|Tab|Tabs|Eq|Eqs|Sec|Secs|Ch|Dr|Prof|Mr|Mrs|Ms|vs|approx|no|vol|pp|Ref|Refs|et\s+al|e\.g|i\.e)\.$",
+    re.IGNORECASE,
+)
+
+
+def _extract_caption_parts(block: str) -> Tuple[Optional[str], str]:
+    """Extract `(optional_short_caption, full_caption)` from the parent float's `\\caption[short]{long}`."""
+    parent_only = strip_nested_subfloats(block)
+    m = re.search(r"\\caption\*?(?![a-zA-Z])", parent_only)
+    if not m:
+        return None, ""
+    pos = m.end()
+    n = len(parent_only)
+    while pos < n and parent_only[pos].isspace():
+        pos += 1
+    opt_short: Optional[str] = None
+    if pos < n and parent_only[pos] == "[":
+        opt_inner, next_pos = extract_balanced_arg(parent_only, pos, "[", "]")
+        if opt_inner is not None:
+            opt_short = opt_inner.strip()
+            pos = next_pos
+            while pos < n and parent_only[pos].isspace():
+                pos += 1
+    if pos < n and parent_only[pos] == "{":
+        long_inner, _ = extract_balanced_arg(parent_only, pos, "{", "}")
+        return opt_short, (long_inner or "").strip()
+    return opt_short, ""
+
+
 def extract_latex_caption(block: str) -> str:
     """Extract parent float's balanced-brace `\\caption[short]{long}` ignoring nested subfigure/subtable captions."""
-    parent_only = strip_nested_subfloats(block)
-    m = re.search(r"\\caption(?:\[[^\]]*\])?\s*\{", parent_only, flags=re.DOTALL)
-    if not m:
+    _, full_cap = _extract_caption_parts(block)
+    return full_cap
+
+
+def has_explicit_short_caption(block: str) -> bool:
+    """Return True if the parent float's `\\caption` explicitly supplies an optional `[Short Title]` argument."""
+    opt_short, _ = _extract_caption_parts(block)
+    return bool(opt_short and opt_short.strip())
+
+
+def _split_first_sentence_latex(raw_caption: str) -> str:
+    """Extract the first complete sentence from a LaTeX caption while respecting braces and math mode."""
+    s = (raw_caption or "").strip()
+    if not s:
         return ""
-    inner, _ = extract_balanced_arg(parent_only, m.end() - 1)
-    return (inner or "").strip()
+
+    # Common journal pattern: `\textbf{Concise title sentence.} Long multi-sentence legend...`
+    m_lead_bf = re.match(r"^\\textbf\s*\{", s)
+    if m_lead_bf:
+        inner_bf, end_bf = extract_balanced_arg(s, m_lead_bf.end() - 1)
+        if inner_bf is not None:
+            rem = s[end_bf:].strip()
+            inner_s = inner_bf.strip()
+            if rem and (inner_s.endswith((".", "!", "?", ":")) or rem.startswith((".", ":"))):
+                if rem.startswith(".") and not inner_s.endswith("."):
+                    return s[:end_bf] + "."
+                return s[:end_bf].strip()
+
+    depth = 0
+    in_math = False
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "$":
+            in_math = not in_math
+            i += 1
+            continue
+        if not in_math:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth = max(0, depth - 1)
+            elif depth == 0 and ch in (".", "!", "?"):
+                nxt = s[i + 1] if i + 1 < n else ""
+                # Do not break on decimal numbers (e.g. 0.95) or version numbers (v4.4.6)
+                prev_ch = s[i - 1] if i > 0 else ""
+                if ch == "." and prev_ch.isdigit() and nxt.isdigit():
+                    i += 1
+                    continue
+                if nxt == "" or nxt.isspace():
+                    prefix = s[: i + 1].strip()
+                    if ch == "." and _SHORT_CAP_ABBREV_RE.search(prefix):
+                        i += 1
+                        continue
+                    # Only split if substantial prose follows
+                    rest = s[i + 1 :].strip()
+                    if rest:
+                        return prefix
+                    return s
+        i += 1
+    return s
+
+
+def extract_latex_short_caption(block: str, max_chars: int = 160) -> str:
+    """Extract the optional `[Short Title]` from `\\caption[...]{...}`, or a concise first sentence/clause when absent."""
+    opt_short, full_cap = _extract_caption_parts(block)
+    if opt_short and opt_short.strip():
+        return opt_short.strip()
+    if not full_cap:
+        return ""
+
+    first_sent = _split_first_sentence_latex(full_cap)
+    plain_first = clean_plain_text(first_sent)
+    if plain_first and len(plain_first) <= max_chars:
+        return first_sent.strip()
+
+    # Concise clause fallback for single run-on 200-word captions without early periods
+    plain_full = clean_plain_text(full_cap)
+    if len(plain_full) <= max_chars:
+        return full_cap.strip()
+
+    for sep in ("; ", ": ", " — ", " – "):
+        idx_sep = plain_full.find(sep)
+        if 24 <= idx_sep <= max_chars:
+            return plain_full[:idx_sep].rstrip(" ,;:")
+
+    cut = plain_full[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return (cut or plain_full[:max_chars]).strip() + "…"
+
+
+def _extract_diagbox_cell(text: str) -> Tuple[Optional[Dict[str, str]], str]:
+    """Parse `\\diagbox[opts]{Row}{Col}` inside a table cell into `(diag_meta, formatted_cell_tex)`."""
+    m = re.search(r"\\diagbox(?![a-zA-Z])", text or "")
+    if not m:
+        return None, text
+    n = len(text)
+    cur = m.end()
+    while cur < n and text[cur].isspace():
+        cur += 1
+    if cur < n and text[cur] == "[":
+        _, cur = extract_balanced_arg(text, cur, "[", "]")
+        while cur < n and text[cur].isspace():
+            cur += 1
+    row_arg, p1 = extract_balanced_arg(text, cur)
+    if row_arg is None:
+        return None, text
+    cur = p1
+    while cur < n and text[cur].isspace():
+        cur += 1
+    col_arg, p2 = extract_balanced_arg(text, cur)
+    if col_arg is None:
+        return None, text
+    cur = p2
+    while cur < n and text[cur].isspace():
+        cur += 1
+    mid_arg: Optional[str] = None
+    if cur < n and text[cur] == "{":
+        third_arg, p3 = extract_balanced_arg(text, cur)
+        if third_arg is not None:
+            mid_arg = col_arg.strip()
+            col_arg = third_arg.strip()
+            cur = p3
+
+    raw_row = row_arg.strip()
+    raw_col = col_arg.strip()
+    diag_meta = {
+        "diag_row": clean_plain_text(raw_row),
+        "diag_col": clean_plain_text(raw_col),
+        "raw_diag_row": raw_row,
+        "raw_diag_col": raw_col,
+    }
+    if mid_arg is not None:
+        diag_meta["diag_mid"] = clean_plain_text(mid_arg)
+        formatted = f"{raw_col} / {mid_arg} / {raw_row}"
+    else:
+        formatted = f"{raw_col} / {raw_row}"
+    replaced = (text[: m.start()] + formatted + text[cur:]).strip()
+    return diag_meta, replaced
 
 
 def _parse_multicolumn(text: str) -> Tuple[Optional[int], Optional[str]]:
@@ -2354,6 +2565,12 @@ def parse_latex_table_block_rich(
     """Parse a full LaTeX table block into a `TableBlock` with spans, panels, and footnotes."""
     raw_caption = extract_latex_caption(block)
     caption = clean_plain_text(raw_caption, bib_db, cited_keys, label_map, nameref_map) if raw_caption else ""
+    raw_short_caption = extract_latex_short_caption(block)
+    short_caption = (
+        clean_plain_text(raw_short_caption, bib_db, None, label_map, nameref_map)
+        if raw_short_caption
+        else ""
+    )
     parent_block = strip_nested_subfloats(block)
     labels = [m.group(1).strip() for m in re.finditer(r"\\label\{([^}]+)\}", parent_block)]
     is_landscape = ("sidewaystable" in block) or (r"\begin{landscape}" in block)
@@ -2364,7 +2581,16 @@ def parse_latex_table_block_rich(
         re.DOTALL,
     )
     if not tab_m:
-        return TableBlock(caption=caption, raw_caption=raw_caption, rows=[], footnotes=[], labels=labels, is_landscape=is_landscape)
+        return TableBlock(
+            caption=caption,
+            raw_caption=raw_caption,
+            short_caption=short_caption,
+            raw_short_caption=raw_short_caption,
+            rows=[],
+            footnotes=[],
+            labels=labels,
+            is_landscape=is_landscape,
+        )
 
     env = tab_m.group(1)
     tab_inner = tab_m.group(2).strip()
@@ -2498,6 +2724,7 @@ def parse_latex_table_block_rich(
         rows_raw.append(cur_row)
 
     rows: List[Any] = []
+    diag_cells_map: Dict[Tuple[int, int], Dict[str, str]] = {}
     rule_pat = re.compile(
         r"\\(?:toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|cline\{[^}]*\}|cmidrule(?:\([^)]*\))?\{[^}]*\})"
     )
@@ -2547,10 +2774,12 @@ def parse_latex_table_block_rich(
                     midrule_header_rows = 2 if has_leading_panel else 1
 
         is_highlighted = any(r"\rowcolor{" in cell for cell in r)
-        cleaned_r: List[Tuple[str, int, int]] = []
+        cleaned_r: List[Tuple[Any, ...]] = []
+        row_diag_entries: List[Tuple[int, Dict[str, str]]] = []
         is_panel = False
         panel_text = ""
         panel_span = 0
+        col_cursor = 0
 
         for cell in r:
             c_clean = rule_pat.sub("", cell).strip()
@@ -2562,6 +2791,7 @@ def parse_latex_table_block_rich(
                 mc_vspan, mc_unwrapped = _extract_multirow(content)
                 vspan = max(vspan, mc_vspan)
                 c_txt = _unwrap_shortstack(mc_unwrapped)
+                diag_meta, c_txt = _extract_diagbox_cell(c_txt)
                 if len(r) == 1 and (
                     c_txt.startswith((
                         r"\tiny", r"\scriptsize", r"\footnotesize",
@@ -2586,13 +2816,27 @@ def parse_latex_table_block_rich(
                 else:
                     if midrule_header_rows is None and span > 1:
                         saw_multicolumn_in_header = True
-                    cleaned_r.append((c_txt, span, vspan))
+                    if diag_meta is not None:
+                        row_diag_entries.append((col_cursor, diag_meta))
+                        cleaned_r.append((c_txt, span, vspan, diag_meta))
+                    else:
+                        cleaned_r.append((c_txt, span, vspan))
+                col_cursor += span
             else:
-                cleaned_r.append((c_clean, 1, vspan))
+                diag_meta, c_clean = _extract_diagbox_cell(c_clean)
+                if diag_meta is not None:
+                    row_diag_entries.append((col_cursor, diag_meta))
+                    cleaned_r.append((c_clean, 1, vspan, diag_meta))
+                else:
+                    cleaned_r.append((c_clean, 1, vspan))
+                col_cursor += 1
 
         if is_panel:
             rows.append({"is_panel": True, "text": panel_text, "span": panel_span})
         elif any(c[0].strip() for c in cleaned_r):
+            cur_row_idx = len(rows)
+            for c_pos, dmeta in row_diag_entries:
+                diag_cells_map[(cur_row_idx, c_pos)] = dmeta
             if is_highlighted:
                 rows.append({"is_highlighted": True, "cells": cleaned_r})
             else:
@@ -2603,14 +2847,21 @@ def parse_latex_table_block_rich(
     if midrule_header_rows is not None and 1 <= midrule_header_rows < len(rows):
         eff_header_rows = midrule_header_rows
 
+    if not raw_short_caption and raw_caption:
+        raw_short_caption = extract_latex_short_caption(f"\\caption{{{raw_caption}}}")
+        short_caption = clean_plain_text(raw_short_caption, bib_db, None, label_map, nameref_map)
+
     return TableBlock(
         caption=caption,
         raw_caption=raw_caption,
+        short_caption=short_caption,
+        raw_short_caption=raw_short_caption,
         rows=rows,
         footnotes=footnotes,
         labels=labels,
         is_landscape=is_landscape,
         header_row_count=eff_header_rows,
+        diag_cells=diag_cells_map,
     )
 
 
@@ -2933,6 +3184,10 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
         r"\\\[|"
         r"\\twocolumn(?![a-zA-Z])|"
         r"(?:\\noindent\s*)?\\f?colorbox(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*(?:\{[^{}]*\}\s*)?\{\s*(?:\\parbox|\\begin\{minipage\})|"
+        r"\\(frontmatter|mainmatter|backmatter)(?![a-zA-Z])|"
+        r"\\pagenumbering\s*\{\s*(roman|Roman|arabic|Arabic|alph|Alph|gobble|none)\s*\}|"
+        r"\\thispagestyle\s*\{\s*(empty)\s*\}|"
+        r"\\setcounter\{\s*page\s*\}\{\s*(-?\d+)\s*\}|"
         r"\\(newpage|clearpage|cleardoublepage|pagebreak|appendix|maketitle|tableofcontents|"
         r"listoffigures|listoftables|printnomenclature)(?![a-zA-Z])|"
         r"\\printbibliography(?:\[([^\]]*)\])?|"
@@ -2944,6 +3199,43 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
     )
 
     tikz_inner_pat = re.compile(r"\\begin\{(tikzpicture|pgfpicture|forest|circuitikz)\}")
+
+    def _append_page_numbering(
+        fmt: Optional[str],
+        start: Optional[int],
+        suppress_first_page: bool,
+        source: str,
+    ) -> None:
+        new_el: Dict[str, Any] = {
+            "type": "page_numbering",
+            "fmt": fmt,
+            "start": start,
+            "suppress_first_page": bool(suppress_first_page),
+            "source": source,
+        }
+        # Coalesce directly adjacent page-numbering directives (no content between them)
+        if elements and elements[-1].get("type") == "page_numbering":
+            prev = elements[-1]
+            if source == "setcounter_page" and prev.get("fmt") is not None:
+                prev["start"] = start
+                return
+            if (
+                source == "pagenumbering"
+                and prev.get("source") in ("frontmatter", "mainmatter", "backmatter")
+                and prev.get("fmt") == fmt
+            ):
+                if start is not None:
+                    prev["start"] = start
+                return
+            if prev.get("suppress_first_page") and prev.get("fmt") is None and fmt is not None:
+                prev["fmt"] = fmt
+                prev["start"] = start
+                prev["source"] = source
+                return
+            if suppress_first_page and fmt is None and start is None:
+                prev["suppress_first_page"] = True
+                return
+        elements.append(new_el)
 
     pos = 0
     n = len(cleaned)
@@ -3057,6 +3349,7 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                     t_end = _find_matching_env_end(block, t_env, tm.end())
                     tikz_code = block[tm.start() : t_end] if t_end != -1 else block[tm.start() :]
                     raw_cap = extract_latex_caption(block)
+                    raw_short = extract_latex_short_caption(block)
                     parent_blk = strip_nested_subfloats(block)
                     fig_lbls = [lm.group(1).strip() for lm in re.finditer(r"\\label\{([^}]+)\}", parent_blk)]
                     tblock = TikzBlock(
@@ -3064,6 +3357,8 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                         code=tikz_code,
                         caption=clean_plain_text(raw_cap) if raw_cap else "",
                         raw_caption=raw_cap,
+                        short_caption=clean_plain_text(raw_short) if raw_short else "",
+                        raw_short_caption=raw_short,
                         labels=fig_lbls,
                         is_landscape=(base_env == "sidewaysfigure"),
                     )
@@ -3128,8 +3423,41 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
             pos = m.end()
             continue
 
-        if m.group(3):  # Zero-arg directive
-            d = m.group(3)
+        if m.group(3):  # \frontmatter | \mainmatter | \backmatter
+            matter_cmd = m.group(3)
+            if matter_cmd == "frontmatter":
+                _append_page_numbering("roman", 1, False, "frontmatter")
+            elif matter_cmd == "mainmatter":
+                _append_page_numbering("arabic", 1, False, "mainmatter")
+            else:
+                _append_page_numbering("arabic", None, False, "backmatter")
+            pos = m.end()
+            continue
+
+        if m.group(4):  # \pagenumbering{...}
+            raw_fmt = m.group(4).strip()
+            if raw_fmt in ("gobble", "none"):
+                _append_page_numbering("none", None, False, "pagenumbering")
+            elif raw_fmt == "Arabic":
+                _append_page_numbering("arabic", 1, False, "pagenumbering")
+            else:
+                _append_page_numbering(raw_fmt, 1, False, "pagenumbering")
+            pos = m.end()
+            continue
+
+        if m.group(5):  # \thispagestyle{empty}
+            _append_page_numbering(None, None, True, "thispagestyle_empty")
+            pos = m.end()
+            continue
+
+        if m.group(6):  # \setcounter{page}{N}
+            page_val = max(1, int(m.group(6)))
+            _append_page_numbering(None, page_val, False, "setcounter_page")
+            pos = m.end()
+            continue
+
+        if m.group(7):  # Zero-arg directive
+            d = m.group(7)
             if d in ("newpage", "clearpage", "cleardoublepage", "pagebreak"):
                 elements.append({"type": "pagebreak"})
             else:
@@ -3138,28 +3466,28 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
             continue
 
         if m.group(0).startswith(r"\printbibliography"):
-            elements.append({"type": "printbibliography", "options": (m.group(4) or "").strip()})
+            elements.append({"type": "printbibliography", "options": (m.group(8) or "").strip()})
             pos = m.end()
             continue
 
         if m.group(0).startswith(r"\bibliography"):
-            elements.append({"type": "printbibliography", "options": "", "bib_arg": (m.group(5) or "").strip()})
+            elements.append({"type": "printbibliography", "options": "", "bib_arg": (m.group(9) or "").strip()})
             pos = m.end()
             continue
 
         if m.group(0).startswith(r"\includepdf"):
-            elements.append({"type": "includepdf", "options": (m.group(6) or "").strip(), "path": m.group(7).strip()})
+            elements.append({"type": "includepdf", "options": (m.group(10) or "").strip(), "path": m.group(11).strip()})
             pos = m.end()
             continue
 
-        if m.group(8):  # \setcounter
-            elements.append({"type": "setcounter", "counter": m.group(8), "value": int(m.group(9))})
+        if m.group(12):  # \setcounter{figure|table|equation}
+            elements.append({"type": "setcounter", "counter": m.group(12), "value": int(m.group(13))})
             pos = m.end()
             continue
 
-        if m.group(10):  # Heading
-            cmd = m.group(10)
-            starred = bool(m.group(11))
+        if m.group(14):  # Heading
+            cmd = m.group(14)
+            starred = bool(m.group(15))
             title_raw, end_pos = extract_balanced_arg(cleaned, m.end() - 1)
             if title_raw is None:
                 pos = m.end()

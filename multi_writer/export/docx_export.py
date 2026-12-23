@@ -100,6 +100,146 @@ _SECTION_ORIENT_RE = re.compile(
     r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
     re.IGNORECASE,
 )
+_SECTION_PAGENUM_RE = re.compile(
+    r"^<!--\s*[Ss][Ee][Cc][Tt][Ii][Oo][Nn]\s*:\s*[Pp][Aa][Gg][Ee]-[Nn][Uu][Mm][Bb][Ee][Rr]\s+"
+    r"(roman|Roman|arabic|Arabic|alph|Alph|none|None|gobble|Gobble)"
+    r"(?:\s+[Ss][Tt][Aa][Rr][Tt]\s*=\s*(\d+))?\s*-->$"
+)
+_SECTION_TITLEPAGE_UNNUMBERED_RE = re.compile(
+    r"^<!--\s*section\s*:\s*titlepage-unnumbered\s*-->$",
+    re.IGNORECASE,
+)
+_DIAG_TOKEN_RE = re.compile(r"\[\[diag\s*:\s*([^|\]]+?)\s*\|\s*([^\]]+?)\s*\]\]", re.IGNORECASE)
+
+_PAGENUM_FMT_TO_OOXML: Dict[str, Optional[str]] = {
+    "roman": "lowerRoman",
+    "Roman": "upperRoman",
+    "arabic": "decimal",
+    "alph": "lowerLetter",
+    "Alph": "upperLetter",
+    "none": None,
+    "gobble": None,
+}
+_OOXML_TO_PAGENUM_FMT: Dict[str, str] = {
+    "lowerRoman": "roman",
+    "upperRoman": "Roman",
+    "decimal": "arabic",
+    "lowerLetter": "alph",
+    "upperLetter": "Alph",
+}
+
+
+def _normalize_pagenum_fmt(raw_fmt: str) -> str:
+    """Normalize a page-numbering format token while preserving `roman`/`Roman` and `alph`/`Alph` case."""
+    s = (raw_fmt or "").strip()
+    if s in ("roman", "Roman", "alph", "Alph"):
+        return s
+    low = s.lower()
+    if low in ("none", "gobble"):
+        return "none"
+    return "arabic"
+
+
+def _split_markdown_pipe_row(raw_row: str) -> List[str]:
+    """Split a Markdown pipe-table row on unescaped `|` outside `[[...]]` and `{...}` groups."""
+    inner = (raw_row or "").strip()
+    if inner.startswith("|"):
+        inner = inner[1:]
+    if inner.endswith("|"):
+        inner = inner[:-1]
+    cells: List[str] = []
+    buf: List[str] = []
+    i = 0
+    n = len(inner)
+    bracket_depth = 0
+    brace_depth = 0
+    while i < n:
+        ch = inner[i]
+        if ch == "\\" and i + 1 < n:
+            if inner[i + 1] == "|":
+                buf.append("|")
+            else:
+                buf.append(inner[i : i + 2])
+            i += 2
+            continue
+        if ch == "[":
+            bracket_depth += 1
+            buf.append(ch)
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+            buf.append(ch)
+        elif ch == "{":
+            brace_depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            brace_depth = max(0, brace_depth - 1)
+            buf.append(ch)
+        elif ch == "|" and bracket_depth == 0 and brace_depth == 0:
+            cells.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def _extract_balanced_pair(text: str, start_idx: int, open_ch: str = "{", close_ch: str = "}") -> Tuple[Optional[str], int]:
+    """Extract balanced delimited argument starting at `start_idx`."""
+    n = len(text)
+    if start_idx >= n or text[start_idx] != open_ch:
+        return None, start_idx
+    depth = 0
+    i = start_idx
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return text[start_idx + 1 : i], i + 1
+        i += 1
+    return None, start_idx
+
+
+def _parse_diag_cell(cell_text: str) -> Tuple[Optional[Tuple[str, str]], str]:
+    """Parse `\\diagbox[...]{Row}{Col}` or `[[diag:Row|Col]]` into `((row, col), formatted_text)`."""
+    raw = (cell_text or "").strip()
+    m_tok = _DIAG_TOKEN_RE.search(raw)
+    if m_tok:
+        row_lbl = m_tok.group(1).strip()
+        col_lbl = m_tok.group(2).strip()
+        formatted = f"{col_lbl} / {row_lbl}"
+        replaced = (raw[: m_tok.start()] + formatted + raw[m_tok.end() :]).strip()
+        return (row_lbl, col_lbl), replaced
+
+    m_db = re.search(r"\\diagbox(?![a-zA-Z])", raw)
+    if m_db:
+        cur = m_db.end()
+        n = len(raw)
+        while cur < n and raw[cur].isspace():
+            cur += 1
+        if cur < n and raw[cur] == "[":
+            _, cur = _extract_balanced_pair(raw, cur, "[", "]")
+            while cur < n and raw[cur].isspace():
+                cur += 1
+        row_arg, p1 = _extract_balanced_pair(raw, cur, "{", "}")
+        if row_arg is not None:
+            cur = p1
+            while cur < n and raw[cur].isspace():
+                cur += 1
+            col_arg, p2 = _extract_balanced_pair(raw, cur, "{", "}")
+            if col_arg is not None:
+                row_lbl = row_arg.strip()
+                col_lbl = col_arg.strip()
+                formatted = f"{col_lbl} / {row_lbl}"
+                replaced = (raw[: m_db.start()] + formatted + raw[p2:]).strip()
+                return (row_lbl, col_lbl), replaced
+    return None, cell_text
 _MERMAID_CAPTION_COMMENT_RE = re.compile(
     r"^<!--\s*(?:caption|figure)\s*:\s*(.+?)\s*-->$",
     re.IGNORECASE,
@@ -519,16 +659,34 @@ class DocxEngine:
         return "portrait"
 
     @classmethod
-    def _partition_body_by_sections(cls, body_elem) -> List[Tuple[str, List[Any]]]:
-        """Partition `<w:body>` children into `[(orientation, [elements...]), ...]`.
-
-        In ISO/IEC 29500 WordprocessingML, a paragraph whose `<w:pPr>` holds a
-        `<w:sectPr>` terminates the section that ends AT that paragraph (so that
-        `<w:sectPr>` defines the page orientation of the preceding section). The
-        trailing direct `<w:body>/<w:sectPr>` defines the final section.
-        """
+    def _sectpr_metadata(cls, sect_pr) -> Dict[str, Any]:
+        """Extract orientation, `<w:pgNumType>` format/start, and `<w:titlePg/>` from a `<w:sectPr>`."""
         w = cls._W_NS
-        sections: List[Tuple[str, List[Any]]] = []
+        meta: Dict[str, Any] = {
+            "orientation": cls._sectpr_orientation(sect_pr),
+            "pg_num_fmt": None,
+            "pg_num_start": None,
+            "title_pg": False,
+        }
+        if sect_pr is None:
+            return meta
+        pg_num = sect_pr.find(f"{w}pgNumType")
+        if pg_num is not None:
+            raw_fmt = (pg_num.get(f"{w}fmt") or "").strip()
+            if raw_fmt in _OOXML_TO_PAGENUM_FMT:
+                meta["pg_num_fmt"] = _OOXML_TO_PAGENUM_FMT[raw_fmt]
+            raw_start = (pg_num.get(f"{w}start") or "").strip()
+            if raw_start.isdigit():
+                meta["pg_num_start"] = int(raw_start)
+        if sect_pr.find(f"{w}titlePg") is not None:
+            meta["title_pg"] = True
+        return meta
+
+    @classmethod
+    def _partition_body_by_sections_rich(cls, body_elem) -> List[Tuple[Dict[str, Any], List[Any]]]:
+        """Partition `<w:body>` children into `[(section_meta_dict, [elements...]), ...]`."""
+        w = cls._W_NS
+        sections: List[Tuple[Dict[str, Any], List[Any]]] = []
         current_elems: List[Any] = []
         final_sect_pr = None
 
@@ -541,12 +699,26 @@ class DocxEngine:
                 p_pr = child.find(f"{w}pPr")
                 sect_pr = p_pr.find(f"{w}sectPr") if p_pr is not None else None
                 if sect_pr is not None:
-                    sections.append((cls._sectpr_orientation(sect_pr), current_elems))
+                    sections.append((cls._sectpr_metadata(sect_pr), current_elems))
                     current_elems = []
 
         if current_elems or not sections:
-            sections.append((cls._sectpr_orientation(final_sect_pr), current_elems))
+            sections.append((cls._sectpr_metadata(final_sect_pr), current_elems))
         return sections
+
+    @classmethod
+    def _partition_body_by_sections(cls, body_elem) -> List[Tuple[str, List[Any]]]:
+        """Partition `<w:body>` children into `[(orientation, [elements...]), ...]`.
+
+        In ISO/IEC 29500 WordprocessingML, a paragraph whose `<w:pPr>` holds a
+        `<w:sectPr>` terminates the section that ends AT that paragraph (so that
+        `<w:sectPr>` defines the page orientation of the preceding section). The
+        trailing direct `<w:body>/<w:sectPr>` defines the final section.
+        """
+        return [
+            (meta["orientation"], elems)
+            for meta, elems in cls._partition_body_by_sections_rich(body_elem)
+        ]
 
     @classmethod
     def _paragraph_has_sectpr(cls, p_elem) -> bool:
@@ -633,9 +805,21 @@ class DocxEngine:
                 doc = docx.Document(filepath)
                 md_lines: List[str] = []
                 w_ns = cls._W_NS
-                sections = cls._partition_body_by_sections(doc.element.body)
+                sections = cls._partition_body_by_sections_rich(doc.element.body)
                 active_orient = "portrait"
-                for sec_orient, sec_elems in sections:
+                active_pg_fmt: Optional[str] = None
+                for sec_meta, sec_elems in sections:
+                    sec_orient = sec_meta["orientation"]
+                    if sec_meta.get("title_pg"):
+                        md_lines.append("\n<!-- section:titlepage-unnumbered -->\n")
+                    sec_fmt = sec_meta.get("pg_num_fmt")
+                    sec_start = sec_meta.get("pg_num_start")
+                    if sec_fmt and (sec_fmt != active_pg_fmt or sec_start is not None):
+                        if sec_start is not None:
+                            md_lines.append(f"\n<!-- section:page-number {sec_fmt} start={sec_start} -->\n")
+                        else:
+                            md_lines.append(f"\n<!-- section:page-number {sec_fmt} -->\n")
+                        active_pg_fmt = sec_fmt
                     if sec_orient != active_orient:
                         md_lines.append(f"\n<!-- section:{sec_orient} -->\n")
                         active_orient = sec_orient
@@ -732,10 +916,22 @@ class DocxEngine:
             body = root
 
         md_lines: List[str] = []
-        sections = cls._partition_body_by_sections(body)
+        sections = cls._partition_body_by_sections_rich(body)
         active_orient = "portrait"
+        active_pg_fmt: Optional[str] = None
         # Iterate section-partitioned direct children of <w:body> so <w:p> inside <w:tbl> are NOT duplicated
-        for sec_orient, sec_elems in sections:
+        for sec_meta, sec_elems in sections:
+            sec_orient = sec_meta["orientation"]
+            if sec_meta.get("title_pg"):
+                md_lines.append("\n<!-- section:titlepage-unnumbered -->\n")
+            sec_fmt = sec_meta.get("pg_num_fmt")
+            sec_start = sec_meta.get("pg_num_start")
+            if sec_fmt and (sec_fmt != active_pg_fmt or sec_start is not None):
+                if sec_start is not None:
+                    md_lines.append(f"\n<!-- section:page-number {sec_fmt} start={sec_start} -->\n")
+                else:
+                    md_lines.append(f"\n<!-- section:page-number {sec_fmt} -->\n")
+                active_pg_fmt = sec_fmt
             if sec_orient != active_orient:
                 md_lines.append(f"\n<!-- section:{sec_orient} -->\n")
                 active_orient = sec_orient
@@ -1282,16 +1478,101 @@ class DocxEngine:
         svg_counter = 0
         mermaid_counter = 0
         current_orientation = "portrait"
+        current_pagenum_fmt: Optional[str] = None
+        current_title_pg = False
+        has_section_md_content = False
         pending_caption: Optional[str] = None
 
+        from docx.oxml import OxmlElement
+        from docx.oxml.ns import qn
+
+        _sectpr_after_pgnum = frozenset({
+            qn("w:cols"), qn("w:formProt"), qn("w:vAlign"), qn("w:noEndnote"),
+            qn("w:titlePg"), qn("w:textDirection"), qn("w:bidi"), qn("w:rtlGutter"),
+            qn("w:docGrid"), qn("w:printerSettings"), qn("w:sectPrChange"),
+        })
+
+        def _clear_story(story) -> None:
+            for p_st in list(story.paragraphs):
+                for ch in list(p_st._p):
+                    if ch.tag != qn("w:pPr"):
+                        p_st._p.remove(ch)
+
+        def _set_sec_pgnum(sec, fmt: Optional[str], start: Optional[int]) -> None:
+            sect_pr = sec._sectPr
+            for old in list(sect_pr.findall(qn("w:pgNumType"))):
+                sect_pr.remove(old)
+            ooxml_fmt = _PAGENUM_FMT_TO_OOXML.get(fmt) if fmt is not None else None
+            if ooxml_fmt is None and start is None:
+                return
+            pg_num = OxmlElement("w:pgNumType")
+            if ooxml_fmt is not None:
+                pg_num.set(qn("w:fmt"), ooxml_fmt)
+            if start is not None:
+                pg_num.set(qn("w:start"), str(max(1, int(start))))
+            children = list(sect_pr)
+            ins_idx = len(children)
+            for idx_c, ch in enumerate(children):
+                if ch.tag in _sectpr_after_pgnum:
+                    ins_idx = idx_c
+                    break
+            sect_pr.insert(ins_idx, pg_num)
+
+        def _set_sec_footer_numbering(sec, fmt: Optional[str], suppress_first: bool = False) -> None:
+            sec.header.is_linked_to_previous = False
+            sec.footer.is_linked_to_previous = False
+            sec.first_page_header.is_linked_to_previous = False
+            sec.first_page_footer.is_linked_to_previous = False
+            if suppress_first:
+                sec.different_first_page_header_footer = True
+                _clear_story(sec.first_page_header)
+                _clear_story(sec.first_page_footer)
+            else:
+                sec.different_first_page_header_footer = False
+                for old_tp in list(sec._sectPr.findall(qn("w:titlePg"))):
+                    sec._sectPr.remove(old_tp)
+            _clear_story(sec.footer)
+            if fmt in (None, "none", "gobble"):
+                return
+            ftr_p = sec.footer.paragraphs[0]
+            ftr_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            ftr_p._p.append(
+                parse_xml(
+                    f'<w:fldSimple {nsdecls("w")} w:instr="PAGE">'
+                    '<w:r><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia"/>'
+                    '<w:sz w:val="18"/><w:color w:val="475569"/></w:rPr><w:t></w:t></w:r>'
+                    "</w:fldSimple>"
+                )
+            )
+
+        def _add_oriented_section(orient: str):
+            new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
+            if orient == "landscape":
+                new_sec.orientation = WD_ORIENT.LANDSCAPE
+                if new_sec.page_width < new_sec.page_height:
+                    new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
+            else:
+                new_sec.orientation = WD_ORIENT.PORTRAIT
+                if new_sec.page_width > new_sec.page_height:
+                    new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
+            new_sec.top_margin = Inches(1.0)
+            new_sec.bottom_margin = Inches(1.0)
+            new_sec.left_margin = Inches(1.0)
+            new_sec.right_margin = Inches(1.0)
+            new_sec.header.is_linked_to_previous = False
+            new_sec.footer.is_linked_to_previous = False
+            new_sec.first_page_header.is_linked_to_previous = False
+            new_sec.first_page_footer.is_linked_to_previous = False
+            return new_sec
+
         def _flush_table():
-            nonlocal in_table, table_lines
+            nonlocal in_table, table_lines, has_section_md_content
             if not table_lines:
                 in_table = False
                 return
             parsed_rows = []
             for raw_row in table_lines:
-                cells = [c.strip() for c in raw_row.strip()[1:-1].split("|")]
+                cells = _split_markdown_pipe_row(raw_row)
                 if all(re.match(r'^:?-+:?$', c) for c in cells):
                     continue
                 parsed_rows.append(cells)
@@ -1309,36 +1590,63 @@ class DocxEngine:
                         if r_idx == 0:
                             tr_pr.append(parse_xml(f'<w:tblHeader {nsdecls("w")}/>'))
                         for c_idx in range(ncols):
-                            val = row_cells[c_idx] if c_idx < len(row_cells) else ""
-                            cell_p = tbl.cell(r_idx, c_idx).paragraphs[0]
+                            raw_val = row_cells[c_idx] if c_idx < len(row_cells) else ""
+                            diag_pair, val = _parse_diag_cell(raw_val)
+                            cell = tbl.cell(r_idx, c_idx)
+                            if diag_pair is not None:
+                                tc_pr = cell._tc.get_or_add_tcPr()
+                                tc_bdr = tc_pr.find(qn("w:tcBorders"))
+                                if tc_bdr is None:
+                                    tc_bdr = OxmlElement("w:tcBorders")
+                                    tc_pr.append(tc_bdr)
+                                tc_bdr.append(
+                                    parse_xml(
+                                        f'<w:tl2br {nsdecls("w")} w:val="single" w:sz="4" w:space="0" w:color="64748B"/>'
+                                    )
+                                )
+                            cell_p = cell.paragraphs[0]
                             cls._add_styled_runs(cell_p, val, rev_state=rev_state)
                             if r_idx == 0:
                                 for run in cell_p.runs:
                                     run.bold = True
+                    has_section_md_content = True
             table_lines = []
             in_table = False
 
         def _switch_section_orientation(target_orient: str) -> None:
-            nonlocal current_orientation
+            nonlocal current_orientation, has_section_md_content, current_title_pg
             norm_orient = "landscape" if str(target_orient).strip().lower() == "landscape" else "portrait"
             if norm_orient == current_orientation:
                 return
-            new_sec = doc.add_section(WD_SECTION.NEW_PAGE)
-            if norm_orient == "landscape":
-                new_sec.orientation = WD_ORIENT.LANDSCAPE
-                if new_sec.page_width < new_sec.page_height:
-                    new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
-            else:
-                new_sec.orientation = WD_ORIENT.PORTRAIT
-                if new_sec.page_width > new_sec.page_height:
-                    new_sec.page_width, new_sec.page_height = new_sec.page_height, new_sec.page_width
-            new_sec.top_margin = Inches(1.0)
-            new_sec.bottom_margin = Inches(1.0)
-            new_sec.left_margin = Inches(1.0)
-            new_sec.right_margin = Inches(1.0)
-            new_sec.header.is_linked_to_previous = False
-            new_sec.footer.is_linked_to_previous = False
+            new_sec = _add_oriented_section(norm_orient)
+            if current_pagenum_fmt is not None:
+                _set_sec_pgnum(new_sec, current_pagenum_fmt, None)
+                _set_sec_footer_numbering(new_sec, current_pagenum_fmt, suppress_first=False)
             current_orientation = norm_orient
+            current_title_pg = False
+            has_section_md_content = False
+
+        def _apply_pagenum_directive(fmt: str, start: Optional[int]) -> None:
+            nonlocal current_pagenum_fmt, has_section_md_content, current_title_pg
+            if has_section_md_content or current_title_pg:
+                sec = _add_oriented_section(current_orientation)
+                has_section_md_content = False
+                current_title_pg = False
+            else:
+                sec = doc.sections[-1]
+            _set_sec_pgnum(sec, fmt, start)
+            _set_sec_footer_numbering(sec, fmt, suppress_first=False)
+            current_pagenum_fmt = fmt
+
+        def _apply_titlepage_unnumbered() -> None:
+            nonlocal current_title_pg, has_section_md_content
+            if has_section_md_content:
+                sec = _add_oriented_section(current_orientation)
+                has_section_md_content = False
+            else:
+                sec = doc.sections[-1]
+            _set_sec_footer_numbering(sec, current_pagenum_fmt, suppress_first=True)
+            current_title_pg = True
 
         def _peek_following_caption(start_idx: int) -> Tuple[Optional[str], int]:
             j = start_idx
@@ -1410,9 +1718,11 @@ class DocxEngine:
                                     cap_to_use = follow_cap
                                     line_idx = next_idx
                             _embed_mermaid_block(block_src, cap_to_use)
+                            has_section_md_content = True
                         else:
                             pending_caption = None
                             cls._add_docx_code_block(doc, block_src, block_lang)
+                            has_section_md_content = True
                     else:
                         in_code_block = True
                         code_lines = []
@@ -1440,6 +1750,21 @@ class DocxEngine:
                 if sec_m:
                     pending_caption = None
                     _switch_section_orientation(sec_m.group(1).lower())
+                    continue
+
+                # Per-section page numbering & unnumbered title-page markers
+                tp_m = _SECTION_TITLEPAGE_UNNUMBERED_RE.match(stripped)
+                if tp_m:
+                    pending_caption = None
+                    _apply_titlepage_unnumbered()
+                    continue
+
+                pg_m = _SECTION_PAGENUM_RE.match(stripped)
+                if pg_m:
+                    pending_caption = None
+                    pg_fmt = _normalize_pagenum_fmt(pg_m.group(1))
+                    pg_start = int(pg_m.group(2)) if pg_m.group(2) else None
+                    _apply_pagenum_directive(pg_fmt, pg_start)
                     continue
 
                 # Explicit preceding caption comment for an upcoming Mermaid diagram
@@ -1499,6 +1824,7 @@ class DocxEngine:
                             r_cap.font.size = Pt(9.5)
                             r_cap.italic = True
                         if embedded_ok:
+                            has_section_md_content = True
                             continue
 
                 pending_caption = None
@@ -1506,32 +1832,40 @@ class DocxEngine:
                     p = doc.add_heading(level=3)
                     p.paragraph_format.keep_with_next = True
                     cls._add_styled_runs(p, stripped[4:], is_heading=True, rev_state=rev_state)
+                    has_section_md_content = True
                 elif stripped.startswith("## "):
                     p = doc.add_heading(level=2)
                     p.paragraph_format.keep_with_next = True
                     cls._add_styled_runs(p, stripped[3:], is_heading=True, rev_state=rev_state)
+                    has_section_md_content = True
                 elif stripped.startswith("# "):
                     p = doc.add_heading(level=1)
                     p.paragraph_format.keep_with_next = True
                     cls._add_styled_runs(p, stripped[2:], is_heading=True, rev_state=rev_state)
+                    has_section_md_content = True
                 elif stripped.startswith("> "):
                     p = doc.add_paragraph()
                     p.paragraph_format.left_indent = Inches(0.5)
                     cls._add_styled_runs(p, stripped[2:], rev_state=rev_state)
                     for r in p.runs:
                         r.italic = True
+                    has_section_md_content = True
                 elif stripped.startswith("- ") or stripped.startswith("* "):
                     p = doc.add_paragraph(style="List Bullet")
                     cls._add_styled_runs(p, stripped[2:], rev_state=rev_state)
+                    has_section_md_content = True
                 elif re.match(r"^\d+\.\s", stripped):
                     p = doc.add_paragraph(style="List Number")
                     cls._add_styled_runs(p, re.sub(r"^\d+\.\s", "", stripped), rev_state=rev_state)
+                    has_section_md_content = True
                 elif stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
                     doc.add_page_break()
+                    has_section_md_content = True
                 else:
                     p = doc.add_paragraph()
                     p.paragraph_format.line_spacing = 1.15
                     cls._add_styled_runs(p, stripped, rev_state=rev_state)
+                    has_section_md_content = True
 
             if in_code_block and code_lines:
                 if code_lang.strip().lower() == "mermaid":
@@ -2438,8 +2772,12 @@ class DocxEngine:
 
             return "".join(xml_runs)
 
-        sections_data: List[Tuple[str, List[str]]] = []
+        sections_data: List[Dict[str, Any]] = []
         current_orientation = "portrait"
+        current_pg_fmt: Optional[str] = None
+        current_pg_start: Optional[int] = None
+        current_title_pg = False
+        has_pure_md_content = False
         body_elements: List[str] = []
 
         def add_p(text: str, style: Optional[str] = None, align: Optional[str] = None,
@@ -2461,14 +2799,41 @@ class DocxEngine:
             )
             body_elements.append(f"<w:p>{p_pr_xml}{inner}</w:p>")
 
+        def _commit_pure_section() -> None:
+            nonlocal body_elements, has_pure_md_content
+            sections_data.append({
+                "orientation": current_orientation,
+                "elements": body_elements,
+                "page_num_fmt": current_pg_fmt,
+                "page_num_start": current_pg_start,
+                "title_pg": current_title_pg,
+            })
+            body_elements = []
+            has_pure_md_content = False
+
         def _switch_pure_section(target_orient: str) -> None:
-            nonlocal current_orientation, body_elements
+            nonlocal current_orientation, current_pg_start, current_title_pg
             norm_orient = "landscape" if str(target_orient).strip().lower() == "landscape" else "portrait"
             if norm_orient == current_orientation:
                 return
-            sections_data.append((current_orientation, body_elements))
-            body_elements = []
+            _commit_pure_section()
             current_orientation = norm_orient
+            current_pg_start = None
+            current_title_pg = False
+
+        def _apply_pure_pagenum(fmt: str, start: Optional[int]) -> None:
+            nonlocal current_pg_fmt, current_pg_start, current_title_pg
+            if has_pure_md_content or current_title_pg:
+                _commit_pure_section()
+                current_title_pg = False
+            current_pg_fmt = fmt
+            current_pg_start = start
+
+        def _apply_pure_titlepage_unnumbered() -> None:
+            nonlocal current_title_pg
+            if has_pure_md_content:
+                _commit_pure_section()
+            current_title_pg = True
 
         # Title & Author use Title/Subtitle styles for clean OpenXML body-font consistency
         add_p(title, style="Title", align="center", bold=True, size_pt=24)
@@ -2685,9 +3050,11 @@ class DocxEngine:
                                     cap_to_use = follow_cap
                                     line_idx = next_idx
                             _embed_pure_mermaid_block(block_src, cap_to_use)
+                            has_pure_md_content = True
                         else:
                             pending_caption = None
                             body_elements.append(_build_ooxml_code_block(block_src, block_lang))
+                            has_pure_md_content = True
                     else:
                         in_code = True
                         code_buf = []
@@ -2709,6 +3076,7 @@ class DocxEngine:
                     in_table = False
                     body_elements.append(cls._build_ooxml_table(table_rows))
                     table_rows = []
+                    has_pure_md_content = True
 
                 if not stripped:
                     continue
@@ -2717,6 +3085,20 @@ class DocxEngine:
                 if sec_m:
                     pending_caption = None
                     _switch_pure_section(sec_m.group(1).lower())
+                    continue
+
+                tp_m = _SECTION_TITLEPAGE_UNNUMBERED_RE.match(stripped)
+                if tp_m:
+                    pending_caption = None
+                    _apply_pure_titlepage_unnumbered()
+                    continue
+
+                pg_m = _SECTION_PAGENUM_RE.match(stripped)
+                if pg_m:
+                    pending_caption = None
+                    pg_fmt = _normalize_pagenum_fmt(pg_m.group(1))
+                    pg_start = int(pg_m.group(2)) if pg_m.group(2) else None
+                    _apply_pure_pagenum(pg_fmt, pg_start)
                     continue
 
                 cap_m = _MERMAID_CAPTION_COMMENT_RE.match(stripped)
@@ -2730,25 +3112,34 @@ class DocxEngine:
                     alt_text = (img_m.group(1) or "").strip()
                     raw_target = (img_m.group(2) or img_m.group(3) or "").strip()
                     if _embed_pure_markdown_image(raw_target, alt_text):
+                        has_pure_md_content = True
                         continue
 
                 pending_caption = None
                 if stripped in ("---pagebreak---", "<!-- pagebreak -->", "***pagebreak***"):
                     body_elements.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+                    has_pure_md_content = True
                 elif stripped.startswith("### "):
                     add_p(stripped[4:], style="Heading3", bold=True, size_pt=13)
+                    has_pure_md_content = True
                 elif stripped.startswith("## "):
                     add_p(stripped[3:], style="Heading2", bold=True, size_pt=16)
+                    has_pure_md_content = True
                 elif stripped.startswith("# "):
                     add_p(stripped[2:], style="Heading1", bold=True, size_pt=20)
+                    has_pure_md_content = True
                 elif stripped.startswith("> "):
                     add_p(stripped[2:], italic=True, size_pt=11)
+                    has_pure_md_content = True
                 elif stripped.startswith("- ") or stripped.startswith("* "):
                     add_p("• " + stripped[2:], size_pt=11)
+                    has_pure_md_content = True
                 elif re.match(r"^\d+\.\s", stripped):
                     add_p(stripped, size_pt=11)
+                    has_pure_md_content = True
                 else:
                     add_p(stripped, size_pt=11)
+                    has_pure_md_content = True
 
             if in_code and code_buf:
                 if code_lang.strip().lower() == "mermaid":
@@ -2809,7 +3200,7 @@ class DocxEngine:
                 if ref_line.strip():
                     add_p(ref_line.strip(), size_pt=10)
 
-        sections_data.append((current_orientation, body_elements))
+        _commit_pure_section()
 
         # Relationships & Content Types assembly
         doc_rels: List[Tuple[str, str, str]] = [
@@ -2887,11 +3278,17 @@ class DocxEngine:
         final_sect_pr = ""
         n_sections = len(sections_data)
 
-        for sec_idx, (sec_orient, sec_elems) in enumerate(sections_data, 1):
+        for sec_idx, sec_rec in enumerate(sections_data, 1):
+            sec_orient = sec_rec["orientation"]
+            sec_elems = sec_rec["elements"]
+            sec_pg_fmt = sec_rec["page_num_fmt"]
+            sec_pg_start = sec_rec["page_num_start"]
+            sec_title_pg = bool(sec_rec["title_pg"])
+
             assembled_body.extend(sec_elems)
             sec_hf_refs: List[str] = []
 
-            if header_text or sec_idx > 1:
+            if header_text or sec_idx > 1 or sec_pg_fmt is not None or sec_title_pg:
                 h_rid = f"rId{next_rid}"
                 next_rid += 1
                 h_fname = f"header{sec_idx}.xml"
@@ -2911,7 +3308,24 @@ class DocxEngine:
                 )
                 sec_hf_refs.append(f'<w:headerReference w:type="default" r:id="{h_rid}"/>')
 
-            if footer_text or sec_idx > 1:
+            if sec_title_pg:
+                hf1_rid = f"rId{next_rid}"
+                next_rid += 1
+                hf1_fname = f"header{sec_idx}_first.xml"
+                doc_rels.append((
+                    hf1_rid,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+                    hf1_fname,
+                ))
+                ct_overrides.append((
+                    f"/word/{hf1_fname}",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+                ))
+                extra_parts[f"word/{hf1_fname}"] = _build_empty_hf_xml("hdr")
+                sec_hf_refs.append(f'<w:headerReference w:type="first" r:id="{hf1_rid}"/>')
+
+            need_default_footer = bool(footer_text or sec_idx > 1 or sec_pg_fmt is not None or sec_title_pg)
+            if need_default_footer:
                 ft_rid = f"rId{next_rid}"
                 next_rid += 1
                 ft_fname = f"footer{sec_idx}.xml"
@@ -2924,18 +3338,46 @@ class DocxEngine:
                     f"/word/{ft_fname}",
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
                 ))
-                extra_parts[f"word/{ft_fname}"] = (
-                    cls._build_header_footer_xml("ftr", footer_text, title, author)
-                    if footer_text
-                    else _build_empty_hf_xml("ftr")
-                )
+                if sec_pg_fmt in ("none", "gobble"):
+                    extra_parts[f"word/{ft_fname}"] = _build_empty_hf_xml("ftr")
+                elif footer_text:
+                    extra_parts[f"word/{ft_fname}"] = cls._build_header_footer_xml("ftr", footer_text, title, author)
+                elif sec_pg_fmt is not None:
+                    extra_parts[f"word/{ft_fname}"] = cls._build_header_footer_xml("ftr", "{PAGE}", title, author)
+                else:
+                    extra_parts[f"word/{ft_fname}"] = _build_empty_hf_xml("ftr")
                 sec_hf_refs.append(f'<w:footerReference w:type="default" r:id="{ft_rid}"/>')
+
+            if sec_title_pg:
+                ft1_rid = f"rId{next_rid}"
+                next_rid += 1
+                ft1_fname = f"footer{sec_idx}_first.xml"
+                doc_rels.append((
+                    ft1_rid,
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+                    ft1_fname,
+                ))
+                ct_overrides.append((
+                    f"/word/{ft1_fname}",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+                ))
+                extra_parts[f"word/{ft1_fname}"] = _build_empty_hf_xml("ftr")
+                sec_hf_refs.append(f'<w:footerReference w:type="first" r:id="{ft1_rid}"/>')
 
             type_xml = '<w:type w:val="nextPage"/>' if sec_idx > 1 else ""
             if sec_orient == "landscape":
                 pg_sz_xml = '<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>'
             else:
                 pg_sz_xml = '<w:pgSz w:w="12240" w:h="15840"/>'
+
+            ooxml_fmt = _PAGENUM_FMT_TO_OOXML.get(sec_pg_fmt) if sec_pg_fmt is not None else None
+            pg_num_attrs = []
+            if ooxml_fmt is not None:
+                pg_num_attrs.append(f'w:fmt="{ooxml_fmt}"')
+            if sec_pg_start is not None:
+                pg_num_attrs.append(f'w:start="{max(1, int(sec_pg_start))}"')
+            pg_num_xml = f'<w:pgNumType {" ".join(pg_num_attrs)}/>' if pg_num_attrs else ""
+            title_pg_xml = "<w:titlePg/>" if sec_title_pg else ""
 
             sect_pr_xml = (
                 "<w:sectPr>"
@@ -2945,7 +3387,9 @@ class DocxEngine:
                 + f'<w:pgMar w:top="{margins["top"]}" w:right="{margins["right"]}" '
                 + f'w:bottom="{margins["bottom"]}" w:left="{margins["left"]}" '
                 + 'w:header="720" w:footer="720" w:gutter="0"/>'
-                "</w:sectPr>"
+                + pg_num_xml
+                + title_pg_xml
+                + "</w:sectPr>"
             )
 
             if sec_idx < n_sections:
@@ -3080,15 +3524,21 @@ class DocxEngine:
 
         is_header = True
         for r in rows:
-            cells = [c.strip() for c in r.split("|")[1:-1]]
+            cells = _split_markdown_pipe_row(r)
             if all(set(c).issubset({"-", ":", " "}) for c in cells):
                 continue
             row_pr = "<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>" if is_header else "<w:trPr><w:cantSplit/></w:trPr>"
             tbl_parts.append(f"<w:tr>{row_pr}")
-            for cell_txt in cells:
+            for raw_cell_txt in cells:
+                diag_pair, cell_txt = _parse_diag_cell(raw_cell_txt)
                 bg_color = '<w:shd w:fill="F8FAFC"/>' if is_header else ""
+                diag_bdr = (
+                    '<w:tcBorders><w:tl2br w:val="single" w:sz="4" w:space="0" w:color="64748B"/></w:tcBorders>'
+                    if diag_pair is not None
+                    else ""
+                )
                 tbl_parts.append(
-                    '<w:tc><w:tcPr>' + bg_color + '</w:tcPr>'
+                    '<w:tc><w:tcPr>' + bg_color + diag_bdr + '</w:tcPr>'
                     f'<w:p>{_cell_runs_xml(cell_txt, is_header)}</w:p></w:tc>'
                 )
             tbl_parts.append('</w:tr>')

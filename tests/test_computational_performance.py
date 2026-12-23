@@ -337,6 +337,93 @@ class TestComputationalPerformance(unittest.TestCase):
             self.assertEqual(data["summary"]["passed"], len(data["benchmarks"]))
             self.assertGreaterEqual(data["summary"]["passed"], 7)
 
+    def test_08_cold_import_startup_latency_and_rss_budget(self):
+        """Fresh-process cold import of core/data/export/scrivener/ai modules stays < 3.5s and < 180 MB RSS."""
+        modules = [
+            "multi_writer.core.project",
+            "multi_writer.data_studio.dataset",
+            "multi_writer.export.docx_export",
+            "multi_writer.export.pptx_export",
+            "multi_writer.export.odt_export",
+            "multi_writer.core.scrivener_io",
+            "multi_writer.ai.offline_ai",
+        ]
+        probe_code = (
+            "import importlib, json, os, sys, time\n"
+            f"mods = {modules!r}\n"
+            "t0 = time.perf_counter()\n"
+            "for name in mods:\n"
+            "    importlib.import_module(name)\n"
+            "elapsed_s = time.perf_counter() - t0\n"
+            "rss_bytes = 0\n"
+            "if sys.platform.startswith('linux'):\n"
+            "    try:\n"
+            "        with open('/proc/self/status', 'r', encoding='utf-8') as fh:\n"
+            "            for line in fh:\n"
+            "                if line.startswith('VmRSS:'):\n"
+            "                    rss_bytes = int(line.split()[1]) * 1024\n"
+            "                    break\n"
+            "    except OSError:\n"
+            "        rss_bytes = 0\n"
+            "if rss_bytes <= 0:\n"
+            "    if sys.platform == 'win32':\n"
+            "        import ctypes\n"
+            "        from ctypes import wintypes\n"
+            "        class PROCESS_MEMORY_COUNTERS(ctypes.Structure):\n"
+            "            _fields_ = [\n"
+            "                ('cb', wintypes.DWORD),\n"
+            "                ('PageFaultCount', wintypes.DWORD),\n"
+            "                ('PeakWorkingSetSize', ctypes.c_size_t),\n"
+            "                ('WorkingSetSize', ctypes.c_size_t),\n"
+            "                ('QuotaPeakPagedPoolUsage', ctypes.c_size_t),\n"
+            "                ('QuotaPagedPoolUsage', ctypes.c_size_t),\n"
+            "                ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),\n"
+            "                ('QuotaNonPagedPoolUsage', ctypes.c_size_t),\n"
+            "                ('PagefileUsage', ctypes.c_size_t),\n"
+            "                ('PeakPagefileUsage', ctypes.c_size_t),\n"
+            "            ]\n"
+            "        pmc = PROCESS_MEMORY_COUNTERS()\n"
+            "        pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)\n"
+            "        hproc = ctypes.windll.kernel32.GetCurrentProcess()\n"
+            "        if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):\n"
+            "            rss_bytes = int(pmc.WorkingSetSize)\n"
+            "    else:\n"
+            "        import resource\n"
+            "        ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
+            "        rss_bytes = int(ru) if sys.platform == 'darwin' else int(ru) * 1024\n"
+            "print(json.dumps({\n"
+            "    'elapsed_s': elapsed_s,\n"
+            "    'rss_mb': rss_bytes / (1024.0 * 1024.0),\n"
+            "    'loaded': [m for m in mods if m in sys.modules],\n"
+            "}))\n"
+        )
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = REPO_ROOT if not existing_pp else f"{REPO_ROOT}{os.pathsep}{existing_pp}"
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", probe_code],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"Cold startup probe failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["loaded"], modules)
+        self.assertGreater(payload["rss_mb"], 0.0, "Expected positive process RSS measurement")
+        self.assertLess(
+            payload["elapsed_s"],
+            3.5,
+            f"Cold import startup latency {payload['elapsed_s']:.3f}s exceeded 3.5s CI budget",
+        )
+        self.assertLess(
+            payload["rss_mb"],
+            180.0,
+            f"Cold import process RSS {payload['rss_mb']:.2f} MB exceeded 180 MB ceiling",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

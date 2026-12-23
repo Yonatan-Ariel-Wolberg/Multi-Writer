@@ -119,10 +119,88 @@ _SECTION_BREAK_RE = re.compile(
     r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
     re.IGNORECASE,
 )
+_SECTION_PAGENUM_RE = re.compile(
+    r"^<!--\s*[Ss][Ee][Cc][Tt][Ii][Oo][Nn]\s*:\s*[Pp][Aa][Gg][Ee]-[Nn][Uu][Mm][Bb][Ee][Rr]\s+"
+    r"(roman|Roman|arabic|Arabic|alph|Alph|none|None|gobble|Gobble)"
+    r"(?:\s+[Ss][Tt][Aa][Rr][Tt]\s*=\s*(\d+))?\s*-->$"
+)
+_SECTION_TITLEPAGE_UNNUMBERED_RE = re.compile(
+    r"^<!--\s*section\s*:\s*titlepage-unnumbered\s*-->$",
+    re.IGNORECASE,
+)
 _EXPLICIT_PAGEBREAK_RE = re.compile(
     r"^(?:---pagebreak---|<!--\s*pagebreak\s*-->|\*\*\*pagebreak\*\*\*|\\newpage|\\pagebreak)$",
     re.IGNORECASE,
 )
+
+_ROMAN_NUMERAL_PAIRS: Tuple[Tuple[int, str], ...] = (
+    (1000, "M"),
+    (900, "CM"),
+    (500, "D"),
+    (400, "CD"),
+    (100, "C"),
+    (90, "XC"),
+    (50, "L"),
+    (40, "XL"),
+    (10, "X"),
+    (9, "IX"),
+    (5, "V"),
+    (4, "IV"),
+    (1, "I"),
+)
+
+
+def int_to_roman(n: int, uppercase: bool = False) -> str:
+    """Convert any positive integer (1..3999+) to lowercase (`i..N`) or uppercase (`I..N`) Roman numerals."""
+    val = int(n)
+    if val <= 0:
+        return str(val)
+    parts: List[str] = []
+    rem = val
+    for arabic_val, sym in _ROMAN_NUMERAL_PAIRS:
+        while rem >= arabic_val:
+            parts.append(sym)
+            rem -= arabic_val
+    out = "".join(parts)
+    return out if uppercase else out.lower()
+
+
+def int_to_alph(n: int, uppercase: bool = False) -> str:
+    """Convert any positive integer (1..N) to alphabetic page labels (`a..z, aa..zz` or `A..Z, AA..ZZ`)."""
+    val = int(n)
+    if val <= 0:
+        return str(val)
+    base = ord("A") if uppercase else ord("a")
+    chars: List[str] = []
+    while val > 0:
+        val, rem = divmod(val - 1, 26)
+        chars.append(chr(base + rem))
+    return "".join(reversed(chars))
+
+
+def format_page_number(n: int, fmt: str = "arabic") -> str:
+    """Format logical page integer `n` according to `roman`, `Roman`, `arabic`, `alph`, `Alph`, or `none`."""
+    f = (fmt or "arabic").strip()
+    if f in ("none", "gobble"):
+        return ""
+    if f == "roman":
+        return int_to_roman(n, uppercase=False)
+    if f == "Roman":
+        return int_to_roman(n, uppercase=True)
+    if f == "alph":
+        return int_to_alph(n, uppercase=False)
+    if f == "Alph":
+        return int_to_alph(n, uppercase=True)
+    return str(int(n))
+
+
+def _normalize_canvas_pagenum_fmt(raw_fmt: str) -> str:
+    s = (raw_fmt or "").strip()
+    if s in ("roman", "Roman", "alph", "Alph"):
+        return s
+    if s.lower() in ("none", "gobble"):
+        return "none"
+    return "arabic"
 _MD_IMAGE_LINE_RE = re.compile(
     r'^!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+(?:"([^"]*)"|\'([^\']*)\'))?\s*\)'
     r'(?:\s*\{\s*width\s*=\s*(\d{1,3})\s*%?\s*\})?\s*$'
@@ -328,18 +406,32 @@ def _count_prose_words(markdown_text: str) -> int:
     """Count lexical words in Markdown excluding HTML section/pagebreak comments."""
     if not markdown_text:
         return 0
-    cleaned = re.sub(r"<!--\s*(?:section\s*:\s*(?:landscape|portrait)|pagebreak)\s*-->", " ", markdown_text, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"<!--\s*(?:section\s*:\s*(?:landscape|portrait|titlepage-unnumbered|page-number[^<>]*)|pagebreak)\s*-->",
+        " ",
+        markdown_text,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"(?:---pagebreak---|\*\*\*pagebreak\*\*\*)", " ", cleaned, flags=re.IGNORECASE)
     return len(re.findall(r"\S+", cleaned))
 
 
 def _split_markdown_into_orientation_sections(markdown_text: str) -> List[Dict[str, Any]]:
     """
-    Split Markdown into ordered orientation sections on `<!-- section:landscape -->`
-    and `<!-- section:portrait -->`, ignoring markers inside fenced code blocks.
+    Split Markdown into ordered layout/numbering sections on `<!-- section:landscape|portrait -->`,
+    `<!-- section:page-number ... -->`, and `<!-- section:titlepage-unnumbered -->`, ignoring
+    markers inside fenced code blocks.
     """
     text = (markdown_text or "").replace("\r\n", "\n")
-    sections: List[Dict[str, Any]] = [{"orientation": "portrait", "lines": []}]
+    sections: List[Dict[str, Any]] = [{
+        "orientation": "portrait",
+        "page_num_fmt": "arabic",
+        "page_num_start": None,
+        "suppress_first_page": False,
+        "explicit_numbering": False,
+        "section_reason": "initial",
+        "lines": [],
+    }]
     in_code = False
 
     for line in text.split("\n"):
@@ -353,20 +445,77 @@ def _split_markdown_into_orientation_sections(markdown_text: str) -> List[Dict[s
             m_sec = _SECTION_BREAK_RE.match(stripped)
             if m_sec:
                 new_orient = m_sec.group(1).lower()
-                cur_has_content = any(ln.strip() for ln in sections[-1]["lines"])
+                cur = sections[-1]
+                cur_has_content = any(ln.strip() for ln in cur["lines"])
                 if not cur_has_content:
-                    # Update empty current section orientation (handles leading marker or duplicate consecutive markers)
-                    sections[-1]["orientation"] = new_orient
-                elif sections[-1]["orientation"] != new_orient:
-                    sections.append({"orientation": new_orient, "lines": []})
+                    cur["orientation"] = new_orient
+                elif cur["orientation"] != new_orient:
+                    sections.append({
+                        "orientation": new_orient,
+                        "page_num_fmt": cur["page_num_fmt"],
+                        "page_num_start": None,
+                        "suppress_first_page": False,
+                        "explicit_numbering": cur["explicit_numbering"],
+                        "section_reason": "orientation",
+                        "lines": [],
+                    })
+                continue
+
+            m_tp = _SECTION_TITLEPAGE_UNNUMBERED_RE.match(stripped)
+            if m_tp:
+                cur = sections[-1]
+                cur_has_content = any(ln.strip() for ln in cur["lines"])
+                if not cur_has_content:
+                    cur["suppress_first_page"] = True
+                    cur["explicit_numbering"] = True
+                    cur["section_reason"] = "titlepage"
+                else:
+                    sections.append({
+                        "orientation": cur["orientation"],
+                        "page_num_fmt": cur["page_num_fmt"],
+                        "page_num_start": None,
+                        "suppress_first_page": True,
+                        "explicit_numbering": True,
+                        "section_reason": "titlepage",
+                        "lines": [],
+                    })
+                continue
+
+            m_pg = _SECTION_PAGENUM_RE.match(stripped)
+            if m_pg:
+                new_fmt = _normalize_canvas_pagenum_fmt(m_pg.group(1))
+                new_start = int(m_pg.group(2)) if m_pg.group(2) else None
+                cur = sections[-1]
+                cur_has_content = any(ln.strip() for ln in cur["lines"])
+                if not cur_has_content and not cur["suppress_first_page"]:
+                    cur["page_num_fmt"] = new_fmt
+                    cur["page_num_start"] = new_start
+                    cur["explicit_numbering"] = True
+                    cur["section_reason"] = "page_number"
+                else:
+                    sections.append({
+                        "orientation": cur["orientation"],
+                        "page_num_fmt": new_fmt,
+                        "page_num_start": new_start,
+                        "suppress_first_page": False,
+                        "explicit_numbering": True,
+                        "section_reason": "page_number",
+                        "lines": [],
+                    })
                 continue
 
         sections[-1]["lines"].append(line)
 
-    # Drop trailing empty section only if there are multiple sections and the last has no content
-    # (keep at least one section; if user explicitly ended with a break after content, keep orientation record)
     if not sections:
-        sections = [{"orientation": "portrait", "lines": []}]
+        sections = [{
+            "orientation": "portrait",
+            "page_num_fmt": "arabic",
+            "page_num_start": None,
+            "suppress_first_page": False,
+            "explicit_numbering": False,
+            "section_reason": "initial",
+            "lines": [],
+        }]
     return sections
 
 
@@ -522,12 +671,21 @@ def analyze_paginated_document(
     spec = PAPER_SPECS[canon_paper]
 
     raw_sections = _split_markdown_into_orientation_sections(markdown_text)
+    has_custom_numbering = any(
+        bool(s.get("explicit_numbering") or s.get("suppress_first_page"))
+        for s in raw_sections
+    )
     pages: List[Dict[str, Any]] = []
     orientation_sections: List[Dict[str, Any]] = []
+    logical_counter = 0
 
     for sec_idx, sec in enumerate(raw_sections):
         orient = sec["orientation"]
         is_land = orient == "landscape"
+        sec_fmt = str(sec.get("page_num_fmt") or "arabic")
+        sec_start = sec.get("page_num_start")
+        sec_suppress_first = bool(sec.get("suppress_first_page", False))
+        sec_reason = str(sec.get("section_reason") or "orientation")
 
         # Scale page budget gently by printable area ratio vs standard 25mm margins
         sheet_w = spec["height_mm"] if is_land else spec["width_mm"]
@@ -555,19 +713,35 @@ def analyze_paginated_document(
         sec_start_page = len(pages) + 1
         sec_pages_added = 0
 
+        def _append_page(blocks_list: List[Dict[str, Any]], is_exp_break: bool) -> None:
+            nonlocal sec_pages_added, logical_counter
+            is_first_in_sec = sec_pages_added == 0
+            if is_first_in_sec and sec_start is not None:
+                logical_counter = max(1, int(sec_start))
+            else:
+                logical_counter += 1
+            is_suppressed = (is_first_in_sec and sec_suppress_first) or (sec_fmt in ("none", "gobble"))
+            fmt_label = "" if is_suppressed else format_page_number(logical_counter, sec_fmt)
+            pages.append({
+                "page_number": len(pages) + 1,
+                "logical_page_number": logical_counter,
+                "page_number_format": sec_fmt,
+                "formatted_page_number": fmt_label,
+                "suppress_page_number": is_suppressed,
+                "orientation": orient,
+                "section_index": sec_idx,
+                "section_reason": sec_reason,
+                "is_section_start": sec_idx > 0 and is_first_in_sec,
+                "is_explicit_break": is_exp_break,
+                "blocks": blocks_list,
+            })
+            sec_pages_added += 1
+
         for ch_idx, chunk_lines in enumerate(explicit_chunks):
             blocks = _group_lines_into_blocks(chunk_lines)
             if not blocks:
                 if sec_pages_added == 0 and ch_idx == 0:
-                    pages.append({
-                        "page_number": len(pages) + 1,
-                        "orientation": orient,
-                        "section_index": sec_idx,
-                        "is_section_start": sec_idx > 0 and sec_pages_added == 0,
-                        "is_explicit_break": False,
-                        "blocks": [],
-                    })
-                    sec_pages_added += 1
+                    _append_page([], False)
                 continue
 
             cur_blocks: List[Dict[str, Any]] = []
@@ -577,15 +751,7 @@ def analyze_paginated_document(
             for blk in blocks:
                 w = int(blk.get("weight", 20))
                 if cur_blocks and (cur_weight + w > page_budget):
-                    pages.append({
-                        "page_number": len(pages) + 1,
-                        "orientation": orient,
-                        "section_index": sec_idx,
-                        "is_section_start": sec_idx > 0 and sec_pages_added == 0,
-                        "is_explicit_break": ch_idx > 0 and first_of_chunk,
-                        "blocks": cur_blocks,
-                    })
-                    sec_pages_added += 1
+                    _append_page(cur_blocks, ch_idx > 0 and first_of_chunk)
                     first_of_chunk = False
                     cur_blocks = [blk]
                     cur_weight = w
@@ -594,20 +760,15 @@ def analyze_paginated_document(
                     cur_weight += w
 
             if cur_blocks:
-                pages.append({
-                    "page_number": len(pages) + 1,
-                    "orientation": orient,
-                    "section_index": sec_idx,
-                    "is_section_start": sec_idx > 0 and sec_pages_added == 0,
-                    "is_explicit_break": ch_idx > 0 and first_of_chunk,
-                    "blocks": cur_blocks,
-                })
-                sec_pages_added += 1
+                _append_page(cur_blocks, ch_idx > 0 and first_of_chunk)
 
         sec_end_page = len(pages)
         orientation_sections.append({
             "section_index": sec_idx,
             "orientation": orient,
+            "page_number_format": sec_fmt,
+            "page_number_start": sec_start,
+            "suppress_first_page": sec_suppress_first,
             "start_page": sec_start_page,
             "end_page": sec_end_page,
             "page_count": max(1, sec_end_page - sec_start_page + 1),
@@ -616,8 +777,13 @@ def analyze_paginated_document(
     if not pages:
         pages.append({
             "page_number": 1,
+            "logical_page_number": 1,
+            "page_number_format": "arabic",
+            "formatted_page_number": "1",
+            "suppress_page_number": False,
             "orientation": "portrait",
             "section_index": 0,
+            "section_reason": "initial",
             "is_section_start": False,
             "is_explicit_break": False,
             "blocks": [],
@@ -625,6 +791,9 @@ def analyze_paginated_document(
         orientation_sections = [{
             "section_index": 0,
             "orientation": "portrait",
+            "page_number_format": "arabic",
+            "page_number_start": None,
+            "suppress_first_page": False,
             "start_page": 1,
             "end_page": 1,
             "page_count": 1,
@@ -641,6 +810,8 @@ def analyze_paginated_document(
         "margins_mm": (m_top, m_right, m_bottom, m_left),
         "orientation_sections": orientation_sections,
         "page_orientations": [p["orientation"] for p in pages],
+        "page_numbers_formatted": [p["formatted_page_number"] for p in pages],
+        "has_custom_numbering": has_custom_numbering,
         "word_count": _count_prose_words(markdown_text),
         "pages": pages,
     }
@@ -836,14 +1007,73 @@ def _render_block_html(blk: Dict[str, Any], pal: Dict[str, str]) -> str:
 
     if btype == "table":
         rows = blk.get("rows") or []
+
+        def _split_canvas_pipe_row(row_text: str) -> List[str]:
+            inner = row_text.strip()
+            if inner.startswith("|"):
+                inner = inner[1:]
+            if inner.endswith("|"):
+                inner = inner[:-1]
+            out_cells: List[str] = []
+            buf: List[str] = []
+            bracket_depth = 0
+            brace_depth = 0
+            idx = 0
+            n = len(inner)
+            while idx < n:
+                ch = inner[idx]
+                if ch == "\\" and idx + 1 < n and inner[idx + 1] == "|":
+                    buf.append("|")
+                    idx += 2
+                    continue
+                if ch == "[":
+                    bracket_depth += 1
+                    buf.append(ch)
+                elif ch == "]" and bracket_depth > 0:
+                    bracket_depth -= 1
+                    buf.append(ch)
+                elif ch == "{":
+                    brace_depth += 1
+                    buf.append(ch)
+                elif ch == "}" and brace_depth > 0:
+                    brace_depth -= 1
+                    buf.append(ch)
+                elif ch == "|" and bracket_depth == 0 and brace_depth == 0:
+                    out_cells.append("".join(buf).strip())
+                    buf = []
+                else:
+                    buf.append(ch)
+                idx += 1
+            out_cells.append("".join(buf).strip())
+            return out_cells
+
+        def _render_canvas_table_cell(raw_cell: str, cell_tag: str) -> str:
+            m_diag = re.fullmatch(r"\[\[\s*diag\s*:\s*([^|\]]+)\|\s*([^\]]+)\s*\]\]", raw_cell.strip(), flags=re.IGNORECASE)
+            if not m_diag:
+                m_diag = re.fullmatch(
+                    r"\\diagbox(?:\[[^\]]*\])?\s*\{([^{}]*)\}\s*\{([^{}]*)\}",
+                    raw_cell.strip(),
+                )
+            if m_diag:
+                d_row = _format_inline_safe(m_diag.group(1).strip(), pal)
+                d_col = _format_inline_safe(m_diag.group(2).strip(), pal)
+                return (
+                    f'<{cell_tag} class="mw-diag-cell" style="position:relative;padding:6px 8px;min-width:96px;'
+                    f'background:linear-gradient(to top right, transparent calc(50% - 1px), {pal["paper_border"]} 50%, transparent calc(50% + 1px));">'
+                    f'<div style="text-align:right;font-size:0.85em;">{d_col}</div>'
+                    f'<div style="text-align:left;font-size:0.85em;">{d_row}</div>'
+                    f"</{cell_tag}>"
+                )
+            return f"<{cell_tag}>{_format_inline_safe(raw_cell, pal)}</{cell_tag}>"
+
         t_parts = ['<table class="mw-word-table">']
         is_first = True
         for row_str in rows:
-            cells = [c.strip() for c in row_str.split("|")[1:-1]]
+            cells = _split_canvas_pipe_row(row_str)
             if all(set(c).issubset({"-", ":", " "}) for c in cells):
                 continue
             tag = "th" if is_first else "td"
-            row_cells = "".join(f"<{tag}>{_format_inline_safe(c, pal)}</{tag}>" for c in cells)
+            row_cells = "".join(_render_canvas_table_cell(c, tag) for c in cells)
             if is_first:
                 t_parts.append(f"<thead><tr>{row_cells}</tr></thead><tbody>")
             else:
@@ -926,15 +1156,25 @@ def _render_header_footer_bar(
     title: str,
     author: str,
     editable: bool,
+    formatted_page_num: Optional[str] = None,
+    page_num_format: str = "arabic",
+    suppress_page_number: bool = False,
+    has_custom_numbering: bool = False,
 ) -> str:
-    """Render a live editable page header or footer with `Page X of Y` numbering."""
+    """Render a live editable page header or footer honoring per-section numbering and title-page suppression."""
     clean_tpl = _sanitize_plain_field(template)
     clean_title = _sanitize_plain_field(title) or "Document"
     clean_author = _sanitize_plain_field(author)
     ce_attr = ' contenteditable="true"' if editable else ""
-    page_counter = f"Page {page_num} of {total_pages}"
 
     if region == "header":
+        if suppress_page_number:
+            return (
+                f'<header class="mw-page-header mw-page-header-suppressed" '
+                f'data-region="header" data-page="{page_num}" data-suppressed="true">'
+                '<div class="mw-header-editable"></div>'
+                "</header>"
+            )
         expanded = (
             DocxEngine.render_headers_footers(
                 clean_tpl,
@@ -953,7 +1193,57 @@ def _render_header_footer_bar(
             "</header>"
         )
 
-    # Footer always guarantees accurate `Page X of Y` numbering
+    # Footer: suppress page number completely on unnumbered title page or fmt="none"
+    if suppress_page_number:
+        return (
+            f'<footer class="mw-page-footer mw-page-footer-suppressed" '
+            f'data-region="footer" data-page="{page_num}" '
+            f'data-page-label="" data-page-format="{html.escape(page_num_format, quote=True)}" '
+            'data-suppressed="true">'
+            '<div class="mw-footer-editable"></div>'
+            "</footer>"
+        )
+
+    if has_custom_numbering:
+        disp_num = formatted_page_num if formatted_page_num is not None else format_page_number(page_num, page_num_format)
+        page_counter = disp_num
+        if clean_tpl:
+            has_page_tok = ("{PAGE}" in clean_tpl) or ("{NUMPAGES}" in clean_tpl)
+            tpl_sub = clean_tpl.replace("{PAGE}", disp_num)
+            expanded_ftr = DocxEngine.render_headers_footers(
+                tpl_sub,
+                page_num=page_num,
+                total_pages=total_pages,
+                title=clean_title,
+                author=clean_author,
+            )
+            if has_page_tok:
+                return (
+                    f'<footer class="mw-page-footer" data-region="footer" data-page="{page_num}" '
+                    f'data-page-label="{html.escape(page_counter, quote=True)}" '
+                    f'data-page-format="{html.escape(page_num_format, quote=True)}">'
+                    f'<div class="mw-footer-editable"{ce_attr}>{html.escape(expanded_ftr, quote=False)}</div>'
+                    "</footer>"
+                )
+            return (
+                f'<footer class="mw-page-footer" data-region="footer" data-page="{page_num}" '
+                f'data-page-label="{html.escape(page_counter, quote=True)}" '
+                f'data-page-format="{html.escape(page_num_format, quote=True)}">'
+                f'<div class="mw-footer-editable"{ce_attr}>{html.escape(expanded_ftr, quote=False)}</div>'
+                f'<span class="mw-page-number">{html.escape(page_counter, quote=False)}</span>'
+                "</footer>"
+            )
+        return (
+            f'<footer class="mw-page-footer" data-region="footer" data-page="{page_num}" '
+            f'data-page-label="{html.escape(page_counter, quote=True)}" '
+            f'data-page-format="{html.escape(page_num_format, quote=True)}">'
+            f'<div class="mw-footer-editable"{ce_attr} data-placeholder="Click to edit running footer..."></div>'
+            f'<span class="mw-page-number">{html.escape(page_counter, quote=False)}</span>'
+            "</footer>"
+        )
+
+    # Default legacy numbering (`Page X of Y`)
+    page_counter = f"Page {page_num} of {total_pages}"
     if clean_tpl:
         has_page_tok = ("{PAGE}" in clean_tpl) or ("{NUMPAGES}" in clean_tpl)
         expanded_ftr = DocxEngine.render_headers_footers(
@@ -1188,6 +1478,7 @@ def build_paginated_word_html(
     pal = _canvas_theme_palette(theme_name)
     pages = analysis["pages"]
     total_pages = analysis["page_count"]
+    has_custom_numbering = bool(analysis.get("has_custom_numbering", False))
     safe_title = _sanitize_plain_field(title) or "Document"
 
     ruler_html = (
@@ -1202,6 +1493,9 @@ def build_paginated_word_html(
     for idx, pg in enumerate(pages):
         orient = pg["orientation"]
         page_num = pg["page_number"]
+        pg_fmt = str(pg.get("page_number_format") or "arabic")
+        pg_disp = str(pg.get("formatted_page_number") or "")
+        pg_suppressed = bool(pg.get("suppress_page_number", False))
         is_land = orient == "landscape"
         orient_cls = "mw-page-landscape" if is_land else "mw-page-portrait"
         w_css = spec["css_landscape_w"] if is_land else spec["css_portrait_w"]
@@ -1209,20 +1503,37 @@ def build_paginated_word_html(
 
         if idx > 0:
             if pg["is_section_start"]:
-                gap_cls = "mw-section-break-landscape" if is_land else "mw-section-break-portrait"
-                gap_lbl = (
-                    "Section Break: Landscape Page"
-                    if is_land
-                    else "Section Break: Portrait Page"
-                )
+                if pg.get("section_reason") == "page_number":
+                    gap_cls = "mw-section-break-landscape" if is_land else "mw-section-break-portrait"
+                    fmt_names = {
+                        "roman": "Roman (i, ii, ...)",
+                        "Roman": "Upper Roman (I, II, ...)",
+                        "arabic": "Arabic (1, 2, ...)",
+                        "alph": "Lower Letter (a, b, ...)",
+                        "Alph": "Upper Letter (A, B, ...)",
+                        "none": "Unnumbered",
+                    }
+                    gap_lbl = f"Section Break: Page Numbering ({fmt_names.get(pg_fmt, pg_fmt)})"
+                else:
+                    gap_cls = "mw-section-break-landscape" if is_land else "mw-section-break-portrait"
+                    gap_lbl = (
+                        "Section Break: Landscape Page"
+                        if is_land
+                        else "Section Break: Portrait Page"
+                    )
                 page_fragments.append(
                     f'<div class="mw-page-break-gap {gap_cls}" data-section-orientation="{orient}">'
                     f"<span>&#9472;&#9472; {gap_lbl} &#9472;&#9472;</span></div>"
                 )
             else:
+                break_lbl = (
+                    f"Page Break &bull; {pg_disp}"
+                    if (has_custom_numbering and pg_disp)
+                    else f"Page Break &bull; Page {page_num} of {total_pages}"
+                )
                 page_fragments.append(
                     f'<div class="mw-page-break-gap" data-break-before-page="{page_num}">'
-                    f"<span>Page Break &bull; Page {page_num} of {total_pages}</span></div>"
+                    f"<span>{break_lbl}</span></div>"
                 )
 
         hdr_html = _render_header_footer_bar(
@@ -1233,6 +1544,10 @@ def build_paginated_word_html(
             title=safe_title,
             author=author,
             editable=editable,
+            formatted_page_num=pg_disp,
+            page_num_format=pg_fmt,
+            suppress_page_number=pg_suppressed,
+            has_custom_numbering=has_custom_numbering,
         )
         ftr_html = _render_header_footer_bar(
             footer,
@@ -1242,22 +1557,29 @@ def build_paginated_word_html(
             title=safe_title,
             author=author,
             editable=editable,
+            formatted_page_num=pg_disp,
+            page_num_format=pg_fmt,
+            suppress_page_number=pg_suppressed,
+            has_custom_numbering=has_custom_numbering,
         )
 
         body_blocks = [_render_block_html(b, pal) for b in pg["blocks"]]
         body_inner = "\n".join(b for b in body_blocks if b) or '<p class="mw-empty-page-placeholder"></p>'
         orient_badge = "Landscape" if is_land else "Portrait"
+        pill_num = ("Unnumbered" if pg_suppressed else pg_disp) if has_custom_numbering else f"{page_num}/{total_pages}"
 
         page_fragments.append(
             f'<section class="mw-page-sheet {spec["css_class"]} {orient_cls}" '
             f'data-paper="{html.escape(canon_paper, quote=True)}" '
             f'data-orientation="{orient}" '
             f'data-page-number="{page_num}" data-total-pages="{total_pages}" '
+            f'data-page-format="{html.escape(pg_fmt, quote=True)}" '
+            f'data-formatted-page="{html.escape(pg_disp, quote=True)}" '
             f'style="width:{w_css};min-height:{h_css};">'
             f'<div class="mw-margin-guide mw-margin-guide-left" aria-hidden="true"></div>'
             f'<div class="mw-margin-guide mw-margin-guide-right" aria-hidden="true"></div>'
             f'<div class="mw-sheet-meta-pill" aria-hidden="true">'
-            f'{html.escape(canon_paper)} &bull; {orient_badge} &bull; {page_num}/{total_pages}</div>'
+            f'{html.escape(canon_paper)} &bull; {orient_badge} &bull; {html.escape(pill_num)}</div>'
             f"{hdr_html}"
             f'<div class="mw-page-body" data-region="body" data-page="{page_num}"{ce_body}>'
             f"{body_inner}"
@@ -1790,6 +2112,8 @@ class PaginatedWordCanvas(QWidget):
             "paper_size": analysis["paper_size"],
             "orientation_sections": analysis["orientation_sections"],
             "page_orientations": analysis["page_orientations"],
+            "page_numbers_formatted": analysis["page_numbers_formatted"],
+            "has_custom_numbering": analysis["has_custom_numbering"],
             "word_count": analysis["word_count"],
             "margins_mm": analysis["margins_mm"],
         }
@@ -1902,6 +2226,9 @@ class PaginatedWordCanvas(QWidget):
 __all__ = [
     "PAPER_SPECS",
     "MARGIN_PRESETS_MM",
+    "int_to_roman",
+    "int_to_alph",
+    "format_page_number",
     "normalize_paper_size",
     "normalize_margins_mm",
     "analyze_paginated_document",

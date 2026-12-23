@@ -269,7 +269,10 @@ jobs:
             tests/test_waveH_word_canvas.py \
             tests/test_waveH_calc_csl_ai.py \
             tests/test_waveH_collab_i18n.py \
-            tests/test_waveH_visual_screenshots.py -v
+            tests/test_waveH_visual_screenshots.py \
+            tests/test_waveJ_pagenum_tables.py \
+            tests/test_waveJ_svg_annotator_pdfa.py \
+            tests/test_waveJ_vault_spell_plugins.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -307,7 +310,10 @@ jobs:
             tests/test_waveH_word_canvas.py \
             tests/test_waveH_calc_csl_ai.py \
             tests/test_waveH_collab_i18n.py \
-            tests/test_waveH_visual_screenshots.py; do
+            tests/test_waveH_visual_screenshots.py \
+            tests/test_waveJ_pagenum_tables.py \
+            tests/test_waveJ_svg_annotator_pdfa.py \
+            tests/test_waveJ_vault_spell_plugins.py; do
             echo "=== Standalone PySide6 isolation run: $f ==="
             xvfb-run -a python -m unittest "$f" -v || exit 1
           done

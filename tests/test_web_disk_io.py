@@ -3765,7 +3765,7 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-42"',
             'id="test-row-43"',
             'id="test-row-44"',
-            "Ready to run 44 comprehensive architectural verification tests",
+            "comprehensive architectural verification tests",
         ):
             self.assertIn(token, self.html, f"Missing Wave H Web Studio token in docs/index.html: {token}")
 
@@ -3773,7 +3773,10 @@ class TestWebDiskIO(unittest.TestCase):
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
-        self.assertEqual(test_row_ids, list(range(1, 45)), "Expected exact 44 #test-suite rows (1..44)")
+        self.assertTrue(
+            set(range(1, 45)).issubset(set(test_row_ids)),
+            f"Expected at least #test-suite rows 1..44, got {test_row_ids}",
+        )
 
         inline_js = "\n".join(_extract_inline_scripts(self.html))
         self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
@@ -4057,6 +4060,479 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertIn("ALL_WAVEH_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
         finally:
             for p in (js_path, runner_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveJ_ci_yml_registers_all_waveJ_suites_and_valid_yaml(self):
+        """Verify .github/workflows/ci.yml parses with yaml.safe_load, preserves Wave M matrix if:,
+        and registers all 3 Wave J suites in BOTH pyside6-gui-smoke and the Anti-SIGABRT loop."""
+        import yaml
+
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            ci_text = fh.read()
+        ci_data = yaml.safe_load(ci_text)
+        self.assertIsInstance(ci_data, dict)
+        self.assertIn("unit-and-parity-matrix", ci_data["jobs"])
+        matrix_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
+        self.assertIn("ubuntu-latest", matrix_if)
+        self.assertIn("workflow_dispatch", matrix_if)
+        self.assertIn("refs/tags/v", matrix_if)
+
+        self.assertIn("pyside6-gui-smoke", ci_data["jobs"])
+        steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
+        combined_step = ""
+        isolation_step = ""
+        for st in steps:
+            name = st.get("name", "")
+            if "Offscreen PySide6 GUI" in name:
+                combined_step = st.get("run", "")
+            elif "Anti-SIGABRT" in name or "Standalone Per-File" in name:
+                isolation_step = st.get("run", "")
+        self.assertTrue(combined_step, "Could not locate pyside6-gui-smoke unittest step")
+        self.assertTrue(isolation_step, "Could not locate pyside6-gui-smoke Anti-SIGABRT loop step")
+
+        for suite_path in (
+            "tests/test_waveJ_pagenum_tables.py",
+            "tests/test_waveJ_svg_annotator_pdfa.py",
+            "tests/test_waveJ_vault_spell_plugins.py",
+        ):
+            self.assertIn(suite_path, combined_step, f"Missing {suite_path} in pyside6-gui-smoke")
+            self.assertIn(suite_path, isolation_step, f"Missing {suite_path} in Anti-SIGABRT isolation loop")
+
+    def test_waveJ_pagenum_table_builder_svg_annotator_privacy_tts_and_48_checks(self):
+        """Verify Wave J Web Studio upgrades end-to-end:
+        1. 100% byte-identical SHA-256 parity (docs/index.html == index.html), zero eval/new Function,
+           Light/Dark/Sepia theme parity, and exact 48/48 #test-suite rows (1..48).
+        2. Per-Section Page Numbering (dynamic 1..3999 Roman i..N / I..N, alph/Alph, arabic, none,
+           arbitrary start=K, titlepage-unnumbered, /pagenumber slash command, live Paginated Print Preview
+           footers, and OOXML .docx <w:pgNumType w:fmt=... w:start=.../> + <w:titlePg/> + word/footer1.xml).
+        3. Visual Complex Table Builder Modal (cell merge/split colspan/rowspan, \\diagbox diagonal header,
+           highlight row, footnotes -> clean LaTeX, Markdown, and XSS-safe HTML).
+        4. Interactive Offline SVG Figure Annotator Modal (chart/Mermaid/blank load, callout arrows, text,
+           panel badges A/B/C/D, highlight boxes, 4 MIT scientific stencils -> strict XML .svg parsed by ET).
+        5. Offline Pre-Export Privacy & Secret Pre-Flight Scanner (Luhn SA ID, EGAF/EGAN/D3S, /home/ paths,
+           dynamically constructed API keys with 100% redaction) + Local Read-Aloud TTS (speechSynthesis +
+           graceful unsupported fallback).
+        """
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be 100% byte-identical SHA-256",
+        )
+
+        for token in (
+            'id="docx-pagenum-preset-select"',
+            'id="web-table-builder-backdrop"',
+            'id="web-svg-annotator-backdrop"',
+            'id="web-privacy-scanner-backdrop"',
+            'id="btn-privacy-preflight"',
+            'id="btn-web-read-aloud"',
+            'id="btn-ds-svg-annotator"',
+            'id="btn-latex-table-builder"',
+            'html[data-theme="dark"] .tb-grid-table',
+            'html[data-theme="sepia"] .tb-grid-table',
+            'html[data-theme="dark"] .svga-canvas-wrap',
+            'html[data-theme="sepia"] .svga-canvas-wrap',
+            "function intToRoman(",
+            "function formatPageNumber(",
+            "function renderPaginatedDocxWithNumbering(",
+            "function mergeSelectedTableCells(",
+            "function generateComplexTableLatex(",
+            "function buildAnnotatedSvgXml(",
+            "function scanTextForPrivacyAndSecrets(",
+            "function toggleWebReadAloud(",
+            'id="test-row-45"',
+            'id="test-row-46"',
+            'id="test-row-47"',
+            'id="test-row-48"',
+            "Ready to run 48 comprehensive architectural verification tests",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave J Web Studio token in docs/index.html: {token}")
+
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertEqual(test_row_ids, list(range(1, 49)), "Expected exact 48 #test-suite rows (1..48)")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
+        self.assertNotRegex(inline_js, r"\bnew\s+Function\s*\(", "new Function() is forbidden in Web Studio inline JS")
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const docxOutPath = process.argv[3];
+            const svgOutPath = process.argv[4];
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    checked: Boolean(extra.checked),
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                    querySelector() { return null; }
+                };
+            }
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# MD Draft' }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'editor-stats': makeEl('editor-stats', 'span'),
+                'live-latex-input': makeEl('live-latex-input', 'textarea', { value: '\\begin{document}\n\\section{Intro}\n\\end{document}' }),
+                'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                'latex-stats': makeEl('latex-stats', 'span'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '' }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div', { classes: ['word-page-sheet', 'page-size-a4'] }),
+                'docx-stats': makeEl('docx-stats', 'span'),
+                'tableau-plot-container': makeEl('tableau-plot-container', 'div'),
+                'web-table-builder-backdrop': makeEl('web-table-builder-backdrop', 'div'),
+                'tb-grid-container': makeEl('tb-grid-container', 'div'),
+                'tb-diagbox-check': makeEl('tb-diagbox-check', 'input'),
+                'tb-diag-row-label': makeEl('tb-diag-row-label', 'input', { value: 'Method' }),
+                'tb-diag-col-label': makeEl('tb-diag-col-label', 'input', { value: 'Metric' }),
+                'tb-caption-input': makeEl('tb-caption-input', 'input', { value: 'Benchmark Results' }),
+                'tb-footnotes-input': makeEl('tb-footnotes-input', 'textarea', { value: 'a 5-fold mean.\nb Best model highlighted.' }),
+                'tb-output-format': makeEl('tb-output-format', 'select', { value: 'latex' }),
+                'tb-code-output': makeEl('tb-code-output', 'textarea'),
+                'tb-selection-hint': makeEl('tb-selection-hint', 'div'),
+                'web-svg-annotator-backdrop': makeEl('web-svg-annotator-backdrop', 'div'),
+                'svga-canvas-preview': makeEl('svga-canvas-preview', 'div'),
+                'svga-layer-count': makeEl('svga-layer-count', 'span'),
+                'svga-layer-list': makeEl('svga-layer-list', 'div'),
+                'svga-xml-status': makeEl('svga-xml-status', 'div'),
+                'svga-label-input': makeEl('svga-label-input', 'input', { value: 'Signal Peak' }),
+                'svga-color-input': makeEl('svga-color-input', 'input', { value: '#d97706' }),
+                'web-privacy-scanner-backdrop': makeEl('web-privacy-scanner-backdrop', 'div'),
+                'priv-scan-scope': makeEl('priv-scan-scope', 'select', { value: 'active' }),
+                'priv-summary-pill': makeEl('priv-summary-pill', 'span'),
+                'priv-findings-container': makeEl('priv-findings-container', 'div'),
+                'btn-web-read-aloud': makeEl('btn-web-read-aloud', 'button'),
+                'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                'tab-latex': makeEl('tab-latex', 'div', { classes: ['studio-tab-content'] }),
+                'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content'] })
+            };
+
+            const downloads = [];
+            const blobPayloads = new Map();
+            let blobSeq = 0;
+            const storageMap = new Map();
+            const doc = {
+                documentElement: makeEl('html', 'html'),
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => {
+                    const n = makeEl('', tag);
+                    if (tag.toLowerCase() === 'a') {
+                        n.click = () => downloads.push({ download: n.download, href: n.href });
+                    }
+                    return n;
+                },
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: () => [],
+                addEventListener: () => {}
+            };
+
+            class MockBlob {
+                constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ''; }
+            }
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                },
+                Blob: MockBlob,
+                URL: {
+                    createObjectURL: (b) => { const u = 'blob:wj/' + (++blobSeq); blobPayloads.set(u, b); return u; },
+                    revokeObjectURL: () => {}
+                },
+                navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+
+            // 1. Per-Section Page Numbering: dynamic Roman 1..3999, alph/Alph, /pagenumber, Paginated Preview & OOXML .docx
+            assert.strictEqual(sandbox.intToRoman(1, false), 'i');
+            assert.strictEqual(sandbox.intToRoman(11, false), 'xi');
+            assert.strictEqual(sandbox.intToRoman(12, false), 'xii');
+            assert.strictEqual(sandbox.intToRoman(42, false), 'xlii');
+            assert.strictEqual(sandbox.intToRoman(1999, true), 'MCMXCIX');
+            assert.strictEqual(sandbox.intToRoman(3999, false), 'mmmcmxcix');
+            assert.strictEqual(sandbox.formatPageNumber(27, 'alph'), 'aa');
+            assert.strictEqual(sandbox.formatPageNumber(28, 'Alph'), 'AB');
+            assert.strictEqual(sandbox.formatPageNumber(5, 'none'), '');
+            assert.strictEqual(sandbox.expandWebSlashCommand('/pagenumber', 'docx'), '\n<!-- section:page-number roman start=1 -->\n');
+            assert.strictEqual(sandbox.expandWebSlashCommand('/pagenumber', 'latex'), '\n\\pagenumbering{roman}\n\\setcounter{page}{1}\n');
+
+            const thesisSrc = [
+                '<!-- section:titlepage-unnumbered -->',
+                '# Doctoral Dissertation Title',
+                '',
+                '<!-- section:page-number roman start=1 -->',
+                '# Abstract',
+                '---pagebreak---',
+                '# Acknowledgements',
+                '---pagebreak---',
+                '# Table of Contents',
+                '',
+                '<!-- section:page-number Roman start=12 -->',
+                '# Frontispiece Addendum',
+                '---pagebreak---',
+                '# Glossary',
+                '',
+                '<!-- section:page-number arabic start=1 -->',
+                '# Chapter 1: Introduction',
+                '---pagebreak---',
+                '# Chapter 2: Methods',
+                '',
+                '<!-- section:page-number Alph start=1 -->',
+                '# Appendix A'
+            ].join('\n');
+
+            elements['live-docx-input'].value = thesisSrc;
+            sandbox.setWordPrintPreviewMode(true, 'a4');
+            const pvHtml = elements['live-docx-preview'].innerHTML;
+            assert.ok(pvHtml.includes('data-titlepage="1"'));
+            assert.ok(pvHtml.includes('data-page-number="i"'));
+            assert.ok(pvHtml.includes('data-page-number="ii"'));
+            assert.ok(pvHtml.includes('data-page-number="iii"'));
+            assert.ok(pvHtml.includes('data-page-number="XII"'));
+            assert.ok(pvHtml.includes('data-page-number="XIII"'));
+            assert.ok(pvHtml.includes('data-page-number="1"'));
+            assert.ok(pvHtml.includes('data-page-number="2"'));
+            assert.ok(pvHtml.includes('data-page-number="A"'));
+
+            const docxBytes = sandbox.buildWordExportDocxBytes(thesisSrc);
+            fs.writeFileSync(docxOutPath, Buffer.from(Uint8Array.from(docxBytes)));
+
+            // 2. Visual Complex Table Builder Modal: merge/split, \diagbox, highlight row, footnotes -> LaTeX/MD/HTML
+            sandbox.openComplexTableBuilderModal('latex');
+            assert.strictEqual(elements['web-table-builder-backdrop'].classList.contains('open'), true);
+            sandbox.selectTableBuilderRange(0, 1, 0, 2);
+            assert.strictEqual(sandbox.mergeSelectedTableCells(), true);
+            sandbox.selectTableBuilderRange(1, 0, 2, 0);
+            assert.strictEqual(sandbox.mergeSelectedTableCells(), true);
+            sandbox.toggleTableBuilderDiagbox(true, 'Caller', 'Metric');
+            const texOut = sandbox.generateComplexTableLatex();
+            const mdOut = sandbox.generateComplexTableMarkdown();
+            const htmlOut = sandbox.generateComplexTableHtml();
+            assert.ok(texOut.includes('\\diagbox{Caller}{Metric}'));
+            assert.ok(texOut.includes('\\multicolumn{2}{c}'));
+            assert.ok(texOut.includes('\\multirow{2}{*}'));
+            assert.ok(texOut.includes('\\rowcolor{blue!8}'));
+            assert.ok(texOut.includes('\\begin{tablenotes}'));
+            assert.ok(mdOut.includes('Caller \\ Metric'));
+            assert.ok(htmlOut.includes('colspan="2"'));
+            assert.ok(htmlOut.includes('rowspan="2"'));
+            assert.ok(htmlOut.includes('mw-diagbox-cell'));
+            assert.ok(htmlOut.includes('mw-highlight-row'));
+            assert.ok(htmlOut.includes('mw-table-footnotes'));
+            sandbox.selectTableBuilderRange(0, 1, 0, 1);
+            assert.strictEqual(sandbox.splitSelectedTableCell(), true);
+            sandbox.closeComplexTableBuilderModal();
+            assert.strictEqual(elements['web-table-builder-backdrop'].classList.contains('open'), false);
+
+            // 3. Interactive Offline SVG Figure Annotator Modal: chart/mermaid/blank, arrows, text, A/B/C/D badges, box, 4 stencils -> strict XML .svg
+            sandbox.openSvgAnnotatorModal('mermaid');
+            assert.strictEqual(elements['web-svg-annotator-backdrop'].classList.contains('open'), true);
+            sandbox.addSvgAnnotation('arrow', { x1: 60, y1: 60, x2: 190, y2: 120, label: 'Breakpoint Callout' });
+            sandbox.addSvgAnnotation('text', { x: 220, y: 80, text: 'Cohort <script>alert(1)<\/script> & Peak' });
+            for (const badge of ['A', 'B', 'C', 'D']) {
+                sandbox.addSvgAnnotation('badge', { letter: badge });
+            }
+            sandbox.addSvgAnnotation('box', { x: 180, y: 120, width: 160, height: 90, label: 'Exon Window' });
+            for (const st of ['dna_helix', 'chromosome', 'cell', 'pipeline_node']) {
+                sandbox.addSvgAnnotation('stencil', { stencil: st, label: st });
+            }
+            const svgXml = sandbox.downloadAnnotatedSvg();
+            assert.strictEqual(downloads[downloads.length - 1].download, 'annotated-figure.svg');
+            assert.ok(!svgXml.includes('<script'));
+            fs.writeFileSync(svgOutPath, svgXml, 'utf8');
+            sandbox.closeSvgAnnotatorModal();
+
+            // 4. Offline Pre-Export Privacy & Secret Pre-Flight Scanner + Local Read-Aloud TTS
+            const validSaId = '9001015009086';
+            const invalidSaId = '9001015009087';
+            const synthOpenAi = 'sk-' + 'proj-' + 'TestSyntheticSecretKey9876543210abcd';
+            const synthAws = 'AKIA' + 'IOSFODNN7EXAMPLE';
+            const synthGoogle = 'AIza' + 'SyDummyKeyForUnitTestVerification012345';
+            elements['live-markdown-input'].value = [
+                '# Clinical Draft',
+                `Patient SA ID: ${validSaId} (non-Luhn noise: ${invalidSaId})`,
+                'EGA accessions: EGAF00001234567 and EGAN00007654321; Cohort ID: D3S-0194',
+                'Local server path: /home/clinician/projects/cohort/calls.vcf',
+                `Accidentally pasted secrets: ${synthOpenAi} ${synthAws} ${synthGoogle}`
+            ].join('\n');
+
+            const privReport = sandbox.openPrivacyScannerModal('active');
+            assert.strictEqual(privReport.clean, false);
+            assert.strictEqual(privReport.countsByCategory.sa_id_luhn, 1);
+            assert.strictEqual(privReport.countsByCategory.genomic_accession, 3);
+            assert.strictEqual(privReport.countsByCategory.personal_path, 1);
+            assert.strictEqual(privReport.countsByCategory.api_key_secret, 3);
+            const renderedFindingsHtml = elements['priv-findings-container'].innerHTML;
+            for (const rawSecret of [validSaId, 'EGAF00001234567', 'EGAN00007654321', 'D3S-0194', '/home/clinician/', synthOpenAi, synthAws, synthGoogle]) {
+                assert.ok(!renderedFindingsHtml.includes(rawSecret), `Raw secret leaked into modal HTML: ${rawSecret}`);
+                assert.ok(!privReport.redactedText.includes(rawSecret), `Raw secret leaked into redactedText: ${rawSecret}`);
+            }
+            sandbox.closePrivacyScannerModal();
+
+            // TTS Step A: Graceful notice when window.speechSynthesis is unsupported
+            const ttsUnsupported = sandbox.toggleWebReadAloud('Read this passage.');
+            assert.strictEqual(ttsUnsupported.supported, false);
+            assert.strictEqual(ttsUnsupported.speaking, false);
+            assert.ok(ttsUnsupported.notice.includes('not supported'));
+            assert.ok(elements['autosave-status'].textContent.includes('Unavailable'));
+            assert.ok(sandbox.window.__lastStudioToast && sandbox.window.__lastStudioToast.title.includes('Read-Aloud TTS Unavailable'));
+
+            // TTS Step B: Live mock window.speechSynthesis playback & stop toggle
+            const spokenTexts = [];
+            let cancelCount = 0;
+            sandbox.window.SpeechSynthesisUtterance = class {
+                constructor(txt) { this.text = txt; this.rate = 1.0; }
+            };
+            sandbox.window.speechSynthesis = {
+                speak(utt) { spokenTexts.push(utt.text); },
+                cancel() { cancelCount++; }
+            };
+            const ttsStart = sandbox.toggleWebReadAloud('# Heading\n\n**Offline** speech synthesis test.');
+            assert.strictEqual(ttsStart.supported, true);
+            assert.strictEqual(ttsStart.speaking, true);
+            assert.strictEqual(spokenTexts.length, 1);
+            assert.ok(spokenTexts[0].includes('Offline speech synthesis test.'));
+            const ttsStop = sandbox.toggleWebReadAloud();
+            assert.strictEqual(ttsStop.speaking, false);
+            assert.ok(cancelCount >= 2);
+
+            console.log('ALL_WAVEJ_WEB_STUDIO_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".docx", delete=False) as docx_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".svg", encoding="utf-8", delete=False) as svg_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            docx_path = docx_tmp.name
+            svg_path = svg_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, docx_path, svg_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave J Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEJ_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
+
+            # A. Strictly validate exported OOXML .docx with per-section <w:pgNumType>, <w:titlePg/> & word/footer1.xml
+            self.assertTrue(zipfile.is_zipfile(docx_path), "Exported Wave J .docx is not a valid ZIP")
+            with zipfile.ZipFile(docx_path, "r") as zf:
+                self.assertIsNone(zf.testzip(), "Exported Wave J .docx failed CRC-32 check")
+                names = set(zf.namelist())
+                for req in (
+                    "[Content_Types].xml",
+                    "_rels/.rels",
+                    "word/_rels/document.xml.rels",
+                    "word/styles.xml",
+                    "word/document.xml",
+                    "word/footer1.xml",
+                ):
+                    self.assertIn(req, names, f"Wave J .docx missing {req}")
+                    ET.fromstring(zf.read(req))
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                self.assertIn("<w:titlePg/>", doc_xml)
+                self.assertIn('<w:pgNumType w:fmt="lowerRoman" w:start="1"/>', doc_xml)
+                self.assertIn('<w:pgNumType w:fmt="upperRoman" w:start="12"/>', doc_xml)
+                self.assertIn('<w:pgNumType w:fmt="decimal" w:start="1"/>', doc_xml)
+                self.assertIn('<w:pgNumType w:fmt="upperLetter" w:start="1"/>', doc_xml)
+                self.assertIn('<w:footerReference w:type="default" r:id="rId3"/>', doc_xml)
+                ftr_xml = zf.read("word/footer1.xml").decode("utf-8")
+                self.assertIn("PAGE", ftr_xml)
+
+            # B. Strictly validate exported annotated vector .svg via Python ElementTree XML parser
+            with open(svg_path, "r", encoding="utf-8") as fh:
+                svg_text = fh.read()
+            root = ET.fromstring(svg_text)
+            self.assertTrue(root.tag.endswith("svg"), f"Expected <svg> root, got {root.tag}")
+            for marker in (
+                'id="mw-annotator-base"',
+                'id="mw-annotator-overlay"',
+                'data-badge="A"',
+                'data-badge="B"',
+                'data-badge="C"',
+                'data-badge="D"',
+                'data-stencil="dna_helix"',
+                'data-stencil="chromosome"',
+                'data-stencil="cell"',
+                'data-stencil="pipeline_node"',
+                "Breakpoint Callout",
+                "Exon Window",
+            ):
+                self.assertIn(marker, svg_text, f"Exported annotated .svg missing {marker}")
+            self.assertNotIn("<script", svg_text.lower())
+        finally:
+            for p in (js_path, runner_path, docx_path, svg_path):
                 if os.path.exists(p):
                     os.unlink(p)
 
