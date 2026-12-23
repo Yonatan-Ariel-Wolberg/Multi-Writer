@@ -3337,6 +3337,7 @@
             }
         }
 /* {{WAVE_K_CSS}} */
+/* {{WAVE_I_CSS}} */
     </style>
 </head>
 <body>
@@ -3373,7 +3374,7 @@
     </header>
 
     <!-- Hero Section -->
-    <section class="hero container">
+    <section class="hero container" id="hero-section">
         <div class="hero-badge">
             <span class="pulse-dot"></span>
             <span data-i18n="hero_badge">100% Offline Desktop • Zero Tracking • Offline-Ready Web PWA</span>
@@ -3427,7 +3428,7 @@
 
     <!-- Full Interactive Desktop UI Preview Showcase -->
     <section class="container container-wide" id="playground">
-        <div style="text-align: center; margin-bottom: 20px;">
+        <div id="playground-intro-header" style="text-align: center; margin-bottom: 20px;">
             <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; color: var(--text-strong);" data-i18n="showcase_heading">Full Interactive Desktop UI Preview</h2>
             <p style="color: var(--text-muted); font-size: 1.02rem; max-width: 780px; margin: 0 auto;">Explore the real Multi-Writer Desktop Studio right in your browser — <strong>Warm Paper Light</strong> and <strong>Minimalist Chrome</strong> by default, with every writing, planning, citation, data, and offline AI tool 1 click or <code>Ctrl+K</code> away.</p>
         </div>
@@ -3441,6 +3442,42 @@
             <button type="button" class="preview-pill-btn" onclick="applyWebTheme('sepia', true)">▤ Book Sepia</button>
             <button type="button" class="preview-pill-btn" onclick="togglePreviewInspector()">◨ Offline AI &amp; Inspector</button>
             <button type="button" class="preview-pill-btn" onclick="openWebCommandPalette()">⌘K Command Palette</button>
+        </div>
+
+        <!-- Wave I: Workspace Focus Presets Pill Bar & Distraction-Free Focus Controls -->
+        <div class="wi-focus-presets-bar" id="web-focus-presets-bar" role="toolbar" aria-label="Workspace Focus Presets">
+            <div class="wi-focus-presets-group" role="group" aria-label="Workspace Focus Modes">
+                <span class="wi-focus-label" data-i18n="wi_focus_label">Workspace Focus:</span>
+                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</button>
+                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</button>
+                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</button>
+                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">Office Suite</button>
+                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill active" data-focus-preset="full_studio" aria-pressed="true" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Studio</button>
+            </div>
+            <div class="wi-focus-utilities">
+                <span class="wi-focus-count-badge" id="web-focus-preset-count" title="Visible Studio Modules">14/14</span>
+                <button type="button" id="btn-web-fullscreen-focus" class="wi-action-pill" aria-pressed="false" onclick="toggleWebFullScreenFocus()" title="Collapse Hero banner &amp; expand Studio into distraction-free focus mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
+                <button type="button" id="btn-web-welcome-hub" class="wi-action-pill" onclick="openWebWelcomeHub()" title="Open Quick-Start Focus Launcher &amp; Starter Templates" data-i18n="wi_quick_start_btn">Quick-Start</button>
+                <button type="button" id="btn-web-shortcuts-help" class="wi-action-pill" onclick="openWebShortcutCheatSheet()" title="Open Interactive Keyboard Shortcut Cheat-Sheet (Press ? outside text inputs)" data-i18n="wi_shortcuts_btn">? Shortcuts</button>
+            </div>
+        </div>
+
+        <!-- Wave I: Calm Quick-Start Welcome Strip -->
+        <div class="wi-quickstart-strip" id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
+            <div class="wi-quickstart-strip-left">
+                <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
+                <div class="wi-strip-quick-links">
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+                </div>
+            </div>
+            <div style="display:inline-flex; align-items:center; gap:6px;">
+                <button type="button" class="wi-tpl-chip" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
+                <button type="button" class="wi-tpl-chip" onclick="dismissWebQuickStartStrip(true)" data-i18n="wi_welcome_dismiss">Dismiss</button>
+            </div>
         </div>
 
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
@@ -3465,6 +3502,8 @@
                     <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, EGAF/EGAN/D3S, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
+                    <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
+                    <button type="button" class="studio-io-btn" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()" title="Open Interactive Keyboard Shortcut Cheat-Sheet (?)" aria-label="Open Keyboard Shortcut Cheat-Sheet">?</button>
                     <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
                 </div>
             </div>
@@ -3608,20 +3647,20 @@
 
                     <!-- Grouped Workspace Sub-Tabs (clean 2px underline; only active workspace tabs shown) -->
                     <div class="studio-tabs" role="tablist" aria-label="Multi-Writer Studio Modules">
-                        <button class="studio-tab-btn active" data-ws="write" role="tab" aria-selected="true" onclick="showStudioTab('editor')">Markdown</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="cite" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="review" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
+                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" onclick="showStudioTab('editor')">Markdown</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
                     </div>
 
             <!-- Tab 1: Live Markdown & LaTeX Math Editor -->
@@ -4972,6 +5011,110 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
 
 <!-- {{WAVE_K_UI}} -->
 
+    <!-- Wave I: Quick-Start Focus Launcher Modal -->
+    <div class="web-mm-backdrop" id="web-welcome-hub-backdrop" role="dialog" aria-modal="true" aria-label="Quick-Start Focus Launcher" onclick="if (event.target === this) closeWebWelcomeHub();">
+        <div class="web-mm-modal" style="max-width:860px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.08rem; color:var(--text-strong);" data-i18n="wi_welcome_title">Quick-Start Focus Launcher</h3>
+                    <div style="font-size:0.79rem; color:var(--text-muted);" data-i18n="wi_welcome_subtitle">Pick a distraction-free workspace focus or launch a starter template — 100% offline, zero telemetry.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebWelcomeHub()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                    <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span id="wi-welcome-offline-badge" data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
+                    <button type="button" class="wi-action-pill" onclick="closeWebWelcomeHub(); openWebShortcutCheatSheet();" data-i18n="wi_welcome_open_shortcuts">Keyboard Shortcuts (?)</button>
+                </div>
+
+                <div class="wi-welcome-section-title" data-i18n="wi_welcome_step_presets">1. Choose Workspace Focus</div>
+                <div class="wi-welcome-grid">
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="academic_latex" onclick="launchWebQuickStartPreset('academic_latex')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_academic">LaTeX, Markdown, Zotero, Data Studio, Assets &amp; Diff</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="novel_scrivener" onclick="launchWebQuickStartPreset('novel_scrivener')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_novel">Scrivenings, Corkboard, Plottr Timeline, Snowflake &amp; Diff</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="data_sql_notebooks" onclick="launchWebQuickStartPreset('data_sql_notebooks')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_data">Data Studio, SQL, Notebook (.ipynb), KNIME &amp; Assets</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="office_suite" onclick="launchWebQuickStartPreset('office_suite')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_office_suite">Office Suite</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_office">Word (.docx), Slides (.pptx), Data Studio, Markdown &amp; Diff</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card active" data-welcome-preset="full_studio" onclick="launchWebQuickStartPreset('full_studio')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_full_studio">Full Studio</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_full">All 14 integrated writing, planning, data &amp; review modules</span>
+                    </button>
+                </div>
+
+                <div class="wi-welcome-section-title" data-i18n="wi_welcome_step_templates">2. Or Start from a Template</div>
+                <div class="wi-tpl-grid">
+                    <button type="button" id="wi-launch-tpl-phd" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('phd_thesis')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_phd_thesis">PhD Thesis</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-journal" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('journal_manuscript')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_journal_ms">Journal Manuscript</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-novel" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('novel_chapter')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_novel_ch">Novel Chapter</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-data" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('data_sql_analysis')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-slides" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('slide_deck')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_slide_deck">Slide Deck</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_office_suite">Office Suite</span>
+                    </button>
+                </div>
+            </div>
+            <div class="web-mm-footer">
+                <button type="button" class="wi-action-pill" onclick="closeWebWelcomeHub(); toggleWebFullScreenFocus();" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebWelcomeHub()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave I: Interactive Keyboard Shortcut Cheat-Sheet Modal (?) -->
+    <div class="web-mm-backdrop" id="web-shortcuts-backdrop" role="dialog" aria-modal="true" aria-label="Keyboard Shortcut Cheat-Sheet" onclick="if (event.target === this) closeWebShortcutCheatSheet();">
+        <div class="web-mm-modal" style="max-width:920px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.08rem; color:var(--text-strong);" data-i18n="wi_shortcuts_title">Keyboard Shortcut Cheat-Sheet</h3>
+                    <div style="font-size:0.79rem; color:var(--text-muted);" data-i18n="wi_shortcuts_subtitle">Press ? anywhere outside text fields to toggle this guide. Search by key or command.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebShortcutCheatSheet()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div class="wi-shortcut-toolbar">
+                    <input type="text" id="wi-shortcut-search-input" class="wi-shortcut-search-input" placeholder="Search 36 shortcuts by key, action, or category..." data-i18n-placeholder="wi_shortcuts_search_placeholder" aria-label="Search keyboard shortcuts" oninput="filterWebShortcuts(this.value, webShortcutActiveCategory)">
+                    <span id="wi-shortcut-match-count" class="wi-focus-count-badge">36 / 36</span>
+                </div>
+                <div class="wi-shortcut-cats" role="tablist" aria-label="Shortcut Categories">
+                    <button type="button" class="wi-shortcut-cat-btn active" data-shortcut-cat="all" aria-pressed="true" onclick="setWebShortcutCategory('all')" data-i18n="wi_shortcuts_cat_all">All Categories</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="navigation" aria-pressed="false" onclick="setWebShortcutCategory('navigation')" data-i18n="wi_shortcuts_cat_navigation">Navigation &amp; Focus</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="file_io" aria-pressed="false" onclick="setWebShortcutCategory('file_io')" data-i18n="wi_shortcuts_cat_file_io">File &amp; Project I/O</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="editing" aria-pressed="false" onclick="setWebShortcutCategory('editing')" data-i18n="wi_shortcuts_cat_editing">Writing &amp; Formatting</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="workspace_views" aria-pressed="false" onclick="setWebShortcutCategory('workspace_views')" data-i18n="wi_shortcuts_cat_workspace_views">Workspace &amp; Layout</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="research_data" aria-pressed="false" onclick="setWebShortcutCategory('research_data')" data-i18n="wi_shortcuts_cat_research_data">Citations, Data &amp; Diagrams</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="accessibility_theme" aria-pressed="false" onclick="setWebShortcutCategory('accessibility_theme')" data-i18n="wi_shortcuts_cat_accessibility_theme">Themes &amp; Accessibility</button>
+                </div>
+                <div id="wi-shortcut-list" class="wi-shortcut-list"></div>
+            </div>
+            <div class="web-mm-footer">
+                <span style="font-size:0.75rem; color:var(--text-muted);">Ctrl+K Command Palette &amp; 1-Click Full Studio are always available in every Focus Preset.</span>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebShortcutCheatSheet()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -4983,7 +5126,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 57 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 64 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -5188,6 +5331,34 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     <span class="test-status-badge status-pending" id="badge-48">PENDING</span>
                 </div>
 <!-- {{WAVE_K_TEST_ROWS}} -->
+                <div class="test-item-row" id="test-row-58">
+                    <span>test_waveI_focus_presets_5_modes_filtering_and_persistence (5 Workspace Focus Presets: academic_latex, novel_scrivener, data_sql_notebooks, office_suite, full_studio + localStorage)</span>
+                    <span class="test-status-badge status-pending" id="badge-58">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-59">
+                    <span>test_waveI_collapsible_hero_and_fullscreen_focus_mode (1-click Collapsible Hero &amp; distraction-free Full-Screen Focus Mode toggle + persistence)</span>
+                    <span class="test-status-badge status-pending" id="badge-59">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-60">
+                    <span>test_waveI_quickstart_welcome_hub_and_5_starter_templates (Quick-Start Focus Launcher, offline readiness badge &amp; 5 starter templates)</span>
+                    <span class="test-status-badge status-pending" id="badge-60">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-61">
+                    <span>test_waveI_keyboard_shortcut_cheatsheet_30plus_and_search (36 shortcuts across 6 categories, instant search filter &amp; ? outside text inputs guard)</span>
+                    <span class="test-status-badge status-pending" id="badge-61">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-62">
+                    <span>test_waveI_six_locale_i18n_parity_and_rtl_for_waveI_ui (All Wave I Focus Presets, Welcome Hub &amp; Cheat-Sheet strings translated across en/es/fr/de/ar/he + RTL)</span>
+                    <span class="test-status-badge status-pending" id="badge-62">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-63">
+                    <span>test_waveI_theme_tokens_wcag_focus_rings_and_1366x768_layout (Warm Paper Light, Midnight Slate Dark &amp; Book Sepia polish, WCAG-AA focus rings &amp; 1366x768 layout)</span>
+                    <span class="test-status-badge status-pending" id="badge-63">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-64">
+                    <span>test_waveI_command_palette_always_available_in_filtered_presets (Ctrl+K Command Palette &amp; 1-click Full Studio always accessible even under narrow Focus Presets)</span>
+                    <span class="test-status-badge status-pending" id="badge-64">PENDING</span>
+                </div>
             </div>
         </div>
     </section>
@@ -14549,6 +14720,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         typeof ttsRes === "object" && typeof ttsRes.supported === "boolean";
                 }}
 /* {{WAVE_K_TEST_DEFS}} */
+/* {{WAVE_I_TEST_DEFS}} */
             ];
 
             testDefinitions.forEach(t => {
@@ -21077,9 +21249,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof renderWebNotebookStudio === "function") renderWebNotebookStudio();
             if (typeof renderZoteroStudio === "function") renderZoteroStudio();
             if (typeof initWaveKStudio === "function") initWaveKStudio();
+            if (typeof initWaveIUx === "function") initWaveIUx();
         });
 
 /* {{WAVE_K_JS}} */
+/* {{WAVE_I_JS}} */
     </script>
 </body>
 </html>

@@ -29,7 +29,7 @@ Key Invariants & Design Notes:
 
 import os
 import tempfile
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
 
@@ -194,6 +194,7 @@ def _build_theme_qss(t: Dict[str, str], *, is_dark: bool, mode_tag: str = "light
     active_pill_fg = t["selection_text"] if not is_dark else t["selection_text"]
     active_rail_fg = t["text"] if is_dark else t["accent"]
     tab_selected_fg = t["text"] if is_dark else t["accent"]
+    focus_ring = t["accent_hover"] if is_dark else t["accent"]
 
     check_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14">'
@@ -577,17 +578,91 @@ QPushButton[variant="subtle"]:checked {{
     color: {active_pill_fg};
     border-color: {t["border"]};
 }}
+QPushButton:focus, QToolButton:focus, QCheckBox:focus, QRadioButton:focus {{
+    border: 2px solid {focus_ring};
+    outline: none;
+}}
+QTabBar::tab:focus {{
+    border: 2px solid {focus_ring};
+    border-radius: 4px;
+}}
+QListWidget:focus, QTreeWidget:focus, QTreeView:focus, QTableWidget:focus {{
+    border: 2px solid {focus_ring};
+}}
+
+/* Calm Focus Preset Switcher Pills (Status Bar & Welcome Hub) */
+QComboBox#focusPresetCombo {{
+    background-color: {t["accent_subtle"]};
+    color: {active_pill_fg};
+    border: 1px solid {t["border"]};
+    border-radius: 12px;
+    padding: 3px 26px 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    min-height: 20px;
+}}
+QComboBox#focusPresetCombo:hover {{
+    background-color: {t["hover_bg"]};
+    border-color: {focus_ring};
+}}
+QComboBox#focusPresetCombo:focus {{
+    border: 2px solid {focus_ring};
+}}
+QComboBox#focusPresetCombo::drop-down {{
+    border-left: 1px solid {t["divider"]};
+    border-top-right-radius: 12px;
+    border-bottom-right-radius: 12px;
+    background-color: transparent;
+    width: 20px;
+}}
+QPushButton.preset-pill, QPushButton[class="preset-pill"] {{
+    background-color: {t["card_bg"]};
+    color: {t["text"]};
+    border: 1px solid {t["card_border"]};
+    border-radius: 12px;
+    padding: 8px 14px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton.preset-pill:hover, QPushButton[class="preset-pill"]:hover {{
+    background-color: {t["hover_bg"]};
+    border-color: {focus_ring};
+}}
+QPushButton.preset-pill:checked, QPushButton[class="preset-pill"]:checked {{
+    background-color: {t["accent_subtle"]};
+    color: {active_pill_fg};
+    border: 2px solid {focus_ring};
+}}
+QPushButton.preset-pill:focus, QPushButton[class="preset-pill"]:focus {{
+    border: 2px solid {focus_ring};
+}}
 
 /* Inputs, Editors & ComboBox Dropdowns */
-QLineEdit, QPlainTextEdit, QTextEdit, QTextBrowser, QSpinBox, QDoubleSpinBox, QComboBox {{
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     background-color: {t["input_bg"]};
     border: 1px solid {t["border"]};
     border-radius: 6px;
     padding: 5px 10px;
     color: {t["text"]};
 }}
+QPlainTextEdit, QTextEdit, QTextBrowser {{
+    background-color: {t["editor_bg"]};
+    border: 1px solid {t["border"]};
+    border-radius: 6px;
+    padding: 10px 14px;
+    color: {t["text"]};
+}}
+QPlainTextEdit[codeBlock="true"], QTextEdit[codeBlock="true"], QLabel[codeBlock="true"], QPlainTextEdit#CodeBlockEditor {{
+    font-family: "JetBrains Mono", "Fira Code", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+    font-size: 10pt;
+    background-color: {t["surface_alt"]};
+    color: {t["text"]};
+    border: 1px solid {t["border"]};
+    border-radius: 6px;
+    padding: 8px 12px;
+}}
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QTextBrowser:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
-    border: 1px solid {t["accent"]};
+    border: 2px solid {focus_ring};
 }}
 QLineEdit:disabled, QPlainTextEdit:disabled, QTextEdit:disabled, QComboBox:disabled {{
     background-color: {t["surface"]};
@@ -878,7 +953,8 @@ def render_app_icon_pixmap(
 
     try:
         from multi_writer.ui.qt_compat import QT_AVAILABLE, QtCore, QtGui
-    except Exception:
+    except Exception as exc:
+        log_suppressed(_logger, "qt_compat unavailable while rendering app icon pixmap", exc)
         QT_AVAILABLE = False
         QtCore = None
         QtGui = None
@@ -967,7 +1043,8 @@ def build_themed_app_icon(dark: bool = False, mode: Optional[str] = None) -> Any
 
     try:
         from multi_writer.ui.qt_compat import QT_AVAILABLE, QtGui
-    except Exception:
+    except Exception as exc:
+        log_suppressed(_logger, "qt_compat unavailable while building themed app icon", exc)
         QT_AVAILABLE = False
         QtGui = None
 
@@ -980,3 +1057,251 @@ def build_themed_app_icon(dark: bool = False, mode: Optional[str] = None) -> Any
         if isinstance(pm, QtGui.QPixmap) and not pm.isNull():
             icon.addPixmap(pm)
     return icon
+
+
+# ---------------------------------------------------------------------------
+# 1366x768 Compact Laptop Viewport Ergonomics Helper
+# ---------------------------------------------------------------------------
+
+
+def _estimate_widget_width(widget: Any, fallback_px: int = 80) -> int:
+    """Safely estimate a widget's rendered width across both real Qt and headless stubs."""
+    if widget is None:
+        return 0
+    if hasattr(widget, "isHidden"):
+        try:
+            if widget.isHidden():
+                return 0
+        except Exception as exc:
+            log_suppressed(_logger, "Checking widget.isHidden() failed during viewport audit", exc)
+
+    max_w: Optional[int] = None
+    if callable(getattr(widget, "maximumWidth", None)):
+        try:
+            mw = int(widget.maximumWidth())
+            if 0 < mw < 10000:
+                max_w = mw
+        except Exception as exc:
+            log_suppressed(_logger, "Reading widget.maximumWidth() failed", exc)
+
+    hint_w: Optional[int] = None
+    if callable(getattr(widget, "sizeHint", None)):
+        try:
+            sh = widget.sizeHint()
+            if sh is not None and callable(getattr(sh, "width", None)):
+                w = int(sh.width())
+                if w > 0:
+                    hint_w = w
+        except Exception as exc:
+            log_suppressed(_logger, "Reading widget.sizeHint() failed", exc)
+
+    if hint_w is None:
+        text_fn = getattr(widget, "text", None)
+        if callable(text_fn):
+            try:
+                txt = str(text_fn() or "")
+                hint_w = max(36, len(txt) * 7 + 22)
+            except Exception as exc:
+                log_suppressed(_logger, "Estimating widget text width failed", exc)
+        elif callable(getattr(widget, "currentText", None)):
+            try:
+                txt = str(widget.currentText() or "")
+                hint_w = max(54, len(txt) * 7 + 34)
+            except Exception as exc:
+                log_suppressed(_logger, "Estimating combobox text width failed", exc)
+
+    est = hint_w if hint_w is not None else fallback_px
+    if max_w is not None:
+        est = min(est, max_w)
+    explicit_cap = getattr(widget, "_mw_compact_max_width", None)
+    if isinstance(explicit_cap, int) and explicit_cap > 0:
+        est = min(est, explicit_cap)
+    return max(0, int(est))
+
+
+def apply_compact_viewport_ergonomics(
+    window: Any,
+    width: int = 1366,
+    height: int = 768,
+) -> Dict[str, Any]:
+    """Ensure toolbars, tab bar, binder, and status widgets never clip on 1366x768 laptop displays.
+
+    Returns a structured ergonomics report suitable for both runtime inspection
+    and automated layout verification across headless and real PySide6 runners.
+    """
+    vp_w = max(640, int(width))
+    vp_h = max(480, int(height))
+    compact = vp_w <= 1440 or vp_h <= 820
+    adjustments: List[str] = []
+
+    if window is None:
+        return {
+            "viewport": (vp_w, vp_h),
+            "compact_applied": compact,
+            "toolbar_overflow": False,
+            "statusbar_overflow": False,
+            "estimated_toolbar_width": 0,
+            "estimated_statusbar_width": 0,
+            "workspace_available_width": vp_w,
+            "tab_scroll_buttons_enabled": False,
+            "adjustments": adjustments,
+        }
+
+    # 1. Clamp window minimum size & resize cleanly within viewport bounds
+    if callable(getattr(window, "setMinimumSize", None)):
+        try:
+            window.setMinimumSize(min(960, vp_w), min(580, vp_h))
+            adjustments.append("clamped_window_minimum_size")
+        except Exception as exc:
+            log_suppressed(_logger, "window.setMinimumSize() failed during viewport ergonomics", exc)
+
+    if callable(getattr(window, "resize", None)):
+        try:
+            window.resize(vp_w, vp_h)
+            adjustments.append(f"resized_viewport_{vp_w}x{vp_h}")
+        except Exception as exc:
+            log_suppressed(_logger, "window.resize() failed during viewport ergonomics", exc)
+
+    # 2. Keep Activity Rail & Binder compact so central workspace retains generous breathing room
+    rail_width = 56 if compact else 60
+    rail = getattr(window, "activity_rail", None)
+    if rail is not None and callable(getattr(rail, "setFixedWidth", None)):
+        try:
+            rail.setFixedWidth(rail_width)
+            adjustments.append(f"rail_width_{rail_width}px")
+        except Exception as exc:
+            log_suppressed(_logger, "Failed setting Activity Rail width", exc)
+
+    binder_width = min(200, max(160, vp_w // 7)) if compact else 230
+    binder_visible = bool(getattr(window, "binder_visible", True))
+    binder_panel = getattr(window, "binder_panel", None)
+    if binder_panel is not None and callable(getattr(binder_panel, "setMaximumWidth", None)):
+        try:
+            binder_panel.setMaximumWidth(280 if compact else 360)
+            adjustments.append("clamped_binder_max_width")
+        except Exception as exc:
+            log_suppressed(_logger, "Failed clamping binder_panel maximum width", exc)
+
+    splitter = getattr(window, "main_splitter", None)
+    workspace_w = max(480, vp_w - rail_width - (binder_width if binder_visible else 0))
+    if splitter is not None and callable(getattr(splitter, "setSizes", None)):
+        try:
+            splitter.setSizes([binder_width if binder_visible else 0, workspace_w])
+            adjustments.append(f"splitter_sizes_{binder_width}_{workspace_w}")
+        except Exception as exc:
+            log_suppressed(_logger, "Failed balancing main_splitter sizes for compact viewport", exc)
+
+    # 3. Guarantee QTabWidget tab bar uses scroll buttons + right-elide so 14 tabs never overflow
+    tab_scroll_ok = False
+    tabs = getattr(window, "tabs", None)
+    if tabs is not None:
+        if callable(getattr(tabs, "setUsesScrollButtons", None)):
+            try:
+                tabs.setUsesScrollButtons(True)
+                tab_scroll_ok = True
+            except Exception as exc:
+                log_suppressed(_logger, "tabs.setUsesScrollButtons(True) failed", exc)
+        tab_bar = tabs.tabBar() if callable(getattr(tabs, "tabBar", None)) else None
+        if tab_bar is not None:
+            if callable(getattr(tab_bar, "setUsesScrollButtons", None)):
+                try:
+                    tab_bar.setUsesScrollButtons(True)
+                    tab_scroll_ok = True
+                except Exception as exc:
+                    log_suppressed(_logger, "tabBar.setUsesScrollButtons(True) failed", exc)
+            if callable(getattr(tab_bar, "setExpanding", None)):
+                try:
+                    tab_bar.setExpanding(False)
+                    tab_scroll_ok = True
+                except Exception as exc:
+                    log_suppressed(_logger, "tabBar.setExpanding(False) failed", exc)
+            if callable(getattr(tab_bar, "setElideMode", None)):
+                try:
+                    from .headless_qt import Qt
+
+                    if hasattr(Qt, "TextElideMode"):
+                        tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
+                        tab_scroll_ok = True
+                except Exception as exc:
+                    log_suppressed(_logger, "tabBar.setElideMode() failed", exc)
+            adjustments.append("tabbar_scroll_and_elide_enabled")
+
+    # 4. Clamp toolbar spacing & audit toolbar width against viewport
+    tb = getattr(window, "main_toolbar", None)
+    tb_est_width = 0
+    if tb is not None:
+        if compact and callable(getattr(tb, "setContentsMargins", None)):
+            try:
+                tb.setContentsMargins(4, 2, 4, 2)
+                adjustments.append("compact_toolbar_margins")
+            except Exception as exc:
+                log_suppressed(_logger, "main_toolbar.setContentsMargins() failed", exc)
+        if not (callable(getattr(tb, "isHidden", None)) and tb.isHidden()):
+            tb_actions = list(getattr(tb, "_actions", []))
+            if not tb_actions and callable(getattr(tb, "actions", None)):
+                try:
+                    tb_actions = list(tb.actions())
+                except Exception as exc:
+                    log_suppressed(_logger, "main_toolbar.actions() failed", exc)
+            for act in tb_actions:
+                txt = str(act.text() if callable(getattr(act, "text", None)) else "")
+                if txt:
+                    tb_est_width += max(48, len(txt) * 7 + 22)
+            for w_child in getattr(tb, "_widgets", []) or []:
+                tb_est_width += _estimate_widget_width(w_child, fallback_px=76)
+            tb_est_width += 24  # outer padding
+
+    # 5. Clamp status bar widgets & selectors so every status chip fits cleanly inside 1366px
+    narrow = vp_w < 1100
+    sb_caps: Dict[str, int] = {
+        "status_lbl": 165 if narrow else (210 if compact else 280),
+        "stats_chip": 130 if narrow else (155 if compact else 200),
+        "goal_chip": 125 if narrow else (145 if compact else 185),
+        "pace_chip": 165 if compact else 210,
+        "vault_chip": 100 if narrow else (120 if compact else 170),
+        "btn_zoom_out": 28,
+        "btn_zoom_reset": 48,
+        "btn_zoom_in": 28,
+        "focus_preset_combo": 140 if narrow else (162 if compact else 200),
+        "suite_lang_combo": 56 if narrow else (64 if compact else 76),
+    }
+    sb_est_width = 16
+    for attr, cap_px in sb_caps.items():
+        w = getattr(window, attr, None)
+        if w is None:
+            continue
+        if attr == "pace_chip" and vp_w < 1100 and callable(getattr(w, "setVisible", None)):
+            try:
+                w.setVisible(False)
+                adjustments.append("hid_secondary_pace_chip_narrow_viewport")
+                continue
+            except Exception as exc:
+                log_suppressed(_logger, "Hiding pace_chip on narrow viewport failed", exc)
+        if callable(getattr(w, "setMaximumWidth", None)):
+            try:
+                w.setMaximumWidth(cap_px)
+            except Exception as exc:
+                log_suppressed(_logger, f"setMaximumWidth({cap_px}) failed for {attr}", exc)
+        try:
+            w._mw_compact_max_width = cap_px
+        except Exception as exc:
+            log_suppressed(_logger, f"Recording compact max width failed for {attr}", exc)
+        sb_est_width += _estimate_widget_width(w, fallback_px=min(cap_px, 80)) + 4
+    adjustments.append("clamped_statusbar_chips")
+
+    report: Dict[str, Any] = {
+        "viewport": (vp_w, vp_h),
+        "compact_applied": compact,
+        "toolbar_overflow": tb_est_width > vp_w,
+        "statusbar_overflow": sb_est_width > vp_w,
+        "estimated_toolbar_width": tb_est_width,
+        "estimated_statusbar_width": sb_est_width,
+        "workspace_available_width": workspace_w,
+        "tab_scroll_buttons_enabled": tab_scroll_ok,
+        "adjustments": adjustments,
+    }
+    try:
+        window._viewport_ergonomics = report
+    except Exception as exc:
+        log_suppressed(_logger, "Storing _viewport_ergonomics metadata on window failed", exc)
+    return report

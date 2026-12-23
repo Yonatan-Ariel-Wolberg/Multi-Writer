@@ -1,0 +1,598 @@
+        /* =====================================================================
+           Wave I: Final UX Polish, Workspace Focus Presets, Collapsible Hero /
+           Full-Screen Focus Mode, Quick-Start Welcome Hub, Keyboard Shortcut
+           Cheat-Sheet (?), WCAG-AA Focus Rings & 1366x768 Responsive Polish
+           ===================================================================== */
+
+        :root {
+            --wi-focus-ring: #1d4ed8;
+            --wi-focus-ring-shadow: 0 0 0 3px rgba(29, 78, 216, 0.28);
+            --wi-bar-bg: #f6f4ee;
+            --wi-bar-border: #dad6cc;
+            --wi-pill-bg: #fdfcf9;
+            --wi-pill-hover-bg: #efede7;
+            --wi-pill-active-bg: #2b64a8;
+            --wi-pill-active-fg: #ffffff;
+            --wi-pill-active-border: #22518a;
+            --wi-strip-bg: #f4f7fb;
+            --wi-strip-border: rgba(43, 100, 168, 0.24);
+            --wi-card-bg: #fdfcf9;
+            --wi-card-hover-bg: #f4f2ec;
+            --wi-kbd-bg: #efede7;
+            --wi-kbd-border: #c8c2b5;
+            --wi-kbd-fg: #171a20;
+            --wi-kbd-shadow: 0 1px 0 rgba(23, 26, 32, 0.16);
+        }
+
+        html[data-theme="dark"] {
+            --wi-focus-ring: #93c5fd;
+            --wi-focus-ring-shadow: 0 0 0 3px rgba(147, 197, 253, 0.35);
+            --wi-bar-bg: #171b23;
+            --wi-bar-border: #2b3240;
+            --wi-pill-bg: #1e2430;
+            --wi-pill-hover-bg: #272f3f;
+            --wi-pill-active-bg: #4e88e8;
+            --wi-pill-active-fg: #0b1120;
+            --wi-pill-active-border: #6ca0f4;
+            --wi-strip-bg: #192233;
+            --wi-strip-border: rgba(78, 136, 232, 0.35);
+            --wi-card-bg: #1c222e;
+            --wi-card-hover-bg: #242c3b;
+            --wi-kbd-bg: #252c3a;
+            --wi-kbd-border: #3f4a5f;
+            --wi-kbd-fg: #f3f6fb;
+            --wi-kbd-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+        }
+
+        html[data-theme="sepia"] {
+            --wi-focus-ring: #7f3d1b;
+            --wi-focus-ring-shadow: 0 0 0 3px rgba(127, 61, 27, 0.30);
+            --wi-bar-bg: #f2ead9;
+            --wi-bar-border: #d4c6ab;
+            --wi-pill-bg: #faf4e6;
+            --wi-pill-hover-bg: #eae0cb;
+            --wi-pill-active-bg: #8c4420;
+            --wi-pill-active-fg: #faf4e6;
+            --wi-pill-active-border: #723618;
+            --wi-strip-bg: #f6eedc;
+            --wi-strip-border: rgba(153, 76, 36, 0.28);
+            --wi-card-bg: #faf4e6;
+            --wi-card-hover-bg: #efe6d4;
+            --wi-kbd-bg: #e9dec7;
+            --wi-kbd-border: #bda988;
+            --wi-kbd-fg: #221a12;
+            --wi-kbd-shadow: 0 1px 0 rgba(47, 37, 27, 0.18);
+        }
+
+        /* Crisp WCAG-AA Keyboard Focus Rings across Light, Dark & Sepia */
+        .wi-focus-pill:focus-visible,
+        .wi-action-pill:focus-visible,
+        .wi-welcome-card:focus-visible,
+        .wi-tpl-btn:focus-visible,
+        .wi-shortcut-cat-btn:focus-visible,
+        .studio-tab-btn:focus-visible,
+        .rail-ws-btn:focus-visible,
+        .rail-util-btn:focus-visible,
+        .studio-io-btn:focus-visible,
+        .preview-pill-btn:focus-visible,
+        .copy-btn:focus-visible,
+        .theme-toggle-btn:focus-visible,
+        .nav-btn:focus-visible,
+        .word-select:focus-visible,
+        .wk-caption-input:focus-visible,
+        .wi-shortcut-search-input:focus-visible {
+            outline: 2px solid var(--wi-focus-ring);
+            outline-offset: 2px;
+            box-shadow: var(--wi-focus-ring-shadow);
+        }
+
+        /* Filtered Workspace Tabs & Activity Rail Buttons */
+        .studio-tab-btn.focus-preset-hidden,
+        .rail-ws-btn.focus-preset-hidden {
+            display: none !important;
+        }
+
+        /* Workspace Focus Presets Pill Bar */
+        .wi-focus-presets-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 14px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+            background: var(--wi-bar-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 12px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+        }
+
+        .wi-focus-presets-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .wi-focus-label {
+            font-size: 0.76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-muted);
+            margin-inline-end: 4px;
+            white-space: nowrap;
+        }
+
+        .wi-focus-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-main);
+            font-size: 0.8rem;
+            font-weight: 600;
+            line-height: 1.3;
+            cursor: pointer;
+            transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+            white-space: nowrap;
+        }
+
+        .wi-focus-pill:hover {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wi-focus-pill.active,
+        .wi-focus-pill[aria-pressed="true"] {
+            background: var(--wi-pill-active-bg);
+            border-color: var(--wi-pill-active-border);
+            color: var(--wi-pill-active-fg);
+            box-shadow: 0 2px 8px var(--primary-soft);
+        }
+
+        .wi-focus-utilities {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .wi-focus-count-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: var(--emerald-text);
+            background: var(--emerald-soft);
+            border: 1px solid rgba(31, 132, 90, 0.25);
+            border-radius: 999px;
+            padding: 3px 9px;
+            white-space: nowrap;
+        }
+
+        .wi-action-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 11px;
+            border-radius: 8px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-strong);
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+            white-space: nowrap;
+        }
+
+        .wi-action-pill:hover {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wi-action-pill.is-active {
+            background: var(--primary-soft);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        /* Quick-Start Calm Welcome Strip (inline compact strip above studio shell) */
+        .wi-quickstart-strip {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px 12px;
+            padding: 8px 14px;
+            margin-bottom: 12px;
+            border-radius: 10px;
+            background: var(--wi-strip-bg);
+            border: 1px solid var(--wi-strip-border);
+            font-size: 0.8rem;
+            color: var(--text-main);
+        }
+
+        .wi-quickstart-strip.is-dismissed {
+            display: none !important;
+        }
+
+        .wi-quickstart-strip-left {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .wi-offline-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: var(--emerald-soft);
+            border: 1px solid rgba(31, 132, 90, 0.28);
+            color: var(--emerald-text);
+            font-size: 0.73rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .wi-offline-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--emerald);
+            display: inline-block;
+        }
+
+        .wi-strip-quick-links {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+        .wi-tpl-chip {
+            padding: 3px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-main);
+            font-size: 0.74rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+        }
+
+        .wi-tpl-chip:hover {
+            border-color: var(--primary-border);
+            background: var(--primary-soft);
+            color: var(--primary);
+        }
+
+        /* Collapsible Hero & Full-Screen Distraction-Free Focus Mode */
+        body.mw-focus-fullscreen #hero-section,
+        body.mw-focus-fullscreen #playground-intro-header {
+            display: none !important;
+        }
+
+        body.mw-focus-fullscreen header {
+            padding: 6px 0;
+        }
+
+        body.mw-focus-fullscreen #playground {
+            max-width: 100%;
+            width: 100%;
+            padding: 10px 14px 18px;
+        }
+
+        body.mw-focus-fullscreen .preview-controls-bar {
+            margin-bottom: 8px;
+        }
+
+        body.mw-focus-fullscreen #desktop-studio-preview {
+            border-radius: 10px;
+            min-height: calc(100vh - 140px);
+        }
+
+        body.mw-focus-fullscreen .desktop-shell-body {
+            min-height: calc(100vh - 205px);
+        }
+
+        /* Quick-Start Focus Launcher Modal */
+        .wi-welcome-section-title {
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin: 12px 0 8px;
+        }
+
+        .wi-welcome-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+            gap: 8px;
+        }
+
+        .wi-welcome-card {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-card-bg);
+            color: var(--text-main);
+            text-align: start;
+            cursor: pointer;
+            transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.1s ease;
+        }
+
+        .wi-welcome-card:hover {
+            border-color: var(--primary);
+            background: var(--wi-card-hover-bg);
+            transform: translateY(-1px);
+        }
+
+        .wi-welcome-card.active {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+        }
+
+        .wi-welcome-card-title {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--text-strong);
+        }
+
+        .wi-welcome-card-desc {
+            font-size: 0.73rem;
+            color: var(--text-muted);
+            line-height: 1.35;
+        }
+
+        .wi-tpl-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+            gap: 8px;
+        }
+
+        .wi-tpl-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 3px;
+            padding: 9px 11px;
+            border-radius: 9px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-card-bg);
+            color: var(--text-main);
+            text-align: start;
+            cursor: pointer;
+            transition: border-color 0.14s ease, background-color 0.14s ease;
+        }
+
+        .wi-tpl-btn:hover {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+        }
+
+        /* Interactive Keyboard Shortcut Cheat-Sheet Modal (?) */
+        .wi-shortcut-toolbar {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .wi-shortcut-search-input {
+            flex: 1;
+            min-width: 220px;
+            padding: 7px 11px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            font-size: 0.84rem;
+        }
+
+        .wi-shortcut-cats {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+
+        .wi-shortcut-cat-btn {
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-main);
+            font-size: 0.74rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+        }
+
+        .wi-shortcut-cat-btn:hover {
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wi-shortcut-cat-btn.active {
+            background: var(--wi-pill-active-bg);
+            border-color: var(--wi-pill-active-border);
+            color: var(--wi-pill-active-fg);
+        }
+
+        .wi-shortcut-list {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            max-height: 390px;
+            overflow-y: auto;
+            padding: 4px 2px;
+        }
+
+        .wi-shortcut-group-heading {
+            grid-column: 1 / -1;
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--primary);
+            padding: 6px 4px 2px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .wi-shortcut-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-card-bg);
+        }
+
+        .wi-shortcut-action {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-strong);
+            line-height: 1.3;
+        }
+
+        .wi-shortcut-desc {
+            font-size: 0.71rem;
+            color: var(--text-muted);
+            line-height: 1.3;
+        }
+
+        .wi-shortcut-keys {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            flex-shrink: 0;
+            direction: ltr;
+            unicode-bidi: isolate;
+        }
+
+        .wi-kbd {
+            display: inline-block;
+            padding: 2px 6px;
+            font-family: var(--mw-code-font-family, monospace);
+            font-size: 0.72rem;
+            font-weight: 700;
+            line-height: 1.25;
+            color: var(--wi-kbd-fg);
+            background: var(--wi-kbd-bg);
+            border: 1px solid var(--wi-kbd-border);
+            border-radius: 5px;
+            box-shadow: var(--wi-kbd-shadow);
+            white-space: nowrap;
+        }
+
+        /* RTL Polish for Arabic & Hebrew */
+        html[dir="rtl"] .wi-focus-presets-bar,
+        html[dir="rtl"] .wi-quickstart-strip,
+        html[dir="rtl"] .wi-shortcut-row {
+            direction: rtl;
+        }
+
+        /* Calm Toolbar Spacing & 1366x768 Laptop Non-Overflow Polish */
+        @media (max-width: 1400px) {
+            .container-wide {
+                max-width: 100%;
+                padding-left: 14px;
+                padding-right: 14px;
+            }
+            .studio-titlebar {
+                padding: 7px 12px;
+                gap: 6px;
+                flex-wrap: wrap;
+            }
+            .studio-titlebar-actions {
+                gap: 5px;
+                flex-wrap: wrap;
+            }
+            .studio-io-btn {
+                padding: 4px 8px;
+                font-size: 0.74rem;
+            }
+            .desktop-binder-panel {
+                width: 196px;
+            }
+            .desktop-inspector-panel {
+                width: 248px;
+            }
+            .studio-tab-btn {
+                padding: 8px 11px;
+                font-size: 0.8rem;
+            }
+            .wi-focus-presets-bar {
+                padding: 8px 12px;
+                gap: 8px 10px;
+            }
+            .wi-focus-pill {
+                padding: 4px 10px;
+                font-size: 0.76rem;
+            }
+            .wi-action-pill {
+                padding: 4px 9px;
+                font-size: 0.75rem;
+            }
+        }
+
+        @media (max-width: 1366px) {
+            .studio-tab-content {
+                padding: 14px 14px;
+                min-height: 410px;
+            }
+            .desktop-shell-body {
+                min-height: 460px;
+            }
+            .md-editor-toolbar {
+                gap: 5px;
+                padding: 7px 10px;
+            }
+        }
+
+        @media (max-width: 1024px) {
+            .wi-focus-presets-bar {
+                flex-direction: column;
+                align-items: stretch;
+            }
+            .wi-focus-utilities {
+                justify-content: flex-start;
+            }
+            .wi-shortcut-list {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .wi-focus-presets-group {
+                overflow-x: auto;
+                flex-wrap: nowrap;
+                padding-bottom: 2px;
+                -webkit-overflow-scrolling: touch;
+            }
+            .wi-quickstart-strip {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+            .wi-welcome-grid,
+            .wi-tpl-grid {
+                grid-template-columns: 1fr;
+            }
+        }

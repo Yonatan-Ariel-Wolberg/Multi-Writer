@@ -47,6 +47,7 @@ from .headless_qt import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QKeySequence,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -59,6 +60,7 @@ from .headless_qt import (
     Qt,
     _HeadlessStubWidget,
 )
+from .theme import apply_compact_viewport_ergonomics as _apply_compact_viewport_ergonomics
 from .theme import get_theme_tokens
 
 _logger = get_logger("ui.suite_tabs_mixin")
@@ -1019,12 +1021,66 @@ class SuiteTabsMixin:
             self._tab_to_workspace[id(self.notebook_studio_tab)] = "notebook"
             self._tab_to_workspace[id(self.git_collab_panel)] = "git"
 
+        self._init_focus_preset_selector()
         self._init_compact_language_selector()
         self._apply_saved_locale_if_non_english()
         self._apply_window_accessibility_pass()
 
+    def _init_focus_preset_selector(self) -> None:
+        """Mount a compact Focus Preset pill selector in the status bar without disrupting startup tabs."""
+        if getattr(self, "focus_preset_combo", None) is not None:
+            return
+        from .focus_presets import (
+            DEFAULT_FOCUS_PRESET_ID,
+            FOCUS_PRESET_LIST,
+            load_focus_preset,
+        )
+
+        self._syncing_focus_preset_combo = False
+        self.active_focus_preset: str = DEFAULT_FOCUS_PRESET_ID
+        try:
+            saved_preset = load_focus_preset()
+            if saved_preset:
+                self.active_focus_preset = saved_preset
+        except Exception as exc:
+            log_suppressed(_logger, "Failed loading persisted focus preset preference", exc)
+
+        self.focus_preset_combo: Any = QComboBox(self)
+        self.focus_preset_combo.setObjectName("focusPresetCombo")
+        self.focus_preset_combo.setToolTip(
+            "Switch Workspace Focus Preset (filters visible studio tabs; all features stay in Ctrl+K)"
+        )
+        for preset in FOCUS_PRESET_LIST:
+            self.focus_preset_combo.addItem(preset.label, preset.id)
+
+        init_idx = self.focus_preset_combo.findData(self.active_focus_preset)
+        if init_idx >= 0:
+            self._syncing_focus_preset_combo = True
+            try:
+                self.focus_preset_combo.setCurrentIndex(init_idx)
+            finally:
+                self._syncing_focus_preset_combo = False
+
+        self.focus_preset_combo.currentIndexChanged.connect(self._on_focus_preset_combo_changed)
+        if callable(getattr(self, "statusBar", None)):
+            try:
+                sb = self.statusBar()
+                if sb is not None and hasattr(sb, "addPermanentWidget"):
+                    sb.addPermanentWidget(self.focus_preset_combo)
+            except Exception as exc:
+                log_suppressed(_logger, "Could not mount Focus Preset selector on statusBar", exc)
+
+    def _on_focus_preset_combo_changed(self, *_args: Any) -> None:
+        if getattr(self, "_syncing_focus_preset_combo", False):
+            return
+        preset_id = self.focus_preset_combo.currentData()
+        if isinstance(preset_id, str) and preset_id:
+            self.apply_focus_preset(preset_id, persist=True)
+
     def _init_compact_language_selector(self) -> None:
         """Mount a compact visible EN/ES/FR/DE/AR/HE selector in the status bar when available."""
+        if getattr(self, "suite_lang_combo", None) is not None:
+            return
         self._syncing_lang_combo = False
         self.suite_lang_combo: Any = QComboBox(self)
         self.suite_lang_combo.setObjectName("SuiteLanguageQuickCombo")
@@ -1288,54 +1344,6 @@ class SuiteTabsMixin:
                     log_suppressed(_logger, f"Failed applying theme '{mode}' to {attr}", exc)
             except Exception as exc:
                 log_suppressed(_logger, f"Failed applying theme '{mode}' to {attr}", exc)
-        self._init_compact_language_selector()
-        self._apply_saved_locale_if_non_english()
-        self._apply_window_accessibility_pass()
-
-    def _init_compact_language_selector(self) -> None:
-        """Mount a compact visible EN/ES/FR/DE/AR/HE selector in the status bar when available."""
-        self._syncing_lang_combo = False
-        self.suite_lang_combo: Any = QComboBox(self)
-        self.suite_lang_combo.setObjectName("SuiteLanguageQuickCombo")
-        self.suite_lang_combo.setToolTip("Switch UI language (EN / ES / FR / DE / AR / HE)")
-        for code, short_lbl in (
-            ("en", "EN"),
-            ("es", "ES"),
-            ("fr", "FR"),
-            ("de", "DE"),
-            ("ar", "AR"),
-            ("he", "HE"),
-        ):
-            self.suite_lang_combo.addItem(short_lbl, code)
-        self.suite_lang_combo.currentIndexChanged.connect(self._on_suite_lang_combo_changed)
-        if callable(getattr(self, "statusBar", None)):
-            try:
-                sb = self.statusBar()
-                if sb is not None and hasattr(sb, "addPermanentWidget"):
-                    sb.addPermanentWidget(self.suite_lang_combo)
-            except Exception as exc:
-                log_suppressed(_logger, "Could not mount compact language selector on statusBar", exc)
-
-    def _on_suite_lang_combo_changed(self, *_args: Any) -> None:
-        if getattr(self, "_syncing_lang_combo", False):
-            return
-        code = self.suite_lang_combo.currentData()
-        if isinstance(code, str) and code and code != getattr(self, "ui_locale", "en"):
-            self.switch_ui_language(code)
-
-    def _apply_saved_locale_if_non_english(self) -> None:
-        """Load persisted locale preference if available and apply silently when non-English."""
-        try:
-            from ..core.i18n import load_locale_preference
-        except ImportError as exc:
-            log_suppressed(_logger, "load_locale_preference not yet available in core.i18n", exc)
-            return
-        try:
-            saved = str(load_locale_preference() or "en").strip().lower()
-            if saved and saved != "en":
-                self.switch_ui_language(saved, persist=False)
-        except Exception as exc:
-            log_suppressed(_logger, "Failed restoring persisted UI locale preference", exc)
 
     def _shutdown_suite_tabs(self) -> None:
         """Gracefully shut down Notebook kernels, Slide Studio, and Wave H LAN sync server on `closeEvent`."""
@@ -1563,6 +1571,63 @@ class SuiteTabsMixin:
                 "keywords": "diagnostics support zip sanitized privacy redacted logs manifest",
                 "callback": lambda: self.export_support_diagnostics(),
             },
+            # Wave I UX Polish: Focus Presets, Welcome Hub & Keyboard Shortcut Cheat-Sheet
+            {
+                "id": "view:welcome_hub",
+                "category": "View",
+                "label": "Quick-Start Welcome Hub",
+                "shortcut": "Ctrl+Shift+W",
+                "keywords": "welcome hub quickstart templates presets recent projects onboarding",
+                "callback": lambda: self.open_welcome_hub(),
+            },
+            {
+                "id": "help:shortcut_cheatsheet",
+                "category": "Help",
+                "label": "Keyboard Shortcut Cheat-Sheet",
+                "shortcut": "F1 / Ctrl+?",
+                "keywords": "shortcuts hotkeys keybindings cheatsheet help f1 reference",
+                "callback": lambda: self.open_shortcut_cheatsheet(),
+            },
+            {
+                "id": "preset:academic_latex",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Academic & LaTeX",
+                "shortcut": "",
+                "keywords": "focus preset academic latex thesis references bibtex data diff",
+                "callback": lambda: self.apply_focus_preset("academic_latex", persist=True),
+            },
+            {
+                "id": "preset:novel_scrivener",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Novel & Scrivener",
+                "shortcut": "",
+                "keywords": "focus preset novel scrivener fiction scrivenings corkboard outliner timeline characters",
+                "callback": lambda: self.apply_focus_preset("novel_scrivener", persist=True),
+            },
+            {
+                "id": "preset:data_sql_notebooks",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Data, SQL & Notebooks",
+                "shortcut": "",
+                "keywords": "focus preset data sql sqlite notebooks jupyter python slides analytics",
+                "callback": lambda: self.apply_focus_preset("data_sql_notebooks", persist=True),
+            },
+            {
+                "id": "preset:office_suite",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Office Suite",
+                "shortcut": "",
+                "keywords": "focus preset office word docx slides pptx data spreadsheets diff",
+                "callback": lambda: self.apply_focus_preset("office_suite", persist=True),
+            },
+            {
+                "id": "preset:full_studio",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Full Studio (All Tabs)",
+                "shortcut": "",
+                "keywords": "focus preset full studio all tabs show everything reset",
+                "callback": lambda: self.apply_focus_preset("full_studio", persist=True),
+            },
         ]
 
     def _find_suite_import_menu(self, menu_export: Any = None) -> Any:
@@ -1762,8 +1827,220 @@ class SuiteTabsMixin:
         menu_tools.addAction(act_diag)
         self._act_support_diagnostics = act_diag
 
-        # Wave J/K Insert menu wiring (added cleanly to menuBar without touching main_window.py)
+        # Wave I UX Polish Tools menu items
+        menu_tools.addSeparator()
+
+        act_cheatsheet = QAction("Keyboard Shortcut Cheat-Sheet...", self)
+        if hasattr(act_cheatsheet, "setShortcuts"):
+            act_cheatsheet.setShortcuts([QKeySequence("F1"), QKeySequence("Ctrl+?")])
+        else:
+            act_cheatsheet.setShortcut(QKeySequence("F1"))
+        act_cheatsheet.triggered.connect(lambda _c=False: self.open_shortcut_cheatsheet())
+        menu_tools.addAction(act_cheatsheet)
+        self._act_shortcut_cheatsheet = act_cheatsheet
+
+        # Wave J/K Insert menu & Wave I View menu wiring (zero edits to main_window.py)
         self._populate_suite_insert_menu()
+        self._populate_suite_view_menu()
+
+    def _populate_suite_view_menu(self) -> Any:
+        """Locate the `&View` menu and wire Focus Presets & Quick-Start Welcome Hub cleanly."""
+        if not callable(getattr(self, "menuBar", None)):
+            return None
+        menu_view = None
+        try:
+            mb = self.menuBar()
+            top_menus: List[Any] = []
+            if hasattr(mb, "_menus"):
+                top_menus = list(mb._menus)
+            elif hasattr(mb, "actions"):
+                top_menus = [
+                    act.menu()
+                    for act in mb.actions()
+                    if hasattr(act, "menu") and act.menu() is not None
+                ]
+            menu_view = next(
+                (
+                    m
+                    for m in top_menus
+                    if str(m.title() if callable(getattr(m, "title", None)) else "")
+                    .replace("&", "")
+                    .strip()
+                    .lower()
+                    == "view"
+                ),
+                None,
+            )
+        except Exception as exc:
+            log_suppressed(_logger, "Failed locating View menu for Wave I actions", exc)
+            return None
+
+        if menu_view is None:
+            return None
+
+        if getattr(self, "_waveI_view_wired", False):
+            return menu_view
+
+        from .focus_presets import FOCUS_PRESET_LIST
+
+        menu_view.addSeparator()
+        preset_submenu = menu_view.addMenu("Workspace Focus Preset...")
+        self._menu_focus_presets = preset_submenu
+        self._focus_preset_actions: Dict[str, Any] = {}
+        active_id = getattr(self, "active_focus_preset", "full_studio")
+        for preset in FOCUS_PRESET_LIST:
+            act_p = QAction(preset.label, self)
+            act_p.setCheckable(True)
+            act_p.setChecked(preset.id == active_id)
+            act_p.setToolTip(preset.description)
+            act_p.triggered.connect(
+                lambda _c=False, pid=preset.id: self.apply_focus_preset(pid, persist=True)
+            )
+            preset_submenu.addAction(act_p)
+            self._focus_preset_actions[preset.id] = act_p
+
+        act_welcome = QAction("Quick-Start Welcome Hub...", self)
+        act_welcome.setShortcut(QKeySequence("Ctrl+Shift+W"))
+        act_welcome.triggered.connect(lambda _c=False: self.open_welcome_hub())
+        menu_view.addAction(act_welcome)
+        self._act_welcome_hub = act_welcome
+        self._waveI_view_wired = True
+        return menu_view
+
+    # ------------------------------------------------------------------
+    # Wave I Final UX Polish: Focus Presets, Welcome Hub & Cheat-Sheet
+    # ------------------------------------------------------------------
+
+    def apply_focus_preset(
+        self,
+        preset_id: str,
+        *,
+        persist: bool = False,
+        config_path: Optional[str] = None,
+        apply_layout_hints: bool = True,
+    ) -> Dict[str, Any]:
+        """Apply one of the 5 curated Workspace Focus Presets cleanly across all 6 UI locales."""
+        from .focus_presets import FocusPresetManager
+
+        result = FocusPresetManager.apply_preset(
+            self,
+            preset_id,
+            persist=persist,
+            config_path=config_path,
+            apply_layout_hints=apply_layout_hints,
+        )
+        canonical = result["preset_id"]
+        self.active_focus_preset = canonical
+
+        combo = getattr(self, "focus_preset_combo", None)
+        if combo is not None and hasattr(combo, "findData"):
+            idx = combo.findData(canonical)
+            if idx >= 0 and combo.currentIndex() != idx:
+                self._syncing_focus_preset_combo = True
+                try:
+                    combo.setCurrentIndex(idx)
+                finally:
+                    self._syncing_focus_preset_combo = False
+
+        for pid, act in getattr(self, "_focus_preset_actions", {}).items():
+            if act is not None and hasattr(act, "setChecked"):
+                act.setChecked(pid == canonical)
+
+        self._on_suite_status_message(
+            f"Focus Preset: {result['label']} ({len(result['visible_tabs'])} tabs)"
+        )
+        return result
+
+    def _on_welcome_template_selected(self, template_id: str) -> None:
+        """Handle a Quick-Start template click from WelcomeHubDialog cleanly."""
+        from .welcome_hub import QUICK_START_TEMPLATES
+
+        meta = next((t for t in QUICK_START_TEMPLATES if t["id"] == template_id), None)
+        if meta is None:
+            return
+        rec_preset = meta.get("recommended_preset")
+        if rec_preset:
+            self.apply_focus_preset(rec_preset, persist=False)
+        if hasattr(self, "show_template_gallery"):
+            try:
+                self.show_template_gallery(initial_tab=0)
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed opening template gallery for '{template_id}'", exc)
+        self._on_suite_status_message(f"Template selected: {meta['title']}")
+
+    def _on_welcome_open_recent(self, project_path: str) -> None:
+        """Open a recent project chosen inside WelcomeHubDialog when directory exists."""
+        if not project_path or not os.path.isdir(project_path):
+            self._on_suite_status_message("Recent project directory no longer exists")
+            return
+        if hasattr(self, "open_project"):
+            try:
+                self.open_project(project_path)
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed opening recent project {project_path!r}", exc)
+
+    def open_welcome_hub(
+        self,
+        *,
+        exec_dialog: bool = True,
+        config_path: Optional[str] = None,
+    ) -> Any:
+        """Open the distraction-free Quick-Start Welcome Hub dialog."""
+        from .focus_presets import (
+            load_welcome_hub_preference,
+            save_welcome_hub_preference,
+        )
+        from .welcome_hub import WelcomeHubDialog
+
+        show_pref = load_welcome_hub_preference(config_path=config_path, default=True)
+        recent = list(getattr(self, "recent_projects", []) or [])
+        dlg = WelcomeHubDialog(
+            recent_projects=recent,
+            active_preset=getattr(self, "active_focus_preset", "full_studio"),
+            show_on_startup=show_pref,
+            dark=bool(getattr(self, "is_dark_theme", False)),
+            mode=getattr(self, "theme_mode", "light"),
+            locale=getattr(self, "ui_locale", "en"),
+            on_preset_selected=lambda pid: self.apply_focus_preset(pid, persist=True, config_path=config_path),
+            on_template_selected=self._on_welcome_template_selected,
+            on_open_recent=self._on_welcome_open_recent,
+            on_show_on_startup_changed=lambda val: save_welcome_hub_preference(val, config_path=config_path),
+            on_open_shortcuts=lambda: self.open_shortcut_cheatsheet(exec_dialog=exec_dialog),
+            parent=self,
+        )
+        self._last_welcome_hub = dlg
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def open_shortcut_cheatsheet(
+        self,
+        *,
+        exec_dialog: bool = True,
+        initial_query: str = "",
+    ) -> Any:
+        """Open the searchable Keyboard Shortcut Cheat-Sheet dialog (F1 / Ctrl+?)."""
+        from .shortcut_cheatsheet import ShortcutCheatSheetDialog
+
+        dlg = ShortcutCheatSheetDialog(
+            initial_query=initial_query,
+            dark=bool(getattr(self, "is_dark_theme", False)),
+            mode=getattr(self, "theme_mode", "light"),
+            locale=getattr(self, "ui_locale", "en"),
+            parent=self,
+        )
+        self._last_shortcut_cheatsheet = dlg
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def apply_compact_viewport_ergonomics(
+        self,
+        width: int = 1366,
+        height: int = 768,
+    ) -> Dict[str, Any]:
+        """Apply 1366x768 compact laptop display ergonomics to the main window."""
+        return _apply_compact_viewport_ergonomics(self, width=width, height=height)
 
     def _populate_suite_insert_menu(self) -> Any:
         """Locate or create the `&Insert` top-level menu and wire Wave J insert builders cleanly."""

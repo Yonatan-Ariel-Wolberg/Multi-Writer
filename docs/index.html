@@ -3744,6 +3744,604 @@
                 grid-template-columns: 1fr;
             }
         }
+        /* =====================================================================
+           Wave I: Final UX Polish, Workspace Focus Presets, Collapsible Hero /
+           Full-Screen Focus Mode, Quick-Start Welcome Hub, Keyboard Shortcut
+           Cheat-Sheet (?), WCAG-AA Focus Rings & 1366x768 Responsive Polish
+           ===================================================================== */
+
+        :root {
+            --wi-focus-ring: #1d4ed8;
+            --wi-focus-ring-shadow: 0 0 0 3px rgba(29, 78, 216, 0.28);
+            --wi-bar-bg: #f6f4ee;
+            --wi-bar-border: #dad6cc;
+            --wi-pill-bg: #fdfcf9;
+            --wi-pill-hover-bg: #efede7;
+            --wi-pill-active-bg: #2b64a8;
+            --wi-pill-active-fg: #ffffff;
+            --wi-pill-active-border: #22518a;
+            --wi-strip-bg: #f4f7fb;
+            --wi-strip-border: rgba(43, 100, 168, 0.24);
+            --wi-card-bg: #fdfcf9;
+            --wi-card-hover-bg: #f4f2ec;
+            --wi-kbd-bg: #efede7;
+            --wi-kbd-border: #c8c2b5;
+            --wi-kbd-fg: #171a20;
+            --wi-kbd-shadow: 0 1px 0 rgba(23, 26, 32, 0.16);
+        }
+
+        html[data-theme="dark"] {
+            --wi-focus-ring: #93c5fd;
+            --wi-focus-ring-shadow: 0 0 0 3px rgba(147, 197, 253, 0.35);
+            --wi-bar-bg: #171b23;
+            --wi-bar-border: #2b3240;
+            --wi-pill-bg: #1e2430;
+            --wi-pill-hover-bg: #272f3f;
+            --wi-pill-active-bg: #4e88e8;
+            --wi-pill-active-fg: #0b1120;
+            --wi-pill-active-border: #6ca0f4;
+            --wi-strip-bg: #192233;
+            --wi-strip-border: rgba(78, 136, 232, 0.35);
+            --wi-card-bg: #1c222e;
+            --wi-card-hover-bg: #242c3b;
+            --wi-kbd-bg: #252c3a;
+            --wi-kbd-border: #3f4a5f;
+            --wi-kbd-fg: #f3f6fb;
+            --wi-kbd-shadow: 0 1px 0 rgba(0, 0, 0, 0.55);
+        }
+
+        html[data-theme="sepia"] {
+            --wi-focus-ring: #7f3d1b;
+            --wi-focus-ring-shadow: 0 0 0 3px rgba(127, 61, 27, 0.30);
+            --wi-bar-bg: #f2ead9;
+            --wi-bar-border: #d4c6ab;
+            --wi-pill-bg: #faf4e6;
+            --wi-pill-hover-bg: #eae0cb;
+            --wi-pill-active-bg: #8c4420;
+            --wi-pill-active-fg: #faf4e6;
+            --wi-pill-active-border: #723618;
+            --wi-strip-bg: #f6eedc;
+            --wi-strip-border: rgba(153, 76, 36, 0.28);
+            --wi-card-bg: #faf4e6;
+            --wi-card-hover-bg: #efe6d4;
+            --wi-kbd-bg: #e9dec7;
+            --wi-kbd-border: #bda988;
+            --wi-kbd-fg: #221a12;
+            --wi-kbd-shadow: 0 1px 0 rgba(47, 37, 27, 0.18);
+        }
+
+        /* Crisp WCAG-AA Keyboard Focus Rings across Light, Dark & Sepia */
+        .wi-focus-pill:focus-visible,
+        .wi-action-pill:focus-visible,
+        .wi-welcome-card:focus-visible,
+        .wi-tpl-btn:focus-visible,
+        .wi-shortcut-cat-btn:focus-visible,
+        .studio-tab-btn:focus-visible,
+        .rail-ws-btn:focus-visible,
+        .rail-util-btn:focus-visible,
+        .studio-io-btn:focus-visible,
+        .preview-pill-btn:focus-visible,
+        .copy-btn:focus-visible,
+        .theme-toggle-btn:focus-visible,
+        .nav-btn:focus-visible,
+        .word-select:focus-visible,
+        .wk-caption-input:focus-visible,
+        .wi-shortcut-search-input:focus-visible {
+            outline: 2px solid var(--wi-focus-ring);
+            outline-offset: 2px;
+            box-shadow: var(--wi-focus-ring-shadow);
+        }
+
+        /* Filtered Workspace Tabs & Activity Rail Buttons */
+        .studio-tab-btn.focus-preset-hidden,
+        .rail-ws-btn.focus-preset-hidden {
+            display: none !important;
+        }
+
+        /* Workspace Focus Presets Pill Bar */
+        .wi-focus-presets-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 14px;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+            background: var(--wi-bar-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 12px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+        }
+
+        .wi-focus-presets-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .wi-focus-label {
+            font-size: 0.76rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--text-muted);
+            margin-inline-end: 4px;
+            white-space: nowrap;
+        }
+
+        .wi-focus-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-main);
+            font-size: 0.8rem;
+            font-weight: 600;
+            line-height: 1.3;
+            cursor: pointer;
+            transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+            white-space: nowrap;
+        }
+
+        .wi-focus-pill:hover {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wi-focus-pill.active,
+        .wi-focus-pill[aria-pressed="true"] {
+            background: var(--wi-pill-active-bg);
+            border-color: var(--wi-pill-active-border);
+            color: var(--wi-pill-active-fg);
+            box-shadow: 0 2px 8px var(--primary-soft);
+        }
+
+        .wi-focus-utilities {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+
+        .wi-focus-count-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: var(--emerald-text);
+            background: var(--emerald-soft);
+            border: 1px solid rgba(31, 132, 90, 0.25);
+            border-radius: 999px;
+            padding: 3px 9px;
+            white-space: nowrap;
+        }
+
+        .wi-action-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 11px;
+            border-radius: 8px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-strong);
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+            white-space: nowrap;
+        }
+
+        .wi-action-pill:hover {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wi-action-pill.is-active {
+            background: var(--primary-soft);
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        /* Quick-Start Calm Welcome Strip (inline compact strip above studio shell) */
+        .wi-quickstart-strip {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px 12px;
+            padding: 8px 14px;
+            margin-bottom: 12px;
+            border-radius: 10px;
+            background: var(--wi-strip-bg);
+            border: 1px solid var(--wi-strip-border);
+            font-size: 0.8rem;
+            color: var(--text-main);
+        }
+
+        .wi-quickstart-strip.is-dismissed {
+            display: none !important;
+        }
+
+        .wi-quickstart-strip-left {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .wi-offline-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: var(--emerald-soft);
+            border: 1px solid rgba(31, 132, 90, 0.28);
+            color: var(--emerald-text);
+            font-size: 0.73rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .wi-offline-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--emerald);
+            display: inline-block;
+        }
+
+        .wi-strip-quick-links {
+            display: inline-flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+        .wi-tpl-chip {
+            padding: 3px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-main);
+            font-size: 0.74rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+        }
+
+        .wi-tpl-chip:hover {
+            border-color: var(--primary-border);
+            background: var(--primary-soft);
+            color: var(--primary);
+        }
+
+        /* Collapsible Hero & Full-Screen Distraction-Free Focus Mode */
+        body.mw-focus-fullscreen #hero-section,
+        body.mw-focus-fullscreen #playground-intro-header {
+            display: none !important;
+        }
+
+        body.mw-focus-fullscreen header {
+            padding: 6px 0;
+        }
+
+        body.mw-focus-fullscreen #playground {
+            max-width: 100%;
+            width: 100%;
+            padding: 10px 14px 18px;
+        }
+
+        body.mw-focus-fullscreen .preview-controls-bar {
+            margin-bottom: 8px;
+        }
+
+        body.mw-focus-fullscreen #desktop-studio-preview {
+            border-radius: 10px;
+            min-height: calc(100vh - 140px);
+        }
+
+        body.mw-focus-fullscreen .desktop-shell-body {
+            min-height: calc(100vh - 205px);
+        }
+
+        /* Quick-Start Focus Launcher Modal */
+        .wi-welcome-section-title {
+            font-size: 0.78rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin: 12px 0 8px;
+        }
+
+        .wi-welcome-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+            gap: 8px;
+        }
+
+        .wi-welcome-card {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 4px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-card-bg);
+            color: var(--text-main);
+            text-align: start;
+            cursor: pointer;
+            transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.1s ease;
+        }
+
+        .wi-welcome-card:hover {
+            border-color: var(--primary);
+            background: var(--wi-card-hover-bg);
+            transform: translateY(-1px);
+        }
+
+        .wi-welcome-card.active {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+        }
+
+        .wi-welcome-card-title {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--text-strong);
+        }
+
+        .wi-welcome-card-desc {
+            font-size: 0.73rem;
+            color: var(--text-muted);
+            line-height: 1.35;
+        }
+
+        .wi-tpl-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+            gap: 8px;
+        }
+
+        .wi-tpl-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 3px;
+            padding: 9px 11px;
+            border-radius: 9px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-card-bg);
+            color: var(--text-main);
+            text-align: start;
+            cursor: pointer;
+            transition: border-color 0.14s ease, background-color 0.14s ease;
+        }
+
+        .wi-tpl-btn:hover {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+        }
+
+        /* Interactive Keyboard Shortcut Cheat-Sheet Modal (?) */
+        .wi-shortcut-toolbar {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .wi-shortcut-search-input {
+            flex: 1;
+            min-width: 220px;
+            padding: 7px 11px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            font-size: 0.84rem;
+        }
+
+        .wi-shortcut-cats {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+
+        .wi-shortcut-cat-btn {
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-main);
+            font-size: 0.74rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+        }
+
+        .wi-shortcut-cat-btn:hover {
+            border-color: var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wi-shortcut-cat-btn.active {
+            background: var(--wi-pill-active-bg);
+            border-color: var(--wi-pill-active-border);
+            color: var(--wi-pill-active-fg);
+        }
+
+        .wi-shortcut-list {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            max-height: 390px;
+            overflow-y: auto;
+            padding: 4px 2px;
+        }
+
+        .wi-shortcut-group-heading {
+            grid-column: 1 / -1;
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--primary);
+            padding: 6px 4px 2px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .wi-shortcut-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-card-bg);
+        }
+
+        .wi-shortcut-action {
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-strong);
+            line-height: 1.3;
+        }
+
+        .wi-shortcut-desc {
+            font-size: 0.71rem;
+            color: var(--text-muted);
+            line-height: 1.3;
+        }
+
+        .wi-shortcut-keys {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            flex-shrink: 0;
+            direction: ltr;
+            unicode-bidi: isolate;
+        }
+
+        .wi-kbd {
+            display: inline-block;
+            padding: 2px 6px;
+            font-family: var(--mw-code-font-family, monospace);
+            font-size: 0.72rem;
+            font-weight: 700;
+            line-height: 1.25;
+            color: var(--wi-kbd-fg);
+            background: var(--wi-kbd-bg);
+            border: 1px solid var(--wi-kbd-border);
+            border-radius: 5px;
+            box-shadow: var(--wi-kbd-shadow);
+            white-space: nowrap;
+        }
+
+        /* RTL Polish for Arabic & Hebrew */
+        html[dir="rtl"] .wi-focus-presets-bar,
+        html[dir="rtl"] .wi-quickstart-strip,
+        html[dir="rtl"] .wi-shortcut-row {
+            direction: rtl;
+        }
+
+        /* Calm Toolbar Spacing & 1366x768 Laptop Non-Overflow Polish */
+        @media (max-width: 1400px) {
+            .container-wide {
+                max-width: 100%;
+                padding-left: 14px;
+                padding-right: 14px;
+            }
+            .studio-titlebar {
+                padding: 7px 12px;
+                gap: 6px;
+                flex-wrap: wrap;
+            }
+            .studio-titlebar-actions {
+                gap: 5px;
+                flex-wrap: wrap;
+            }
+            .studio-io-btn {
+                padding: 4px 8px;
+                font-size: 0.74rem;
+            }
+            .desktop-binder-panel {
+                width: 196px;
+            }
+            .desktop-inspector-panel {
+                width: 248px;
+            }
+            .studio-tab-btn {
+                padding: 8px 11px;
+                font-size: 0.8rem;
+            }
+            .wi-focus-presets-bar {
+                padding: 8px 12px;
+                gap: 8px 10px;
+            }
+            .wi-focus-pill {
+                padding: 4px 10px;
+                font-size: 0.76rem;
+            }
+            .wi-action-pill {
+                padding: 4px 9px;
+                font-size: 0.75rem;
+            }
+        }
+
+        @media (max-width: 1366px) {
+            .studio-tab-content {
+                padding: 14px 14px;
+                min-height: 410px;
+            }
+            .desktop-shell-body {
+                min-height: 460px;
+            }
+            .md-editor-toolbar {
+                gap: 5px;
+                padding: 7px 10px;
+            }
+        }
+
+        @media (max-width: 1024px) {
+            .wi-focus-presets-bar {
+                flex-direction: column;
+                align-items: stretch;
+            }
+            .wi-focus-utilities {
+                justify-content: flex-start;
+            }
+            .wi-shortcut-list {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .wi-focus-presets-group {
+                overflow-x: auto;
+                flex-wrap: nowrap;
+                padding-bottom: 2px;
+                -webkit-overflow-scrolling: touch;
+            }
+            .wi-quickstart-strip {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+            .wi-welcome-grid,
+            .wi-tpl-grid {
+                grid-template-columns: 1fr;
+            }
+        }
     </style>
 </head>
 <body>
@@ -3780,7 +4378,7 @@
     </header>
 
     <!-- Hero Section -->
-    <section class="hero container">
+    <section class="hero container" id="hero-section">
         <div class="hero-badge">
             <span class="pulse-dot"></span>
             <span data-i18n="hero_badge">100% Offline Desktop • Zero Tracking • Offline-Ready Web PWA</span>
@@ -3834,7 +4432,7 @@
 
     <!-- Full Interactive Desktop UI Preview Showcase -->
     <section class="container container-wide" id="playground">
-        <div style="text-align: center; margin-bottom: 20px;">
+        <div id="playground-intro-header" style="text-align: center; margin-bottom: 20px;">
             <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; color: var(--text-strong);" data-i18n="showcase_heading">Full Interactive Desktop UI Preview</h2>
             <p style="color: var(--text-muted); font-size: 1.02rem; max-width: 780px; margin: 0 auto;">Explore the real Multi-Writer Desktop Studio right in your browser — <strong>Warm Paper Light</strong> and <strong>Minimalist Chrome</strong> by default, with every writing, planning, citation, data, and offline AI tool 1 click or <code>Ctrl+K</code> away.</p>
         </div>
@@ -3848,6 +4446,42 @@
             <button type="button" class="preview-pill-btn" onclick="applyWebTheme('sepia', true)">▤ Book Sepia</button>
             <button type="button" class="preview-pill-btn" onclick="togglePreviewInspector()">◨ Offline AI &amp; Inspector</button>
             <button type="button" class="preview-pill-btn" onclick="openWebCommandPalette()">⌘K Command Palette</button>
+        </div>
+
+        <!-- Wave I: Workspace Focus Presets Pill Bar & Distraction-Free Focus Controls -->
+        <div class="wi-focus-presets-bar" id="web-focus-presets-bar" role="toolbar" aria-label="Workspace Focus Presets">
+            <div class="wi-focus-presets-group" role="group" aria-label="Workspace Focus Modes">
+                <span class="wi-focus-label" data-i18n="wi_focus_label">Workspace Focus:</span>
+                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</button>
+                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</button>
+                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</button>
+                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">Office Suite</button>
+                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill active" data-focus-preset="full_studio" aria-pressed="true" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Studio</button>
+            </div>
+            <div class="wi-focus-utilities">
+                <span class="wi-focus-count-badge" id="web-focus-preset-count" title="Visible Studio Modules">14/14</span>
+                <button type="button" id="btn-web-fullscreen-focus" class="wi-action-pill" aria-pressed="false" onclick="toggleWebFullScreenFocus()" title="Collapse Hero banner &amp; expand Studio into distraction-free focus mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
+                <button type="button" id="btn-web-welcome-hub" class="wi-action-pill" onclick="openWebWelcomeHub()" title="Open Quick-Start Focus Launcher &amp; Starter Templates" data-i18n="wi_quick_start_btn">Quick-Start</button>
+                <button type="button" id="btn-web-shortcuts-help" class="wi-action-pill" onclick="openWebShortcutCheatSheet()" title="Open Interactive Keyboard Shortcut Cheat-Sheet (Press ? outside text inputs)" data-i18n="wi_shortcuts_btn">? Shortcuts</button>
+            </div>
+        </div>
+
+        <!-- Wave I: Calm Quick-Start Welcome Strip -->
+        <div class="wi-quickstart-strip" id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
+            <div class="wi-quickstart-strip-left">
+                <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
+                <div class="wi-strip-quick-links">
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
+                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+                </div>
+            </div>
+            <div style="display:inline-flex; align-items:center; gap:6px;">
+                <button type="button" class="wi-tpl-chip" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
+                <button type="button" class="wi-tpl-chip" onclick="dismissWebQuickStartStrip(true)" data-i18n="wi_welcome_dismiss">Dismiss</button>
+            </div>
         </div>
 
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
@@ -3872,6 +4506,8 @@
                     <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, EGAF/EGAN/D3S, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
+                    <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
+                    <button type="button" class="studio-io-btn" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()" title="Open Interactive Keyboard Shortcut Cheat-Sheet (?)" aria-label="Open Keyboard Shortcut Cheat-Sheet">?</button>
                     <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
                 </div>
             </div>
@@ -4015,20 +4651,20 @@
 
                     <!-- Grouped Workspace Sub-Tabs (clean 2px underline; only active workspace tabs shown) -->
                     <div class="studio-tabs" role="tablist" aria-label="Multi-Writer Studio Modules">
-                        <button class="studio-tab-btn active" data-ws="write" role="tab" aria-selected="true" onclick="showStudioTab('editor')">Markdown</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
-                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="cite" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="review" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
+                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" onclick="showStudioTab('editor')">Markdown</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
                     </div>
 
             <!-- Tab 1: Live Markdown & LaTeX Math Editor -->
@@ -5586,6 +6222,110 @@ Clinical Sign-Out</textarea>
         </div>
     </div>
 
+    <!-- Wave I: Quick-Start Focus Launcher Modal -->
+    <div class="web-mm-backdrop" id="web-welcome-hub-backdrop" role="dialog" aria-modal="true" aria-label="Quick-Start Focus Launcher" onclick="if (event.target === this) closeWebWelcomeHub();">
+        <div class="web-mm-modal" style="max-width:860px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.08rem; color:var(--text-strong);" data-i18n="wi_welcome_title">Quick-Start Focus Launcher</h3>
+                    <div style="font-size:0.79rem; color:var(--text-muted);" data-i18n="wi_welcome_subtitle">Pick a distraction-free workspace focus or launch a starter template — 100% offline, zero telemetry.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebWelcomeHub()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                    <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span id="wi-welcome-offline-badge" data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
+                    <button type="button" class="wi-action-pill" onclick="closeWebWelcomeHub(); openWebShortcutCheatSheet();" data-i18n="wi_welcome_open_shortcuts">Keyboard Shortcuts (?)</button>
+                </div>
+
+                <div class="wi-welcome-section-title" data-i18n="wi_welcome_step_presets">1. Choose Workspace Focus</div>
+                <div class="wi-welcome-grid">
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="academic_latex" onclick="launchWebQuickStartPreset('academic_latex')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_academic">LaTeX, Markdown, Zotero, Data Studio, Assets &amp; Diff</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="novel_scrivener" onclick="launchWebQuickStartPreset('novel_scrivener')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_novel">Scrivenings, Corkboard, Plottr Timeline, Snowflake &amp; Diff</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="data_sql_notebooks" onclick="launchWebQuickStartPreset('data_sql_notebooks')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_data">Data Studio, SQL, Notebook (.ipynb), KNIME &amp; Assets</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="office_suite" onclick="launchWebQuickStartPreset('office_suite')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_office_suite">Office Suite</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_office">Word (.docx), Slides (.pptx), Data Studio, Markdown &amp; Diff</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card active" data-welcome-preset="full_studio" onclick="launchWebQuickStartPreset('full_studio')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_full_studio">Full Studio</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_full">All 14 integrated writing, planning, data &amp; review modules</span>
+                    </button>
+                </div>
+
+                <div class="wi-welcome-section-title" data-i18n="wi_welcome_step_templates">2. Or Start from a Template</div>
+                <div class="wi-tpl-grid">
+                    <button type="button" id="wi-launch-tpl-phd" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('phd_thesis')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_phd_thesis">PhD Thesis</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-journal" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('journal_manuscript')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_journal_ms">Journal Manuscript</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-novel" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('novel_chapter')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_novel_ch">Novel Chapter</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-data" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('data_sql_analysis')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</span>
+                    </button>
+                    <button type="button" id="wi-launch-tpl-slides" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('slide_deck')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_tpl_slide_deck">Slide Deck</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_office_suite">Office Suite</span>
+                    </button>
+                </div>
+            </div>
+            <div class="web-mm-footer">
+                <button type="button" class="wi-action-pill" onclick="closeWebWelcomeHub(); toggleWebFullScreenFocus();" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebWelcomeHub()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave I: Interactive Keyboard Shortcut Cheat-Sheet Modal (?) -->
+    <div class="web-mm-backdrop" id="web-shortcuts-backdrop" role="dialog" aria-modal="true" aria-label="Keyboard Shortcut Cheat-Sheet" onclick="if (event.target === this) closeWebShortcutCheatSheet();">
+        <div class="web-mm-modal" style="max-width:920px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.08rem; color:var(--text-strong);" data-i18n="wi_shortcuts_title">Keyboard Shortcut Cheat-Sheet</h3>
+                    <div style="font-size:0.79rem; color:var(--text-muted);" data-i18n="wi_shortcuts_subtitle">Press ? anywhere outside text fields to toggle this guide. Search by key or command.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebShortcutCheatSheet()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div class="wi-shortcut-toolbar">
+                    <input type="text" id="wi-shortcut-search-input" class="wi-shortcut-search-input" placeholder="Search 36 shortcuts by key, action, or category..." data-i18n-placeholder="wi_shortcuts_search_placeholder" aria-label="Search keyboard shortcuts" oninput="filterWebShortcuts(this.value, webShortcutActiveCategory)">
+                    <span id="wi-shortcut-match-count" class="wi-focus-count-badge">36 / 36</span>
+                </div>
+                <div class="wi-shortcut-cats" role="tablist" aria-label="Shortcut Categories">
+                    <button type="button" class="wi-shortcut-cat-btn active" data-shortcut-cat="all" aria-pressed="true" onclick="setWebShortcutCategory('all')" data-i18n="wi_shortcuts_cat_all">All Categories</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="navigation" aria-pressed="false" onclick="setWebShortcutCategory('navigation')" data-i18n="wi_shortcuts_cat_navigation">Navigation &amp; Focus</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="file_io" aria-pressed="false" onclick="setWebShortcutCategory('file_io')" data-i18n="wi_shortcuts_cat_file_io">File &amp; Project I/O</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="editing" aria-pressed="false" onclick="setWebShortcutCategory('editing')" data-i18n="wi_shortcuts_cat_editing">Writing &amp; Formatting</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="workspace_views" aria-pressed="false" onclick="setWebShortcutCategory('workspace_views')" data-i18n="wi_shortcuts_cat_workspace_views">Workspace &amp; Layout</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="research_data" aria-pressed="false" onclick="setWebShortcutCategory('research_data')" data-i18n="wi_shortcuts_cat_research_data">Citations, Data &amp; Diagrams</button>
+                    <button type="button" class="wi-shortcut-cat-btn" data-shortcut-cat="accessibility_theme" aria-pressed="false" onclick="setWebShortcutCategory('accessibility_theme')" data-i18n="wi_shortcuts_cat_accessibility_theme">Themes &amp; Accessibility</button>
+                </div>
+                <div id="wi-shortcut-list" class="wi-shortcut-list"></div>
+            </div>
+            <div class="web-mm-footer">
+                <span style="font-size:0.75rem; color:var(--text-muted);">Ctrl+K Command Palette &amp; 1-Click Full Studio are always available in every Focus Preset.</span>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeWebShortcutCheatSheet()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -5597,7 +6337,7 @@ Clinical Sign-Out</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 57 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 64 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -5836,6 +6576,34 @@ Clinical Sign-Out</textarea>
                 <div class="test-item-row" id="test-row-57">
                     <span>test_waveK_six_locale_live_i18n_and_lossless_restore (166+ keys across en/es/fr/de/ar/he + RTL, two-layer DOM translation &amp; lossless English restore)</span>
                     <span class="test-status-badge status-pending" id="badge-57">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-58">
+                    <span>test_waveI_focus_presets_5_modes_filtering_and_persistence (5 Workspace Focus Presets: academic_latex, novel_scrivener, data_sql_notebooks, office_suite, full_studio + localStorage)</span>
+                    <span class="test-status-badge status-pending" id="badge-58">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-59">
+                    <span>test_waveI_collapsible_hero_and_fullscreen_focus_mode (1-click Collapsible Hero &amp; distraction-free Full-Screen Focus Mode toggle + persistence)</span>
+                    <span class="test-status-badge status-pending" id="badge-59">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-60">
+                    <span>test_waveI_quickstart_welcome_hub_and_5_starter_templates (Quick-Start Focus Launcher, offline readiness badge &amp; 5 starter templates)</span>
+                    <span class="test-status-badge status-pending" id="badge-60">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-61">
+                    <span>test_waveI_keyboard_shortcut_cheatsheet_30plus_and_search (36 shortcuts across 6 categories, instant search filter &amp; ? outside text inputs guard)</span>
+                    <span class="test-status-badge status-pending" id="badge-61">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-62">
+                    <span>test_waveI_six_locale_i18n_parity_and_rtl_for_waveI_ui (All Wave I Focus Presets, Welcome Hub &amp; Cheat-Sheet strings translated across en/es/fr/de/ar/he + RTL)</span>
+                    <span class="test-status-badge status-pending" id="badge-62">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-63">
+                    <span>test_waveI_theme_tokens_wcag_focus_rings_and_1366x768_layout (Warm Paper Light, Midnight Slate Dark &amp; Book Sepia polish, WCAG-AA focus rings &amp; 1366x768 layout)</span>
+                    <span class="test-status-badge status-pending" id="badge-63">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-64">
+                    <span>test_waveI_command_palette_always_available_in_filtered_presets (Ctrl+K Command Palette &amp; 1-click Full Studio always accessible even under narrow Focus Presets)</span>
+                    <span class="test-status-badge status-pending" id="badge-64">PENDING</span>
                 </div>
             </div>
         </div>
@@ -15370,6 +16138,154 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     if (document.documentElement && prevDir) document.documentElement.dir = prevDir;
                     return keyCountsOk && catalogDistinctOk && phraseCoverageOk && domSwitchOk && enRes.locale === "en";
                 }}
+                ,
+                { id: 58, run: () => {
+                    const prevPreset = getActiveWebFocusPreset();
+                    const prevTab = typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor";
+                    const expectedIds = ["academic_latex", "novel_scrivener", "data_sql_notebooks", "office_suite", "full_studio"];
+                    const allDefined = expectedIds.every((id) => Boolean(WEB_FOCUS_PRESETS[id]));
+                    const rAcad = applyWebFocusPreset("academic_latex", { persist: true, activatePrimary: true });
+                    const storedAcad = typeof safeStorageGet === "function" ? safeStorageGet(WEB_FOCUS_PRESET_STORAGE_KEY) : null;
+                    const rNovel = applyWebFocusPreset("novel_scrivener", { persist: true, activatePrimary: true });
+                    const rData = applyWebFocusPreset("data_sql_notebooks", { persist: true, activatePrimary: true });
+                    const rOffice = applyWebFocusPreset("office_suite", { persist: true, activatePrimary: true });
+                    const rFull = applyWebFocusPreset("full_studio", { persist: true, activatePrimary: false });
+                    applyWebFocusPreset(prevPreset || "full_studio", { persist: false, activatePrimary: false });
+                    if (typeof showStudioTab === "function" && prevTab) showStudioTab(prevTab);
+                    return allDefined &&
+                        rAcad.presetId === "academic_latex" && rAcad.primaryTab === "latex" && storedAcad === "academic_latex" &&
+                        rAcad.visibleTabs.includes("latex") && !rAcad.visibleTabs.includes("corkboard") &&
+                        rNovel.presetId === "novel_scrivener" && rNovel.primaryTab === "chapters" && rNovel.visibleTabs.includes("corkboard") &&
+                        rData.presetId === "data_sql_notebooks" && rData.primaryTab === "datastudio" && rData.visibleTabs.includes("notebook") &&
+                        rOffice.presetId === "office_suite" && rOffice.primaryTab === "docx" && rOffice.visibleTabs.includes("slides") &&
+                        rFull.presetId === "full_studio" && rFull.visibleTabs.length === 14;
+                }},
+                { id: 59, run: () => {
+                    const prevState = isWebFullScreenFocus();
+                    const onRes = setWebFullScreenFocus(true, true);
+                    const persistedOn = typeof safeStorageGet === "function" ? safeStorageGet(WEB_FULLSCREEN_FOCUS_STORAGE_KEY) : null;
+                    const toggledOff = toggleWebFullScreenFocus();
+                    setWebFullScreenFocus(prevState, false);
+                    const hasBody = Boolean(document && document.body && document.body.classList);
+                    return onRes.enabled === true &&
+                        persistedOn === "1" &&
+                        toggledOff.enabled === false &&
+                        (!hasBody || document.body.classList.contains("mw-focus-fullscreen") === prevState);
+                }},
+                { id: 60, run: () => {
+                    const readiness = getWebOfflineReadinessStatus();
+                    const openRes = openWebWelcomeHub();
+                    const closeRes = closeWebWelcomeHub();
+                    const requiredTemplates = ["phd_thesis", "journal_manuscript", "novel_chapter", "data_sql_analysis", "slide_deck"];
+                    const templatesOk = requiredTemplates.every((k) => Boolean(WEB_WELCOME_STARTER_TEMPLATES[k]));
+                    // Snapshot & restore user state while testing 1-click template launch
+                    const mdEl = document.getElementById("live-markdown-input");
+                    const texEl = document.getElementById("live-latex-input");
+                    const docxEl = document.getElementById("live-docx-input");
+                    const snapMd = mdEl ? mdEl.value : null;
+                    const snapTex = texEl ? texEl.value : null;
+                    const snapDocx = docxEl ? docxEl.value : null;
+                    const prevPreset = getActiveWebFocusPreset();
+                    const prevTab = typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor";
+                    const launchRes = launchWebQuickStartTemplate("phd_thesis", { persist: false });
+                    if (mdEl && snapMd !== null) mdEl.value = snapMd;
+                    if (texEl && snapTex !== null) texEl.value = snapTex;
+                    if (docxEl && snapDocx !== null) docxEl.value = snapDocx;
+                    applyWebFocusPreset(prevPreset || "full_studio", { persist: false, activatePrimary: false });
+                    if (typeof showStudioTab === "function" && prevTab) showStudioTab(prevTab);
+                    if (typeof updateLivePreview === "function") updateLivePreview();
+                    if (typeof updateLiveLatexPreview === "function") updateLiveLatexPreview();
+                    if (typeof updateLiveDocxPreview === "function") updateLiveDocxPreview();
+                    return readiness.offlineReady === true &&
+                        readiness.zeroCdn === true &&
+                        openRes.open === true &&
+                        closeRes.open === false &&
+                        templatesOk &&
+                        launchRes.ok === true &&
+                        launchRes.presetId === "academic_latex";
+                }},
+                { id: 61, run: () => {
+                    const catKeys = WEB_SHORTCUT_CATEGORIES.map((c) => c.id);
+                    const usedCats = new Set(WEB_SHORTCUT_CATALOG.map((s) => s.category));
+                    const openRes = openWebShortcutCheatSheet();
+                    const searchPal = filterWebShortcuts("Command Palette", "all");
+                    const searchCat = filterWebShortcuts("", "navigation");
+                    const closeRes = closeWebShortcutCheatSheet();
+                    const ignoreTextarea = shouldIgnoreShortcutKeyTarget({ tagName: "TEXTAREA" });
+                    const ignoreInput = shouldIgnoreShortcutKeyTarget({ tagName: "INPUT" });
+                    const allowBody = shouldIgnoreShortcutKeyTarget({ tagName: "BODY" });
+                    return WEB_SHORTCUT_CATALOG.length >= 30 &&
+                        catKeys.length === 6 &&
+                        usedCats.size === 6 &&
+                        openRes.open === true &&
+                        openRes.totalShortcuts >= 30 &&
+                        searchPal.length >= 1 &&
+                        searchCat.length >= 4 &&
+                        closeRes.open === false &&
+                        ignoreTextarea === true &&
+                        ignoreInput === true &&
+                        allowBody === false;
+                }},
+                { id: 62, run: () => {
+                    const locales = ["en", "es", "fr", "de", "ar", "he"];
+                    const wiKeys = [
+                        "wi_focus_label",
+                        "wi_preset_academic_latex",
+                        "wi_preset_novel_scrivener",
+                        "wi_preset_data_sql_notebooks",
+                        "wi_preset_office_suite",
+                        "wi_preset_full_studio",
+                        "wi_focus_mode_enter",
+                        "wi_focus_mode_exit",
+                        "wi_quick_start_btn",
+                        "wi_welcome_title",
+                        "wi_shortcuts_btn",
+                        "wi_shortcuts_title",
+                        "wi_shortcuts_search_placeholder"
+                    ];
+                    const allPresent = locales.every((loc) =>
+                        WEB_I18N_CATALOG[loc] && wiKeys.every((k) => typeof WEB_I18N_CATALOG[loc][k] === "string" && WEB_I18N_CATALOG[loc][k].length > 0)
+                    );
+                    const nonEnDistinct = ["es", "fr", "de", "ar", "he"].every((loc) => {
+                        const diff = wiKeys.filter((k) => WEB_I18N_CATALOG[loc][k] !== WEB_I18N_CATALOG.en[k]);
+                        return diff.length >= 10;
+                    });
+                    const prevLoc = webCurrentLocale;
+                    const arRes = applyWebLocale("ar", false);
+                    const heRes = applyWebLocale("he", false);
+                    const enRes = applyWebLocale("en", false);
+                    if (prevLoc && prevLoc !== "en") applyWebLocale(prevLoc, false);
+                    return allPresent && nonEnDistinct && arRes.isRtl === true && heRes.isRtl === true && enRes.isRtl === false;
+                }},
+                { id: 63, run: () => {
+                    const prevTheme = typeof document !== "undefined" && document.documentElement && document.documentElement.getAttribute
+                        ? (document.documentElement.getAttribute("data-theme") || "light")
+                        : "light";
+                    const themesOk = ["light", "dark", "sepia"].every((th) => {
+                        if (typeof applyWebTheme === "function") applyWebTheme(th, false);
+                        return WEB_THEME_ORDER.includes(th);
+                    });
+                    if (typeof applyWebTheme === "function") applyWebTheme(prevTheme, false);
+                    return themesOk &&
+                        typeof getWebFocusPresetTabIds === "function" &&
+                        getWebFocusPresetTabIds("full_studio").length === 14 &&
+                        getWebFocusPresetTabIds("academic_latex").length < 14;
+                }},
+                { id: 64, run: () => {
+                    const prevPreset = getActiveWebFocusPreset();
+                    const prevTab = typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor";
+                    applyWebFocusPreset("office_suite", { persist: false, activatePrimary: true });
+                    const hasFullCmd = WEB_COMMAND_PALETTE_ITEMS.some((c) => c.id === "wi-focus-full_studio");
+                    const hasWelcomeCmd = WEB_COMMAND_PALETTE_ITEMS.some((c) => c.id === "wi-welcome-hub");
+                    const hasShortcutsCmd = WEB_COMMAND_PALETTE_ITEMS.some((c) => c.id === "wi-shortcut-cheatsheet");
+                    const hasFocusModeCmd = WEB_COMMAND_PALETTE_ITEMS.some((c) => c.id === "wi-fullscreen-focus");
+                    // Command palette / direct jump to a filtered tab (e.g. latex while in office_suite) must always succeed
+                    if (typeof showStudioTab === "function") showStudioTab("latex");
+                    const activeAfterJump = typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "latex";
+                    applyWebFocusPreset(prevPreset || "full_studio", { persist: false, activatePrimary: false });
+                    if (typeof showStudioTab === "function" && prevTab) showStudioTab(prevTab);
+                    return hasFullCmd && hasWelcomeCmd && hasShortcutsCmd && hasFocusModeCmd && activeAfterJump === "latex";
+                }}
             ];
 
             testDefinitions.forEach(t => {
@@ -21898,6 +22814,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof renderWebNotebookStudio === "function") renderWebNotebookStudio();
             if (typeof renderZoteroStudio === "function") renderZoteroStudio();
             if (typeof initWaveKStudio === "function") initWaveKStudio();
+            if (typeof initWaveIUx === "function") initWaveIUx();
         });
 
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_k_catalogs.js ===
@@ -22443,7 +23360,49 @@ Leadership approved the cross-editor template library and multi-panel figure com
             ["arch_layer3", "Next-Gen Cross-Platform Core", "Núcleo multiplataforma de nueva generación", "Noyau multiplateforme nouvelle génération", "Next-Gen-Plattformkern", "نواة الجيل القادم متعددة المنصات", "ליבת הדור הבא רב-פלטפורמית"],
             ["feat_heading", "Comprehensive Studio Capabilities", "Capacidades integrales del estudio", "Capacités complètes du studio", "Umfassende Studio-Funktionen", "القدرات الشاملة للاستوديو", "יכולות סטודיו מקיפות"],
             ["footer_credit", "Multi-Writer is an open-source, offline-first studio created by Yonatan Ariel Wolberg.", "Multi-Writer es un estudio de código abierto y sin conexión creado por Yonatan Ariel Wolberg.", "Multi-Writer est un studio open source hors ligne créé par Yonatan Ariel Wolberg.", "Multi-Writer ist ein quelloffenes Offline-First-Studio von Yonatan Ariel Wolberg.", "Multi-Writer هو استوديو مفتوح المصدر يعمل دون اتصال من تطوير يوناتان أرييل وولبرغ.", "Multi-Writer הוא סטודיו קוד-פתוח לא מקוון שנוצר על ידי יונתן אריאל וולברג."],
-            ["locale_status_prefix", "Language", "Idioma", "Langue", "Sprache", "اللغة", "שפה"]
+            ["locale_status_prefix", "Language", "Idioma", "Langue", "Sprache", "اللغة", "שפה"],
+
+            // Wave I: Workspace Focus Presets, Full-Screen Focus, Quick-Start Welcome Hub & Keyboard Shortcut Cheat-Sheet
+            ["wi_focus_label", "Workspace Focus:", "Enfoque del espacio:", "Focus de l'espace :", "Arbeitsfokus:", "تركيز مساحة العمل:", "מיקוד סביבת עבודה:"],
+            ["wi_preset_academic_latex", "Academic & LaTeX", "Académico y LaTeX", "Académique & LaTeX", "Akademisch & LaTeX", "الأكاديمي وLaTeX", "אקדמי ו-LaTeX"],
+            ["wi_preset_novel_scrivener", "Novel & Scrivener", "Novela y Scrivener", "Roman & Scrivener", "Roman & Scrivener", "الرواية وScrivener", "רומן ו-Scrivener"],
+            ["wi_preset_data_sql_notebooks", "Data, SQL & Notebooks", "Datos, SQL y Cuadernos", "Données, SQL & Carnets", "Daten, SQL & Notebooks", "البيانات وSQL والدفاتر", "נתונים, SQL ומחברות"],
+            ["wi_preset_office_suite", "Office Suite", "Suite Ofimática", "Suite Bureautique", "Office-Suite", "حزمة المكتب", "חבילת משרד"],
+            ["wi_preset_full_studio", "Full Studio", "Estudio completo", "Studio complet", "Vollständiges Studio", "الاستوديو الكامل", "סטודיו מלא"],
+            ["wi_focus_mode_enter", "Full-Screen Focus", "Modo enfoque completo", "Focus plein écran", "Vollbild-Fokus", "تركيز ملء الشاشة", "מיקוד מסך מלא"],
+            ["wi_focus_mode_exit", "Exit Focus Mode", "Salir del modo enfoque", "Quitter le mode focus", "Fokusmodus beenden", "إنهاء وضع التركيز", "צא ממצב מיקוד"],
+            ["wi_collapse_hero", "Collapse Hero", "Ocultar portada", "Masquer l'en-tête", "Hero ausblenden", "طي الواجهة", "כווץ פתיח"],
+            ["wi_show_hero", "Show Hero", "Mostrar portada", "Afficher l'en-tête", "Hero anzeigen", "إظهار الواجهة", "הצג פתיח"],
+            ["wi_quick_start_btn", "Quick-Start", "Inicio rápido", "Démarrage rapide", "Schnellstart", "بدء سريع", "התחלה מהירה"],
+            ["wi_welcome_title", "Quick-Start Focus Launcher", "Lanzador de inicio rápido", "Lanceur de démarrage rapide", "Schnellstart-Fokus-Launcher", "مشغّل البدء السريع", "משגר התחלה מהירה"],
+            ["wi_welcome_subtitle", "Pick a distraction-free workspace focus or launch a starter template — 100% offline, zero telemetry.", "Elige un enfoque sin distracciones o inicia una plantilla — 100% sin conexión y cero telemetría.", "Choisissez un espace sans distraction ou un modèle de départ — 100 % hors ligne, zéro télémétrie.", "Wähle einen ablenkungsfreien Fokus oder starte eine Vorlage — 100 % offline, ohne Telemetrie.", "اختر تركيز مساحة عمل بلا تشتيت أو ابدأ من قالب جاهز — 100% دون اتصال وبلا تتبع.", "בחר מיקוד ללא הסחות או פתח תבנית התחלה — 100% לא מקוון, אפס טלמטריה."],
+            ["wi_welcome_offline_ready", "100% Offline Ready · Zero CDN · Local Auto-Save", "100% listo sin conexión · Cero CDN · Autoguardado local", "100 % prêt hors ligne · Zéro CDN · Sauvegarde locale", "100 % Offline-bereit · Null CDN · Lokales Auto-Speichern", "جاهز 100% دون اتصال · بلا CDN · حفظ تلقائي محلي", "מוכן 100% לא מקוון · אפס CDN · שמירה אוטומטית מקומית"],
+            ["wi_welcome_step_presets", "1. Choose Workspace Focus", "1. Elegir enfoque de trabajo", "1. Choisir un mode de focus", "1. Arbeitsfokus wählen", "1. اختر تركيز مساحة العمل", "1. בחר מיקוד סביבת עבודה"],
+            ["wi_welcome_step_templates", "2. Or Start from a Template", "2. O empezar desde una plantilla", "2. Ou démarrer depuis un modèle", "2. Oder mit einer Vorlage starten", "2. أو ابدأ من قالب جاهز", "2. או התחל מתבנית"],
+            ["wi_tpl_phd_thesis", "PhD Thesis", "Tesis doctoral", "Thèse de doctorat", "Doktorarbeit", "أطروحة دكتوراه", "עבודת דוקטורט"],
+            ["wi_tpl_journal_ms", "Journal Manuscript", "Manuscrito de revista", "Manuscrit scientifique", "Fachartikel-Manuskript", "مخطوطة مجلة علمية", "כתב יד לכתב עת"],
+            ["wi_tpl_novel_ch", "Novel Chapter", "Capítulo de novela", "Chapitre de roman", "Romankapitel", "فصل رواية", "פרק ברומן"],
+            ["wi_tpl_data_sql", "Data & SQL Analysis", "Análisis de datos y SQL", "Analyse Données & SQL", "Daten- & SQL-Analyse", "تحليل البيانات وSQL", "ניתוח נתונים ו-SQL"],
+            ["wi_tpl_slide_deck", "Slide Deck", "Presentación de diapositivas", "Jeu de diapositives", "Folienpräsentation", "عرض شرائح", "מצגת שקופיות"],
+            ["wi_welcome_open_shortcuts", "Keyboard Shortcuts (?)", "Atajos de teclado (?)", "Raccourcis clavier (?)", "Tastenkürzel (?)", "اختصارات لوحة المفاتيح (?)", "קיצורי מקלדת (?)"],
+            ["wi_welcome_dismiss", "Dismiss", "Ocultar", "Masquer", "Ausblenden", "إخفاء", "הסתר"],
+            ["wi_shortcuts_btn", "? Shortcuts", "? Atajos", "? Raccourcis", "? Tastenkürzel", "? الاختصارات", "? קיצורים"],
+            ["wi_shortcuts_title", "Keyboard Shortcut Cheat-Sheet", "Guía de atajos de teclado", "Aide-mémoire des raccourcis clavier", "Tastenkürzel-Übersicht", "دليل اختصارات لوحة المفاتيح", "דף עזר לקיצורי מקלדת"],
+            ["wi_shortcuts_subtitle", "Press ? anywhere outside text fields to toggle this guide. Search by key or command.", "Pulsa ? fuera de cuadros de texto para abrir esta guía. Busca por tecla o comando.", "Appuyez sur ? hors des champs texte pour ouvrir ce guide. Recherchez par touche ou commande.", "Drücke ? außerhalb von Textfeldern, um diese Übersicht zu öffnen. Suche nach Taste oder Befehl.", "اضغط ? خارج حقول النص لفتح هذا الدليل. ابحث بالمفتاح أو الأمر.", "לחץ ? מחוץ לשדות טקסט לפתיחת המדריך. חפש לפי מקש או פקודה."],
+            ["wi_shortcuts_search_placeholder", "Search 36 shortcuts by key, action, or category...", "Buscar 36 atajos por tecla, acción o categoría...", "Rechercher 36 raccourcis par touche, action ou catégorie...", "36 Tastenkürzel nach Taste, Aktion oder Kategorie durchsuchen...", "ابحث في 36 اختصاراً بالمفتاح أو الإجراء أو الفئة...", "חפש 36 קיצורים לפי מקש, פעולה או קטגוריה..."],
+            ["wi_shortcuts_cat_all", "All Categories", "Todas las categorías", "Toutes les catégories", "Alle Kategorien", "جميع الفئات", "כל הקטגוריות"],
+            ["wi_shortcuts_cat_navigation", "Navigation & Focus", "Navegación y enfoque", "Navigation & Focus", "Navigation & Fokus", "التنقل والتركيز", "ניווט ומיקוד"],
+            ["wi_shortcuts_cat_file_io", "File & Project I/O", "Archivos y proyectos", "Fichiers & Projets", "Datei & Projekt-I/O", "الملفات والمشاريع", "קבצים ופרויקטים"],
+            ["wi_shortcuts_cat_editing", "Writing & Formatting", "Escritura y formato", "Écriture & Mise en forme", "Schreiben & Formatierung", "الكتابة والتنسيق", "כתיבה ועיצוב"],
+            ["wi_shortcuts_cat_workspace_views", "Workspace & Layout", "Espacio y diseño", "Espace & Disposition", "Arbeitsbereich & Layout", "مساحة العمل والتخطيط", "סביבת עבודה ופריסה"],
+            ["wi_shortcuts_cat_research_data", "Citations, Data & Diagrams", "Citas, datos y diagramas", "Citations, Données & Diagrammes", "Zitate, Daten & Diagramme", "الاستشهادات والبيانات والمخططات", "ציטוטים, נתונים ותרשימים"],
+            ["wi_shortcuts_cat_accessibility_theme", "Themes & Accessibility", "Temas y accesibilidad", "Thèmes & Accessibilité", "Designs & Barrierefreiheit", "السمات وإمكانية الوصول", "ערכות נושא ונגישות"],
+            ["wi_shortcuts_no_matches", "No shortcuts match your search.", "Ningún atajo coincide con tu búsqueda.", "Aucun raccourci ne correspond à votre recherche.", "Keine Tastenkürzel entsprechen deiner Suche.", "لا توجد اختصارات مطابقة لبحثك.", "אין קיצורים התואמים לחיפוש שלך."],
+            ["wi_preset_desc_academic", "LaTeX, Markdown, Zotero, Data Studio, Assets & Diff", "LaTeX, Markdown, Zotero, Estudio de datos, Recursos y Diff", "LaTeX, Markdown, Zotero, Données, Ressources & Diff", "LaTeX, Markdown, Zotero, Datenstudio, Assets & Diff", "LaTeX وماركداون وZotero واستوديو البيانات والمقارنة", "LaTeX, Markdown, Zotero, סטודיו נתונים, נכסים והשוואה"],
+            ["wi_preset_desc_novel", "Scrivenings, Corkboard, Plottr Timeline, Snowflake & Diff", "Escenas, Tablero de notas, Plottr, Copo de nieve y Diff", "Scènes, Tableau liège, Plottr, Flocon & Diff", "Szenen, Pinnwand, Plottr-Zeitachse, Schneeflocke & Diff", "الفصول ولوحة البطاقات وPlottr وندفة الثلج والمقارنة", "סצנות, לוח שעם, ציר זמן Plottr, פתית שלג והשוואה"],
+            ["wi_preset_desc_data", "Data Studio, SQL, Notebook (.ipynb), KNIME & Assets", "Datos, SQL, Cuaderno (.ipynb), KNIME y Recursos", "Données, SQL, Carnet (.ipynb), KNIME & Ressources", "Datenstudio, SQL, Notizbuch (.ipynb), KNIME & Assets", "استوديو البيانات وSQL ودفتر الكود وKNIME والأصول", "סטודיו נתונים, SQL, מחברת (.ipynb), KNIME ונכסים"],
+            ["wi_preset_desc_office", "Word (.docx), Slides (.pptx), Data Studio, Markdown & Diff", "Word (.docx), Diapositivas (.pptx), Datos, Markdown y Diff", "Word (.docx), Diapositives (.pptx), Données, Markdown & Diff", "Word (.docx), Folien (.pptx), Datenstudio, Markdown & Diff", "وورد (.docx) والشرائح (.pptx) والبيانات وماركداون والمقارنة", "Word (.docx), שקופיות (.pptx), נתונים, Markdown והשוואה"],
+            ["wi_preset_desc_full", "All 14 integrated writing, planning, data & review modules", "Los 14 módulos integrados de escritura, diseño, datos y revisión", "Les 14 modules intégrés d'écriture, planification, données et révision", "Alle 14 integrierten Schreib-, Planungs-, Daten- & Review-Module", "جميع الوحدات الـ14 المتكاملة للكتابة والتخطيط والبيانات والمراجعة", "כל 14 המודולים המשולבים לכתיבה, תכנון, נתונים וסקירה"]
         ]);
 
         // Hydrate WEB_I18N_CATALOG (all 6 locales) and build reverse English -> Locale phrase maps
@@ -23813,6 +24772,755 @@ Leadership approved the cross-editor template library and multi-panel figure com
         }
 
         // === END MODULAR SOURCE: web_studio/src/wave_k_features.js ===
+        // === BEGIN MODULAR SOURCE: web_studio/src/wave_i_ux.js ===
+// =====================================================================
+        // Wave I: Final UX Polish — Workspace Focus Presets, Collapsible Hero /
+        // Full-Screen Focus Mode, Quick-Start Welcome Hub & Searchable
+        // Keyboard Shortcut Cheat-Sheet (?)
+        // =====================================================================
+
+        const WEB_FOCUS_PRESET_STORAGE_KEY = "mw_web_focus_preset";
+        const WEB_FULLSCREEN_FOCUS_STORAGE_KEY = "mw_web_hero_collapsed";
+        const WEB_QUICKSTART_DISMISSED_KEY = "mw_web_quickstart_dismissed";
+
+        const ALL_WEB_STUDIO_TABS = Object.freeze([
+            "editor", "latex", "docx", "chapters", "slides",
+            "corkboard", "plottr", "snowflake",
+            "zotero",
+            "datastudio", "notebook", "knime", "assetshelf",
+            "diff"
+        ]);
+
+        const ALL_WEB_WORKSPACES = Object.freeze(["write", "plan", "cite", "data", "review"]);
+
+        const WEB_FOCUS_PRESETS = Object.freeze({
+            academic_latex: Object.freeze({
+                id: "academic_latex",
+                i18nKey: "wi_preset_academic_latex",
+                label: "Academic & LaTeX",
+                primaryTab: "latex",
+                workspaces: Object.freeze(["write", "cite", "data", "review"]),
+                tabs: Object.freeze(["latex", "editor", "zotero", "datastudio", "assetshelf", "diff"]),
+                recommendedTemplate: "phd_dissertation"
+            }),
+            novel_scrivener: Object.freeze({
+                id: "novel_scrivener",
+                i18nKey: "wi_preset_novel_scrivener",
+                label: "Novel & Scrivener",
+                primaryTab: "chapters",
+                workspaces: Object.freeze(["write", "plan", "review"]),
+                tabs: Object.freeze(["editor", "chapters", "corkboard", "plottr", "snowflake", "diff"]),
+                recommendedTemplate: "fiction_novel"
+            }),
+            data_sql_notebooks: Object.freeze({
+                id: "data_sql_notebooks",
+                i18nKey: "wi_preset_data_sql_notebooks",
+                label: "Data, SQL & Notebooks",
+                primaryTab: "datastudio",
+                workspaces: Object.freeze(["data", "write", "review"]),
+                tabs: Object.freeze(["datastudio", "notebook", "knime", "assetshelf", "editor", "diff"]),
+                recommendedTemplate: "tech_whitepaper"
+            }),
+            office_suite: Object.freeze({
+                id: "office_suite",
+                i18nKey: "wi_preset_office_suite",
+                label: "Office Suite",
+                primaryTab: "docx",
+                workspaces: Object.freeze(["write", "data", "review"]),
+                tabs: Object.freeze(["docx", "slides", "datastudio", "editor", "diff"]),
+                recommendedTemplate: "prof_meeting_memo"
+            }),
+            full_studio: Object.freeze({
+                id: "full_studio",
+                i18nKey: "wi_preset_full_studio",
+                label: "Full Studio",
+                primaryTab: "editor",
+                workspaces: ALL_WEB_WORKSPACES,
+                tabs: ALL_WEB_STUDIO_TABS,
+                recommendedTemplate: "academic_article"
+            })
+        });
+
+        const WEB_WELCOME_STARTER_TEMPLATES = Object.freeze({
+            phd_thesis: Object.freeze({
+                id: "phd_thesis",
+                i18nKey: "wi_tpl_phd_thesis",
+                label: "PhD Thesis",
+                presetId: "academic_latex",
+                templateId: "phd_dissertation",
+                targetTab: "latex"
+            }),
+            journal_manuscript: Object.freeze({
+                id: "journal_manuscript",
+                i18nKey: "wi_tpl_journal_ms",
+                label: "Journal Manuscript",
+                presetId: "academic_latex",
+                templateId: "journal_oxford_bioinformatics",
+                targetTab: "latex"
+            }),
+            novel_chapter: Object.freeze({
+                id: "novel_chapter",
+                i18nKey: "wi_tpl_novel_ch",
+                label: "Novel Chapter",
+                presetId: "novel_scrivener",
+                templateId: "fiction_novel",
+                targetTab: "chapters"
+            }),
+            data_sql_analysis: Object.freeze({
+                id: "data_sql_analysis",
+                i18nKey: "wi_tpl_data_sql",
+                label: "Data & SQL Analysis",
+                presetId: "data_sql_notebooks",
+                templateId: null,
+                targetTab: "datastudio"
+            }),
+            slide_deck: Object.freeze({
+                id: "slide_deck",
+                i18nKey: "wi_tpl_slide_deck",
+                label: "Slide Deck",
+                presetId: "office_suite",
+                templateId: "beamer_presentation",
+                targetTab: "slides"
+            })
+        });
+
+        const WEB_SHORTCUT_CATEGORIES = Object.freeze([
+            Object.freeze({ id: "navigation", i18nKey: "wi_shortcuts_cat_navigation", label: "Navigation & Focus" }),
+            Object.freeze({ id: "file_io", i18nKey: "wi_shortcuts_cat_file_io", label: "File & Project I/O" }),
+            Object.freeze({ id: "editing", i18nKey: "wi_shortcuts_cat_editing", label: "Writing & Formatting" }),
+            Object.freeze({ id: "workspace_views", i18nKey: "wi_shortcuts_cat_workspace_views", label: "Workspace & Layout" }),
+            Object.freeze({ id: "research_data", i18nKey: "wi_shortcuts_cat_research_data", label: "Citations, Data & Diagrams" }),
+            Object.freeze({ id: "accessibility_theme", i18nKey: "wi_shortcuts_cat_accessibility_theme", label: "Themes & Accessibility" })
+        ]);
+
+        // 36 shortcuts across 6 categories
+        const WEB_SHORTCUT_CATALOG = Object.freeze([
+            // 1. Navigation & Focus (6)
+            Object.freeze({ id: "sc_cmd_palette", category: "navigation", keys: ["Ctrl", "K"], action: "Open Universal Command Palette", desc: "Jump to any tab, template, export, or preset instantly" }),
+            Object.freeze({ id: "sc_cheatsheet", category: "navigation", keys: ["?"], action: "Open Keyboard Shortcut Cheat-Sheet", desc: "Press ? anywhere outside text inputs to search shortcuts" }),
+            Object.freeze({ id: "sc_preset_acad", category: "navigation", keys: ["Alt", "1"], action: "Focus Preset: Academic & LaTeX", desc: "Filter Studio to LaTeX, Markdown, Zotero, Data, Assets & Diff" }),
+            Object.freeze({ id: "sc_preset_novel", category: "navigation", keys: ["Alt", "2"], action: "Focus Preset: Novel & Scrivener", desc: "Filter Studio to Scrivenings, Corkboard, Plottr & Snowflake" }),
+            Object.freeze({ id: "sc_preset_data", category: "navigation", keys: ["Alt", "3"], action: "Focus Preset: Data, SQL & Notebooks", desc: "Filter Studio to Data Studio, Notebook (.ipynb), KNIME & Assets" }),
+            Object.freeze({ id: "sc_preset_office_full", category: "navigation", keys: ["Alt", "4 / 5"], action: "Focus Preset: Office Suite / Full Studio", desc: "Alt+4 switches to Office Suite; Alt+5 restores all 14 modules" }),
+
+            // 2. File & Project I/O (6)
+            Object.freeze({ id: "sc_save_disk", category: "file_io", keys: ["Ctrl", "S"], action: "Save Active Tab to Local Disk", desc: "Writes active file directly via File System Access API or download" }),
+            Object.freeze({ id: "sc_open_disk", category: "file_io", keys: ["Ctrl", "O"], action: "Open Local File from Disk", desc: "Load .md, .tex, .txt, .csv, .tsv, or .mwproj.json offline" }),
+            Object.freeze({ id: "sc_save_project", category: "file_io", keys: ["Ctrl", "Shift", "S"], action: "Export Full Workspace (.mwproj.json)", desc: "Save all tabs, Data Studio tables, and settings in one JSON file" }),
+            Object.freeze({ id: "sc_export_docx", category: "file_io", keys: ["Ctrl", "Shift", "E"], action: "Export Genuine Microsoft Word (.docx)", desc: "Generate client-side OpenXML .docx with styles and numbering" }),
+            Object.freeze({ id: "sc_idb_snapshot", category: "file_io", keys: ["Ctrl", "Alt", "I"], action: "Save Snapshot to IndexedDB", desc: "Persist large offline workspace snapshots locally in browser DB" }),
+            Object.freeze({ id: "sc_privacy_scan", category: "file_io", keys: ["Ctrl", "Shift", "P"], action: "Run Offline Privacy & Secret Scan", desc: "Detect SA IDs, EGAF/D3S accessions, local paths, and API keys" }),
+
+            // 3. Writing & Formatting (6)
+            Object.freeze({ id: "sc_bold", category: "editing", keys: ["Ctrl", "B"], action: "Bold Selection", desc: "Wrap selected prose in bold markup across active editor" }),
+            Object.freeze({ id: "sc_italic", category: "editing", keys: ["Ctrl", "I"], action: "Italic Selection", desc: "Wrap selected prose in emphasis markup across active editor" }),
+            Object.freeze({ id: "sc_inline_code", category: "editing", keys: ["Ctrl", "`"], action: "Insert 10 pt Inline Code", desc: "Wrap selection as inline code (`code` or \\texttt{code})" }),
+            Object.freeze({ id: "sc_code_block", category: "editing", keys: ["Ctrl", "Shift", "C"], action: "Open 38-Language 10 pt Code Block Picker", desc: "Insert topology-preserving 10 pt code block in MD, LaTeX, or Word" }),
+            Object.freeze({ id: "sc_symbol_picker", category: "editing", keys: ["Ctrl", "Shift", "U"], action: "Open 350+ Cross-Editor Symbol Picker", desc: "Search 12 symbol categories inserting \\latex or Unicode glyphs" }),
+            Object.freeze({ id: "sc_slash_cmds", category: "editing", keys: ["/landscape"], action: "Editor Slash Commands", desc: "Type /landscape, /portrait, /pagenumber, or /mermaid in editor" }),
+
+            // 4. Workspace & Layout (6)
+            Object.freeze({ id: "sc_fullscreen_focus", category: "workspace_views", keys: ["Ctrl", "Shift", "F"], action: "Toggle Collapsible Hero / Full-Screen Focus", desc: "Collapse marketing Hero banner for distraction-free full-viewport editing" }),
+            Object.freeze({ id: "sc_minimal_chrome", category: "workspace_views", keys: ["Ctrl", "Shift", "M"], action: "Toggle Minimalist vs Full Studio Chrome", desc: "Switch between calm Minimalist Chrome and classic full toolbar" }),
+            Object.freeze({ id: "sc_toggle_binder", category: "workspace_views", keys: ["Alt", "B"], action: "Toggle Project Binder Sidebar", desc: "Collapse or reveal the left manuscript Binder navigation tree" }),
+            Object.freeze({ id: "sc_toggle_inspector", category: "workspace_views", keys: ["Ctrl", "Shift", "I"], action: "Toggle Offline AI & Inspector Dock", desc: "Show or hide right-side Inspector, Entities, AI & Assets panel" }),
+            Object.freeze({ id: "sc_sync_views", category: "workspace_views", keys: ["Ctrl", "Alt", "S"], action: "Sync 5 Views (MD / LaTeX / Word / Scenes)", desc: "Propagate current draft content cleanly across synchronized panes" }),
+            Object.freeze({ id: "sc_zoom_canvas", category: "workspace_views", keys: ["Ctrl", "+ / - / 0"], action: "Zoom Editor Canvas In / Out / Reset", desc: "Adjust live Studio editor typography scale (80% to 150%)" }),
+
+            // 5. Citations, Data & Diagrams (6)
+            Object.freeze({ id: "sc_zotero_lib", category: "research_data", keys: ["Alt", "Z"], action: "Jump to Zotero / BibTeX Library", desc: "Manage collections, CSL styles, duplicates, RIS & CSL-JSON export" }),
+            Object.freeze({ id: "sc_data_sql", category: "research_data", keys: ["Alt", "S"], action: "Jump to Data Studio & Offline SQL", desc: "Run read-only SQL queries, Pivot Tables & Tableau/Plotly charts" }),
+            Object.freeze({ id: "sc_notebook", category: "research_data", keys: ["Alt", "N"], action: "Jump to Offline Notebook (.ipynb)", desc: "Execute local JS/Stat/SQL cells and export nbformat 4.5 notebooks" }),
+            Object.freeze({ id: "sc_grammar_check", category: "research_data", keys: ["Alt", "G"], action: "Open Pure-MIT Offline Grammar Checker", desc: "Audit a/an phonetics, homophones, delimiters & en_GB/en_US style" }),
+            Object.freeze({ id: "sc_smart_diagrams", category: "research_data", keys: ["Alt", "D"], action: "Open Smart Diagrams SVG Generator", desc: "Build 7 pure-MIT vector diagram families (Chevron, Cycle, Venn, etc.)" }),
+            Object.freeze({ id: "sc_table_builder", category: "research_data", keys: ["Alt", "T"], action: "Open Visual Complex Table Builder", desc: "Merge/split cells, add \\diagbox headers & export LaTeX/MD/HTML" }),
+
+            // 6. Themes & Accessibility (6)
+            Object.freeze({ id: "sc_cycle_theme", category: "accessibility_theme", keys: ["Alt", "Shift", "T"], action: "Cycle Studio Theme (Light / Dark / Sepia)", desc: "Switch between Warm Paper, Midnight Slate, and Book Sepia palettes" }),
+            Object.freeze({ id: "sc_welcome_hub", category: "accessibility_theme", keys: ["Alt", "Shift", "W"], action: "Open Quick-Start Focus Launcher", desc: "Launch a Focus Preset or 1-click starter template with offline badge" }),
+            Object.freeze({ id: "sc_read_aloud", category: "accessibility_theme", keys: ["Alt", "Shift", "R"], action: "Toggle Local Offline Read-Aloud TTS", desc: "Speak active manuscript text offline using browser speechSynthesis" }),
+            Object.freeze({ id: "sc_locale_switch", category: "accessibility_theme", keys: ["Alt", "Shift", "L"], action: "Focus 6-Locale Language & RTL Switcher", desc: "Switch seamlessly across EN, ES, FR, DE, AR (RTL) & HE (RTL)" }),
+            Object.freeze({ id: "sc_tab_focus", category: "accessibility_theme", keys: ["Tab / Shift+Tab"], action: "Keyboard Focus Traversal", desc: "Navigate controls with high-contrast WCAG-AA focus-visible rings" }),
+            Object.freeze({ id: "sc_escape_modal", category: "accessibility_theme", keys: ["Esc"], action: "Close Active Modal or Command Palette", desc: "Dismiss Command Palette, Welcome Hub, or Shortcut Cheat-Sheet" })
+        ]);
+
+        let webActiveFocusPreset = "full_studio";
+        let webFullScreenFocusActive = false;
+        let webShortcutActiveCategory = "all";
+        let webShortcutSearchQuery = "";
+
+        function _wiText(key, fallback) {
+            const loc = (typeof webCurrentLocale === "string" && WEB_I18N_CATALOG[webCurrentLocale])
+                ? webCurrentLocale
+                : "en";
+            const dict = WEB_I18N_CATALOG[loc] || WEB_I18N_CATALOG.en || {};
+            if (Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
+            if (WEB_I18N_CATALOG.en && Object.prototype.hasOwnProperty.call(WEB_I18N_CATALOG.en, key)) {
+                return WEB_I18N_CATALOG.en[key];
+            }
+            return fallback;
+        }
+
+        function _extractTabIdFromButton(btn) {
+            if (!btn || typeof btn.getAttribute !== "function") return "";
+            const explicit = btn.getAttribute("data-tab");
+            if (explicit) return explicit;
+            const oc = btn.getAttribute("onclick") || "";
+            const m = oc.match(/showStudioTab\(['"]([^'"]+)['"]\)/);
+            return m ? m[1] : "";
+        }
+
+        function getActiveWebFocusPreset() {
+            return webActiveFocusPreset;
+        }
+
+        function getWebFocusPresetTabIds(presetId) {
+            const safeId = Object.prototype.hasOwnProperty.call(WEB_FOCUS_PRESETS, presetId)
+                ? presetId
+                : "full_studio";
+            return WEB_FOCUS_PRESETS[safeId].tabs.slice();
+        }
+
+        function _syncFocusPresetDomFiltering(preset) {
+            const allowedTabs = new Set(preset.tabs);
+            const allowedWorkspaces = new Set(preset.workspaces);
+
+            if (typeof document.querySelectorAll === "function") {
+                document.querySelectorAll(".rail-ws-btn").forEach((rb) => {
+                    const ws = rb.getAttribute ? rb.getAttribute("data-workspace") : "";
+                    if (ws && rb.classList) {
+                        rb.classList.toggle("focus-preset-hidden", !allowedWorkspaces.has(ws));
+                    }
+                });
+
+                document.querySelectorAll(".studio-tab-btn").forEach((btn) => {
+                    const tabId = _extractTabIdFromButton(btn);
+                    if (tabId && btn.classList) {
+                        btn.classList.toggle("focus-preset-hidden", !allowedTabs.has(tabId));
+                    }
+                });
+
+                document.querySelectorAll(".wi-focus-pill[data-focus-preset]").forEach((pill) => {
+                    const pid = pill.getAttribute ? pill.getAttribute("data-focus-preset") : "";
+                    const isAct = pid === preset.id;
+                    if (pill.classList) pill.classList.toggle("active", isAct);
+                    if (pill.setAttribute) pill.setAttribute("aria-pressed", isAct ? "true" : "false");
+                });
+
+                document.querySelectorAll(".wi-welcome-card[data-welcome-preset]").forEach((card) => {
+                    const pid = card.getAttribute ? card.getAttribute("data-welcome-preset") : "";
+                    if (card.classList) card.classList.toggle("active", pid === preset.id);
+                });
+            }
+
+            const countBadge = document.getElementById("web-focus-preset-count");
+            if (countBadge) {
+                countBadge.textContent = `${preset.tabs.length}/${ALL_WEB_STUDIO_TABS.length}`;
+            }
+
+            const previewEl = document.getElementById("desktop-studio-preview");
+            if (previewEl && typeof previewEl.setAttribute === "function") {
+                previewEl.setAttribute("data-focus-preset", preset.id);
+            }
+        }
+
+        function applyWebFocusPreset(presetId, options = {}) {
+            const safeId = Object.prototype.hasOwnProperty.call(WEB_FOCUS_PRESETS, presetId)
+                ? presetId
+                : "full_studio";
+            const preset = WEB_FOCUS_PRESETS[safeId];
+            const persist = options && options.persist !== undefined ? Boolean(options.persist) : true;
+            const activatePrimary = options && options.activatePrimary !== undefined ? Boolean(options.activatePrimary) : true;
+
+            webActiveFocusPreset = safeId;
+            _syncFocusPresetDomFiltering(preset);
+
+            const currentTab = typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor";
+            if (activatePrimary) {
+                if (typeof showStudioTab === "function") {
+                    showStudioTab(preset.primaryTab);
+                }
+            } else if (!preset.tabs.includes(currentTab)) {
+                if (typeof showStudioTab === "function") {
+                    showStudioTab(preset.primaryTab);
+                }
+            } else {
+                // Re-apply filtering after ensuring active tab stays visible
+                _syncFocusPresetDomFiltering(preset);
+            }
+
+            if (persist && typeof safeStorageSet === "function") {
+                safeStorageSet(WEB_FOCUS_PRESET_STORAGE_KEY, safeId);
+            }
+            if (persist && typeof setAutosaveStatus === "function") {
+                const localizedName = _wiText(preset.i18nKey, preset.label);
+                setAutosaveStatus(`● ${localizedName} (${preset.tabs.length}/${ALL_WEB_STUDIO_TABS.length})`);
+            }
+
+            return {
+                presetId: preset.id,
+                label: _wiText(preset.i18nKey, preset.label),
+                primaryTab: preset.primaryTab,
+                visibleTabs: preset.tabs.slice(),
+                visibleWorkspaces: preset.workspaces.slice()
+            };
+        }
+
+        // Enhance selectPreviewWorkspace & showStudioTab so filtered presets work
+        // smoothly while Ctrl+K Command Palette can ALWAYS jump to any module.
+        const _waveIOriginalSelectPreviewWorkspace = typeof selectPreviewWorkspace === "function"
+            ? selectPreviewWorkspace
+            : null;
+
+        selectPreviewWorkspace = function selectPreviewWorkspaceWithFocusPreset(wsKey) {
+            const wsTabs = (typeof WEB_WORKSPACE_TABS !== "undefined" && WEB_WORKSPACE_TABS[wsKey])
+                ? WEB_WORKSPACE_TABS[wsKey]
+                : null;
+            if (!wsTabs || wsTabs.length === 0) return;
+            const preset = WEB_FOCUS_PRESETS[webActiveFocusPreset] || WEB_FOCUS_PRESETS.full_studio;
+            const allowedInWs = wsTabs.filter((t) => preset.tabs.includes(t));
+            const targetTab = allowedInWs.length > 0 ? allowedInWs[0] : wsTabs[0];
+            if (typeof showStudioTab === "function") {
+                showStudioTab(targetTab);
+            } else if (_waveIOriginalSelectPreviewWorkspace) {
+                _waveIOriginalSelectPreviewWorkspace(wsKey);
+            }
+        };
+
+        const _waveIOriginalShowStudioTab = typeof showStudioTab === "function"
+            ? showStudioTab
+            : null;
+
+        showStudioTab = function showStudioTabWithFocusPreset(tabId) {
+            if (_waveIOriginalShowStudioTab) {
+                _waveIOriginalShowStudioTab(tabId);
+            }
+            const preset = WEB_FOCUS_PRESETS[webActiveFocusPreset] || WEB_FOCUS_PRESETS.full_studio;
+            _syncFocusPresetDomFiltering(preset);
+            // If user jumped via Ctrl+K or API to a tab outside the active preset, keep that
+            // chosen tab button & workspace visible so Command Palette always works cleanly.
+            if (typeof document.querySelectorAll === "function") {
+                const targetBtn = Array.from(document.querySelectorAll(".studio-tab-btn"))
+                    .find((b) => _extractTabIdFromButton(b) === tabId);
+                if (targetBtn && targetBtn.classList) {
+                    targetBtn.classList.remove("focus-preset-hidden");
+                    targetBtn.classList.remove("ws-hidden");
+                }
+                const targetWs = (typeof WEB_TAB_TO_WORKSPACE !== "undefined" && WEB_TAB_TO_WORKSPACE[tabId])
+                    ? WEB_TAB_TO_WORKSPACE[tabId]
+                    : "write";
+                document.querySelectorAll(".rail-ws-btn").forEach((rb) => {
+                    if (rb.getAttribute && rb.getAttribute("data-workspace") === targetWs && rb.classList) {
+                        rb.classList.remove("focus-preset-hidden");
+                    }
+                });
+            }
+        };
+
+        // ---------------------------------------------------------------------
+        // Collapsible Hero / Full-Screen Distraction-Free Focus Mode
+        // ---------------------------------------------------------------------
+        function isWebFullScreenFocus() {
+            return webFullScreenFocusActive;
+        }
+
+        function _syncFullScreenFocusButtons() {
+            const labelKey = webFullScreenFocusActive ? "wi_focus_mode_exit" : "wi_focus_mode_enter";
+            const fallback = webFullScreenFocusActive ? "Exit Focus Mode" : "Full-Screen Focus";
+            const text = _wiText(labelKey, fallback);
+            ["btn-web-fullscreen-focus", "studio-fullscreen-focus-btn"].forEach((btnId) => {
+                const el = document.getElementById(btnId);
+                if (!el) return;
+                if (el.setAttribute) {
+                    el.setAttribute("aria-pressed", webFullScreenFocusActive ? "true" : "false");
+                    el.setAttribute("data-i18n", labelKey);
+                }
+                if (el.classList) el.classList.toggle("is-active", webFullScreenFocusActive);
+                el.textContent = text;
+            });
+            const heroToggle = document.getElementById("btn-hero-collapse-focus");
+            if (heroToggle) {
+                const hk = webFullScreenFocusActive ? "wi_show_hero" : "wi_collapse_hero";
+                heroToggle.textContent = _wiText(hk, webFullScreenFocusActive ? "Show Hero" : "Collapse Hero");
+                if (heroToggle.setAttribute) {
+                    heroToggle.setAttribute("data-i18n", hk);
+                    heroToggle.setAttribute("aria-pressed", webFullScreenFocusActive ? "true" : "false");
+                }
+            }
+        }
+
+        function setWebFullScreenFocus(enabled, persist = true) {
+            webFullScreenFocusActive = Boolean(enabled);
+            if (document && document.body && document.body.classList) {
+                document.body.classList.toggle("mw-focus-fullscreen", webFullScreenFocusActive);
+            }
+            const heroEl = document.getElementById("hero-section");
+            if (heroEl && typeof heroEl.setAttribute === "function") {
+                heroEl.setAttribute("aria-hidden", webFullScreenFocusActive ? "true" : "false");
+            }
+            _syncFullScreenFocusButtons();
+            if (persist && typeof safeStorageSet === "function") {
+                safeStorageSet(WEB_FULLSCREEN_FOCUS_STORAGE_KEY, webFullScreenFocusActive ? "1" : "0");
+            }
+            if (persist && typeof setAutosaveStatus === "function") {
+                setAutosaveStatus(
+                    webFullScreenFocusActive
+                        ? `● ${_wiText("wi_focus_mode_enter", "Full-Screen Focus")} ON`
+                        : `● ${_wiText("wi_focus_mode_exit", "Exit Focus Mode")}`
+                );
+            }
+            return { enabled: webFullScreenFocusActive };
+        }
+
+        function toggleWebFullScreenFocus(forceState) {
+            const next = forceState !== undefined ? Boolean(forceState) : !webFullScreenFocusActive;
+            return setWebFullScreenFocus(next, true);
+        }
+
+        // ---------------------------------------------------------------------
+        // Quick-Start Welcome Strip & Focus Launcher Modal
+        // ---------------------------------------------------------------------
+        function getWebOfflineReadinessStatus() {
+            const extNodes = (typeof document !== "undefined" && typeof document.querySelectorAll === "function")
+                ? Array.from(document.querySelectorAll('link[rel="stylesheet"][href^="http"], script[src^="http"]'))
+                : [];
+            const hasSw = typeof navigator !== "undefined" && Boolean(navigator.serviceWorker);
+            const hasStorage = typeof localStorage !== "undefined";
+            return {
+                offlineReady: extNodes.length === 0,
+                zeroCdn: extNodes.length === 0,
+                serviceWorkerSupported: hasSw,
+                localStorageSupported: hasStorage,
+                badgeText: _wiText("wi_welcome_offline_ready", "100% Offline Ready · Zero CDN · Local Auto-Save")
+            };
+        }
+
+        function openWebWelcomeHub() {
+            const bd = document.getElementById("web-welcome-hub-backdrop");
+            if (bd && bd.classList) bd.classList.add("open");
+            const status = getWebOfflineReadinessStatus();
+            const badgeEl = document.getElementById("wi-welcome-offline-badge");
+            if (badgeEl) badgeEl.textContent = status.badgeText;
+            const preset = WEB_FOCUS_PRESETS[webActiveFocusPreset] || WEB_FOCUS_PRESETS.full_studio;
+            _syncFocusPresetDomFiltering(preset);
+            return {
+                open: true,
+                activePreset: preset.id,
+                templates: Object.keys(WEB_WELCOME_STARTER_TEMPLATES),
+                offlineStatus: status
+            };
+        }
+
+        function closeWebWelcomeHub() {
+            const bd = document.getElementById("web-welcome-hub-backdrop");
+            if (bd && bd.classList) bd.classList.remove("open");
+            return { open: false };
+        }
+
+        function dismissWebQuickStartStrip(persist = true) {
+            const strip = document.getElementById("web-quickstart-strip");
+            if (strip && strip.classList) strip.classList.add("is-dismissed");
+            if (persist && typeof safeStorageSet === "function") {
+                safeStorageSet(WEB_QUICKSTART_DISMISSED_KEY, "1");
+            }
+            return { dismissed: true };
+        }
+
+        function launchWebQuickStartPreset(presetId) {
+            const res = applyWebFocusPreset(presetId, { persist: true, activatePrimary: true });
+            closeWebWelcomeHub();
+            return res;
+        }
+
+        function launchWebQuickStartTemplate(templateKey, options = {}) {
+            const spec = WEB_WELCOME_STARTER_TEMPLATES[templateKey];
+            if (!spec) return { ok: false, templateKey };
+            const persist = options && options.persist !== undefined ? Boolean(options.persist) : true;
+
+            applyWebFocusPreset(spec.presetId, { persist, activatePrimary: false });
+            if (spec.templateId && typeof applyCrossEditorTemplate === "function") {
+                applyCrossEditorTemplate(spec.templateId);
+            }
+            if (typeof showStudioTab === "function") {
+                showStudioTab(spec.targetTab);
+            }
+            if (spec.id === "data_sql_analysis") {
+                if (typeof runWebSqlQueryUi === "function") runWebSqlQueryUi();
+                if (typeof renderWebPivotTable === "function") renderWebPivotTable();
+            } else if (spec.id === "slide_deck") {
+                if (typeof syncSlidesFromMarkdown === "function") syncSlidesFromMarkdown(true);
+            }
+            closeWebWelcomeHub();
+            return {
+                ok: true,
+                templateKey: spec.id,
+                presetId: spec.presetId,
+                targetTab: spec.targetTab,
+                templateId: spec.templateId
+            };
+        }
+
+        // ---------------------------------------------------------------------
+        // Interactive Keyboard Shortcut Cheat-Sheet Modal (?)
+        // ---------------------------------------------------------------------
+        function shouldIgnoreShortcutKeyTarget(el) {
+            if (!el) return false;
+            const tag = String(el.tagName || "").toUpperCase();
+            if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+            if (el.isContentEditable === true) return true;
+            if (typeof el.getAttribute === "function") {
+                const ce = el.getAttribute("contenteditable");
+                if (ce === "" || ce === "true" || ce === "plaintext-only") return true;
+            }
+            return false;
+        }
+
+        function _shortcutCategoryLabel(catId) {
+            const found = WEB_SHORTCUT_CATEGORIES.find((c) => c.id === catId);
+            if (!found) return catId;
+            return _wiText(found.i18nKey, found.label);
+        }
+
+        function filterWebShortcuts(query = "", category = "all") {
+            const q = String(query || "").trim().toLowerCase();
+            const cat = String(category || "all").trim().toLowerCase();
+            webShortcutSearchQuery = q;
+            webShortcutActiveCategory = cat;
+
+            const filtered = WEB_SHORTCUT_CATALOG.filter((item) => {
+                if (cat !== "all" && item.category !== cat) return false;
+                if (!q) return true;
+                const catLbl = _shortcutCategoryLabel(item.category);
+                const haystack = `${item.keys.join(" ")} ${item.action} ${item.desc} ${item.category} ${catLbl}`.toLowerCase();
+                return haystack.includes(q);
+            });
+
+            renderWebShortcutCheatSheet(filtered);
+            return filtered;
+        }
+
+        function setWebShortcutCategory(catId) {
+            const safeCat = (catId === "all" || WEB_SHORTCUT_CATEGORIES.some((c) => c.id === catId))
+                ? catId
+                : "all";
+            webShortcutActiveCategory = safeCat;
+            if (typeof document.querySelectorAll === "function") {
+                document.querySelectorAll(".wi-shortcut-cat-btn[data-shortcut-cat]").forEach((btn) => {
+                    const c = btn.getAttribute ? btn.getAttribute("data-shortcut-cat") : "";
+                    const isAct = c === safeCat;
+                    if (btn.classList) btn.classList.toggle("active", isAct);
+                    if (btn.setAttribute) btn.setAttribute("aria-pressed", isAct ? "true" : "false");
+                });
+            }
+            const searchEl = document.getElementById("wi-shortcut-search-input");
+            const q = searchEl ? searchEl.value : webShortcutSearchQuery;
+            return filterWebShortcuts(q, safeCat);
+        }
+
+        function renderWebShortcutCheatSheet(items) {
+            const list = Array.isArray(items) ? items : WEB_SHORTCUT_CATALOG;
+            const countEl = document.getElementById("wi-shortcut-match-count");
+            if (countEl) {
+                countEl.textContent = `${list.length} / ${WEB_SHORTCUT_CATALOG.length}`;
+            }
+            const container = document.getElementById("wi-shortcut-list");
+            if (!container) return list;
+
+            if (list.length === 0) {
+                const emptyMsg = _wiText("wi_shortcuts_no_matches", "No shortcuts match your search.");
+                container.innerHTML = `<div style="grid-column:1 / -1; padding:18px; text-align:center; color:var(--text-muted); font-size:0.84rem;">${escapeHtml(emptyMsg)}</div>`;
+                return list;
+            }
+
+            const grouped = {};
+            list.forEach((sc) => {
+                if (!grouped[sc.category]) grouped[sc.category] = [];
+                grouped[sc.category].push(sc);
+            });
+
+            const htmlParts = [];
+            WEB_SHORTCUT_CATEGORIES.forEach((cat) => {
+                const rows = grouped[cat.id];
+                if (!rows || rows.length === 0) return;
+                htmlParts.push(`<div class="wi-shortcut-group-heading">${escapeHtml(_shortcutCategoryLabel(cat.id))}</div>`);
+                rows.forEach((sc) => {
+                    const kbdHtml = sc.keys
+                        .map((k) => `<kbd class="wi-kbd">${escapeHtml(k)}</kbd>`)
+                        .join(`<span style="color:var(--text-subtle); font-size:0.7rem;">+</span>`);
+                    htmlParts.push(
+                        `<div class="wi-shortcut-row" data-shortcut-id="${escapeHtml(sc.id)}">` +
+                        `<div>` +
+                        `<div class="wi-shortcut-action">${escapeHtml(sc.action)}</div>` +
+                        `<div class="wi-shortcut-desc">${escapeHtml(sc.desc)}</div>` +
+                        `</div>` +
+                        `<div class="wi-shortcut-keys">${kbdHtml}</div>` +
+                        `</div>`
+                    );
+                });
+            });
+            container.innerHTML = htmlParts.join("");
+            return list;
+        }
+
+        function openWebShortcutCheatSheet() {
+            const bd = document.getElementById("web-shortcuts-backdrop");
+            if (bd && bd.classList) bd.classList.add("open");
+            const input = document.getElementById("wi-shortcut-search-input");
+            if (input) {
+                input.value = "";
+                if (typeof input.focus === "function") input.focus();
+            }
+            const shown = setWebShortcutCategory("all");
+            return {
+                open: true,
+                totalShortcuts: WEB_SHORTCUT_CATALOG.length,
+                categoriesCount: WEB_SHORTCUT_CATEGORIES.length,
+                visibleCount: shown.length
+            };
+        }
+
+        function closeWebShortcutCheatSheet() {
+            const bd = document.getElementById("web-shortcuts-backdrop");
+            if (bd && bd.classList) bd.classList.remove("open");
+            return { open: false };
+        }
+
+        // Register Wave I Commands in Ctrl+K Command Palette
+        (function registerWaveICommandPaletteItems() {
+            if (typeof WEB_COMMAND_PALETTE_ITEMS === "undefined" || !Array.isArray(WEB_COMMAND_PALETTE_ITEMS)) {
+                return;
+            }
+            const additions = [
+                { id: "wi-focus-academic_latex", cat: "Focus", label: "Focus Preset: Academic & LaTeX", run: () => applyWebFocusPreset("academic_latex") },
+                { id: "wi-focus-novel_scrivener", cat: "Focus", label: "Focus Preset: Novel & Scrivener", run: () => applyWebFocusPreset("novel_scrivener") },
+                { id: "wi-focus-data_sql_notebooks", cat: "Focus", label: "Focus Preset: Data, SQL & Notebooks", run: () => applyWebFocusPreset("data_sql_notebooks") },
+                { id: "wi-focus-office_suite", cat: "Focus", label: "Focus Preset: Office Suite", run: () => applyWebFocusPreset("office_suite") },
+                { id: "wi-focus-full_studio", cat: "Focus", label: "Focus Preset: Full Studio (Show All 14 Modules)", run: () => applyWebFocusPreset("full_studio") },
+                { id: "wi-fullscreen-focus", cat: "Focus", label: "Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)", run: () => toggleWebFullScreenFocus() },
+                { id: "wi-welcome-hub", cat: "Start", label: "Open Quick-Start Focus Launcher & Templates", run: () => openWebWelcomeHub() },
+                { id: "wi-shortcut-cheatsheet", cat: "Help", label: "Open Interactive Keyboard Shortcut Cheat-Sheet (?)", run: () => openWebShortcutCheatSheet() }
+            ];
+            additions.forEach((item) => {
+                if (!WEB_COMMAND_PALETTE_ITEMS.some((existing) => existing.id === item.id)) {
+                    WEB_COMMAND_PALETTE_ITEMS.push(item);
+                }
+            });
+        })();
+
+        // Global Keyboard Listeners for ? Cheat-Sheet, Escape, Alt+1..5 Presets, Ctrl+Shift+F
+        function handleWaveIGlobalKeydown(event) {
+            if (!event) return false;
+            const key = event.key;
+
+            // Escape closes Wave I modals cleanly
+            if (key === "Escape") {
+                const scBd = document.getElementById("web-shortcuts-backdrop");
+                if (scBd && scBd.classList && scBd.classList.contains("open")) {
+                    if (typeof event.preventDefault === "function") event.preventDefault();
+                    closeWebShortcutCheatSheet();
+                    return true;
+                }
+                const whBd = document.getElementById("web-welcome-hub-backdrop");
+                if (whBd && whBd.classList && whBd.classList.contains("open")) {
+                    if (typeof event.preventDefault === "function") event.preventDefault();
+                    closeWebWelcomeHub();
+                    return true;
+                }
+                return false;
+            }
+
+            // `?` outside text inputs opens/toggles Shortcut Cheat-Sheet
+            if (key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                const targetEl = event.target || (typeof document !== "undefined" ? document.activeElement : null);
+                if (shouldIgnoreShortcutKeyTarget(targetEl)) return false;
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                const scBd = document.getElementById("web-shortcuts-backdrop");
+                if (scBd && scBd.classList && scBd.classList.contains("open")) {
+                    closeWebShortcutCheatSheet();
+                } else {
+                    openWebShortcutCheatSheet();
+                }
+                return true;
+            }
+
+            // Ctrl+Shift+F toggles Full-Screen Focus Mode
+            if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && (key === "f" || key === "F")) {
+                const targetEl = event.target || (typeof document !== "undefined" ? document.activeElement : null);
+                if (shouldIgnoreShortcutKeyTarget(targetEl)) return false;
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                toggleWebFullScreenFocus();
+                return true;
+            }
+
+            // Alt+1..5 quick-switch Focus Presets
+            if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                const presetByDigit = {
+                    "1": "academic_latex",
+                    "2": "novel_scrivener",
+                    "3": "data_sql_notebooks",
+                    "4": "office_suite",
+                    "5": "full_studio"
+                };
+                if (presetByDigit[key]) {
+                    if (typeof event.preventDefault === "function") event.preventDefault();
+                    applyWebFocusPreset(presetByDigit[key], { persist: true, activatePrimary: true });
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+            document.addEventListener("keydown", handleWaveIGlobalKeydown);
+        }
+
+        // Hook applyWebLocale so dynamic Wave I cheat-sheet & fullscreen states stay localized
+        const _waveIOriginalApplyWebLocale = typeof applyWebLocale === "function" ? applyWebLocale : null;
+        if (_waveIOriginalApplyWebLocale) {
+            applyWebLocale = function applyWebLocaleWithWaveI(locale, persist = false) {
+                const res = _waveIOriginalApplyWebLocale(locale, persist);
+                const scBd = document.getElementById("web-shortcuts-backdrop");
+                if (scBd && scBd.classList && scBd.classList.contains("open")) {
+                    filterWebShortcuts(webShortcutSearchQuery, webShortcutActiveCategory);
+                }
+                return res;
+            };
+        }
+
+        function initWaveIUx() {
+            let savedPreset = "full_studio";
+            try {
+                const stored = typeof safeStorageGet === "function"
+                    ? safeStorageGet(WEB_FOCUS_PRESET_STORAGE_KEY)
+                    : null;
+                if (stored && Object.prototype.hasOwnProperty.call(WEB_FOCUS_PRESETS, stored)) {
+                    savedPreset = stored;
+                }
+            } catch (_) {}
+            applyWebFocusPreset(savedPreset, { persist: false, activatePrimary: false });
+
+            let savedHeroCollapsed = false;
+            try {
+                const storedHero = typeof safeStorageGet === "function"
+                    ? safeStorageGet(WEB_FULLSCREEN_FOCUS_STORAGE_KEY)
+                    : null;
+                if (storedHero === "1") savedHeroCollapsed = true;
+            } catch (_) {}
+            if (savedHeroCollapsed) {
+                setWebFullScreenFocus(true, false);
+            }
+
+            try {
+                const dismissed = typeof safeStorageGet === "function"
+                    ? safeStorageGet(WEB_QUICKSTART_DISMISSED_KEY)
+                    : null;
+                if (dismissed === "1") {
+                    dismissWebQuickStartStrip(false);
+                }
+            } catch (_) {}
+        }
+        // === END MODULAR SOURCE: web_studio/src/wave_i_ux.js ===
     </script>
 </body>
 </html>

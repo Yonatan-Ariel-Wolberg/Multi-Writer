@@ -4654,7 +4654,7 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-49"',
             'id="test-row-56"',
             'id="test-row-57"',
-            "Ready to run 57 comprehensive architectural verification tests",
+            "comprehensive architectural verification tests",
         ):
             self.assertIn(token, self.html, f"Missing Wave K token in docs/index.html: {token}")
 
@@ -4662,8 +4662,11 @@ class TestWebDiskIO(unittest.TestCase):
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
-        self.assertGreaterEqual(len(test_row_ids), 56, f"Expected >= 56 #test-suite rows, got {len(test_row_ids)}")
-        self.assertEqual(test_row_ids, list(range(1, 58)), "Expected exact 57 #test-suite rows (1..57)")
+        self.assertGreaterEqual(len(test_row_ids), 57, f"Expected >= 57 #test-suite rows, got {len(test_row_ids)}")
+        self.assertTrue(
+            set(range(1, 58)).issubset(set(test_row_ids)),
+            f"Expected #test-suite rows 1..57 to be present, got {test_row_ids}",
+        )
 
         if not self.node_bin:
             self.skipTest("node is not installed in PATH")
@@ -5181,6 +5184,409 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertIn("ALL_WAVEK_SIX_LOCALE_FULL_DOM_CHECKS_PASSED", proc.stdout)
         finally:
             for p in (js_path, dom_path, runner_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveI_focus_presets_welcome_hub_shortcuts_i18n_and_ci_registration(self):
+        """Verify Wave I Final UX Polish & Focus Presets end-to-end:
+        1. Modular source files web_studio/src/wave_i_ux.css & wave_i_ux.js exist,
+           build_web_studio.py --check exits 0, docs/index.html == index.html byte-identical,
+           0 CDN URLs, 0 eval/new Function.
+        2. #test-suite expanded to >= 63/63 rows (exact 1..64).
+        3. All 5 Focus Presets filter Studio tabs & Activity Rail, activate primary tab,
+           persist mw_web_focus_preset, and keep Ctrl+K & Full Studio always accessible.
+        4. Collapsible Hero / Full-Screen Focus Mode toggles cleanly & persists.
+        5. Quick-Start Welcome Hub & 5 starter templates + offline readiness indicator.
+        6. Interactive Keyboard Shortcut Cheat-Sheet (>= 30 shortcuts across 6 categories),
+           instant search & category filters, and `?` keyguard (triggers outside text inputs,
+           ignored inside INPUT/TEXTAREA/SELECT).
+        7. Full 6-locale live i18n parity (en/es/fr/de/ar/he + RTL) for Wave I UI &
+           .github/workflows/ci.yml Wave I registration (0 python3 calls).
+        """
+        import sys
+        import yaml
+
+        src_dir = os.path.join(REPO_ROOT, "web_studio", "src")
+        for fname in ("wave_i_ux.css", "wave_i_ux.js"):
+            self.assertTrue(
+                os.path.isfile(os.path.join(src_dir, fname)),
+                f"Missing Wave I modular source file: web_studio/src/{fname}",
+            )
+
+        builder_path = os.path.join(REPO_ROOT, "scripts", "build_web_studio.py")
+        chk = subprocess.run(
+            [sys.executable, builder_path, "--check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        self.assertEqual(
+            chk.returncode,
+            0,
+            f"build_web_studio.py --check failed:\nSTDOUT:\n{chk.stdout}\nSTDERR:\n{chk.stderr}",
+        )
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be byte-identical SHA-256",
+        )
+
+        # Required Wave I HTML, CSS (WCAG-AA focus rings, Light/Dark/Sepia, 1366x768) & #test-suite tokens
+        for token in (
+            'id="web-focus-presets-bar"',
+            'id="focus-preset-academic_latex"',
+            'id="focus-preset-novel_scrivener"',
+            'id="focus-preset-data_sql_notebooks"',
+            'id="focus-preset-office_suite"',
+            'id="focus-preset-full_studio"',
+            'id="btn-web-fullscreen-focus"',
+            'id="studio-fullscreen-focus-btn"',
+            'id="btn-web-welcome-hub"',
+            'id="btn-web-shortcuts-help"',
+            'id="studio-shortcuts-btn"',
+            'id="web-quickstart-strip"',
+            'id="web-welcome-hub-backdrop"',
+            'id="web-shortcuts-backdrop"',
+            'id="wi-shortcut-search-input"',
+            'id="wi-shortcut-list"',
+            "--wi-focus-ring:",
+            ":focus-visible",
+            "@media (max-width: 1366px)",
+            "body.mw-focus-fullscreen",
+            'id="test-row-58"',
+            'id="test-row-63"',
+            'id="test-row-64"',
+            "Ready to run 64 comprehensive architectural verification tests",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave I token in docs/index.html: {token}")
+
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertGreaterEqual(len(test_row_ids), 63, f"Expected >= 63 #test-suite rows, got {len(test_row_ids)}")
+        self.assertEqual(test_row_ids, list(range(1, 65)), "Expected exact 64 #test-suite rows (1..64)")
+
+        # Verify CI registration & zero python3 calls in .github/workflows/ci.yml
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            ci_text = fh.read()
+        self.assertNotIn("python3 ", ci_text, ".github/workflows/ci.yml must use Windows-safe `python`, 0 `python3 ` calls")
+        ci_data = yaml.safe_load(ci_text)
+        self.assertIsInstance(ci_data, dict)
+        matrix_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
+        self.assertIn("ubuntu-latest", matrix_if)
+        self.assertIn("workflow_dispatch", matrix_if)
+        self.assertIn("refs/tags/v", matrix_if)
+
+        steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
+        combined_step = ""
+        isolation_step = ""
+        for st in steps:
+            name = st.get("name", "")
+            if "Offscreen PySide6 GUI" in name:
+                combined_step = st.get("run", "")
+            elif "Anti-SIGABRT" in name or "Standalone Per-File" in name:
+                isolation_step = st.get("run", "")
+        self.assertIn("tests/test_waveI_ux_polish.py", combined_step)
+        self.assertIn("tests/test_waveI_ux_polish.py", isolation_step)
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...c) => c.forEach(x => set.add(x)),
+                    remove: (...c) => c.forEach(x => set.delete(x)),
+                    contains: (x) => set.has(x),
+                    toggle: (x, f) => {
+                        if (f === undefined) {
+                            if (set.has(x)) { set.delete(x); return false; }
+                            set.add(x); return true;
+                        }
+                        if (f) set.add(x); else set.delete(x);
+                        return !!f;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                const attrs = Object.assign({}, extra.attrs || {});
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    style: { setProperty(k, v) { this[k] = v; } },
+                    attrs,
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { attrs[k] = String(v); },
+                    getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+                    appendChild(c) { this.children.push(c); return c; },
+                    focus() { this.focused = true; },
+                    remove() {}
+                };
+            }
+
+            const tabSpecs = [
+                ['editor', 'write'], ['latex', 'write'], ['docx', 'write'], ['chapters', 'write'], ['slides', 'write'],
+                ['corkboard', 'plan'], ['plottr', 'plan'], ['snowflake', 'plan'],
+                ['zotero', 'cite'],
+                ['datastudio', 'data'], ['notebook', 'data'], ['knime', 'data'], ['assetshelf', 'data'],
+                ['diff', 'review']
+            ];
+            const railButtons = ['write', 'plan', 'cite', 'data', 'review'].map(ws =>
+                makeEl('rail-' + ws, 'button', { classes: ['rail-ws-btn'], attrs: { 'data-workspace': ws } })
+            );
+            const tabButtons = tabSpecs.map(([tab, ws]) =>
+                makeEl('tabbtn-' + tab, 'button', { classes: ['studio-tab-btn'], attrs: { 'data-ws': ws, 'data-tab': tab, onclick: `showStudioTab('${tab}')` } })
+            );
+            const presetIds = ['academic_latex', 'novel_scrivener', 'data_sql_notebooks', 'office_suite', 'full_studio'];
+            const presetPills = presetIds.map(pid =>
+                makeEl('focus-preset-' + pid, 'button', { classes: ['wi-focus-pill'], attrs: { 'data-focus-preset': pid } })
+            );
+            const catIds = ['all', 'navigation', 'file_io', 'editing', 'workspace_views', 'research_data', 'accessibility_theme'];
+            const catBtns = catIds.map(cid =>
+                makeEl('cat-' + cid, 'button', { classes: ['wi-shortcut-cat-btn'], attrs: { 'data-shortcut-cat': cid } })
+            );
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'hero-section': makeEl('hero-section', 'section'),
+                'desktop-studio-preview': makeEl('desktop-studio-preview', 'div', { classes: ['studio-preview', 'is-minimalist'] }),
+                'web-focus-preset-count': makeEl('web-focus-preset-count', 'span'),
+                'btn-web-fullscreen-focus': makeEl('btn-web-fullscreen-focus', 'button'),
+                'studio-fullscreen-focus-btn': makeEl('studio-fullscreen-focus-btn', 'button'),
+                'web-quickstart-strip': makeEl('web-quickstart-strip', 'div'),
+                'web-welcome-hub-backdrop': makeEl('web-welcome-hub-backdrop', 'div'),
+                'wi-welcome-offline-badge': makeEl('wi-welcome-offline-badge', 'span'),
+                'web-shortcuts-backdrop': makeEl('web-shortcuts-backdrop', 'div'),
+                'wi-shortcut-search-input': makeEl('wi-shortcut-search-input', 'input'),
+                'wi-shortcut-match-count': makeEl('wi-shortcut-match-count', 'span'),
+                'wi-shortcut-list': makeEl('wi-shortcut-list', 'div'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# Initial' }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'live-latex-input': makeEl('live-latex-input', 'textarea', { value: '\\begin{document}\\end{document}' }),
+                'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '# Word' }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                'studio-window-doc-title': makeEl('studio-window-doc-title', 'span'),
+                'desktop-breadcrumb-path': makeEl('desktop-breadcrumb-path', 'span'),
+                'cross-editor-template-select': makeEl('cross-editor-template-select', 'select')
+            };
+            tabSpecs.forEach(([tab]) => {
+                elements['tab-' + tab] = makeEl('tab-' + tab, 'div', { classes: tab === 'editor' ? ['studio-tab-content', 'active'] : ['studio-tab-content'] });
+            });
+            presetPills.forEach(p => { elements[p.id] = p; });
+
+            const listeners = {};
+            const store = new Map();
+            const bodyEl = makeEl('body', 'body');
+            const docEl = makeEl('html', 'html');
+            docEl.dir = 'ltr';
+
+            const doc = {
+                documentElement: docEl,
+                body: bodyEl,
+                activeElement: bodyEl,
+                getElementById: (id) => elements[id] || null,
+                createElement: (t) => makeEl('', t),
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === '.rail-ws-btn') return railButtons;
+                    if (sel === '.studio-tab-btn') return tabButtons;
+                    if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                    if (sel === '.wi-focus-pill[data-focus-preset]') return presetPills;
+                    if (sel === '.wi-shortcut-cat-btn[data-shortcut-cat]') return catBtns;
+                    return [];
+                },
+                addEventListener: (evt, fn) => {
+                    listeners[evt] = listeners[evt] || [];
+                    listeners[evt].push(fn);
+                }
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (store.has(k) ? store.get(k) : null),
+                    setItem: (k, v) => store.set(k, String(v)),
+                    removeItem: (k) => store.delete(k)
+                },
+                navigator: { userAgent: 'Linux', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+            sandbox.initWaveIUx();
+
+            // 1. Focus Presets filtering, primary tab activation & localStorage persistence
+            const rAcad = sandbox.applyWebFocusPreset('academic_latex');
+            assert.strictEqual(rAcad.presetId, 'academic_latex');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'latex');
+            assert.strictEqual(store.get('mw_web_focus_preset'), 'academic_latex');
+            assert.strictEqual(tabButtons.find(b => b.getAttribute('data-tab') === 'latex').classList.contains('focus-preset-hidden'), false);
+            assert.strictEqual(tabButtons.find(b => b.getAttribute('data-tab') === 'corkboard').classList.contains('focus-preset-hidden'), true);
+            assert.strictEqual(railButtons.find(b => b.getAttribute('data-workspace') === 'plan').classList.contains('focus-preset-hidden'), true);
+            assert.strictEqual(elements['web-focus-preset-count'].textContent, '6/14');
+
+            // Ctrl+K jump to filtered tab works cleanly
+            sandbox.showStudioTab('corkboard');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'corkboard');
+            assert.strictEqual(tabButtons.find(b => b.getAttribute('data-tab') === 'corkboard').classList.contains('focus-preset-hidden'), false);
+
+            // Remaining 4 presets
+            sandbox.applyWebFocusPreset('novel_scrivener');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'chapters');
+            sandbox.applyWebFocusPreset('data_sql_notebooks');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'datastudio');
+            sandbox.applyWebFocusPreset('office_suite');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'docx');
+            sandbox.applyWebFocusPreset('full_studio');
+            assert.strictEqual(elements['web-focus-preset-count'].textContent, '14/14');
+            assert.ok(tabButtons.every(b => !b.classList.contains('focus-preset-hidden')));
+
+            // 2. Collapsible Hero / Full-Screen Focus Mode
+            const fOn = sandbox.toggleWebFullScreenFocus();
+            assert.strictEqual(fOn.enabled, true);
+            assert.strictEqual(bodyEl.classList.contains('mw-focus-fullscreen'), true);
+            assert.strictEqual(elements['hero-section'].getAttribute('aria-hidden'), 'true');
+            assert.strictEqual(store.get('mw_web_hero_collapsed'), '1');
+            const fOff = sandbox.toggleWebFullScreenFocus();
+            assert.strictEqual(fOff.enabled, false);
+            assert.strictEqual(bodyEl.classList.contains('mw-focus-fullscreen'), false);
+
+            // 3. Quick-Start Welcome Hub & 5 Starter Templates
+            const hub = sandbox.openWebWelcomeHub();
+            assert.strictEqual(hub.open, true);
+            assert.strictEqual(hub.offlineStatus.offlineReady, true);
+            assert.strictEqual(elements['web-welcome-hub-backdrop'].classList.contains('open'), true);
+            assert.deepStrictEqual(Array.from(hub.templates), ['phd_thesis', 'journal_manuscript', 'novel_chapter', 'data_sql_analysis', 'slide_deck']);
+
+            const launchPhd = sandbox.launchWebQuickStartTemplate('phd_thesis');
+            assert.strictEqual(launchPhd.ok, true);
+            assert.strictEqual(launchPhd.presetId, 'academic_latex');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'latex');
+            assert.strictEqual(elements['web-welcome-hub-backdrop'].classList.contains('open'), false);
+
+            const launchSlides = sandbox.launchWebQuickStartTemplate('slide_deck');
+            assert.strictEqual(launchSlides.ok, true);
+            assert.strictEqual(launchSlides.presetId, 'office_suite');
+            assert.strictEqual(sandbox.getActiveStudioTabId(), 'slides');
+
+            // 4. Interactive Keyboard Shortcut Cheat-Sheet (?)
+            const scOpen = sandbox.openWebShortcutCheatSheet();
+            assert.strictEqual(scOpen.open, true);
+            assert.ok(scOpen.totalShortcuts >= 30, `Expected >= 30 shortcuts, got ${scOpen.totalShortcuts}`);
+            assert.strictEqual(scOpen.categoriesCount, 6);
+            assert.strictEqual(elements['web-shortcuts-backdrop'].classList.contains('open'), true);
+            assert.ok(elements['wi-shortcut-list'].innerHTML.includes('wi-kbd'));
+
+            const hits = sandbox.filterWebShortcuts('Command Palette', 'all');
+            assert.ok(hits.length >= 1);
+            const navHits = sandbox.setWebShortcutCategory('navigation');
+            assert.ok(navHits.length >= 4);
+            sandbox.closeWebShortcutCheatSheet();
+            assert.strictEqual(elements['web-shortcuts-backdrop'].classList.contains('open'), false);
+
+            // `?` keydown outside text input opens Cheat-Sheet; inside TEXTAREA is ignored!
+            let preventedBody = false;
+            (listeners['keydown'] || []).forEach(fn => fn({
+                key: '?', ctrlKey: false, metaKey: false, altKey: false,
+                target: bodyEl,
+                preventDefault: () => { preventedBody = true; }
+            }));
+            assert.strictEqual(preventedBody, true);
+            assert.strictEqual(elements['web-shortcuts-backdrop'].classList.contains('open'), true);
+
+            // Escape closes Cheat-Sheet
+            (listeners['keydown'] || []).forEach(fn => fn({
+                key: 'Escape', target: bodyEl, preventDefault: () => {}
+            }));
+            assert.strictEqual(elements['web-shortcuts-backdrop'].classList.contains('open'), false);
+
+            let preventedTextarea = false;
+            (listeners['keydown'] || []).forEach(fn => fn({
+                key: '?', ctrlKey: false, metaKey: false, altKey: false,
+                target: elements['live-markdown-input'],
+                preventDefault: () => { preventedTextarea = true; }
+            }));
+            assert.strictEqual(preventedTextarea, false);
+            assert.strictEqual(elements['web-shortcuts-backdrop'].classList.contains('open'), false);
+
+            // 5. 6-Locale i18n parity for Wave I UI
+            const cat = vm.runInContext('WEB_I18N_CATALOG', sandbox);
+            const wiKeys = ['wi_focus_label', 'wi_preset_academic_latex', 'wi_preset_novel_scrivener',
+                'wi_preset_data_sql_notebooks', 'wi_preset_office_suite', 'wi_preset_full_studio',
+                'wi_focus_mode_enter', 'wi_welcome_title', 'wi_shortcuts_title', 'wi_shortcuts_search_placeholder'];
+            for (const loc of ['en', 'es', 'fr', 'de', 'ar', 'he']) {
+                for (const k of wiKeys) {
+                    assert.ok(typeof cat[loc][k] === 'string' && cat[loc][k].length > 0, `Missing ${loc}.${k}`);
+                }
+                if (loc !== 'en') {
+                    const diffCount = wiKeys.filter(k => cat[loc][k] !== cat.en[k]).length;
+                    assert.ok(diffCount >= 8, `Expected >= 8 distinct Wave I translations for ${loc}, got ${diffCount}`);
+                }
+            }
+            const arRes = sandbox.applyWebLocale('ar', false);
+            assert.strictEqual(arRes.isRtl, true);
+            assert.strictEqual(docEl.dir, 'rtl');
+            const heRes = sandbox.applyWebLocale('he', false);
+            assert.strictEqual(heRes.isRtl, true);
+            sandbox.applyWebLocale('en', false);
+            assert.strictEqual(docEl.dir, 'ltr');
+
+            console.log('ALL_WAVEI_WEB_UX_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave I Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEI_WEB_UX_CHECKS_PASSED", proc.stdout)
+        finally:
+            for p in (js_path, runner_path):
                 if os.path.exists(p):
                     os.unlink(p)
 
