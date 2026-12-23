@@ -97,6 +97,7 @@ from .headless_qt import (
 
 from ..core.logging_utils import get_logger, get_log_file_path, log_suppressed
 from ..core.project import MultiWriterProject, get_default_user_projects_dir, _is_program_files_path
+from ..core.project_backup import create_project_backup, restore_project_backup, verify_project_backup
 from ..core.project_health import format_health_report_markdown, run_project_health_check
 
 _logger = get_logger("ui.main_window")
@@ -114,6 +115,10 @@ from ..plottr.timeline import PlotTimelineData
 from ..analysis.graphs import ManuscriptAnalytics
 from ..analysis.grammar import OfflineGrammarChecker
 from ..analysis.readability_linter import ReadabilityStyleLinter
+from ..analysis.terminology_auditor import (
+    audit_project_terminology,
+    format_terminology_report_markdown,
+)
 from ..export.exporter import ManuscriptExporter
 from ..core.security import VaultEncryption, SecurityError
 from ..core.recovery import CrashRecoveryJournal
@@ -1518,10 +1523,7 @@ class MultiWriterApp(QMainWindow):
                     doc_id=self.active_doc_id,
                     sync_scrivenings=False,
                 )
-                words = len(scene_txt.split()) if scene_txt else 0
-                chars = len(scene_txt)
-                if hasattr(self, "stats_chip") and self.stats_chip is not None:
-                    self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
+                self._update_document_stats_chip(scene_txt)
         self._mark_modified()
         self.update_session_goal_chip()
 
@@ -1566,10 +1568,7 @@ class MultiWriterApp(QMainWindow):
         self.sync_all_document_views(source="docx", text=text, doc_id=item_id)
         self._mark_modified()
 
-        words = len(text.split()) if text else 0
-        chars = len(text)
-        if hasattr(self, "stats_chip") and self.stats_chip is not None:
-            self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
+        self._update_document_stats_chip(text)
         self.update_session_goal_chip()
 
     def _refresh_active_editor_from_disk_if_synced(self, target_widget: Any) -> None:
@@ -3251,10 +3250,7 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "diff_tab") and hasattr(self.diff_tab, "set_active_document"):
             self.diff_tab.set_active_document(item_id)
 
-        words = len(text.split()) if text else 0
-        chars = len(text)
-        if hasattr(self, "stats_chip") and self.stats_chip is not None:
-            self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
+        self._update_document_stats_chip(text)
 
         self.update_session_goal_chip()
         self._update_breadcrumb()
@@ -3303,10 +3299,7 @@ class MultiWriterApp(QMainWindow):
             self.sync_all_document_views(source="markdown", text=txt, doc_id=self.active_doc_id)
             self._mark_modified()
 
-            words = len(txt.split()) if txt else 0
-            chars = len(txt)
-            if hasattr(self, "stats_chip") and self.stats_chip is not None:
-                self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
+            self._update_document_stats_chip(txt)
             self.update_session_goal_chip()
 
     def _mark_modified(self):
@@ -3368,6 +3361,60 @@ class MultiWriterApp(QMainWindow):
             self._on_editor_text_changed()
             self.set_workspace("write", target_widget=self.editor_tab)
 
+    def _update_document_stats_chip(self, text: str) -> str:
+        """Update bottom status bar chip with exact word/char count plus reading & viva speaking times."""
+        words = len(text.split()) if text else 0
+        chars = len(text) if text else 0
+        if words > 0:
+            read_min = max(1, round(words / 230.0))
+            speak_min = max(1, round(words / 130.0))
+            label = f"{words:,} words · {chars:,} chars · ~{read_min} min read · ~{speak_min} min talk"
+        else:
+            label = "0 words · 0 chars"
+        if hasattr(self, "stats_chip") and self.stats_chip is not None:
+            self.stats_chip.setText(label)
+        return label
+
+    def show_terminology_audit(self, spelling_standard: str = "auto") -> Dict[str, Any]:
+        """Run the cross-chapter Acronym, UK/US Spelling, Hyphenation & LaTeX Label auditor."""
+        self._flush_pending_doc_write()
+        report = audit_project_terminology(self.project, spelling_standard=spelling_standard)
+        self._last_terminology_report = report
+        summary_md = format_terminology_report_markdown(report)
+        QMessageBox.information(self, "Cross-Chapter Terminology & Reference Audit", summary_md)
+        return report
+
+    def export_verified_project_backup(self, output_zip_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Create and SHA-256 verify a portable `.mwbackup.zip` snapshot of the active project."""
+        if not self.project:
+            return None
+        self._flush_pending_doc_write()
+        self.save_project()
+        target = output_zip_path
+        if not target:
+            default_name = f"{re.sub(r'[^A-Za-z0-9._-]+', '_', self.project.title or 'MultiWriter')}.mwbackup.zip"
+            default_path = os.path.join(os.path.dirname(self.project.root_dir), default_name)
+            target, _flt = QFileDialog.getSaveFileName(
+                self,
+                "Export Verified Portable Backup (.mwbackup.zip)",
+                default_path,
+                "Multi-Writer Backups (*.mwbackup.zip);;ZIP Archives (*.zip)",
+            )
+            if not target:
+                return None
+        result = create_project_backup(self.project.root_dir, target)
+        verification = verify_project_backup(result["backup_path"])
+        result["verified"] = bool(verification.get("valid", False))
+        self._last_backup_result = result
+        QMessageBox.information(
+            self,
+            "Verified Portable Backup Created",
+            f"Saved {result['file_count']} file(s) to:\n{result['backup_path']}\n\n"
+            f"SHA-256 verified: {'PASS' if result['verified'] else 'FAILED'} "
+            f"({result['archive_sha256'][:16]}...)",
+        )
+        return result
+
     def show_project_health_check(self) -> Dict[str, Any]:
         """Run a read-only Project Health & Integrity audit and present the Markdown summary."""
         report = run_project_health_check(
@@ -3423,10 +3470,7 @@ class MultiWriterApp(QMainWindow):
             self.sync_all_document_views(source="latex", text=txt, doc_id=self.active_doc_id)
             self._mark_modified()
 
-            words = len(txt.split()) if txt else 0
-            chars = len(txt)
-            if hasattr(self, "stats_chip") and self.stats_chip is not None:
-                self.stats_chip.setText(f"{words:,} words · {chars:,} chars")
+            self._update_document_stats_chip(txt)
             self.update_session_goal_chip()
 
     def _transfer_to_latex(self, md_text: str):
@@ -4015,8 +4059,10 @@ class MultiWriterApp(QMainWindow):
             {"id": "file:save", "category": "File", "label": "Save Project", "shortcut": "Ctrl+S", "keywords": "save disk persist", "callback": lambda: self.save_project()},
             {"id": "file:newdoc", "category": "File", "label": "Add New Section to Binder", "shortcut": "", "keywords": "new chapter scene document", "callback": self._prompt_add_document},
             {"id": "file:compile", "category": "Export", "label": "Compile & Dual-Engine Export (PDF + Word + EPUB + Slides)", "shortcut": "Ctrl+Shift+E", "keywords": "compile export pdf docx epub reveal beamer overleaf", "callback": self.show_compile_dialog},
+            {"id": "file:backup", "category": "File", "label": "Export Verified Portable Backup (.mwbackup.zip)", "shortcut": "", "keywords": "backup zip archive sha256 portable restore export", "callback": self.export_verified_project_backup},
             {"id": "file:folder", "category": "File", "label": "Open Project Folder in File Explorer", "shortcut": "", "keywords": "explorer finder folder directory", "callback": self.open_project_folder},
             {"id": "security:airgap", "category": "Security", "label": "Toggle Strict Air-Gap Lock (Block External Network)", "shortcut": "", "keywords": "airgap offline privacy network security lock", "callback": self.toggle_strict_airgap},
+            {"id": "tool:terminology", "category": "Review", "label": "Cross-Chapter Terminology, Acronym & Label Audit", "shortcut": "", "keywords": "acronym terminology uk us spelling hyphenation label ref consistency", "callback": self.show_terminology_audit},
             {"id": "tool:health", "category": "Tools", "label": "Run Project Health & Integrity Self-Check", "shortcut": "", "keywords": "health integrity audit backup lockfile wikilinks citations", "callback": self.show_project_health_check},
             {"id": "tool:log", "category": "Tools", "label": "View Local Diagnostic Log Path", "shortcut": "", "keywords": "log debug diagnostics errors", "callback": self.show_diagnostic_log},
         ]

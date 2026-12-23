@@ -2,6 +2,13 @@
 
 All notable changes to **Multi-Writer** are documented in this file.
 
+## [Unreleased] — Wave 5 Academic Consistency & Verified Backups
+
+### Added
+- **Cross-Chapter Terminology, Acronym & Label Consistency Auditor (`multi_writer/analysis/terminology_auditor.py`):** Detects undefined acronyms, used-before-definition & multi-chapter re-expansions, mixed UK/US spelling drift (plus explicit `en-GB` / `en-US` locks), hyphenation drift, and duplicate `\label{}` / dangling `\ref{}` links across entire projects (`Ctrl+K -> Cross-Chapter Terminology, Acronym & Label Audit`).
+- **SHA-256 Verified Portable Project Backup & Restore (`multi_writer/core/project_backup.py`):** Atomic `.mwbackup.zip` creation excluding ephemeral `.multiwriter.lock` & `.recovery/` files, with fail-closed SHA-256 manifest + Zip-Slip verification before restore (`Ctrl+K -> Export Verified Portable Backup`).
+- **Live Reading & Presentation Speaking Time Metrics:** Desktop status bar and Web Studio PWA preview now show live silent reading (~230 wpm) and viva/presentation speaking (~130 wpm) estimates alongside word and character counts, plus live browser UK/US & acronym auditing.
+
 ## [1.4.0] — 2026-12-23 (Waves 1–4 Hardening & Studio Polish)
 
 ### Added

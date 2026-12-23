@@ -3064,6 +3064,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                             <div style="display:flex; flex-direction:column; gap:6px;">
                                 <button type="button" class="studio-io-btn" style="justify-content:center;" onclick="runPreviewOfflineAi('clarity')">Run Live Clarity &amp; Readability Check</button>
                                 <button type="button" class="studio-io-btn" style="justify-content:center;" onclick="runPreviewOfflineAi('citations')">Check Citation Integrity</button>
+                                <button type="button" class="studio-io-btn" style="justify-content:center;" onclick="runPreviewOfflineAi('terminology')">Audit UK/US Spelling &amp; Acronyms</button>
                             </div>
                             <div id="preview-ai-output" style="margin-top:8px; font-size:0.76rem; color:var(--text-muted); line-height:1.5;">Runs live client-side heuristics on your active draft. Install the Desktop App for full offline SmolLM2-1.7B LLM skills.</div>
                         </div>
@@ -4138,12 +4139,21 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             const cites = (txt.match(/\[@[a-zA-Z0-9_-]+\]/g) || []).length;
             if (skill === "clarity") {
                 outEl.textContent = `[Browser Local Heuristic · Desktop App runs SmolLM2-1.7B] ${metrics.words} words, ${metrics.sentences} sentence(s), Flesch Reading Ease ${metrics.fre.toFixed(1)}, FK Grade ${metrics.fkGrade.toFixed(1)}.`;
+            } else if (skill === "terminology") {
+                const low = txt.toLowerCase();
+                const pairs = [["analyse","analyze"],["colour","color"],["optimise","optimize"],["modelling","modeling"],["centre","center"],["behaviour","behavior"]];
+                const drift = pairs.filter(([uk, us]) => new RegExp(`\\b${uk}\\b`).test(low) && new RegExp(`\\b${us}\\b`).test(low)).map(([uk, us]) => `${uk}/${us}`);
+                const acros = Array.from(new Set((txt.match(/\b[A-Z]{3,6}\b/g) || []).filter((a) => !["PDF","DNA","RNA","URL","USA","CPU","RAM"].includes(a))));
+                outEl.textContent = drift.length
+                    ? `[Terminology Audit] Mixed UK/US drift detected: ${drift.join(", ")}. Acronyms found: ${acros.length ? acros.join(", ") : "none"}.`
+                    : `[Terminology Audit] Clean UK/US spelling consistency. Acronyms spotted (${acros.length}): ${acros.length ? acros.slice(0, 8).join(", ") : "none"}.`;
             } else {
                 outEl.textContent = `[Browser Citation Check] Found ${cites} in-text citation key(s) in active draft across local reference list.`;
             }
         }
 
         const WEB_COMMAND_PALETTE_ITEMS = [
+            { id: "ai-terminology", cat: "Review", label: "Audit UK/US Spelling & Acronyms (Live)", run: () => { togglePreviewInspector(true); selectInspectorTab("ai"); runPreviewOfflineAi("terminology"); } },
             { id: "ws-editor", cat: "Write", label: "Markdown Editor & Live Viewer", run: () => showStudioTab("editor") },
             { id: "ws-latex", cat: "Write", label: "LaTeX / Overleaf Studio & KaTeX Viewer", run: () => showStudioTab("latex") },
             { id: "ws-docx", cat: "Write", label: "Microsoft Word (.docx) Paginated Studio", run: () => showStudioTab("docx") },
@@ -4298,9 +4308,15 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             const statsEl = document.getElementById("editor-stats");
             if (statsEl) statsEl.textContent = `${words} words • ${chars} chars`;
             const sbWords = document.getElementById("studio-status-words");
-            if (sbWords) sbWords.textContent = `${words} words · ${chars} chars`;
+            const readMin = words > 0 ? Math.max(1, Math.round(words / 230)) : 0;
+            const speakMin = words > 0 ? Math.max(1, Math.round(words / 130)) : 0;
+            if (sbWords) sbWords.textContent = words > 0
+                ? `${words} words · ${chars} chars · ~${readMin}m read · ~${speakMin}m talk`
+                : `0 words · 0 chars`;
             const inspWords = document.getElementById("insp-word-summary");
-            if (inspWords) inspWords.textContent = `${words} words · ~${Math.max(1, Math.round(words / 220))} min read`;
+            if (inspWords) inspWords.textContent = words > 0
+                ? `${words} words · ~${readMin} min read · ~${speakMin} min talk`
+                : `0 words`;
 
             // 1. Extract math blocks before escaping so KaTeX receives clean LaTeX (and always escapes fallback)
             const mathTokens = [];
