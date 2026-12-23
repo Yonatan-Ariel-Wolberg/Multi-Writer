@@ -3104,6 +3104,240 @@
                 border: none !important;
             }
         }
+
+        /* =====================================================================
+           Wave J: Per-Section Page Numbering, Complex Table Builder,
+                   Offline SVG Figure Annotator, Privacy Pre-Flight & TTS
+           ===================================================================== */
+        .section-break-pagenum {
+            background: rgba(99, 102, 241, 0.12);
+            border: 1px dashed rgba(99, 102, 241, 0.5);
+            color: var(--primary);
+        }
+        .section-break-titlepage {
+            background: rgba(245, 158, 11, 0.14);
+            border: 1px dashed rgba(245, 158, 11, 0.55);
+            color: var(--amber);
+        }
+        .word-sheet-footer-num {
+            font-weight: 700;
+            font-family: Georgia, "Times New Roman", serif;
+            letter-spacing: 0.03em;
+            color: var(--text-strong);
+        }
+        .word-sheet-footer-unnumbered {
+            font-style: italic;
+            opacity: 0.72;
+            font-size: 0.76rem;
+        }
+        .tts-speaking-active {
+            background: var(--emerald-soft) !important;
+            border-color: var(--emerald) !important;
+            color: var(--emerald-text) !important;
+            font-weight: 700;
+        }
+        /* Complex Table Builder Modal */
+        .tb-grid-wrap {
+            overflow: auto;
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+        }
+        .tb-grid-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.84rem;
+        }
+        .tb-grid-table th,
+        .tb-grid-table td {
+            border: 1px solid var(--border-highlight);
+            padding: 6px 8px;
+            min-width: 96px;
+            vertical-align: middle;
+            background: var(--bg-surface);
+            color: var(--text-main);
+            cursor: pointer;
+            position: relative;
+        }
+        .tb-grid-table th {
+            background: var(--bg-surface-alt);
+            font-weight: 700;
+            color: var(--text-strong);
+        }
+        .tb-grid-table tr.mw-highlight-row td,
+        .tb-grid-table tr.mw-highlight-row th {
+            background: rgba(59, 130, 246, 0.14);
+        }
+        .tb-cell-selected {
+            outline: 2px solid var(--primary) !important;
+            outline-offset: -2px;
+            background: var(--primary-soft) !important;
+        }
+        .tb-cell-input {
+            width: 100%;
+            border: none;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            outline: none;
+        }
+        .mw-diagbox-cell {
+            position: relative;
+            padding: 4px 6px !important;
+            min-height: 44px;
+            background: var(--bg-surface-alt);
+        }
+        .mw-diagbox-svg {
+            display: block;
+            width: 100%;
+            height: 42px;
+        }
+        .tb-code-preview {
+            width: 100%;
+            min-height: 170px;
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 0.78rem;
+            line-height: 1.48;
+            background: var(--bg-canvas);
+            color: var(--code-accent);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            resize: vertical;
+        }
+        /* Offline SVG Figure Annotator Modal */
+        .svga-layout {
+            display: grid;
+            grid-template-columns: 1.65fr 1fr;
+            gap: 14px;
+            align-items: start;
+        }
+        .svga-canvas-wrap {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px;
+            min-height: 320px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: auto;
+            cursor: crosshair;
+        }
+        .svga-canvas-wrap svg {
+            max-width: 100%;
+            height: auto;
+            display: block;
+        }
+        .svga-side-panel {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-height: 430px;
+            overflow-y: auto;
+        }
+        .svga-layer-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 8px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            background: var(--bg-surface);
+            font-size: 0.76rem;
+            color: var(--text-main);
+        }
+        /* Privacy & Secret Pre-Flight Scanner Modal */
+        .priv-summary-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            font-size: 0.82rem;
+            font-weight: 700;
+        }
+        .priv-summary-pill.clean {
+            background: var(--emerald-soft);
+            color: var(--emerald-text);
+            border: 1px solid var(--emerald);
+        }
+        .priv-summary-pill.blocked {
+            background: rgba(244, 63, 94, 0.14);
+            color: var(--rose);
+            border: 1px solid var(--rose);
+        }
+        .priv-findings-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.8rem;
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .priv-findings-table th,
+        .priv-findings-table td {
+            padding: 7px 10px;
+            border-bottom: 1px solid var(--border);
+            text-align: left;
+            color: var(--text-main);
+        }
+        .priv-findings-table th {
+            background: var(--bg-surface-alt);
+            color: var(--text-strong);
+            font-weight: 700;
+        }
+        .priv-sev-badge {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+        }
+        .priv-sev-critical {
+            background: rgba(244, 63, 94, 0.16);
+            color: var(--rose);
+        }
+        .priv-sev-high {
+            background: rgba(245, 158, 11, 0.18);
+            color: var(--amber);
+        }
+        /* Dark & Sepia Theme Overrides for Wave J Modals & Controls */
+        html[data-theme="dark"] .tb-grid-table tr.mw-highlight-row td,
+        html[data-theme="dark"] .tb-grid-table tr.mw-highlight-row th {
+            background: rgba(96, 165, 250, 0.22);
+        }
+        html[data-theme="dark"] .word-sheet-footer-num {
+            color: #e2e8f0;
+        }
+        html[data-theme="dark"] .svga-canvas-wrap {
+            background: #141923;
+            border-color: #334155;
+        }
+        html[data-theme="sepia"] .tb-grid-table tr.mw-highlight-row td,
+        html[data-theme="sepia"] .tb-grid-table tr.mw-highlight-row th {
+            background: rgba(180, 118, 42, 0.16);
+        }
+        html[data-theme="sepia"] .word-sheet-footer-num {
+            color: #3f2d19;
+        }
+        html[data-theme="sepia"] .svga-canvas-wrap {
+            background: #fbf6ea;
+            border-color: #d6c8ad;
+        }
+        @media (max-width: 900px) {
+            .svga-layout,
+            .web-mm-grid {
+                grid-template-columns: 1fr;
+            }
+        }
     </style>
 </head>
 <body>
@@ -3229,6 +3463,8 @@
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
                     <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
+                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, EGAF/EGAN/D3S, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
                 </div>
@@ -3398,7 +3634,10 @@
                         <button type="button" id="btn-md-insert-mermaid" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownSnippet(WEB_SLASH_COMMANDS['/mermaid'].markdown)">◇ Mermaid Diagram</button>
                         <button type="button" id="btn-md-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'markdown')" title="Insert mid-document Landscape Page Section Break (/landscape)">⇄ Landscape Break</button>
                         <button type="button" id="btn-md-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'markdown')" title="Return to Portrait Page Section Break (/portrait)">↕ Portrait Break</button>
-                        <span class="slash-cmd-hint" title="Type /landscape, /portrait, or /mermaid then press Enter or Tab">Slash: /landscape · /portrait · /mermaid</span>
+                        <button type="button" id="btn-md-pagenum-break" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertPageNumberDirective('roman', 1, 'markdown')" title="Insert per-section page numbering directive (/pagenumber)">🔢 Page Numbering</button>
+                        <button type="button" id="btn-md-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('markdown')" title="Open Visual Complex Table Builder (merge/split, \diagbox, footnotes)">▦ Table Builder</button>
+                        <button type="button" id="btn-md-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openSvgAnnotatorModal('mermaid')" title="Open Interactive Offline SVG Figure Annotator">🎨 SVG Annotator</button>
+                        <span class="slash-cmd-hint" title="Type /landscape, /portrait, /pagenumber, or /mermaid then press Enter or Tab">Slash: /landscape · /portrait · /pagenumber · /mermaid</span>
                     </div>
                     <div class="split-view" style="border:none;">
                         <div class="split-pane" style="position:relative; border-radius:0; border:none; border-right:1px solid var(--border);">
@@ -3475,6 +3714,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                             <option value="sidewaysfigure">sidewaysfigure Landscape</option>
                         </select>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--emerald); color:#ffffff; border-color:var(--emerald);" onclick="autoCorrectLatexTable()">⚡ Auto-Correct Table</button>
+                        <button type="button" id="btn-latex-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('latex')" title="Open Visual Complex Table Builder (colspan/rowspan, \diagbox, highlight row, footnotes)">▦ Complex Table Builder</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary-light);" onclick="transferLatexToMarkdown()">📝 Send to Markdown</button>
                         <span style="font-size:0.78rem; color:var(--emerald); margin-left:auto; font-weight:600;">✓ Diagnostics: 0 Errors (40+ Packages)</span>
                     </div>
@@ -3575,6 +3815,17 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
+                        <select id="docx-pagenum-preset-select" class="word-select" aria-label="Insert Per-Section Page Numbering" title="Insert per-section page numbering directive or unnumbered title page" onchange="insertPageNumberPresetFromSelect(this)">
+                            <option value="">🔢 Page Numbering ▾</option>
+                            <option value="titlepage">Title Page (Unnumbered / w:titlePg)</option>
+                            <option value="roman:1">Front Matter: roman (i, ii, iii... start=1)</option>
+                            <option value="Roman:1">Front Matter: Roman (I, II, III... start=1)</option>
+                            <option value="arabic:1">Main Matter: arabic (1, 2, 3... start=1)</option>
+                            <option value="alph:1">Appendix: alph (a, b, c... start=1)</option>
+                            <option value="Alph:1">Appendix: Alph (A, B, C... start=1)</option>
+                            <option value="none:1">Suppress Page Numbers (none)</option>
+                        </select>
+                        <button type="button" id="btn-docx-table-builder" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openComplexTableBuilderModal('html')" title="Open Visual Complex Table Builder">▦ Table Builder</button>
                         <select id="docx-page-size-select" class="word-select" aria-label="Paginated Print Page Size" onchange="setWordPrintPreviewMode(null, this.value)" title="Select A4 or US Letter paginated print-preview sheet size">
                             <option value="a4">📄 A4 (210×297mm)</option>
                             <option value="letter">📄 Letter (8.5×11in)</option>
@@ -3667,6 +3918,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(16,185,129,0.2); border:1px solid rgba(16,185,129,0.4);" onclick="exportDataToMarkdown()">📋 Export Markdown Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4);" onclick="exportDataToLatex()">📋 Export LaTeX Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(6,182,212,0.2); border:1px solid rgba(6,182,212,0.4);" onclick="copyChartSvg()">🖼️ Copy Chart SVG</button>
+                        <button type="button" id="btn-ds-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(139,92,246,0.18); border:1px solid rgba(139,92,246,0.45); color:var(--purple); font-weight:600;" onclick="openSvgAnnotatorModal('chart')" title="Open Interactive Offline SVG Figure Annotator with arrows, panel badges &amp; scientific stencils">🎨 Annotate SVG Figure</button>
                         <button type="button" id="btn-export-web-xlsx" class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebWorkbookXlsx()">⬇ Export .xlsx (Formulas)</button>
                         <span style="font-size:0.8rem; color:var(--emerald); margin-left:auto; font-weight:600;">● Zero-Dependency OpenXML .xlsx Engine</span>
                     </div>
@@ -4551,6 +4803,170 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
         </div>
     </div>
 
+    <!-- Wave J: Visual Complex Table Builder Modal -->
+    <div class="web-mm-backdrop" id="web-table-builder-backdrop" role="dialog" aria-modal="true" aria-label="Visual Complex Table Builder" onclick="if (event.target === this) closeComplexTableBuilderModal();">
+        <div class="web-mm-modal" style="max-width:1040px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">▦ Visual Complex Table Builder</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Point-and-click cell merge/split (<code>colspan</code>/<code>rowspan</code>), diagonal header (<code>\diagbox</code>), row highlight, and footnotes → LaTeX / Markdown / HTML.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeComplexTableBuilderModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                    <button type="button" id="tb-btn-add-row" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addTableBuilderRow()">+ Row</button>
+                    <button type="button" id="tb-btn-del-row" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="removeTableBuilderRow()">− Row</button>
+                    <button type="button" id="tb-btn-add-col" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addTableBuilderCol()">+ Col</button>
+                    <button type="button" id="tb-btn-del-col" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="removeTableBuilderCol()">− Col</button>
+                    <button type="button" id="tb-btn-merge" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:600;" onclick="mergeSelectedTableCells()">⊞ Merge Selected</button>
+                    <button type="button" id="tb-btn-split" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="splitSelectedTableCell()">⊟ Split Cell</button>
+                    <button type="button" id="tb-btn-highlight-row" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; border-color:var(--amber); color:var(--amber);" onclick="toggleTableBuilderRowHighlight()">★ Highlight Active Row</button>
+                    <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.78rem; color:var(--text-main); margin-left:4px;">
+                        <input type="checkbox" id="tb-diagbox-check" onchange="toggleTableBuilderDiagbox(this.checked)">
+                        Diagonal Header (<code>\diagbox</code>)
+                    </label>
+                    <input type="text" id="tb-diag-row-label" class="word-select" style="width:92px;" value="Method" placeholder="Row label" oninput="updateTableBuilderDiagboxLabels()" aria-label="Diagbox row label">
+                    <span style="font-size:0.78rem; color:var(--text-muted);">\</span>
+                    <input type="text" id="tb-diag-col-label" class="word-select" style="width:92px;" value="Metric" placeholder="Col label" oninput="updateTableBuilderDiagboxLabels()" aria-label="Diagbox column label">
+                </div>
+
+                <div style="font-size:0.75rem; color:var(--text-muted);" id="tb-selection-hint">Tip: Click a cell to focus, Shift+Click another cell to select a rectangular range, then click <b>Merge Selected</b>.</div>
+
+                <div class="tb-grid-wrap" id="tb-grid-container"></div>
+
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                    <div>
+                        <label for="tb-caption-input" style="font-size:0.76rem; font-weight:700; color:var(--text-muted); display:block; margin-bottom:4px;">Table Caption</label>
+                        <input type="text" id="tb-caption-input" class="web-slide-field" value="Benchmark Performance Across Cohorts" oninput="updateTableBuilderMeta()">
+                    </div>
+                    <div>
+                        <label for="tb-footnotes-input" style="font-size:0.76rem; font-weight:700; color:var(--text-muted); display:block; margin-bottom:4px;">Table Footnotes (one per line)</label>
+                        <textarea id="tb-footnotes-input" class="web-slide-field" rows="2" oninput="updateTableBuilderMeta()">a Values denote mean F1 across 5-fold cross-validation.
+b Highlighted row denotes the calibrated ensemble model.</textarea>
+                    </div>
+                </div>
+
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
+                        <span style="font-size:0.8rem; font-weight:700; color:var(--text-strong);">Live Generated Output</span>
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <label for="tb-output-format" style="font-size:0.76rem; color:var(--text-muted);">Format:</label>
+                            <select id="tb-output-format" class="word-select" onchange="renderComplexTableBuilderOutput()">
+                                <option value="latex">LaTeX (booktabs + diagbox + multirow)</option>
+                                <option value="markdown">Markdown (pipe + footnotes)</option>
+                                <option value="html">HTML (&lt;table&gt; with colspan/rowspan)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <textarea id="tb-code-output" class="tb-code-preview" readonly></textarea>
+                </div>
+            </div>
+            <div class="web-mm-footer">
+                <button type="button" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="resetComplexTableBuilder()">↺ Reset Grid</button>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="tb-btn-copy" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="copyComplexTableCode()">📋 Copy Code</button>
+                    <button type="button" id="tb-btn-insert" class="copy-btn" style="padding:5px 12px; font-size:0.8rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:700;" onclick="insertComplexTableToEditor()">➕ Insert into Editor</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave J: Interactive Offline SVG Figure Annotator Modal -->
+    <div class="web-mm-backdrop" id="web-svg-annotator-backdrop" role="dialog" aria-modal="true" aria-label="Interactive Offline SVG Figure Annotator" onclick="if (event.target === this) closeSvgAnnotatorModal();">
+        <div class="web-mm-modal" style="max-width:1100px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">🎨 Interactive Offline SVG Figure Annotator</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Load your live SVG chart, Mermaid diagram, or blank canvas — add callout arrows, text, panel badges (<code>A</code>/<code>B</code>/<code>C</code>/<code>D</code>), highlight boxes, and MIT scientific vector stencils → export strict XML <code>.svg</code>.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSvgAnnotatorModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                    <span style="font-size:0.76rem; font-weight:700; color:var(--text-muted);">Source:</span>
+                    <button type="button" id="svga-src-chart" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="loadSvgAnnotatorSource('chart')">📊 Current Chart SVG</button>
+                    <button type="button" id="svga-src-mermaid" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="loadSvgAnnotatorSource('mermaid')">◇ Current Mermaid SVG</button>
+                    <button type="button" id="svga-src-blank" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="loadSvgAnnotatorSource('blank')">⬜ Blank Canvas</button>
+                    <span style="font-size:0.76rem; font-weight:700; color:var(--text-muted); margin-left:8px;">Label:</span>
+                    <input type="text" id="svga-label-input" class="word-select" style="width:155px;" value="Key Signal" placeholder="Annotation label" aria-label="Annotation label">
+                    <label style="font-size:0.76rem; color:var(--text-muted); display:inline-flex; align-items:center; gap:4px;">Color:
+                        <input type="color" id="svga-color-input" value="#d97706" style="width:28px; height:24px; border:1px solid var(--border); border-radius:4px; background:transparent;">
+                    </label>
+                </div>
+
+                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                    <span style="font-size:0.76rem; font-weight:700; color:var(--text-muted);">Add Overlay:</span>
+                    <button type="button" id="svga-add-arrow" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('arrow')">↗ Callout Arrow</button>
+                    <button type="button" id="svga-add-text" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('text')">T Text Label</button>
+                    <button type="button" id="svga-add-badge-A" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; font-weight:700;" onclick="addSvgAnnotation('badge', { letter: 'A' })">Badge A</button>
+                    <button type="button" id="svga-add-badge-B" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; font-weight:700;" onclick="addSvgAnnotation('badge', { letter: 'B' })">Badge B</button>
+                    <button type="button" id="svga-add-badge-C" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; font-weight:700;" onclick="addSvgAnnotation('badge', { letter: 'C' })">Badge C</button>
+                    <button type="button" id="svga-add-badge-D" class="copy-btn" style="padding:4px 8px; font-size:0.78rem; font-weight:700;" onclick="addSvgAnnotation('badge', { letter: 'D' })">Badge D</button>
+                    <button type="button" id="svga-add-box" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('box')">▢ Highlight Box</button>
+                    <span style="font-size:0.76rem; font-weight:700; color:var(--text-muted); margin-left:6px;">MIT Stencils:</span>
+                    <button type="button" id="svga-stencil-dna" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('stencil', 'dna_helix')">🧬 DNA Helix</button>
+                    <button type="button" id="svga-stencil-chr" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('stencil', 'chromosome')">🧫 Chromosome</button>
+                    <button type="button" id="svga-stencil-cell" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('stencil', 'cell')">🔬 Cell</button>
+                    <button type="button" id="svga-stencil-node" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="addSvgAnnotationFromToolbar('stencil', 'pipeline_node')">⚙ Pipeline Node</button>
+                </div>
+
+                <div class="svga-layout">
+                    <div class="svga-canvas-wrap" id="svga-canvas-preview" onclick="handleSvgAnnotatorCanvasClick(event)" title="Click anywhere on canvas to place a label at that coordinate"></div>
+                    <div class="svga-side-panel">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <strong style="font-size:0.84rem; color:var(--text-strong);">Annotation Layers (<span id="svga-layer-count">0</span>)</strong>
+                            <div style="display:flex; gap:4px;">
+                                <button type="button" class="copy-btn" style="padding:2px 7px; font-size:0.72rem;" onclick="undoSvgAnnotation()">↶ Undo</button>
+                                <button type="button" class="copy-btn" style="padding:2px 7px; font-size:0.72rem; color:var(--rose);" onclick="clearSvgAnnotations()">Clear</button>
+                            </div>
+                        </div>
+                        <div id="svga-layer-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+                        <div style="font-size:0.74rem; color:var(--text-muted);" id="svga-xml-status">Valid XML SVG · 0 overlays</div>
+                    </div>
+                </div>
+            </div>
+            <div class="web-mm-footer">
+                <span style="font-size:0.76rem; color:var(--text-muted);">100% Offline MIT Vector SVG Engine · Zero External Assets</span>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="svga-btn-copy-xml" class="copy-btn" style="padding:5px 10px; font-size:0.8rem;" onclick="copyAnnotatedSvgXml()">📋 Copy SVG XML</button>
+                    <button type="button" id="svga-btn-download" class="copy-btn" style="padding:5px 12px; font-size:0.8rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:700;" onclick="downloadAnnotatedSvg()">⬇ Download Vector .svg</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave J: Offline Pre-Export Privacy & Secret Pre-Flight Scanner Modal -->
+    <div class="web-mm-backdrop" id="web-privacy-scanner-backdrop" role="dialog" aria-modal="true" aria-label="Offline Privacy and Secret Pre-Flight Scanner" onclick="if (event.target === this) closePrivacyScannerModal();">
+        <div class="web-mm-modal" style="max-width:920px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">🛡️ Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Scans locally in-browser for Luhn-valid South African ID numbers, <code>EGAF</code>/<code>EGAN</code>/<code>D3S</code> clinical accessions, personal <code>/home/</code> paths, and leaked API keys — displaying only redacted previews.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closePrivacyScannerModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between;">
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <label for="priv-scan-scope" style="font-size:0.8rem; font-weight:600; color:var(--text-muted);">Scope:</label>
+                        <select id="priv-scan-scope" class="word-select" onchange="runPrivacyPreflightScanUi(this.value)">
+                            <option value="active">Active Editor Tab</option>
+                            <option value="all">All Editors (Markdown + LaTeX + Word)</option>
+                        </select>
+                        <button type="button" id="btn-priv-rescan" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="runPrivacyPreflightScanUi()">🔍 Re-Scan Now</button>
+                    </div>
+                    <span id="priv-summary-pill" class="priv-summary-pill clean">✓ Pre-Flight PASS — 0 Findings</span>
+                </div>
+                <div id="priv-findings-container"></div>
+            </div>
+            <div class="web-mm-footer">
+                <span style="font-size:0.75rem; color:var(--text-muted);">POPIA &amp; Secret Hygiene Gate · 100% Client-Side (0 bytes transmitted)</span>
+                <button type="button" id="btn-priv-copy-redacted" class="copy-btn" style="padding:5px 12px; font-size:0.8rem; background:var(--emerald-soft); border-color:var(--emerald); color:var(--emerald-text); font-weight:600;" onclick="copyRedactedDocumentText()">📋 Copy Redacted Text</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -4562,7 +4978,7 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 44 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 48 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -4749,6 +5165,22 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
                 <div class="test-item-row" id="test-row-44">
                     <span>test_waveH_offline_csl_six_styles_and_paginated_a4_preview (Offline CSL APA 7/Nature/Vancouver/IEEE/Chicago/Harvard &amp; A4/Letter sheet toggle)</span>
                     <span class="test-status-badge status-pending" id="badge-44">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-45">
+                    <span>test_waveJ_per_section_page_numbering_and_ooxml_pgNumType (Dynamic i..N / I..N / 1..N / a..z, titlepage-unnumbered, /pagenumber &amp; &lt;w:pgNumType&gt;/&lt;w:titlePg/&gt;)</span>
+                    <span class="test-status-badge status-pending" id="badge-45">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-46">
+                    <span>test_waveJ_complex_table_builder_merge_diagbox_and_footnotes (Point-and-click colspan/rowspan merge &amp; split, \diagbox header, highlight row &amp; LaTeX/MD/HTML)</span>
+                    <span class="test-status-badge status-pending" id="badge-46">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-47">
+                    <span>test_waveJ_svg_figure_annotator_stencils_and_xml_export (Callout arrows, text, A/B/C/D badges, highlight boxes, 4 MIT scientific stencils &amp; strict SVG XML)</span>
+                    <span class="test-status-badge status-pending" id="badge-47">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-48">
+                    <span>test_waveJ_privacy_preflight_scanner_redaction_and_tts (SA Luhn ID, EGAF/EGAN/D3S, /home/ paths, API key redaction &amp; offline speechSynthesis TTS guard)</span>
+                    <span class="test-status-badge status-pending" id="badge-48">PENDING</span>
                 </div>
             </div>
         </div>
@@ -8325,6 +8757,20 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
                 latex: "\n\\end{landscape}\n",
                 docx: "\n<!-- section:portrait -->\n"
             },
+            "/pagenumber": {
+                label: "Per-Section Page Numbering",
+                description: "Set section page numbering (roman|Roman|arabic|alph|Alph|none start=N)",
+                markdown: "\n<!-- section:page-number roman start=1 -->\n",
+                latex: "\n\\pagenumbering{roman}\n\\setcounter{page}{1}\n",
+                docx: "\n<!-- section:page-number roman start=1 -->\n"
+            },
+            "/titlepage": {
+                label: "Unnumbered Title Page",
+                description: "Suppress page number on title page (<w:titlePg/> / \\thispagestyle{empty})",
+                markdown: "\n<!-- section:titlepage-unnumbered -->\n",
+                latex: "\n\\thispagestyle{empty}\n",
+                docx: "\n<!-- section:titlepage-unnumbered -->\n"
+            },
             "/mermaid": {
                 label: "Mermaid Diagram",
                 description: "Insert an offline vector Mermaid flowchart",
@@ -8546,6 +8992,20 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
                         }
                         continue;
                     }
+                    const pnDir = typeof parsePageNumberDirective === "function" ? parsePageNumberDirective(ln) : null;
+                    if (pnDir) {
+                        if (pnDir.kind === "titlepage") {
+                            outLines.push("\\thispagestyle{empty}");
+                        } else if (pnDir.format === "none") {
+                            outLines.push("\\pagestyle{empty}");
+                        } else {
+                            outLines.push(`\\pagenumbering{${pnDir.format}}`);
+                            if (pnDir.start !== null) {
+                                outLines.push(`\\setcounter{page}{${pnDir.start}}`);
+                            }
+                        }
+                        continue;
+                    }
                 }
                 outLines.push(ln);
             }
@@ -8741,7 +9201,14 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
             { id: "zotero-find-dups", cat: "Cite", label: "Zotero: Find & Merge Duplicate References", run: () => { showStudioTab("zotero"); scanZoteroDuplicates(); } },
             { id: "zotero-clean-mendeley", cat: "Cite", label: "Zotero: Mendeley BibTeX Corruption Cleaner", run: () => { showStudioTab("zotero"); toggleMendeleyCleanerPanel(true); } },
             { id: "zotero-export-ris", cat: "Cite", label: "Zotero: Export References to RIS (.ris)", run: () => exportZoteroRisToDisk() },
-            { id: "zotero-export-csljson", cat: "Cite", label: "Zotero: Export References to CSL-JSON (.json)", run: () => exportZoteroCslJsonToDisk() }
+            { id: "zotero-export-csljson", cat: "Cite", label: "Zotero: Export References to CSL-JSON (.json)", run: () => exportZoteroCslJsonToDisk() },
+            { id: "sec-pagenum-roman", cat: "Layout", label: "Insert Per-Section Page Numbering (roman start=1 /pagenumber)", run: () => insertPageNumberDirective("roman", 1) },
+            { id: "sec-pagenum-arabic", cat: "Layout", label: "Insert Per-Section Page Numbering (arabic start=1)", run: () => insertPageNumberDirective("arabic", 1) },
+            { id: "sec-titlepage-unnumbered", cat: "Layout", label: "Insert Unnumbered Title Page (<!-- section:titlepage-unnumbered -->)", run: () => insertPageNumberDirective("titlepage", null) },
+            { id: "modal-complex-table", cat: "Table", label: "Open Visual Complex Table Builder (Merge/Split, \\diagbox, Footnotes)", run: () => openComplexTableBuilderModal() },
+            { id: "modal-svg-annotator", cat: "Figure", label: "Open Interactive Offline SVG Figure Annotator (Arrows, Badges, Stencils)", run: () => openSvgAnnotatorModal("chart") },
+            { id: "modal-privacy-scanner", cat: "Security", label: "Run Offline Privacy & Secret Pre-Flight Scanner (POPIA / API Keys)", run: () => openPrivacyScannerModal() },
+            { id: "tts-read-aloud", cat: "Audio", label: "Toggle Local Offline Read-Aloud TTS (speechSynthesis)", run: () => toggleWebReadAloud() }
         ];
 
         let webCmdFiltered = WEB_COMMAND_PALETTE_ITEMS.slice();
@@ -9085,6 +9552,13 @@ Prepared for the **{{Department}}** division ({{Employees}} team members).
             if (inLandscape) {
                 tokenized += "\n" + stashSection("</div>");
             }
+            tokenized = tokenized.replace(/<!--\s*section\s*:\s*titlepage-unnumbered\s*-->/gi, () => {
+                return stashSection('<div class="section-break-divider section-break-titlepage" data-section-titlepage="1"><span>📄 Section: Unnumbered Title Page (&lt;w:titlePg/&gt;)</span></div>');
+            });
+            tokenized = tokenized.replace(/<!--\s*section\s*:\s*page-number\s+(roman|Roman|arabic|alph|Alph|none)(?:\s+start\s*=\s*(\d+))?\s*-->/g, (_m, fmtRaw, startRaw) => {
+                const startNote = startRaw ? ` · start=${escapeHtml(startRaw)}` : "";
+                return stashSection(`<div class="section-break-divider section-break-pagenum" data-page-number-format="${escapeHtml(fmtRaw)}" data-page-number-start="${escapeHtml(startRaw || "")}"><span>🔢 Section Page Numbering: ${escapeHtml(fmtRaw)}${startNote}</span></div>`);
+            });
 
             // 4. Extract math blocks before escaping so KaTeX receives clean LaTeX (and always escapes fallback)
             const mathTokens = [];
@@ -11243,6 +11717,13 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (dxInLandscape) {
                 tokenized += "\n" + stashDocxSec("</div>");
             }
+            tokenized = tokenized.replace(/<!--\s*section\s*:\s*titlepage-unnumbered\s*-->/gi, () => {
+                return stashDocxSec('<div class="section-break-divider section-break-titlepage" data-section-titlepage="1"><span>📄 Section: Unnumbered Title Page (&lt;w:titlePg/&gt;)</span></div>');
+            });
+            tokenized = tokenized.replace(/<!--\s*section\s*:\s*page-number\s+(roman|Roman|arabic|alph|Alph|none)(?:\s+start\s*=\s*(\d+))?\s*-->/g, (_m, fmtRaw, startRaw) => {
+                const startNote = startRaw ? ` · start=${escapeHtml(startRaw)}` : "";
+                return stashDocxSec(`<div class="section-break-divider section-break-pagenum" data-page-number-format="${escapeHtml(fmtRaw)}" data-page-number-start="${escapeHtml(startRaw || "")}"><span>🔢 Page Numbering: ${escapeHtml(fmtRaw)}${startNote}</span></div>`);
+            });
 
             // Wave G: Stash CriticMarkup Track Changes & Margin Comments (XSS-escaped inner text)
             const docxTcTokens = [];
@@ -11389,18 +11870,23 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 }
             }
 
-            const renderedHtml = renderDocxPreviewHtml(input);
-            if (webDocxPaginatedMode && renderedHtml.includes('<div class="word-page-break"></div>')) {
-                const sheetParts = renderedHtml.split('<div class="word-page-break"></div>');
-                const totalSheets = sheetParts.length;
-                preview.innerHTML = sheetParts.map((part, idx) =>
-                    `<div class="word-sheet-page" data-sheet-index="${idx + 1}" data-page-size="${escapeHtml(webDocxPageSize)}">` +
-                    `${part}` +
-                    `<div class="word-sheet-footer"><span>${sizeLabel} Print Sheet</span><span>Page ${idx + 1} of ${totalSheets}</span></div>` +
-                    `</div>`
-                ).join("");
+            const hasPageNumDirectives = typeof hasSectionPageNumberDirectives === "function" && hasSectionPageNumberDirectives(input);
+            if (webDocxPaginatedMode && hasPageNumDirectives) {
+                preview.innerHTML = renderPaginatedDocxWithNumbering(input, sizeLabel);
             } else {
-                preview.innerHTML = renderedHtml;
+                const renderedHtml = renderDocxPreviewHtml(input);
+                if (webDocxPaginatedMode && renderedHtml.includes('<div class="word-page-break"></div>')) {
+                    const sheetParts = renderedHtml.split('<div class="word-page-break"></div>');
+                    const totalSheets = sheetParts.length;
+                    preview.innerHTML = sheetParts.map((part, idx) =>
+                        `<div class="word-sheet-page" data-sheet-index="${idx + 1}" data-page-size="${escapeHtml(webDocxPageSize)}">` +
+                        `${part}` +
+                        `<div class="word-sheet-footer"><span>${sizeLabel} Print Sheet</span><span>Page ${idx + 1} of ${totalSheets}</span></div>` +
+                        `</div>`
+                    ).join("");
+                } else {
+                    preview.innerHTML = renderedHtml;
+                }
             }
             if (typeof renderWordTrackChangesPanel === "function") {
                 renderWordTrackChangesPanel(input);
@@ -13894,6 +14380,126 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         inTextApa.includes("(") &&
                         pLetter.paginated === true && pLetter.pageSize === "letter" &&
                         pCont.paginated === false && pCont.pageSize === "a4";
+                }},
+                { id: 45, run: () => {
+                    const r12 = intToRoman(12, false);
+                    const r1999 = intToRoman(1999, true);
+                    const r42 = formatPageNumber(42, "roman");
+                    const a27 = formatPageNumber(27, "alph");
+                    const slashPn = expandWebSlashCommand("/pagenumber", "docx");
+                    const pnDoc = [
+                        "<!-- section:titlepage-unnumbered -->",
+                        "# Thesis Title",
+                        "",
+                        "<!-- section:page-number roman start=1 -->",
+                        "# Abstract",
+                        "---pagebreak---",
+                        "# Acknowledgements",
+                        "---pagebreak---",
+                        "# Table of Contents",
+                        "",
+                        "<!-- section:page-number arabic start=1 -->",
+                        "# Chapter 1",
+                        "---pagebreak---",
+                        "# Chapter 2"
+                    ].join("\n");
+                    const pagHtml = renderPaginatedDocxWithNumbering(pnDoc, "A4");
+                    const docxBytes = buildWordExportDocxBytes(pnDoc);
+                    const ascii = Array.from(docxBytes).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : "")).join("");
+                    return r12 === "xii" &&
+                        r1999 === "MCMXCIX" &&
+                        r42 === "xlii" &&
+                        a27 === "aa" &&
+                        slashPn.includes("section:page-number roman start=1") &&
+                        pagHtml.includes('data-titlepage="1"') &&
+                        pagHtml.includes('data-page-number="i"') &&
+                        pagHtml.includes('data-page-number="ii"') &&
+                        pagHtml.includes('data-page-number="iii"') &&
+                        pagHtml.includes('data-page-number="1"') &&
+                        pagHtml.includes('data-page-number="2"') &&
+                        ascii.includes("<w:titlePg/>") &&
+                        ascii.includes('<w:pgNumType w:fmt="lowerRoman" w:start="1"/>') &&
+                        ascii.includes('<w:pgNumType w:fmt="decimal" w:start="1"/>') &&
+                        ascii.includes("word/footer1.xml");
+                }},
+                { id: 46, run: () => {
+                    const st = createDefaultComplexTableState();
+                    selectTableBuilderRange(0, 1, 0, 2, st);
+                    const mergedOk = mergeSelectedTableCells(st);
+                    toggleTableBuilderDiagbox(true, "Method", "Metric", st);
+                    toggleTableBuilderRowHighlight(1, st);
+                    st.footnotes = ["Mean over 5 folds.", "Bold row indicates calibrated model."];
+                    const tex = generateComplexTableLatex(st);
+                    const md = generateComplexTableMarkdown(st);
+                    const html = generateComplexTableHtml(st);
+                    const splitOk = splitSelectedTableCell(st);
+                    return mergedOk &&
+                        splitOk &&
+                        tex.includes("\\diagbox{Method}{Metric}") &&
+                        tex.includes("\\multicolumn{2}") &&
+                        tex.includes("\\rowcolor{") &&
+                        tex.includes("\\begin{tablenotes}") &&
+                        md.includes("Method \\ Metric") &&
+                        md.includes("Mean over 5 folds.") &&
+                        html.includes('colspan="2"') &&
+                        html.includes("mw-diagbox-cell") &&
+                        html.includes("mw-highlight-row") &&
+                        !html.includes("<script");
+                }},
+                { id: 47, run: () => {
+                    const st = createSvgAnnotatorState("blank");
+                    addSvgAnnotation("arrow", { x1: 120, y1: 100, x2: 280, y2: 180, label: "Breakpoint", color: "#d97706" }, st);
+                    addSvgAnnotation("text", { x: 200, y: 80, text: `Peak ${xssPayload}`, color: "#1d4ed8" }, st);
+                    addSvgAnnotation("badge", { letter: "A", x: 24, y: 28 }, st);
+                    addSvgAnnotation("badge", { letter: "B", x: 420, y: 28 }, st);
+                    addSvgAnnotation("box", { x: 240, y: 140, width: 140, height: 80, label: "ROI" }, st);
+                    addSvgAnnotation("stencil", { stencil: "dna_helix", x: 90, y: 260 }, st);
+                    addSvgAnnotation("stencil", { stencil: "chromosome", x: 240, y: 260 }, st);
+                    addSvgAnnotation("stencil", { stencil: "cell", x: 400, y: 260 }, st);
+                    addSvgAnnotation("stencil", { stencil: "pipeline_node", x: 560, y: 260, label: "CatBoost" }, st);
+                    const xml = buildAnnotatedSvgXml(st);
+                    return xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>') &&
+                        xml.includes('xmlns="http://www.w3.org/2000/svg"') &&
+                        xml.includes('id="mw-annotator-overlay"') &&
+                        xml.includes('data-stencil="dna_helix"') &&
+                        xml.includes('data-stencil="chromosome"') &&
+                        xml.includes('data-stencil="cell"') &&
+                        xml.includes('data-stencil="pipeline_node"') &&
+                        xml.includes('data-badge="A"') &&
+                        xml.includes('data-badge="B"') &&
+                        xml.includes("Breakpoint") &&
+                        !xml.includes("<script") &&
+                        !xml.includes("<img");
+                }},
+                { id: 48, run: () => {
+                    const synthSaId = "9001015009086";
+                    const synthBadSaId = "9001015009087";
+                    const synthKey = "sk-" + "proj-" + "DemoTestKey0123456789abcdefghijklm";
+                    const synthGhp = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+                    const sample = [
+                        `Participant SA ID: ${synthSaId} (invalid check: ${synthBadSaId})`,
+                        "Accession: EGAF00001234567, EGAN00007654321, and D3S-0421",
+                        "Local path: /home/researcher/private/cohort_calls.vcf",
+                        `Leaked token: ${synthKey} and ${synthGhp}`
+                    ].join("\n");
+                    const report = scanTextForPrivacyAndSecrets(sample);
+                    const allRedactedStr = report.findings.map((f) => f.redacted).join(" ");
+                    const ttsRes = toggleWebReadAloud("Offline verification passage.");
+                    if (ttsRes && ttsRes.speaking) stopWebReadAloud();
+                    return isValidSouthAfricanId(synthSaId) === true &&
+                        isValidSouthAfricanId(synthBadSaId) === false &&
+                        report.clean === false &&
+                        report.countsByCategory.sa_id_luhn === 1 &&
+                        report.countsByCategory.genomic_accession === 3 &&
+                        report.countsByCategory.personal_path === 1 &&
+                        report.countsByCategory.api_key_secret === 2 &&
+                        !allRedactedStr.includes(synthSaId) &&
+                        !allRedactedStr.includes(synthKey) &&
+                        !allRedactedStr.includes(synthGhp) &&
+                        !allRedactedStr.includes("EGAF00001234567") &&
+                        !report.redactedText.includes(synthKey) &&
+                        !report.redactedText.includes(synthSaId) &&
+                        typeof ttsRes === "object" && typeof ttsRes.supported === "boolean";
                 }}
             ];
 
@@ -14220,18 +14826,41 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 nextCommentId: 0,
                 author: typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)",
                 date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-                comments: []
+                comments: [],
+                usesPageNumbers: false,
+                footerRelId: null
             };
             const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
             const bodyXml = [];
             let i = 0;
-            let currentOrientation = "portrait";
+            let currentSection = {
+                orient: "portrait",
+                pageNumFmt: null,
+                pageNumStart: null,
+                titlePg: false
+            };
+            let sectionHasContent = false;
 
-            const makeSectPrXml = (orient) => {
-                if (orient === "landscape") {
-                    return '<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>';
+            const makeSectPrXml = (sec) => {
+                const parts = [];
+                if (state.footerRelId && sec.pageNumFmt && sec.pageNumFmt !== "none") {
+                    parts.push(`<w:footerReference w:type="default" r:id="${escapeXml(state.footerRelId)}"/>`);
                 }
-                return '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>';
+                if (sec.orient === "landscape") {
+                    parts.push('<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>');
+                } else {
+                    parts.push('<w:pgSz w:w="12240" w:h="15840"/>');
+                }
+                parts.push('<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>');
+                const ooxmlFmt = typeof pageNumberFormatToOoxml === "function" ? pageNumberFormatToOoxml(sec.pageNumFmt) : null;
+                if (ooxmlFmt) {
+                    const startAttr = (sec.pageNumStart !== null && sec.pageNumStart !== undefined) ? ` w:start="${sec.pageNumStart}"` : "";
+                    parts.push(`<w:pgNumType w:fmt="${ooxmlFmt}"${startAttr}/>`);
+                }
+                if (sec.titlePg) {
+                    parts.push("<w:titlePg/>");
+                }
+                return `<w:sectPr>${parts.join("")}</w:sectPr>`;
             };
 
             while (i < lines.length) {
@@ -14245,15 +14874,62 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 const secBreakMatch = trimmed.match(/^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$/i);
                 if (secBreakMatch) {
                     const nextOrient = secBreakMatch[1].toLowerCase();
-                    if (nextOrient !== currentOrientation) {
-                        bodyXml.push(`<w:p><w:pPr>${makeSectPrXml(currentOrientation)}</w:pPr></w:p>`);
-                        currentOrientation = nextOrient;
+                    if (nextOrient !== currentSection.orient) {
+                        if (sectionHasContent) {
+                            bodyXml.push(`<w:p><w:pPr>${makeSectPrXml(currentSection)}</w:pPr></w:p>`);
+                            currentSection = {
+                                orient: nextOrient,
+                                pageNumFmt: currentSection.pageNumFmt,
+                                pageNumStart: null,
+                                titlePg: false
+                            };
+                            sectionHasContent = false;
+                        } else {
+                            currentSection.orient = nextOrient;
+                        }
+                    }
+                    i++;
+                    continue;
+                }
+                const pnDir = typeof parsePageNumberDirective === "function" ? parsePageNumberDirective(trimmed) : null;
+                if (pnDir) {
+                    if (pnDir.kind === "titlepage") {
+                        if (sectionHasContent) {
+                            bodyXml.push(`<w:p><w:pPr>${makeSectPrXml(currentSection)}</w:pPr></w:p>`);
+                            currentSection = {
+                                orient: currentSection.orient,
+                                pageNumFmt: null,
+                                pageNumStart: null,
+                                titlePg: true
+                            };
+                            sectionHasContent = false;
+                        } else {
+                            currentSection.titlePg = true;
+                        }
+                    } else {
+                        if (pnDir.format !== "none") {
+                            state.usesPageNumbers = true;
+                        }
+                        if (sectionHasContent) {
+                            bodyXml.push(`<w:p><w:pPr>${makeSectPrXml(currentSection)}</w:pPr></w:p>`);
+                            currentSection = {
+                                orient: currentSection.orient,
+                                pageNumFmt: pnDir.format,
+                                pageNumStart: pnDir.start,
+                                titlePg: false
+                            };
+                            sectionHasContent = false;
+                        } else {
+                            currentSection.pageNumFmt = pnDir.format;
+                            currentSection.pageNumStart = pnDir.start;
+                        }
                     }
                     i++;
                     continue;
                 }
                 if (trimmed === "---pagebreak---") {
                     bodyXml.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+                    sectionHasContent = true;
                     i++;
                     continue;
                 }
@@ -14284,6 +14960,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                             `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>` +
                             `</w:tblBorders></w:tblPr>${rowsXml}</w:tbl>`
                         );
+                        sectionHasContent = true;
                     }
                     continue;
                 }
@@ -14302,6 +14979,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 } else {
                     bodyXml.push(`<w:p>${buildWordRunsXml(trimmed, false, state)}</w:p>`);
                 }
+                sectionHasContent = true;
                 i++;
             }
 
@@ -14310,10 +14988,17 @@ Leadership approved the cross-editor template library and multi-panel figure com
             }
 
             return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-                `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+                `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
                 `<w:body>${bodyXml.join("")}` +
-                `${makeSectPrXml(currentOrientation)}` +
+                `${makeSectPrXml(currentSection)}` +
                 `</w:body></w:document>`;
+        }
+
+        function buildWordFooterXml() {
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+                `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>` +
+                `</w:ftr>`;
         }
 
         function buildWordCommentsXml(comments) {
@@ -14329,20 +15014,31 @@ Leadership approved the cross-editor template library and multi-panel figure com
         function buildWordExportDocxBytes(optionalRawText, options = {}) {
             const dxEl = document.getElementById("live-docx-input");
             const rawText = typeof optionalRawText === "string" ? optionalRawText : (dxEl ? dxEl.value : "");
+            const hasPageNumsPrecheck = typeof hasSectionPageNumberDirectives === "function" && hasSectionPageNumberDirectives(rawText);
+            const footerRelId = hasPageNumsPrecheck ? "rId3" : null;
             const ctx = {
                 nextRevId: 1,
                 nextCommentId: 0,
                 author: (options && options.author) || (typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)"),
                 date: (options && options.date) || new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-                comments: []
+                comments: [],
+                usesPageNumbers: false,
+                footerRelId
             };
             const documentXml = buildWordDocumentXml(rawText, ctx);
             const hasComments = ctx.comments.length > 0;
+            const hasFooter = Boolean(ctx.usesPageNumbers && footerRelId);
             const commentsOverride = hasComments
                 ? `<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>`
                 : "";
+            const footerOverride = hasFooter
+                ? `<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>`
+                : "";
             const commentsRel = hasComments
                 ? `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>`
+                : "";
+            const footerRel = hasFooter
+                ? `<Relationship Id="${footerRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`
                 : "";
 
             const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
@@ -14352,6 +15048,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
                 `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
                 `${commentsOverride}` +
+                `${footerOverride}` +
                 `</Types>`;
             const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
@@ -14361,6 +15058,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
                 `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
                 `${commentsRel}` +
+                `${footerRel}` +
                 `</Relationships>`;
             const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
                 `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
@@ -14380,6 +15078,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
             ];
             if (hasComments) {
                 zipEntries.push({ name: "word/comments.xml", data: buildWordCommentsXml(ctx.comments) });
+            }
+            if (hasFooter) {
+                zipEntries.push({ name: "word/footer1.xml", data: buildWordFooterXml() });
             }
             return buildStoreZipUint8Array(zipEntries);
         }
@@ -14799,6 +15500,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         currentOrientation = nextOrient;
                         pendingMasterSwitch = nextOrient;
                     }
+                    i++;
+                    continue;
+                }
+                if (typeof parsePageNumberDirective === "function" && parsePageNumberDirective(trimmed)) {
                     i++;
                     continue;
                 }
@@ -18845,6 +19550,1387 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const rtlFlip = isWebLocaleRtl(webCurrentLocale) ? -1 : 1;
             setMobileStudioPane((dx * rtlFlip) < 0 ? "preview" : "edit");
         });
+
+        // =====================================================================
+        // Wave J: Per-Section Page Numbering, Complex Table Builder,
+        //         Interactive Offline SVG Figure Annotator,
+        //         Pre-Export Privacy & Secret Scanner, and Local Read-Aloud TTS
+        // =====================================================================
+
+        // 1. Per-Section Page Numbering (dynamic 1..3999 Roman, alph/Alph, arabic, none, titlepage-unnumbered)
+        const ROMAN_NUMERAL_TABLE = [
+            [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"],
+            [100, "C"], [90, "XC"], [50, "L"], [40, "XL"],
+            [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]
+        ];
+
+        function intToRoman(num, uppercase = false) {
+            let n = Math.floor(Number(num));
+            if (!Number.isFinite(n) || n < 1) return "";
+            if (n > 3999) return String(n);
+            let out = "";
+            for (let idx = 0; idx < ROMAN_NUMERAL_TABLE.length; idx++) {
+                const [val, sym] = ROMAN_NUMERAL_TABLE[idx];
+                while (n >= val) {
+                    out += sym;
+                    n -= val;
+                }
+            }
+            return uppercase ? out : out.toLowerCase();
+        }
+
+        function intToAlph(num, uppercase = false) {
+            let n = Math.floor(Number(num));
+            if (!Number.isFinite(n) || n < 1) return "";
+            let out = "";
+            while (n > 0) {
+                n -= 1;
+                out = String.fromCharCode((uppercase ? 65 : 97) + (n % 26)) + out;
+                n = Math.floor(n / 26);
+            }
+            return out;
+        }
+
+        function formatPageNumber(num, fmt) {
+            const f = String(fmt || "arabic").trim();
+            if (f === "none") return "";
+            const n = Math.floor(Number(num));
+            if (!Number.isFinite(n) || n < 1) return "";
+            if (f === "roman") return intToRoman(n, false);
+            if (f === "Roman") return intToRoman(n, true);
+            if (f === "alph") return intToAlph(n, false);
+            if (f === "Alph") return intToAlph(n, true);
+            return String(n);
+        }
+
+        function pageNumberFormatToOoxml(fmt) {
+            const f = String(fmt || "").trim();
+            if (f === "roman") return "lowerRoman";
+            if (f === "Roman") return "upperRoman";
+            if (f === "arabic") return "decimal";
+            if (f === "alph") return "lowerLetter";
+            if (f === "Alph") return "upperLetter";
+            return null;
+        }
+
+        function parsePageNumberDirective(line) {
+            const trimmed = String(line || "").trim();
+            if (/^<!--\s*section\s*:\s*titlepage-unnumbered\s*-->$/i.test(trimmed)) {
+                return { kind: "titlepage", format: "none", start: null };
+            }
+            const m = trimmed.match(/^<!--\s*section\s*:\s*page-number\s+(roman|Roman|arabic|alph|Alph|none)(?:\s+start\s*=\s*(\d+))?\s*-->$/);
+            if (m) {
+                const startVal = m[2] !== undefined ? Math.max(1, parseInt(m[2], 10)) : null;
+                return { kind: "page-number", format: m[1], start: Number.isFinite(startVal) ? startVal : null };
+            }
+            return null;
+        }
+
+        function hasSectionPageNumberDirectives(rawInput) {
+            const txt = String(rawInput || "");
+            return /<!--\s*section\s*:\s*(?:titlepage-unnumbered|page-number\s+(?:roman|Roman|arabic|alph|Alph|none)(?:\s+start\s*=\s*\d+)?)\s*-->/.test(txt);
+        }
+
+        function paginateDocxWithSectionNumbering(rawInput) {
+            const lines = String(rawInput || "").replace(/\r\n/g, "\n").split("\n");
+            const pages = [];
+            let curLines = [];
+            let curFormat = "arabic";
+            let curCounter = 1;
+            let curTitlePg = false;
+            let curSectionPageOffset = 0;
+
+            const flushPage = () => {
+                const body = curLines.join("\n").trim();
+                if (!body && pages.length > 0) {
+                    curLines = [];
+                    return;
+                }
+                const suppressTitlePg = curTitlePg && curSectionPageOffset === 0;
+                const suppressNone = curFormat === "none";
+                const displayNum = (suppressTitlePg || suppressNone) ? "" : formatPageNumber(curCounter, curFormat);
+                pages.push({
+                    raw: body,
+                    format: (suppressTitlePg || suppressNone) ? "none" : curFormat,
+                    numericIndex: curCounter,
+                    displayNum,
+                    isTitlePageUnnumbered: suppressTitlePg
+                });
+                curCounter += 1;
+                curSectionPageOffset += 1;
+                curLines = [];
+            };
+
+            const hasBufferedContent = () => curLines.some((l) => {
+                const t = l.trim();
+                if (!t) return false;
+                if (parsePageNumberDirective(t)) return false;
+                if (/^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$/i.test(t)) return false;
+                return true;
+            });
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const trimmed = line.trim();
+                const pnDir = parsePageNumberDirective(trimmed);
+                if (pnDir) {
+                    if (hasBufferedContent()) {
+                        flushPage();
+                    }
+                    if (pnDir.kind === "titlepage") {
+                        curTitlePg = true;
+                        curSectionPageOffset = 0;
+                    } else {
+                        curFormat = pnDir.format;
+                        if (pnDir.start !== null) {
+                            curCounter = pnDir.start;
+                        }
+                        if (hasBufferedContent() || pages.length > 0) {
+                            curTitlePg = false;
+                        }
+                        curSectionPageOffset = 0;
+                    }
+                    curLines.push(line);
+                    continue;
+                }
+                if (trimmed === "---pagebreak---") {
+                    flushPage();
+                    continue;
+                }
+                curLines.push(line);
+            }
+            if (hasBufferedContent() || pages.length === 0) {
+                flushPage();
+            }
+            return pages;
+        }
+
+        function renderPaginatedDocxWithNumbering(rawInput, sizeLabel) {
+            const pages = paginateDocxWithSectionNumbering(rawInput);
+            const label = escapeHtml(sizeLabel || (webDocxPageSize === "letter" ? "US Letter" : "A4"));
+            return pages.map((pg, idx) => {
+                const inner = renderDocxPreviewHtml(pg.raw);
+                let footerRight = "";
+                if (pg.isTitlePageUnnumbered) {
+                    footerRight = `<span class="word-sheet-footer-unnumbered" data-page-number="" data-page-format="none" data-titlepage="1">Title Page (Unnumbered)</span>`;
+                } else if (pg.format === "none" || !pg.displayNum) {
+                    footerRight = `<span class="word-sheet-footer-unnumbered" data-page-number="" data-page-format="none">Unnumbered</span>`;
+                } else {
+                    footerRight = `<span class="word-sheet-footer-num" data-page-number="${escapeHtml(pg.displayNum)}" data-page-format="${escapeHtml(pg.format)}">${escapeHtml(pg.displayNum)}</span>`;
+                }
+                return `<div class="word-sheet-page" data-sheet-index="${idx + 1}" data-page-size="${escapeHtml(webDocxPageSize)}" data-page-number="${escapeHtml(pg.displayNum)}" data-page-format="${escapeHtml(pg.format)}"${pg.isTitlePageUnnumbered ? ' data-titlepage="1"' : ""}>` +
+                    `${inner}` +
+                    `<div class="word-sheet-footer"><span>${label} Print Sheet</span>${footerRight}</div>` +
+                    `</div>`;
+            }).join("");
+        }
+
+        function insertPageNumberDirective(fmt, start, mode) {
+            const activeTab = getActiveStudioTabId();
+            const resolvedMode = mode || (activeTab === "latex" ? "latex" : (activeTab === "docx" ? "docx" : "markdown"));
+            let snippet = "";
+            if (fmt === "titlepage") {
+                snippet = resolvedMode === "latex" ? "\n\\thispagestyle{empty}\n" : "\n<!-- section:titlepage-unnumbered -->\n";
+            } else {
+                const validFmt = ["roman", "Roman", "arabic", "alph", "Alph", "none"].includes(fmt) ? fmt : "roman";
+                const startNum = (start !== null && start !== undefined && Number.isFinite(Number(start))) ? Math.max(1, parseInt(start, 10)) : 1;
+                if (resolvedMode === "latex") {
+                    snippet = validFmt === "none" ? "\n\\pagestyle{empty}\n" : `\n\\pagenumbering{${validFmt}}\n\\setcounter{page}{${startNum}}\n`;
+                } else {
+                    snippet = validFmt === "none"
+                        ? "\n<!-- section:page-number none -->\n"
+                        : `\n<!-- section:page-number ${validFmt} start=${startNum} -->\n`;
+                }
+            }
+            if (resolvedMode === "latex") {
+                if (typeof insertLatexBlockSafely === "function") insertLatexBlockSafely(snippet.trim());
+            } else if (resolvedMode === "docx") {
+                const ta = document.getElementById("live-docx-input");
+                if (ta) {
+                    const s = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+                    const e = typeof ta.selectionEnd === "number" ? ta.selectionEnd : s;
+                    ta.value = ta.value.slice(0, s) + snippet + ta.value.slice(e);
+                    updateLiveDocxPreview();
+                }
+            } else {
+                insertMarkdownSnippet(snippet);
+            }
+            setAutosaveStatus(`● Inserted Page Numbering (${fmt})`);
+            showStudioToast("Section Page Numbering Inserted", `Added ${snippet.trim()} in ${resolvedMode.toUpperCase()} editor.`);
+            return snippet;
+        }
+
+        function insertPageNumberPresetFromSelect(selectEl) {
+            if (!selectEl || !selectEl.value) return "";
+            const val = String(selectEl.value);
+            selectEl.value = "";
+            if (val === "titlepage") {
+                return insertPageNumberDirective("titlepage", null, "docx");
+            }
+            const [fmt, startStr] = val.split(":");
+            return insertPageNumberDirective(fmt, startStr ? parseInt(startStr, 10) : 1, "docx");
+        }
+
+        // 2. Visual Complex Table Builder Modal (Merge/Split, \diagbox, Highlight Row, Footnotes)
+        function createDefaultComplexTableState() {
+            const seed = [
+                ["Method", "Sensitivity", "Precision", "F1 Score"],
+                ["Baseline Single", "0.842", "0.891", "0.866"],
+                ["Calibrated Ensemble", "0.958", "0.964", "0.961"],
+                ["External Comparator", "0.889", "0.912", "0.900"]
+            ];
+            return {
+                rows: seed.length,
+                cols: seed[0].length,
+                cells: seed.map((row) => row.map((text) => ({ text, colspan: 1, rowspan: 1, hidden: false, mergedInto: null }))),
+                selection: { r1: 0, c1: 0, r2: 0, c2: 0 },
+                diagbox: { enabled: false, rowLabel: "Method", colLabel: "Metric" },
+                highlightedRows: [2],
+                caption: "Benchmark Performance Across Cohorts",
+                label: "tab:benchmark",
+                footnotes: [
+                    "a Values denote mean F1 across 5-fold cross-validation.",
+                    "b Highlighted row denotes the calibrated ensemble model."
+                ],
+                outputFormat: "latex"
+            };
+        }
+
+        let webTableBuilderState = createDefaultComplexTableState();
+
+        function _normalizeTableSelection(sel, st) {
+            const maxR = Math.max(0, st.rows - 1);
+            const maxC = Math.max(0, st.cols - 1);
+            const r1 = Math.max(0, Math.min(maxR, Math.min(sel.r1, sel.r2)));
+            const r2 = Math.max(0, Math.min(maxR, Math.max(sel.r1, sel.r2)));
+            const c1 = Math.max(0, Math.min(maxC, Math.min(sel.c1, sel.c2)));
+            const c2 = Math.max(0, Math.min(maxC, Math.max(sel.c1, sel.c2)));
+            return { r1, c1, r2, c2 };
+        }
+
+        function selectTableBuilderRange(r1, c1, r2, c2, stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            st.selection = _normalizeTableSelection({ r1, c1, r2, c2 }, st);
+            if (!stateOverride) renderComplexTableBuilderModal();
+            return st.selection;
+        }
+
+        function selectTableBuilderCell(r, c, extendSelection = false) {
+            const st = webTableBuilderState;
+            if (extendSelection && st.selection) {
+                st.selection = _normalizeTableSelection({ r1: st.selection.r1, c1: st.selection.c1, r2: r, c2: c }, st);
+            } else {
+                st.selection = _normalizeTableSelection({ r1: r, c1: c, r2: r, c2: c }, st);
+            }
+            renderComplexTableBuilderModal();
+            return st.selection;
+        }
+
+        function mergeSelectedTableCells(stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            const sel = _normalizeTableSelection(st.selection, st);
+            const rSpan = sel.r2 - sel.r1 + 1;
+            const cSpan = sel.c2 - sel.c1 + 1;
+            if (rSpan === 1 && cSpan === 1) return false;
+            // Ensure no cell inside selection already spans outside selection
+            for (let r = sel.r1; r <= sel.r2; r++) {
+                for (let c = sel.c1; c <= sel.c2; c++) {
+                    const cell = st.cells[r][c];
+                    if (cell.hidden && cell.mergedInto) {
+                        const [mr, mc] = cell.mergedInto;
+                        if (mr < sel.r1 || mr > sel.r2 || mc < sel.c1 || mc > sel.c2) return false;
+                    }
+                    if (!cell.hidden && (r + cell.rowspan - 1 > sel.r2 || c + cell.colspan - 1 > sel.c2)) {
+                        return false;
+                    }
+                }
+            }
+            const texts = [];
+            for (let r = sel.r1; r <= sel.r2; r++) {
+                for (let c = sel.c1; c <= sel.c2; c++) {
+                    const cell = st.cells[r][c];
+                    if (!cell.hidden && cell.text && cell.text.trim()) texts.push(cell.text.trim());
+                    if (r === sel.r1 && c === sel.c1) {
+                        cell.hidden = false;
+                        cell.mergedInto = null;
+                        cell.rowspan = rSpan;
+                        cell.colspan = cSpan;
+                    } else {
+                        cell.hidden = true;
+                        cell.mergedInto = [sel.r1, sel.c1];
+                        cell.rowspan = 1;
+                        cell.colspan = 1;
+                        cell.text = "";
+                    }
+                }
+            }
+            st.cells[sel.r1][sel.c1].text = texts[0] || "Merged";
+            st.selection = { r1: sel.r1, c1: sel.c1, r2: sel.r1, c2: sel.c1 };
+            if (!stateOverride) renderComplexTableBuilderModal();
+            return true;
+        }
+
+        function splitSelectedTableCell(stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            const sel = _normalizeTableSelection(st.selection, st);
+            let anchorR = sel.r1;
+            let anchorC = sel.c1;
+            let anchor = st.cells[anchorR] && st.cells[anchorR][anchorC];
+            if (!anchor) return false;
+            if (anchor.hidden && anchor.mergedInto) {
+                anchorR = anchor.mergedInto[0];
+                anchorC = anchor.mergedInto[1];
+                anchor = st.cells[anchorR][anchorC];
+            }
+            if (!anchor || (anchor.rowspan <= 1 && anchor.colspan <= 1)) return false;
+            const rEnd = Math.min(st.rows - 1, anchorR + anchor.rowspan - 1);
+            const cEnd = Math.min(st.cols - 1, anchorC + anchor.colspan - 1);
+            anchor.rowspan = 1;
+            anchor.colspan = 1;
+            for (let r = anchorR; r <= rEnd; r++) {
+                for (let c = anchorC; c <= cEnd; c++) {
+                    if (r === anchorR && c === anchorC) continue;
+                    st.cells[r][c].hidden = false;
+                    st.cells[r][c].mergedInto = null;
+                    st.cells[r][c].rowspan = 1;
+                    st.cells[r][c].colspan = 1;
+                }
+            }
+            if (!stateOverride) renderComplexTableBuilderModal();
+            return true;
+        }
+
+        function toggleTableBuilderDiagbox(enabled, rowLabel, colLabel, stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            st.diagbox.enabled = Boolean(enabled);
+            if (typeof rowLabel === "string") st.diagbox.rowLabel = rowLabel;
+            if (typeof colLabel === "string") st.diagbox.colLabel = colLabel;
+            if (!stateOverride) renderComplexTableBuilderModal();
+            return st.diagbox.enabled;
+        }
+
+        function updateTableBuilderDiagboxLabels() {
+            const rEl = document.getElementById("tb-diag-row-label");
+            const cEl = document.getElementById("tb-diag-col-label");
+            if (rEl) webTableBuilderState.diagbox.rowLabel = rEl.value;
+            if (cEl) webTableBuilderState.diagbox.colLabel = cEl.value;
+            renderComplexTableBuilderModal();
+        }
+
+        function toggleTableBuilderRowHighlight(rowIdxOverride, stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            const rIdx = typeof rowIdxOverride === "number" ? rowIdxOverride : st.selection.r1;
+            if (rIdx < 0 || rIdx >= st.rows) return false;
+            const pos = st.highlightedRows.indexOf(rIdx);
+            if (pos === -1) st.highlightedRows.push(rIdx);
+            else st.highlightedRows.splice(pos, 1);
+            if (!stateOverride) renderComplexTableBuilderModal();
+            return pos === -1;
+        }
+
+        function addTableBuilderRow() {
+            const st = webTableBuilderState;
+            if (st.rows >= 12) return;
+            st.cells.push(Array.from({ length: st.cols }, (_, c) => ({
+                text: c === 0 ? `Row ${st.rows}` : "0.000",
+                colspan: 1,
+                rowspan: 1,
+                hidden: false,
+                mergedInto: null
+            })));
+            st.rows += 1;
+            renderComplexTableBuilderModal();
+        }
+
+        function removeTableBuilderRow() {
+            const st = webTableBuilderState;
+            if (st.rows <= 2) return;
+            // Unmerge any cell spanning into the last row
+            const lastR = st.rows - 1;
+            for (let r = 0; r < lastR; r++) {
+                for (let c = 0; c < st.cols; c++) {
+                    if (r + st.cells[r][c].rowspan - 1 >= lastR) {
+                        st.cells[r][c].rowspan = Math.max(1, lastR - r);
+                    }
+                }
+            }
+            st.cells.pop();
+            st.rows -= 1;
+            st.highlightedRows = st.highlightedRows.filter((idx) => idx < st.rows);
+            st.selection = _normalizeTableSelection(st.selection, st);
+            renderComplexTableBuilderModal();
+        }
+
+        function addTableBuilderCol() {
+            const st = webTableBuilderState;
+            if (st.cols >= 10) return;
+            for (let r = 0; r < st.rows; r++) {
+                st.cells[r].push({
+                    text: r === 0 ? `Col ${st.cols + 1}` : "—",
+                    colspan: 1,
+                    rowspan: 1,
+                    hidden: false,
+                    mergedInto: null
+                });
+            }
+            st.cols += 1;
+            renderComplexTableBuilderModal();
+        }
+
+        function removeTableBuilderCol() {
+            const st = webTableBuilderState;
+            if (st.cols <= 2) return;
+            const lastC = st.cols - 1;
+            for (let r = 0; r < st.rows; r++) {
+                for (let c = 0; c < lastC; c++) {
+                    if (c + st.cells[r][c].colspan - 1 >= lastC) {
+                        st.cells[r][c].colspan = Math.max(1, lastC - c);
+                    }
+                }
+                st.cells[r].pop();
+            }
+            st.cols -= 1;
+            st.selection = _normalizeTableSelection(st.selection, st);
+            renderComplexTableBuilderModal();
+        }
+
+        function updateTableBuilderCellText(r, c, value) {
+            if (!webTableBuilderState.cells[r] || !webTableBuilderState.cells[r][c]) return;
+            webTableBuilderState.cells[r][c].text = String(value == null ? "" : value);
+            renderComplexTableBuilderOutput();
+        }
+
+        function updateTableBuilderMeta() {
+            const capEl = document.getElementById("tb-caption-input");
+            const fnEl = document.getElementById("tb-footnotes-input");
+            if (capEl) webTableBuilderState.caption = capEl.value;
+            if (fnEl) {
+                webTableBuilderState.footnotes = fnEl.value
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+            }
+            renderComplexTableBuilderOutput();
+        }
+
+        function escapeLatexTableCell(val) {
+            return String(val == null ? "" : val)
+                .replace(/\\/g, "\\textbackslash{}")
+                .replace(/([&%$#_{}])/g, "\\$1")
+                .replace(/~/g, "\\textasciitilde{}")
+                .replace(/\^/g, "\\textasciicircum{}");
+        }
+
+        function generateComplexTableLatex(stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            const colSpec = "l" + "c".repeat(Math.max(1, st.cols - 1));
+            const hasFootnotes = Array.isArray(st.footnotes) && st.footnotes.length > 0;
+            const hasDiagbox = Boolean(st.diagbox && st.diagbox.enabled);
+            const hasHighlight = Array.isArray(st.highlightedRows) && st.highlightedRows.length > 0;
+            let usesMultirow = false;
+            const bodyLines = [];
+
+            for (let r = 0; r < st.rows; r++) {
+                const rowTokens = [];
+                let c = 0;
+                while (c < st.cols) {
+                    const cell = st.cells[r][c];
+                    if (cell.hidden && cell.mergedInto) {
+                        const [mr, mc] = cell.mergedInto;
+                        if (mr === r) {
+                            // Covered horizontally by an earlier cell in the same row; already emitted via \multicolumn
+                            c += 1;
+                            continue;
+                        }
+                        // Covered vertically by a \multirow above; emit empty placeholder (respecting parent colspan)
+                        const parent = st.cells[mr][mc];
+                        if (c === mc && parent.colspan > 1) {
+                            rowTokens.push(`\\multicolumn{${parent.colspan}}{c}{}`);
+                            c += parent.colspan;
+                        } else {
+                            rowTokens.push("");
+                            c += 1;
+                        }
+                        continue;
+                    }
+                    let content = "";
+                    if (r === 0 && c === 0 && hasDiagbox) {
+                        content = `\\diagbox{${escapeLatexTableCell(st.diagbox.rowLabel || "Row")}}{${escapeLatexTableCell(st.diagbox.colLabel || "Col")}}`;
+                    } else {
+                        const esc = escapeLatexTableCell(cell.text);
+                        content = r === 0 ? `\\textbf{${esc}}` : esc;
+                    }
+                    if (cell.rowspan > 1) {
+                        usesMultirow = true;
+                        content = `\\multirow{${cell.rowspan}}{*}{${content}}`;
+                    }
+                    if (cell.colspan > 1) {
+                        content = `\\multicolumn{${cell.colspan}}{c}{${content}}`;
+                    }
+                    rowTokens.push(content);
+                    c += Math.max(1, cell.colspan);
+                }
+                const prefix = st.highlightedRows.includes(r) ? "\\rowcolor{blue!8} " : "";
+                bodyLines.push(`      ${prefix}${rowTokens.join(" & ")} \\\\`);
+                if (r === 0) {
+                    bodyLines.push("      \\midrule");
+                }
+            }
+
+            const reqPkgs = ["booktabs"];
+            if (hasDiagbox) reqPkgs.push("diagbox");
+            if (usesMultirow) reqPkgs.push("multirow");
+            if (hasHighlight) reqPkgs.push("colortbl");
+            if (hasFootnotes) reqPkgs.push("threeparttable");
+
+            const out = [
+                `% Required packages: \\usepackage{${reqPkgs.join(", ")}}`,
+                "\\begin{table}[htbp]",
+                "  \\centering"
+            ];
+            if (hasFootnotes) out.push("  \\begin{threeparttable}");
+            out.push(`    \\caption{${escapeLatexTableCell(st.caption || "Table")}}`);
+            out.push(`    \\label{${String(st.label || "tab:custom").replace(/[^a-zA-Z0-9:_-]/g, "")}}`);
+            out.push(`    \\begin{tabular}{${colSpec}}`);
+            out.push("      \\toprule");
+            out.push(...bodyLines);
+            out.push("      \\bottomrule");
+            out.push("    \\end{tabular}");
+            if (hasFootnotes) {
+                out.push("    \\begin{tablenotes}");
+                out.push("      \\small");
+                st.footnotes.forEach((fn) => out.push(`      \\item ${escapeLatexTableCell(fn)}`));
+                out.push("    \\end{tablenotes}");
+                out.push("  \\end{threeparttable}");
+            }
+            out.push("\\end{table}");
+            return out.join("\n");
+        }
+
+        function generateComplexTableMarkdown(stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            const hasDiagbox = Boolean(st.diagbox && st.diagbox.enabled);
+            const lines = [];
+            if (st.caption) lines.push(`**Table: ${st.caption}**\n`);
+            for (let r = 0; r < st.rows; r++) {
+                const isHl = st.highlightedRows.includes(r);
+                const rowCells = [];
+                for (let c = 0; c < st.cols; c++) {
+                    const cell = st.cells[r][c];
+                    let txt = "";
+                    if (r === 0 && c === 0 && hasDiagbox) {
+                        txt = `${st.diagbox.rowLabel || "Row"} \\ ${st.diagbox.colLabel || "Col"}`;
+                    } else if (cell.hidden) {
+                        txt = "";
+                    } else {
+                        txt = String(cell.text || "").replace(/\|/g, "\\|");
+                    }
+                    if (isHl && txt) txt = `**${txt}**`;
+                    rowCells.push(txt);
+                }
+                lines.push(`| ${rowCells.join(" | ")} |`);
+                if (r === 0) {
+                    const aligns = [":---"].concat(Array.from({ length: Math.max(0, st.cols - 1) }, () => ":---:"));
+                    lines.push(`| ${aligns.join(" | ")} |`);
+                }
+            }
+            if (Array.isArray(st.footnotes) && st.footnotes.length > 0) {
+                lines.push("");
+                st.footnotes.forEach((fn) => lines.push(`*${fn}*`));
+            }
+            return lines.join("\n");
+        }
+
+        function generateComplexTableHtml(stateOverride) {
+            const st = stateOverride || webTableBuilderState;
+            const hasDiagbox = Boolean(st.diagbox && st.diagbox.enabled);
+            const parts = ['<table class="mw-complex-table">'];
+            if (st.caption) {
+                parts.push(`  <caption>${escapeHtml(st.caption)}</caption>`);
+            }
+            for (let r = 0; r < st.rows; r++) {
+                if (r === 0) parts.push("  <thead>");
+                if (r === 1) parts.push("  <tbody>");
+                const trCls = st.highlightedRows.includes(r) ? ' class="mw-highlight-row"' : "";
+                const tag = r === 0 ? "th" : "td";
+                const cellHtmls = [];
+                for (let c = 0; c < st.cols; c++) {
+                    const cell = st.cells[r][c];
+                    if (cell.hidden) continue;
+                    const attrs = [];
+                    if (cell.colspan > 1) attrs.push(`colspan="${cell.colspan}"`);
+                    if (cell.rowspan > 1) attrs.push(`rowspan="${cell.rowspan}"`);
+                    if (r === 0 && c === 0 && hasDiagbox) {
+                        const rl = escapeHtml(st.diagbox.rowLabel || "Row");
+                        const cl = escapeHtml(st.diagbox.colLabel || "Col");
+                        attrs.push('class="mw-diagbox-cell"');
+                        attrs.push(`data-diagbox="${rl}|${cl}"`);
+                        const diagSvg = `<svg class="mw-diagbox-svg" viewBox="0 0 120 42" xmlns="http://www.w3.org/2000/svg">` +
+                            `<line x1="0" y1="0" x2="120" y2="42" stroke="currentColor" stroke-width="1.2" opacity="0.55"/>` +
+                            `<text x="114" y="14" text-anchor="end" font-size="11" font-weight="700" fill="currentColor">${cl}</text>` +
+                            `<text x="6" y="37" text-anchor="start" font-size="11" font-weight="700" fill="currentColor">${rl}</text>` +
+                            `</svg>`;
+                        cellHtmls.push(`<${tag} ${attrs.join(" ")}>${diagSvg}</${tag}>`);
+                    } else {
+                        const attrStr = attrs.length ? " " + attrs.join(" ") : "";
+                        cellHtmls.push(`<${tag}${attrStr}>${escapeHtml(cell.text)}</${tag}>`);
+                    }
+                }
+                parts.push(`    <tr${trCls}>${cellHtmls.join("")}</tr>`);
+                if (r === 0) parts.push("  </thead>");
+            }
+            if (st.rows > 1) parts.push("  </tbody>");
+            if (Array.isArray(st.footnotes) && st.footnotes.length > 0) {
+                const fnItems = st.footnotes.map((fn) => `<div>${escapeHtml(fn)}</div>`).join("");
+                parts.push(`  <tfoot><tr><td colspan="${st.cols}" class="mw-table-footnotes">${fnItems}</td></tr></tfoot>`);
+            }
+            parts.push("</table>");
+            return parts.join("\n");
+        }
+
+        function renderComplexTableBuilderOutput() {
+            const fmtSel = document.getElementById("tb-output-format");
+            const outEl = document.getElementById("tb-code-output");
+            const fmt = (fmtSel && fmtSel.value) || webTableBuilderState.outputFormat || "latex";
+            webTableBuilderState.outputFormat = fmt;
+            let code = "";
+            if (fmt === "markdown") code = generateComplexTableMarkdown(webTableBuilderState);
+            else if (fmt === "html") code = generateComplexTableHtml(webTableBuilderState);
+            else code = generateComplexTableLatex(webTableBuilderState);
+            if (outEl) outEl.value = code;
+            return code;
+        }
+
+        function renderComplexTableBuilderModal() {
+            const st = webTableBuilderState;
+            const container = document.getElementById("tb-grid-container");
+            const diagCheck = document.getElementById("tb-diagbox-check");
+            const diagRowEl = document.getElementById("tb-diag-row-label");
+            const diagColEl = document.getElementById("tb-diag-col-label");
+            const capEl = document.getElementById("tb-caption-input");
+            const fnEl = document.getElementById("tb-footnotes-input");
+            if (diagCheck) diagCheck.checked = Boolean(st.diagbox.enabled);
+            if (diagRowEl) diagRowEl.value = st.diagbox.rowLabel || "";
+            if (diagColEl) diagColEl.value = st.diagbox.colLabel || "";
+            if (capEl) capEl.value = st.caption || "";
+            if (fnEl) fnEl.value = (st.footnotes || []).join("\n");
+
+            if (container) {
+                const sel = _normalizeTableSelection(st.selection, st);
+                let html = '<table class="tb-grid-table"><tbody>';
+                for (let r = 0; r < st.rows; r++) {
+                    const trCls = st.highlightedRows.includes(r) ? ' class="mw-highlight-row"' : "";
+                    html += `<tr${trCls}>`;
+                    for (let c = 0; c < st.cols; c++) {
+                        const cell = st.cells[r][c];
+                        if (cell.hidden) continue;
+                        const tag = r === 0 ? "th" : "td";
+                        const isSel = r >= sel.r1 && r <= sel.r2 && c >= sel.c1 && c <= sel.c2;
+                        const clsList = [];
+                        if (isSel) clsList.push("tb-cell-selected");
+                        if (r === 0 && c === 0 && st.diagbox.enabled) clsList.push("mw-diagbox-cell");
+                        const spanAttrs = (cell.colspan > 1 ? ` colspan="${cell.colspan}"` : "") + (cell.rowspan > 1 ? ` rowspan="${cell.rowspan}"` : "");
+                        const inner = (r === 0 && c === 0 && st.diagbox.enabled)
+                            ? `<svg class="mw-diagbox-svg" viewBox="0 0 120 42" xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="120" y2="42" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><text x="114" y="14" text-anchor="end" font-size="11" font-weight="700" fill="currentColor">${escapeHtml(st.diagbox.colLabel)}</text><text x="6" y="37" text-anchor="start" font-size="11" font-weight="700" fill="currentColor">${escapeHtml(st.diagbox.rowLabel)}</text></svg>`
+                            : `<input class="tb-cell-input" type="text" value="${escapeHtml(cell.text)}" oninput="updateTableBuilderCellText(${r}, ${c}, this.value)" onfocus="selectTableBuilderCell(${r}, ${c}, false)">`;
+                        html += `<${tag}${spanAttrs} class="${clsList.join(" ")}" onclick="selectTableBuilderCell(${r}, ${c}, event && event.shiftKey)">${inner}</${tag}>`;
+                    }
+                    html += "</tr>";
+                }
+                html += "</tbody></table>";
+                container.innerHTML = html;
+            }
+            const hint = document.getElementById("tb-selection-hint");
+            if (hint) {
+                const s = _normalizeTableSelection(st.selection, st);
+                hint.textContent = `Selected: R${s.r1 + 1}C${s.c1 + 1} to R${s.r2 + 1}C${s.c2 + 1} • Rows: ${st.rows}, Cols: ${st.cols} • Highlighted rows: ${st.highlightedRows.map((x) => x + 1).join(", ") || "none"}`;
+            }
+            return renderComplexTableBuilderOutput();
+        }
+
+        function openComplexTableBuilderModal(defaultFormat) {
+            if (defaultFormat && ["latex", "markdown", "html"].includes(defaultFormat)) {
+                webTableBuilderState.outputFormat = defaultFormat;
+                const sel = document.getElementById("tb-output-format");
+                if (sel) sel.value = defaultFormat;
+            }
+            const backdrop = document.getElementById("web-table-builder-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.add("open");
+            return renderComplexTableBuilderModal();
+        }
+
+        function closeComplexTableBuilderModal() {
+            const backdrop = document.getElementById("web-table-builder-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.remove("open");
+        }
+
+        function resetComplexTableBuilder() {
+            webTableBuilderState = createDefaultComplexTableState();
+            return renderComplexTableBuilderModal();
+        }
+
+        function copyComplexTableCode() {
+            const code = renderComplexTableBuilderOutput();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(code).catch(() => {});
+            }
+            showStudioToast("Complex Table Copied", `Copied ${webTableBuilderState.outputFormat.toUpperCase()} table (${code.length} chars) to clipboard.`);
+            return code;
+        }
+
+        function insertComplexTableToEditor(formatOverride) {
+            if (formatOverride && ["latex", "markdown", "html"].includes(formatOverride)) {
+                webTableBuilderState.outputFormat = formatOverride;
+                const sel = document.getElementById("tb-output-format");
+                if (sel) sel.value = formatOverride;
+            }
+            const code = renderComplexTableBuilderOutput();
+            const fmt = webTableBuilderState.outputFormat;
+            if (fmt === "latex") {
+                const ta = document.getElementById("live-latex-input");
+                if (ta) {
+                    if (typeof insertLatexBlockSafely === "function") insertLatexBlockSafely(code);
+                    else { ta.value += "\n\n" + code; updateLiveLatexPreview(); }
+                }
+                showStudioTab("latex");
+            } else {
+                const activeTab = getActiveStudioTabId();
+                if (activeTab === "docx") {
+                    const ta = document.getElementById("live-docx-input");
+                    if (ta) {
+                        ta.value += "\n\n" + code;
+                        updateLiveDocxPreview();
+                    }
+                } else {
+                    insertMarkdownSnippet("\n\n" + code + "\n");
+                    showStudioTab("editor");
+                }
+            }
+            closeComplexTableBuilderModal();
+            setAutosaveStatus(`● Inserted Complex ${fmt.toUpperCase()} Table`);
+            showStudioToast("Complex Table Inserted", `Inserted ${webTableBuilderState.rows}×${webTableBuilderState.cols} ${fmt.toUpperCase()} table into editor.`);
+            return code;
+        }
+
+        // 3. Interactive Offline SVG Figure Annotator Modal + MIT Scientific Vector Stencils
+        const WEB_SVG_SCIENTIFIC_STENCILS = {
+            dna_helix(x, y, scale, color, label) {
+                const sc = Number.isFinite(Number(scale)) ? Number(scale) : 1;
+                const col = escapeXml(color || "#0072B2");
+                const lbl = escapeXml(label || "DNA Helix");
+                return `<g data-stencil="dna_helix" transform="translate(${x}, ${y}) scale(${sc})">` +
+                    `<path d="M 0 0 C 26 14, 26 30, 0 44 C -26 58, -26 74, 0 88" fill="none" stroke="${col}" stroke-width="3" stroke-linecap="round"/>` +
+                    `<path d="M 28 0 C 2 14, 2 30, 28 44 C 54 58, 54 74, 28 88" fill="none" stroke="#D55E00" stroke-width="3" stroke-linecap="round"/>` +
+                    `<line x1="6" y1="11" x2="22" y2="11" stroke="#475569" stroke-width="2"/>` +
+                    `<line x1="12" y1="22" x2="16" y2="22" stroke="#475569" stroke-width="2"/>` +
+                    `<line x1="6" y1="33" x2="22" y2="33" stroke="#475569" stroke-width="2"/>` +
+                    `<line x1="2" y1="55" x2="26" y2="55" stroke="#475569" stroke-width="2"/>` +
+                    `<line x1="2" y1="77" x2="26" y2="77" stroke="#475569" stroke-width="2"/>` +
+                    `<text x="14" y="106" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">${lbl}</text>` +
+                    `</g>`;
+            },
+            chromosome(x, y, scale, color, label) {
+                const sc = Number.isFinite(Number(scale)) ? Number(scale) : 1;
+                const col = escapeXml(color || "#7c3aed");
+                const lbl = escapeXml(label || "Chromosome");
+                return `<g data-stencil="chromosome" transform="translate(${x}, ${y}) scale(${sc})">` +
+                    `<rect x="0" y="0" width="14" height="32" rx="7" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="2"/>` +
+                    `<rect x="18" y="0" width="14" height="32" rx="7" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="2"/>` +
+                    `<circle cx="16" cy="34" r="5.5" fill="${col}"/>` +
+                    `<rect x="0" y="38" width="14" height="48" rx="7" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="2"/>` +
+                    `<rect x="18" y="38" width="14" height="48" rx="7" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="2"/>` +
+                    `<line x1="2" y1="14" x2="12" y2="14" stroke="${col}" stroke-width="3"/>` +
+                    `<line x1="20" y1="14" x2="30" y2="14" stroke="${col}" stroke-width="3"/>` +
+                    `<line x1="2" y1="58" x2="12" y2="58" stroke="${col}" stroke-width="4"/>` +
+                    `<line x1="20" y1="58" x2="30" y2="58" stroke="${col}" stroke-width="4"/>` +
+                    `<text x="16" y="104" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">${lbl}</text>` +
+                    `</g>`;
+            },
+            cell(x, y, scale, color, label) {
+                const sc = Number.isFinite(Number(scale)) ? Number(scale) : 1;
+                const col = escapeXml(color || "#0f766e");
+                const lbl = escapeXml(label || "Cell");
+                return `<g data-stencil="cell" transform="translate(${x}, ${y}) scale(${sc})">` +
+                    `<ellipse cx="44" cy="36" rx="42" ry="30" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2.4"/>` +
+                    `<circle cx="40" cy="35" r="14" fill="${col}" fill-opacity="0.32" stroke="${col}" stroke-width="1.8"/>` +
+                    `<circle cx="43" cy="33" r="4.5" fill="${col}"/>` +
+                    `<ellipse cx="67" cy="28" rx="8" ry="4" transform="rotate(24 67 28)" fill="#f59e0b" fill-opacity="0.55" stroke="#b45309" stroke-width="1.2"/>` +
+                    `<path d="M 18 46 Q 26 54, 36 49" fill="none" stroke="${col}" stroke-width="1.5"/>` +
+                    `<text x="44" y="82" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">${lbl}</text>` +
+                    `</g>`;
+            },
+            pipeline_node(x, y, scale, color, label) {
+                const sc = Number.isFinite(Number(scale)) ? Number(scale) : 1;
+                const col = escapeXml(color || "#2563eb");
+                const lbl = escapeXml(label || "Pipeline Node");
+                return `<g data-stencil="pipeline_node" transform="translate(${x}, ${y}) scale(${sc})">` +
+                    `<rect x="0" y="0" width="132" height="44" rx="8" fill="#ffffff" stroke="${col}" stroke-width="2.2"/>` +
+                    `<rect x="0" y="0" width="132" height="12" rx="6" fill="${col}"/>` +
+                    `<circle cx="0" cy="24" r="4.5" fill="#10b981" stroke="#ffffff" stroke-width="1.4"/>` +
+                    `<circle cx="132" cy="24" r="4.5" fill="#f59e0b" stroke="#ffffff" stroke-width="1.4"/>` +
+                    `<text x="66" y="31" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0f172a">${lbl}</text>` +
+                    `</g>`;
+            }
+        };
+
+        function createSvgAnnotatorState(sourceKind = "blank") {
+            return {
+                sourceKind,
+                baseSvg: "",
+                width: 720,
+                height: 440,
+                annotations: []
+            };
+        }
+
+        let webSvgAnnotatorState = createSvgAnnotatorState("blank");
+
+        function sanitizeBaseSvgForEmbedding(rawSvg, fallbackW = 720, fallbackH = 440) {
+            const src = String(rawSvg || "").trim();
+            if (!src || !src.includes("<svg")) {
+                return { width: fallbackW, height: fallbackH, innerXml: `<rect x="0" y="0" width="${fallbackW}" height="${fallbackH}" fill="#ffffff"/>` };
+            }
+            const cleaned = src
+                .replace(/<\?xml[\s\S]*?\?>/gi, "")
+                .replace(/<!DOCTYPE[\s\S]*?>/gi, "")
+                .replace(/<script[\s\S]*?<\/script>/gi, "")
+                .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*')/gi, "");
+            const openMatch = cleaned.match(/<svg\b([^>]*)>/i);
+            const closeIdx = cleaned.lastIndexOf("</svg>");
+            if (!openMatch || closeIdx === -1) {
+                return { width: fallbackW, height: fallbackH, innerXml: `<rect x="0" y="0" width="${fallbackW}" height="${fallbackH}" fill="#ffffff"/>` };
+            }
+            const attrs = openMatch[1] || "";
+            let w = fallbackW;
+            let h = fallbackH;
+            const vbM = attrs.match(/viewBox\s*=\s*["']\s*[\d.\-]+\s+[\d.\-]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
+            if (vbM) {
+                w = Math.max(240, Math.round(parseFloat(vbM[1]) || fallbackW));
+                h = Math.max(180, Math.round(parseFloat(vbM[2]) || fallbackH));
+            } else {
+                const wM = attrs.match(/\bwidth\s*=\s*["']\s*([\d.]+)/i);
+                const hM = attrs.match(/\bheight\s*=\s*["']\s*([\d.]+)/i);
+                if (wM) w = Math.max(240, Math.round(parseFloat(wM[1]) || fallbackW));
+                if (hM) h = Math.max(180, Math.round(parseFloat(hM[1]) || fallbackH));
+            }
+            const bodyStart = openMatch.index + openMatch[0].length;
+            const innerXml = cleaned.slice(bodyStart, closeIdx).trim();
+            return { width: w, height: h, innerXml };
+        }
+
+        function loadSvgAnnotatorSource(kind) {
+            const srcKind = ["chart", "mermaid", "blank"].includes(kind) ? kind : "blank";
+            let rawSvg = "";
+            if (srcKind === "chart") {
+                const cont = document.getElementById("tableau-plot-container");
+                if (cont && cont.innerHTML && cont.innerHTML.includes("<svg")) {
+                    rawSvg = cont.innerHTML;
+                } else if (typeof buildTableauChartSvg === "function") {
+                    rawSvg = buildTableauChartSvg("bar", datasets.financials, "tableau10");
+                }
+            } else if (srcKind === "mermaid") {
+                const mdPrev = document.getElementById("live-rendered-preview");
+                const mMatch = mdPrev && mdPrev.innerHTML ? mdPrev.innerHTML.match(/<svg[\s\S]*?<\/svg>/i) : null;
+                if (mMatch) {
+                    rawSvg = mMatch[0];
+                } else if (window.mermaid && typeof window.mermaid.renderSvg === "function") {
+                    rawSvg = window.mermaid.renderSvg("flowchart LR\nA[Input Exome] --> B[Ensemble Callers]\nB --> C[CatBoost QC]", { theme: "light" });
+                }
+            }
+            const parsed = sanitizeBaseSvgForEmbedding(rawSvg, 720, 440);
+            webSvgAnnotatorState.sourceKind = srcKind;
+            webSvgAnnotatorState.baseSvg = parsed.innerXml;
+            webSvgAnnotatorState.width = parsed.width;
+            webSvgAnnotatorState.height = parsed.height;
+            renderSvgAnnotatorModal();
+            return { sourceKind: srcKind, width: parsed.width, height: parsed.height };
+        }
+
+        function addSvgAnnotation(type, opts = {}, stateOverride) {
+            const st = stateOverride || webSvgAnnotatorState;
+            const n = st.annotations.length;
+            const color = (opts && opts.color) || "#d97706";
+            const item = { id: `ann_${Date.now()}_${n}`, type };
+            if (type === "arrow") {
+                item.x1 = Number.isFinite(opts.x1) ? opts.x1 : (90 + (n * 35) % 240);
+                item.y1 = Number.isFinite(opts.y1) ? opts.y1 : (80 + (n * 25) % 160);
+                item.x2 = Number.isFinite(opts.x2) ? opts.x2 : item.x1 + 115;
+                item.y2 = Number.isFinite(opts.y2) ? opts.y2 : item.y1 + 58;
+                item.label = opts.label || "Callout";
+                item.color = color;
+            } else if (type === "text") {
+                item.x = Number.isFinite(opts.x) ? opts.x : (140 + (n * 40) % 360);
+                item.y = Number.isFinite(opts.y) ? opts.y : (90 + (n * 32) % 220);
+                item.text = opts.text || "Annotation";
+                item.fontSize = Number.isFinite(opts.fontSize) ? opts.fontSize : 14;
+                item.color = color;
+            } else if (type === "badge") {
+                const letters = ["A", "B", "C", "D"];
+                const letter = (opts.letter && /^[A-Z0-9]{1,2}$/i.test(String(opts.letter))) ? String(opts.letter).toUpperCase() : letters[n % letters.length];
+                const defaultCoords = { A: [22, 26], B: [Math.round(st.width / 2) + 12, 26], C: [22, Math.round(st.height / 2) + 18], D: [Math.round(st.width / 2) + 12, Math.round(st.height / 2) + 18] };
+                const fallbackPt = defaultCoords[letter] || [22 + n * 38, 26];
+                item.letter = letter;
+                item.x = Number.isFinite(opts.x) ? opts.x : fallbackPt[0];
+                item.y = Number.isFinite(opts.y) ? opts.y : fallbackPt[1];
+                item.color = opts.color || "#0f172a";
+            } else if (type === "box") {
+                item.x = Number.isFinite(opts.x) ? opts.x : (160 + (n * 28) % 220);
+                item.y = Number.isFinite(opts.y) ? opts.y : (110 + (n * 24) % 160);
+                item.width = Number.isFinite(opts.width) ? opts.width : 150;
+                item.height = Number.isFinite(opts.height) ? opts.height : 86;
+                item.label = opts.label || "Region of Interest";
+                item.color = color;
+            } else if (type === "stencil") {
+                const stName = Object.prototype.hasOwnProperty.call(WEB_SVG_SCIENTIFIC_STENCILS, opts.stencil) ? opts.stencil : "dna_helix";
+                item.stencil = stName;
+                item.x = Number.isFinite(opts.x) ? opts.x : (80 + (n * 115) % Math.max(160, st.width - 160));
+                item.y = Number.isFinite(opts.y) ? opts.y : (180 + (n * 24) % Math.max(100, st.height - 140));
+                item.scale = Number.isFinite(opts.scale) ? opts.scale : 1;
+                item.color = opts.color || "#0072B2";
+                item.label = opts.label || stName.replace(/_/g, " ");
+            } else {
+                return null;
+            }
+            st.annotations.push(item);
+            if (!stateOverride) renderSvgAnnotatorModal();
+            return item;
+        }
+
+        function addSvgAnnotationFromToolbar(type, stencilName) {
+            const lblEl = document.getElementById("svga-label-input");
+            const colEl = document.getElementById("svga-color-input");
+            const label = (lblEl && lblEl.value.trim()) || "Annotation";
+            const color = (colEl && colEl.value) || "#d97706";
+            if (type === "stencil") {
+                return addSvgAnnotation("stencil", { stencil: stencilName || "dna_helix", label, color });
+            }
+            if (type === "text") {
+                return addSvgAnnotation("text", { text: label, color });
+            }
+            return addSvgAnnotation(type, { label, color });
+        }
+
+        function removeSvgAnnotation(idx) {
+            const i = Number(idx);
+            if (i >= 0 && i < webSvgAnnotatorState.annotations.length) {
+                webSvgAnnotatorState.annotations.splice(i, 1);
+                renderSvgAnnotatorModal();
+            }
+        }
+
+        function undoSvgAnnotation() {
+            if (webSvgAnnotatorState.annotations.length > 0) {
+                webSvgAnnotatorState.annotations.pop();
+                renderSvgAnnotatorModal();
+            }
+        }
+
+        function clearSvgAnnotations() {
+            webSvgAnnotatorState.annotations = [];
+            renderSvgAnnotatorModal();
+        }
+
+        function buildAnnotatedSvgXml(stateOverride) {
+            const st = stateOverride || webSvgAnnotatorState;
+            const w = Math.max(240, Math.round(st.width || 720));
+            const h = Math.max(180, Math.round(st.height || 440));
+            const baseInner = st.baseSvg || `<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff"/>`;
+
+            const overlayParts = (st.annotations || []).map((ann) => {
+                if (ann.type === "arrow") {
+                    const col = escapeXml(ann.color || "#d97706");
+                    return `<g data-ann-type="arrow">` +
+                        `<line x1="${ann.x1}" y1="${ann.y1}" x2="${ann.x2}" y2="${ann.y2}" stroke="${col}" stroke-width="2.5" marker-end="url(#mw-ann-arrowhead)"/>` +
+                        `<text x="${ann.x1}" y="${Math.max(14, ann.y1 - 6)}" font-size="12.5" font-weight="700" fill="${col}">${escapeXml(ann.label || "")}</text>` +
+                        `</g>`;
+                }
+                if (ann.type === "text") {
+                    const col = escapeXml(ann.color || "#1d4ed8");
+                    const fs = Math.max(10, Math.round(ann.fontSize || 14));
+                    return `<g data-ann-type="text">` +
+                        `<text x="${ann.x}" y="${ann.y}" font-size="${fs}" font-weight="700" fill="${col}">${escapeXml(ann.text || "")}</text>` +
+                        `</g>`;
+                }
+                if (ann.type === "badge") {
+                    const letter = escapeXml(ann.letter || "A");
+                    const col = escapeXml(ann.color || "#0f172a");
+                    return `<g data-ann-type="badge" data-badge="${letter}">` +
+                        `<rect x="${ann.x - 12}" y="${ann.y - 18}" width="26" height="24" rx="5" fill="${col}"/>` +
+                        `<text x="${ann.x + 1}" y="${ann.y - 1}" text-anchor="middle" font-size="15" font-weight="800" fill="#ffffff">${letter}</text>` +
+                        `</g>`;
+                }
+                if (ann.type === "box") {
+                    const col = escapeXml(ann.color || "#d97706");
+                    return `<g data-ann-type="box">` +
+                        `<rect x="${ann.x}" y="${ann.y}" width="${ann.width}" height="${ann.height}" rx="6" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2" stroke-dasharray="6,3"/>` +
+                        `<text x="${ann.x + 6}" y="${Math.max(14, ann.y - 5)}" font-size="11.5" font-weight="700" fill="${col}">${escapeXml(ann.label || "")}</text>` +
+                        `</g>`;
+                }
+                if (ann.type === "stencil" && WEB_SVG_SCIENTIFIC_STENCILS[ann.stencil]) {
+                    return WEB_SVG_SCIENTIFIC_STENCILS[ann.stencil](ann.x, ann.y, ann.scale, ann.color, ann.label);
+                }
+                return "";
+            }).filter(Boolean).join("\n    ");
+
+            return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" style="font-family:Inter,Segoe UI,Arial,sans-serif;">\n` +
+                `  <defs>\n` +
+                `    <marker id="mw-ann-arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">\n` +
+                `      <polygon points="0 0, 10 3.5, 0 7" fill="#d97706"/>\n` +
+                `    </marker>\n` +
+                `  </defs>\n` +
+                `  <g id="mw-annotator-base">\n    ${baseInner}\n  </g>\n` +
+                `  <g id="mw-annotator-overlay">\n    ${overlayParts}\n  </g>\n` +
+                `</svg>`;
+        }
+
+        function renderSvgAnnotatorModal() {
+            const xml = buildAnnotatedSvgXml(webSvgAnnotatorState);
+            const canvas = document.getElementById("svga-canvas-preview");
+            if (canvas) {
+                canvas.innerHTML = xml.replace(/^<\?xml[\s\S]*?\?>\s*/i, "");
+            }
+            const cnt = document.getElementById("svga-layer-count");
+            if (cnt) cnt.textContent = String(webSvgAnnotatorState.annotations.length);
+            const list = document.getElementById("svga-layer-list");
+            if (list) {
+                if (webSvgAnnotatorState.annotations.length === 0) {
+                    list.innerHTML = '<div style="font-size:0.76rem; color:var(--text-muted);">No overlays yet. Add an arrow, panel badge, box, or scientific stencil above.</div>';
+                } else {
+                    list.innerHTML = webSvgAnnotatorState.annotations.map((ann, idx) => {
+                        const desc = ann.type === "badge" ? `Badge ${ann.letter}` : (ann.type === "stencil" ? `Stencil: ${ann.stencil}` : `${ann.type}: ${ann.label || ann.text || ""}`);
+                        return `<div class="svga-layer-row"><span>${escapeHtml(desc)}</span><button type="button" class="tc-mini-btn reject" onclick="removeSvgAnnotation(${idx})">✕</button></div>`;
+                    }).join("");
+                }
+            }
+            const stEl = document.getElementById("svga-xml-status");
+            if (stEl) {
+                stEl.textContent = `Valid XML SVG (${webSvgAnnotatorState.width}×${webSvgAnnotatorState.height}) · ${webSvgAnnotatorState.annotations.length} overlay(s) · ${xml.length.toLocaleString()} bytes`;
+            }
+            return xml;
+        }
+
+        function handleSvgAnnotatorCanvasClick(event) {
+            if (!event || !event.currentTarget || typeof event.currentTarget.getBoundingClientRect !== "function") return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            const relX = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
+            const relY = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+            const x = Math.round(Math.max(16, Math.min(webSvgAnnotatorState.width - 16, relX * webSvgAnnotatorState.width)));
+            const y = Math.round(Math.max(20, Math.min(webSvgAnnotatorState.height - 16, relY * webSvgAnnotatorState.height)));
+            const lblEl = document.getElementById("svga-label-input");
+            const colEl = document.getElementById("svga-color-input");
+            addSvgAnnotation("text", { x, y, text: (lblEl && lblEl.value.trim()) || "Label", color: (colEl && colEl.value) || "#1d4ed8" });
+        }
+
+        function openSvgAnnotatorModal(sourceKind = "chart") {
+            const backdrop = document.getElementById("web-svg-annotator-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.add("open");
+            if (!webSvgAnnotatorState.baseSvg || sourceKind) {
+                loadSvgAnnotatorSource(sourceKind || "chart");
+            } else {
+                renderSvgAnnotatorModal();
+            }
+            return buildAnnotatedSvgXml(webSvgAnnotatorState);
+        }
+
+        function closeSvgAnnotatorModal() {
+            const backdrop = document.getElementById("web-svg-annotator-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.remove("open");
+        }
+
+        function downloadAnnotatedSvg() {
+            const xml = buildAnnotatedSvgXml(webSvgAnnotatorState);
+            downloadBlobToDisk(xml, "annotated-figure.svg", "image/svg+xml;charset=utf-8");
+            setAutosaveStatus("● Downloaded annotated-figure.svg");
+            showStudioToast("Annotated SVG Downloaded", `Exported strict XML vector figure (${xml.length.toLocaleString()} bytes).`);
+            return xml;
+        }
+
+        function copyAnnotatedSvgXml() {
+            const xml = buildAnnotatedSvgXml(webSvgAnnotatorState);
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(xml).catch(() => {});
+            }
+            showStudioToast("SVG XML Copied", `Copied annotated SVG XML (${xml.length.toLocaleString()} bytes).`);
+            return xml;
+        }
+
+        // 4. Offline Pre-Export Privacy & Secret Pre-Flight Scanner + Local Read-Aloud TTS
+        function isValidLuhn13(digits) {
+            const s = String(digits || "");
+            if (!/^\d{13}$/.test(s)) return false;
+            let sum = 0;
+            for (let i = 0; i < 13; i++) {
+                let d = s.charCodeAt(i) - 48;
+                // Double digits at odd 0-based indices (2nd, 4th, ..., 12th positions)
+                if (i % 2 === 1) {
+                    d *= 2;
+                    if (d > 9) d -= 9;
+                }
+                sum += d;
+            }
+            return sum % 10 === 0;
+        }
+
+        function isValidSouthAfricanId(digits) {
+            const s = String(digits || "");
+            if (!/^\d{13}$/.test(s)) return false;
+            const mm = parseInt(s.slice(2, 4), 10);
+            const dd = parseInt(s.slice(4, 6), 10);
+            const citizen = s.charAt(10);
+            if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return false;
+            if (citizen !== "0" && citizen !== "1") return false;
+            return isValidLuhn13(s);
+        }
+
+        function redactSensitiveValue(raw, category) {
+            const s = String(raw || "");
+            if (category === "sa_id_luhn") {
+                return `${s.slice(0, 4)}*******${s.slice(-2)}`;
+            }
+            if (category === "genomic_accession") {
+                if (s.length <= 6) return `${s.slice(0, 3)}***`;
+                return `${s.slice(0, 4)}****${s.slice(-2)}`;
+            }
+            if (category === "personal_path") {
+                return s
+                    .replace(/(\/(?:home|Users|spaces)\/)[^/\s"'<>`)]+/i, "$1[REDACTED]")
+                    .replace(/(C:\\Users\\)[^\\\s"'<>`)]+/i, "$1[REDACTED]");
+            }
+            if (category === "api_key_secret") {
+                if (s.includes("PRIVATE KEY")) return "[REDACTED-PRIVATE-KEY-HEADER]";
+                return `${s.slice(0, Math.min(4, s.length))}****[REDACTED]`;
+            }
+            return "[REDACTED]";
+        }
+
+        function scanTextForPrivacyAndSecrets(rawText) {
+            const text = String(rawText == null ? "" : rawText);
+            const lines = text.replace(/\r\n/g, "\n").split("\n");
+            const findings = [];
+            const countsByCategory = {
+                sa_id_luhn: 0,
+                genomic_accession: 0,
+                personal_path: 0,
+                api_key_secret: 0
+            };
+
+            const pemHeaderRx = new RegExp("-----" + "BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----", "g");
+            const rules = [
+                {
+                    category: "sa_id_luhn",
+                    severity: "CRITICAL",
+                    label: "South African 13-Digit ID (Luhn-Valid)",
+                    rx: /\b(\d{13})\b/g,
+                    validate: (m) => isValidSouthAfricanId(m)
+                },
+                {
+                    category: "genomic_accession",
+                    severity: "HIGH",
+                    label: "Clinical / EGA Accession (EGAF/EGAN/D3S)",
+                    rx: /\b(?:EGA[FNSD]\d{6,14}|D3S[-_]?\d{3,8})\b/g
+                },
+                {
+                    category: "personal_path",
+                    severity: "HIGH",
+                    label: "Personal Filesystem Path",
+                    rx: /(?:\/(?:home|Users|spaces)\/[A-Za-z0-9._-]+(?:\/[^\s"'<>`)]*)?|C:\\Users\\[A-Za-z0-9._-]+(?:\\[^\s"'<>`)]*)?)/g
+                },
+                {
+                    category: "api_key_secret",
+                    severity: "CRITICAL",
+                    label: "Leaked API Key / Token / Private Key",
+                    rx: /\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{14,})\b/g
+                },
+                {
+                    category: "api_key_secret",
+                    severity: "CRITICAL",
+                    label: "PEM Private Key Block",
+                    rx: pemHeaderRx
+                }
+            ];
+
+            const redactedLines = lines.map((lineText, idx) => {
+                let redLine = lineText;
+                rules.forEach((rule) => {
+                    rule.rx.lastIndex = 0;
+                    let match;
+                    const lineMatches = [];
+                    while ((match = rule.rx.exec(lineText)) !== null) {
+                        const rawVal = match[0];
+                        if (rule.validate && !rule.validate(rawVal)) continue;
+                        const masked = redactSensitiveValue(rawVal, rule.category);
+                        findings.push({
+                            line: idx + 1,
+                            category: rule.category,
+                            severity: rule.severity,
+                            label: rule.label,
+                            redacted: masked,
+                            matchLength: rawVal.length
+                        });
+                        countsByCategory[rule.category] += 1;
+                        lineMatches.push([rawVal, masked]);
+                    }
+                    lineMatches.forEach(([rawVal, masked]) => {
+                        redLine = redLine.split(rawVal).join(masked);
+                    });
+                });
+                return redLine;
+            });
+
+            return {
+                clean: findings.length === 0,
+                totalFindings: findings.length,
+                countsByCategory,
+                findings,
+                redactedText: redactedLines.join("\n")
+            };
+        }
+
+        let lastPrivacyScanReport = null;
+
+        function getPrivacyScanTargetText(scope) {
+            const mode = scope || (document.getElementById("priv-scan-scope") && document.getElementById("priv-scan-scope").value) || "active";
+            const mdEl = document.getElementById("live-markdown-input");
+            const lxEl = document.getElementById("live-latex-input");
+            const dxEl = document.getElementById("live-docx-input");
+            if (mode === "all") {
+                return [mdEl ? mdEl.value : "", lxEl ? lxEl.value : "", dxEl ? dxEl.value : ""].filter(Boolean).join("\n\n");
+            }
+            const active = getActiveStudioTabId();
+            if (active === "latex" && lxEl) return lxEl.value;
+            if (active === "docx" && dxEl) return dxEl.value;
+            return mdEl ? mdEl.value : "";
+        }
+
+        function runPrivacyPreflightScanUi(scopeOverride) {
+            const text = getPrivacyScanTargetText(scopeOverride);
+            const report = scanTextForPrivacyAndSecrets(text);
+            lastPrivacyScanReport = report;
+            const pill = document.getElementById("priv-summary-pill");
+            if (pill) {
+                pill.textContent = report.clean
+                    ? "✓ Pre-Flight PASS — 0 Findings"
+                    : `⚠ Pre-Flight BLOCKED — ${report.totalFindings} Finding(s) Detected`;
+                pill.className = `priv-summary-pill ${report.clean ? "clean" : "blocked"}`;
+            }
+            const cont = document.getElementById("priv-findings-container");
+            if (cont) {
+                if (report.clean) {
+                    cont.innerHTML = '<div style="padding:14px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--emerald); color:var(--emerald-text); font-size:0.84rem;">✓ Zero South African Luhn IDs, EGAF/EGAN/D3S accessions, personal filesystem paths, or API keys detected in the scanned document.</div>';
+                } else {
+                    const rows = report.findings.map((f) => {
+                        const sevCls = f.severity === "CRITICAL" ? "priv-sev-critical" : "priv-sev-high";
+                        return `<tr><td>L${f.line}</td><td>${escapeHtml(f.label)}</td><td><span class="priv-sev-badge ${sevCls}">${escapeHtml(f.severity)}</span></td><td><code>${escapeHtml(f.redacted)}</code></td></tr>`;
+                    }).join("");
+                    cont.innerHTML = `<table class="priv-findings-table"><thead><tr><th>Line</th><th>Category</th><th>Severity</th><th>Redacted Preview</th></tr></thead><tbody>${rows}</tbody></table>`;
+                }
+            }
+            return report;
+        }
+
+        function openPrivacyScannerModal(scopeOverride) {
+            const backdrop = document.getElementById("web-privacy-scanner-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.add("open");
+            return runPrivacyPreflightScanUi(scopeOverride);
+        }
+
+        function closePrivacyScannerModal() {
+            const backdrop = document.getElementById("web-privacy-scanner-backdrop");
+            if (backdrop && backdrop.classList) backdrop.classList.remove("open");
+        }
+
+        function copyRedactedDocumentText() {
+            const report = lastPrivacyScanReport || runPrivacyPreflightScanUi();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(report.redactedText).catch(() => {});
+            }
+            showStudioToast("Redacted Copy Ready", `Copied redacted text (${report.totalFindings} item(s) masked).`);
+            return report.redactedText;
+        }
+
+        // Local Offline Read-Aloud TTS (window.speechSynthesis with graceful unsupported notice)
+        let webTtsSpeaking = false;
+
+        function stripTextForSpeech(rawText) {
+            return String(rawText || "")
+                .replace(/<!--[\s\S]*?-->/g, " ")
+                .replace(/```[\s\S]*?```/g, " ")
+                .replace(/\\(?:begin|end)\{[^}]+\}/g, " ")
+                .replace(/\\[a-zA-Z]+\*?\{([^}]*)\}/g, "$1")
+                .replace(/[#*_`>|~]+/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+        }
+
+        function getActiveDocumentPlainText() {
+            const active = getActiveStudioTabId();
+            const map = {
+                editor: "live-markdown-input",
+                latex: "live-latex-input",
+                docx: "live-docx-input",
+                chapters: "scene-editor-text",
+                snowflake: "snow-step-input"
+            };
+            const el = document.getElementById(map[active] || "live-markdown-input");
+            return stripTextForSpeech(el ? el.value : "");
+        }
+
+        function updateReadAloudButtonUi(isSpeaking) {
+            webTtsSpeaking = Boolean(isSpeaking);
+            const btn = document.getElementById("btn-web-read-aloud");
+            if (btn) {
+                btn.textContent = webTtsSpeaking ? "⏹ Stop Reading" : "🔊 Read Aloud";
+                if (btn.classList) btn.classList.toggle("tts-speaking-active", webTtsSpeaking);
+            }
+        }
+
+        function stopWebReadAloud() {
+            if (typeof window !== "undefined" && window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+                try {
+                    window.speechSynthesis.cancel();
+                } catch (_) {}
+            }
+            updateReadAloudButtonUi(false);
+            setAutosaveStatus("● Read-Aloud TTS Stopped");
+            return { supported: Boolean(typeof window !== "undefined" && window.speechSynthesis), speaking: false };
+        }
+
+        function toggleWebReadAloud(textOverride) {
+            const hasSpeech = typeof window !== "undefined" &&
+                window.speechSynthesis &&
+                typeof window.speechSynthesis.speak === "function" &&
+                typeof window.SpeechSynthesisUtterance === "function";
+            if (!hasSpeech) {
+                const notice = "Offline Read-Aloud TTS (window.speechSynthesis) is not supported in this browser environment.";
+                updateReadAloudButtonUi(false);
+                setAutosaveStatus("● Read-Aloud TTS unsupported in this browser");
+                showStudioToast("Read-Aloud TTS Unavailable", notice);
+                return { supported: false, speaking: false, notice };
+            }
+            if (webTtsSpeaking) {
+                return stopWebReadAloud();
+            }
+            const cleanText = stripTextForSpeech(typeof textOverride === "string" ? textOverride : getActiveDocumentPlainText());
+            if (!cleanText) {
+                showStudioToast("Read-Aloud TTS", "No text in active document to read aloud.");
+                return { supported: true, speaking: false, chars: 0 };
+            }
+            try {
+                if (typeof window.speechSynthesis.cancel === "function") window.speechSynthesis.cancel();
+                const utt = new window.SpeechSynthesisUtterance(cleanText);
+                utt.rate = 1.0;
+                utt.onend = () => updateReadAloudButtonUi(false);
+                utt.onerror = () => updateReadAloudButtonUi(false);
+                updateReadAloudButtonUi(true);
+                window.speechSynthesis.speak(utt);
+                setAutosaveStatus(`● Reading Aloud (${cleanText.length} chars)`);
+                return { supported: true, speaking: true, chars: cleanText.length };
+            } catch (err) {
+                updateReadAloudButtonUi(false);
+                return { supported: false, speaking: false, notice: String(err && err.message || err) };
+            }
+        }
 
         // Init on load
         window.addEventListener("DOMContentLoaded", () => {
