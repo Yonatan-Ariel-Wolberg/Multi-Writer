@@ -13,6 +13,7 @@ Purpose:
     testable in both full GUI and headless CI environments.
 """
 
+import importlib
 from typing import Any, Dict, List, Optional, Tuple
 
 from multi_writer.ui.qt_compat import (
@@ -26,9 +27,34 @@ from multi_writer.ui.qt_compat import (
     pyqtSlot,
     QT_AVAILABLE,
     PYQT_AVAILABLE,
+    QT_BINDING,
     WEBENGINE_AVAILABLE,
     can_use_webengine,
 )
+
+
+def _load_qt_svg_symbols() -> Tuple[bool, Any, Any]:
+    """Opportunistically load QtSvg (QSvgWidget, QSvgRenderer) for the active Qt binding."""
+    if not QT_AVAILABLE or QT_BINDING not in ("PySide6", "PyQt6"):
+        return False, None, None
+    svg_widget = None
+    svg_renderer = None
+    try:
+        mod_svg = importlib.import_module(f"{QT_BINDING}.QtSvg")
+        svg_renderer = getattr(mod_svg, "QSvgRenderer", None)
+        svg_widget = getattr(mod_svg, "QSvgWidget", None)
+    except ImportError:
+        mod_svg = None
+    try:
+        mod_svg_w = importlib.import_module(f"{QT_BINDING}.QtSvgWidgets")
+        svg_widget = getattr(mod_svg_w, "QSvgWidget", svg_widget)
+    except ImportError:
+        mod_svg_w = None
+    available = bool(svg_widget is not None or svg_renderer is not None)
+    return available, svg_widget, svg_renderer
+
+
+QTSVG_AVAILABLE, _REAL_QSVGWIDGET, _REAL_QSVGRENDERER = _load_qt_svg_symbols()
 
 if QT_AVAILABLE:
     QMainWindow = QtWidgets.QMainWindow
@@ -60,7 +86,12 @@ if QT_AVAILABLE:
     QCheckBox = QtWidgets.QCheckBox
     QSpinBox = QtWidgets.QSpinBox
     QFormLayout = QtWidgets.QFormLayout
+    QProgressBar = getattr(QtWidgets, "QProgressBar", QtWidgets.QWidget)
+    QScrollArea = getattr(QtWidgets, "QScrollArea", QtWidgets.QWidget)
+    QSvgWidget = _REAL_QSVGWIDGET
+    QSvgRenderer = _REAL_QSVGRENDERER
     Qt = QtCore.Qt
+    QEvent = getattr(QtCore, "QEvent", None)
     QTimer = QtCore.QTimer
     QStandardPaths = QtCore.QStandardPaths
     QSettings = QtCore.QSettings
@@ -93,6 +124,7 @@ else:
             self._tooltip = ""
             self._enabled = True
             self._signals_blocked = False
+            self._event_filters: List[Any] = []
 
         def setObjectName(self, name: str):
             self._object_name = str(name)
@@ -179,6 +211,17 @@ else:
 
         def setFocus(self):
             pass
+
+        def installEventFilter(self, flt: Any):
+            if flt not in self._event_filters:
+                self._event_filters.append(flt)
+
+        def removeEventFilter(self, flt: Any):
+            if flt in self._event_filters:
+                self._event_filters.remove(flt)
+
+        def eventFilter(self, obj: Any, event: Any) -> bool:
+            return False
 
     class QWidget(_BaseHeadlessWidget):
         pass
@@ -510,6 +553,7 @@ else:
             self._text = ""
             self._placeholder = ""
             self.textChanged = _DummySignal()
+            self.returnPressed = _DummySignal()
 
         def setText(self, text: str):
             self._text = str(text)
@@ -670,6 +714,10 @@ else:
         def exec(self):
             return 0
 
+        def shutdown(self, timeout_ms: int = 2000):
+            self._shutdown_called = True
+            self._shutdown_timeout_ms = int(timeout_ms)
+
     class QPlainTextEdit(_BaseHeadlessWidget):
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
@@ -803,6 +851,7 @@ else:
             self._row = -1
             self.itemClicked = _DummySignal()
             self.itemDoubleClicked = _DummySignal()
+            self.itemActivated = _DummySignal()
 
         def clear(self):
             self._items.clear()
@@ -821,14 +870,98 @@ else:
                 return self._items[row]
             return None
 
+        def currentRow(self) -> int:
+            return self._row
+
         def setCurrentRow(self, row: int):
             if 0 <= row < len(self._items):
-                self._row = row
+                self._row = int(row)
+            elif row < 0:
+                self._row = -1
 
         def currentItem(self) -> Optional[QListWidgetItem]:
             if 0 <= self._row < len(self._items):
                 return self._items[self._row]
             return None
+
+    class QProgressBar(_BaseHeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._min = 0
+            self._max = 100
+            self._val = 0
+
+        def setRange(self, lo: int, hi: int):
+            self._min = int(lo)
+            self._max = int(hi)
+
+        def setValue(self, val: int):
+            self._val = int(val)
+
+        def value(self) -> int:
+            return self._val
+
+        def setTextVisible(self, *a):
+            pass
+
+    class QScrollArea(_BaseHeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._widget = None
+            self._resizable = True
+
+        def setWidgetResizable(self, val: bool):
+            self._resizable = bool(val)
+
+        def setWidget(self, w: Any):
+            self._widget = w
+
+        def widget(self) -> Any:
+            return self._widget
+
+        def setFrameShape(self, *a):
+            pass
+
+    class QSvgWidget(_BaseHeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._svg_data: bytes = b""
+
+        def load(self, data: Any):
+            if isinstance(data, str):
+                self._svg_data = data.encode("utf-8")
+            elif isinstance(data, (bytes, bytearray)):
+                self._svg_data = bytes(data)
+            else:
+                self._svg_data = bytes(str(data), "utf-8")
+
+        def svg_data(self) -> bytes:
+            return self._svg_data
+
+    class QSvgRenderer:
+        def __init__(self, data: Any = None, *a, **k):
+            self._svg_data: bytes = b""
+            if data is not None:
+                self.load(data)
+
+        def load(self, data: Any) -> bool:
+            if isinstance(data, str):
+                self._svg_data = data.encode("utf-8")
+            elif isinstance(data, (bytes, bytearray)):
+                self._svg_data = bytes(data)
+            else:
+                self._svg_data = bytes(str(data), "utf-8")
+            return b"<svg" in self._svg_data.lower()
+
+        def isValid(self) -> bool:
+            return b"<svg" in self._svg_data.lower()
+
+        def render(self, *a, **k):
+            pass
+
+    class QEvent:
+        class Type:
+            KeyPress = 6
 
     class QCheckBox(_BaseHeadlessWidget):
         def __init__(self, text: str = "", *a, **k):
@@ -923,6 +1056,13 @@ else:
 
         class ItemDataRole:
             UserRole = 256
+
+        class Key:
+            Key_Up = 0x01000013
+            Key_Down = 0x01000015
+            Key_Return = 0x01000004
+            Key_Enter = 0x01000005
+            Key_Escape = 0x01000000
 
     class QSizePolicy:
         class Policy:
@@ -1026,6 +1166,10 @@ else:
                 "send_to_latex",
                 "send_to_markdown",
                 "insert_citation_to_editor",
+                "insert_note_to_research",
+                "bookmark_activated",
+                "comment_added",
+                "request_add_comment",
                 "data_modified",
                 "review_requested",
                 "citation_selected",
@@ -1133,3 +1277,7 @@ else:
 
         def exec(self):
             return 0
+
+        def shutdown(self, timeout_ms: int = 2000):
+            self._shutdown_called = True
+            self._shutdown_timeout_ms = int(timeout_ms)

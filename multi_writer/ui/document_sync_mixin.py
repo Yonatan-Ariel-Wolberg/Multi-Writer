@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import CrashRecoveryJournal
 from ..export.exporter import ManuscriptExporter
-from .headless_qt import QMessageBox
+from .headless_qt import PYQT_AVAILABLE, QDesktopServices, QMessageBox, QUrl
 from .studio_dialogs import DualSplitEditorPane
 from .theme import get_theme_tokens
 
@@ -657,6 +657,7 @@ class DocumentSyncMixin:
         if self.project:
             self._populate_planning_views(force=True)
             self._refresh_scrivenings()
+            self._refresh_diff_sources()
             self.setWindowTitle(f"Multi-Writer — {self.project.title}")
         self._refresh_assistant_project_index()
 
@@ -1089,3 +1090,305 @@ class DocumentSyncMixin:
                 archive_path = journal.archive_drafts()
                 _logger.info("Archived declined crash-recovery drafts to %s", archive_path)
                 journal.clear_all(committed=True)
+
+    # ------------------------------------------------------------------
+    # Unified Dirty Flush, Dialog Theming & Cross-Widget Signal Handlers
+    # ------------------------------------------------------------------
+
+    def _flush_chars_tab_if_dirty(self) -> bool:
+        """Persist any unsaved Character / World-Building Bible edits cleanly."""
+        chars_tab = getattr(self, "chars_tab", None)
+        if chars_tab is None:
+            return False
+        has_real_save_if_dirty = (
+            "save_current_if_dirty" in getattr(chars_tab, "__dict__", {})
+            or any("save_current_if_dirty" in cls.__dict__ for cls in type(chars_tab).__mro__)
+        )
+        if has_real_save_if_dirty and callable(getattr(chars_tab, "save_current_if_dirty", None)):
+            try:
+                return bool(chars_tab.save_current_if_dirty())
+            except Exception as exc:
+                log_suppressed(_logger, "chars_tab.save_current_if_dirty() failed", exc)
+        if self._is_flag_true(chars_tab, "_dirty_form") and hasattr(chars_tab, "_save_sheet"):
+            try:
+                chars_tab._save_sheet(show_popup=False, reload_list=False)
+                return True
+            except TypeError:
+                chars_tab._save_sheet()
+                return True
+            except Exception as exc:
+                log_suppressed(_logger, "chars_tab._save_sheet() failed", exc)
+        return False
+
+    def _flush_all_dirty_editors(self) -> List[str]:
+        """Flush Scrivenings, Character Bible, Split Editor, and active debounced writes."""
+        scriv_modified_ids: List[str] = []
+        scriv = getattr(self, "scrivenings_tab", None)
+        if scriv is not None and self._is_flag_true(scriv, "_is_dirty"):
+            scriv_modified_ids = self._save_dirty_scrivenings(scriv)
+        self._flush_pending_split_doc_write()
+        self._flush_pending_doc_write()
+        self._flush_chars_tab_if_dirty()
+        return scriv_modified_ids
+
+    def _refresh_diff_sources(self) -> None:
+        """Refresh Diff Viewer document/snapshot selectors after Binder or snapshot updates."""
+        diff_tab = getattr(self, "diff_tab", None)
+        if diff_tab is not None and hasattr(diff_tab, "refresh_sources"):
+            try:
+                diff_tab.refresh_sources()
+            except Exception as exc:
+                log_suppressed(_logger, "Failed refreshing diff_tab sources", exc)
+
+    def _apply_dialog_theme(self, dlg: Any) -> None:
+        """Apply Light / Dark / Book Sepia tokens cleanly to any modal dialog (including external ones)."""
+        if dlg is None:
+            return
+        mode = getattr(self, "theme_mode", "light")
+        is_dark = bool(getattr(self, "is_dark_theme", False))
+        applied_with_mode = False
+        if hasattr(dlg, "apply_theme"):
+            try:
+                dlg.apply_theme(is_dark, mode=mode)
+                applied_with_mode = True
+            except TypeError:
+                dlg.apply_theme(is_dark)
+        if (not applied_with_mode or mode == "sepia") and hasattr(dlg, "setStyleSheet"):
+            t = get_theme_tokens(is_dark, mode=mode)
+            dlg.setStyleSheet(
+                f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+                f"QLabel {{ color: {t['text']}; background: transparent; }}"
+                f"QLineEdit, QListWidget, QPlainTextEdit, QComboBox {{ "
+                f"background-color: {t['input_bg']}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+                f"QRadioButton, QCheckBox {{ color: {t['text']}; }}"
+            )
+
+    def _on_docx_send_to_latex(self, text: str) -> None:
+        """Route Word (DOCX) Studio 'Send to LaTeX' cleanly through the 5-way sync hub."""
+        self._transfer_to_latex(text or "")
+
+    def _on_docx_send_to_markdown(self, text: str) -> None:
+        """Route Word (DOCX) Studio 'Send to Markdown' cleanly into Markdown Editor + 5-way sync."""
+        raw = str(text or "")
+        if self._is_latex_document(raw):
+            self._transfer_to_markdown(raw)
+            return
+        if self.active_doc_id:
+            self._doc_editor_modes[self.active_doc_id] = "markdown"
+        self.editor_tab.set_text(raw)
+        if self.active_doc_id:
+            self.sync_all_document_views(source="markdown", text=raw, doc_id=self.active_doc_id, force=True)
+        self._mark_modified()
+        self.set_workspace("write", target_widget=self.editor_tab)
+        if hasattr(self, "status_lbl") and self.status_lbl is not None:
+            t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
+            self.status_lbl.setText("● Synced from Word to Markdown")
+            if hasattr(self.status_lbl, "setStyleSheet"):
+                self.status_lbl.setStyleSheet(f"color: {t['accent_hover']}; font-weight: 600; padding: 0 10px;")
+
+    def _on_planning_order_changed(self, parent_id: str = "", _new_order: Any = None) -> None:
+        """Refresh Binder, Corkboard, Outliner, Scrivenings & Diff sources after card/row reorder."""
+        if not self.project:
+            return
+        target_folder = parent_id or self._planning_folder_id or self._get_default_manuscript_folder_id()
+        self.binder.load_project(self.project)
+        self._populate_planning_views(folder_id=target_folder, force=True)
+        self._refresh_scrivenings(folder_id=target_folder)
+        self._refresh_diff_sources()
+        self._update_breadcrumb()
+        self._refresh_assistant_project_index()
+
+    def _on_external_binder_changed(self, *_args) -> None:
+        """Refresh Binder, planning views, Scrivenings & Diff sources after Characters/Plottr edits."""
+        if not self.project:
+            return
+        self.binder.load_project(self.project)
+        self._populate_planning_views(force=True)
+        self._refresh_scrivenings()
+        self._refresh_diff_sources()
+        self._update_breadcrumb()
+        self._refresh_assistant_project_index()
+
+    def _on_insert_note_to_research(self, note_markdown: str) -> Optional[str]:
+        """Create a Research note document in the Binder from Reference Library PDF/audit notes."""
+        body = str(note_markdown or "").strip()
+        if not self.project or not body:
+            return None
+        research_folder_id: Optional[str] = None
+        for rid in getattr(self.project, "root_item_ids", []):
+            cand = self.project.items.get(rid)
+            if cand and cand.type == "folder" and (cand.title or "").strip().lower() == "research":
+                research_folder_id = rid
+                break
+        if research_folder_id is None:
+            for iid, cand in self.project.items.items():
+                if cand.type == "folder" and (cand.title or "").strip().lower() == "research":
+                    if not (hasattr(self.project, "is_in_trash") and self.project.is_in_trash(iid)):
+                        research_folder_id = iid
+                        break
+        if research_folder_id is None:
+            folder = self.project.add_item("Research", item_type="folder", parent_id=None)
+            research_folder_id = folder.id
+
+        first_line = next((ln.strip() for ln in body.splitlines() if ln.strip()), "Reference Note")
+        note_title = first_line.lstrip("#").strip()[:64] or "Reference Research Note"
+        note_doc = self.project.add_item(note_title, item_type="text", parent_id=research_folder_id)
+        self._save_project_text(note_doc.id, body)
+        self.project.save()
+        self.binder.load_project(self.project)
+        self._refresh_diff_sources()
+        self._update_breadcrumb()
+        self._refresh_assistant_project_index()
+        if hasattr(self, "status_lbl") and self.status_lbl is not None:
+            t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
+            self.status_lbl.setText(f"● Added Research Note: {note_title}")
+            if hasattr(self.status_lbl, "setStyleSheet"):
+                self.status_lbl.setStyleSheet(f"color: {t['success']}; font-weight: 600; padding: 0 10px;")
+        return note_doc.id
+
+    def _on_inspector_bookmark_activated(self, target: str) -> bool:
+        """Open a bookmarked Binder item, jump to item:line, or open a URL (respecting air-gap lock)."""
+        clean = str(target or "").strip()
+        if not clean:
+            return False
+        if clean.lower().startswith(("http://", "https://")):
+            if getattr(self, "strict_airgap_enabled", True):
+                QMessageBox.information(
+                    self,
+                    "Air-Gap Lock Active",
+                    f"External bookmark blocked while Strict Air-Gap Lock is enabled:\n{clean}",
+                )
+                return False
+            if PYQT_AVAILABLE:
+                QDesktopServices.openUrl(QUrl(clean))
+            return True
+
+        if not self.project:
+            return False
+
+        # Support optional "<item_id>:<line_no>" bookmark syntax
+        if ":" in clean:
+            maybe_id, maybe_line = clean.rsplit(":", 1)
+            if maybe_id in self.project.items and maybe_line.isdigit():
+                self._jump_to_search_hit(maybe_id, int(maybe_line))
+                return True
+
+        if clean in self.project.items:
+            item = self.project.items[clean]
+            if item.type == "folder":
+                self._on_binder_folder_selected(clean)
+            else:
+                self._open_document_by_id(clean)
+            return True
+
+        # Fallback: case-insensitive Binder item title match
+        low = clean.lower()
+        for iid, item in self.project.items.items():
+            if (item.title or "").strip().lower() == low:
+                if item.type == "folder":
+                    self._on_binder_folder_selected(iid)
+                else:
+                    self._open_document_by_id(iid)
+                return True
+        return False
+
+    def _refresh_open_review_dialogs(self) -> None:
+        alive: List[Any] = []
+        for dlg in list(getattr(self, "_open_v130_dialogs", [])):
+            if dlg is None:
+                continue
+            try:
+                if hasattr(dlg, "refresh_lists"):
+                    dlg.refresh_lists()
+                alive.append(dlg)
+            except RuntimeError as exc:
+                log_suppressed(_logger, "Dropped closed ReviewCommentsDialog from tracker", exc)
+        self._open_v130_dialogs = alive
+
+    def _on_editor_comment_added(self, comment: Any = None) -> None:
+        """Refresh Inspector and any open Review Comments dialog after an inline margin comment is added."""
+        self._last_added_comment = comment
+        if self.project and self.active_doc_id and hasattr(self, "inspector") and self.inspector is not None:
+            if hasattr(self.inspector, "load_item"):
+                self.inspector.load_item(self.project, self.active_doc_id)
+        self._refresh_open_review_dialogs()
+        self._mark_modified()
+
+    def _on_editor_request_add_comment(self, quote: str = "", line_no: int = 1) -> None:
+        """Track inline comment anchor requests and sync open Review Comments dialogs without hijacking."""
+        self._last_comment_request = (str(quote or ""), max(1, int(line_no or 1)))
+        for dlg in list(getattr(self, "_open_v130_dialogs", [])):
+            try:
+                if hasattr(dlg, "txt_comment_quote") and quote:
+                    dlg.txt_comment_quote.setText(str(quote))
+                if hasattr(dlg, "refresh_lists"):
+                    dlg.refresh_lists()
+            except RuntimeError as exc:
+                log_suppressed(_logger, "Skipped closed ReviewCommentsDialog on comment request", exc)
+
+    def _on_binder_collection_signal(self, rule: str) -> None:
+        """Propagate Binder collection filter changes to Corkboard and Outliner planning views."""
+        clean = str(rule or "all").strip() or "all"
+        self._active_collection_rule = clean
+        low = clean.lower()
+        corkboard = getattr(self, "corkboard", None)
+        if corkboard is not None and hasattr(corkboard, "set_filters"):
+            if low == "all":
+                corkboard.set_filters(status="All Statuses", label="All Labels")
+            elif low.startswith("status:"):
+                corkboard.set_filters(status=clean.split(":", 1)[1].strip(), label="All Labels")
+            elif low.startswith("label:"):
+                corkboard.set_filters(status="All Statuses", label=clean.split(":", 1)[1].strip())
+        outliner = getattr(self, "outliner", None)
+        if outliner is not None and hasattr(outliner, "set_filters"):
+            if low == "all":
+                outliner.set_filters(status="All Statuses", label="All Labels")
+            elif low.startswith("status:"):
+                outliner.set_filters(status=clean.split(":", 1)[1].strip(), label="All Labels")
+            elif low.startswith("label:"):
+                outliner.set_filters(status="All Statuses", label=clean.split(":", 1)[1].strip())
+
+    def _insert_plot_to_active_editor(self, md_snippet: str, latex_snippet: str) -> str:
+        """
+        Unified single-shot Data Studio plot insertion handler.
+        Inserts the LaTeX snippet when the active write editor is LaTeX, or the Markdown
+        snippet when the active write editor is Markdown / Word / Scrivenings — NEVER
+        duplicating insertions and NEVER hijacking the user's currently active tab!
+        """
+        curr = self.tabs.currentWidget() if hasattr(self, "tabs") and hasattr(self.tabs, "currentWidget") else None
+        last_write = getattr(self, "_workspace_last_tab", {}).get("write")
+        doc_mode = self._get_doc_editor_mode(self.active_doc_id)
+
+        use_latex = (
+            curr is getattr(self, "latex_editor_tab", None)
+            or (
+                curr not in (
+                    getattr(self, "editor_tab", None),
+                    getattr(self, "docx_tab", None),
+                    getattr(self, "scrivenings_tab", None),
+                )
+                and (last_write is getattr(self, "latex_editor_tab", None) or doc_mode == "latex")
+            )
+        )
+
+        if use_latex and getattr(self, "latex_editor_tab", None) is not None:
+            snippet = str(latex_snippet or md_snippet or "")
+            if snippet:
+                self.latex_editor_tab.insert_text_at_cursor(snippet)
+                self._on_latex_text_changed()
+            return "latex"
+
+        snippet = str(md_snippet or latex_snippet or "")
+        if curr is getattr(self, "docx_tab", None) and self._has_external_docx_filepath(self.docx_tab):
+            if snippet:
+                if hasattr(self.docx_tab, "editor") and hasattr(self.docx_tab.editor, "textCursor"):
+                    self.docx_tab.editor.textCursor().insertText(snippet)
+                elif hasattr(self.docx_tab, "insert_text_at_cursor"):
+                    self.docx_tab.insert_text_at_cursor(snippet)
+            return "docx"
+
+        if getattr(self, "editor_tab", None) is not None and snippet:
+            self.editor_tab.insert_text_at_cursor(snippet)
+            self._on_editor_text_changed()
+        return "markdown"

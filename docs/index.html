@@ -6,17 +6,16 @@
     <title>Multi-Writer — The Ultimate Offline Academic & Creative Writing Studio</title>
     <meta name="description" content="100% Offline writing studio uniting Overleaf (LaTeX/Markdown), Scrivener (Binder & Corkboard), Microsoft Word (DOCX), Zotero/Mendeley (BibTeX), and Plottr (Timeline Matrix).">
     <link id="dynamic-favicon" rel="icon" type="image/png" href="icon.png">
-    <link rel="apple-touch-icon" href="assets/icon-192.png">
+    <link rel="apple-touch-icon" href="icon.png">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#f3f2ee">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Multi-Writer">
-    <!-- KaTeX Mathematical Typography CDN -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <!-- Optional SRI-Pinned KaTeX 0.16.9 Typography (Gracefully falls back to built-in offline Unicode/HTML math engine when air-gapped) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" integrity="sha384-n8MVd4RsNIU0tAv4ct0nTaAbDJwPJzDEaqSD1odI+WdtXRGWt2kTvGFasHpSy3SV" crossorigin="anonymous" referrerpolicy="no-referrer">
+    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js" integrity="sha384-XjKyOOlGwcjNTAIQHIpgOno0Hl1YQqzUOEleOLALmuqehneUG+vnGctmUb0ZY0l8" crossorigin="anonymous" referrerpolicy="no-referrer" onload="if (typeof updateLivePreview === 'function') { updateLivePreview(); } if (typeof updateLiveLatexPreview === 'function') { updateLiveLatexPreview(); }"></script>
     
     <style>
         /* Warm Paper Light (Default — matches Multi-Writer Desktop Warm Paper palette) */
@@ -47,6 +46,7 @@
             --emerald-text: #166544;
             --amber: #b57415;
             --rose: #c23b3b;
+            --purple: #6d4c9f;
             --shadow-soft: 0 10px 28px rgba(35, 38, 44, 0.08);
             --shadow-studio: 0 20px 50px rgba(35, 38, 44, 0.11);
             --hero-grad: linear-gradient(135deg, #1b2432 25%, #2b64a8 100%);
@@ -84,6 +84,7 @@
             --emerald-text: #9be8c8;
             --amber: #e5a93c;
             --rose: #e36464;
+            --purple: #a78bfa;
             --shadow-soft: 0 12px 32px rgba(0, 0, 0, 0.35);
             --shadow-studio: 0 24px 60px rgba(0, 0, 0, 0.55);
             --hero-grad: linear-gradient(135deg, #f3f6fb 40%, #8d97aa 100%);
@@ -118,6 +119,7 @@
             --emerald-text: #1f5c3c;
             --amber: #a66712;
             --rose: #b33a33;
+            --purple: #784b84;
             --shadow-soft: 0 10px 28px rgba(47, 37, 27, 0.08);
             --shadow-studio: 0 20px 50px rgba(47, 37, 27, 0.13);
             --hero-grad: linear-gradient(135deg, #2f251b 30%, #994c24 100%);
@@ -1406,8 +1408,48 @@
             font-weight: 700;
             text-transform: uppercase;
         }
+        .badge-todo { background: var(--primary-soft); color: var(--primary); }
         .badge-draft { background: rgba(181, 116, 21, 0.14); color: var(--amber); }
         .badge-final { background: var(--emerald-soft); color: var(--emerald); }
+
+        /* Built-in Offline Unicode/HTML Math Typography Fallback */
+        .math-offline-unicode {
+            font-family: "STIX Two Math", "Cambria Math", Georgia, "Times New Roman", serif;
+            font-style: italic;
+            letter-spacing: 0.01em;
+            color: var(--text-strong);
+        }
+        .math-offline-unicode.math-display-offline {
+            display: inline-block;
+            font-size: 1.12em;
+            line-height: 1.5;
+        }
+        .math-offline-unicode .math-roman {
+            font-style: normal;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            font-size: 0.92em;
+        }
+        .math-offline-unicode .math-frac {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: center;
+            vertical-align: middle;
+            margin: 0 0.18em;
+            font-size: 0.88em;
+            line-height: 1.15;
+        }
+        .math-offline-unicode .math-num {
+            border-bottom: 1px solid currentColor;
+            padding: 0 0.22em 0.08em;
+        }
+        .math-offline-unicode .math-den {
+            padding: 0.08em 0.22em 0;
+        }
+        .math-offline-unicode .math-sqrt {
+            border-top: 1px solid currentColor;
+            padding: 0 0.14em;
+            margin-left: 0.04em;
+        }
 
         .cork-title {
             font-size: 1.1rem;
@@ -1812,6 +1854,7 @@
             font-weight: 700;
         }
         .status-pass { background: var(--emerald-soft); color: var(--emerald); }
+        .status-fail { background: rgba(194, 59, 59, 0.14); color: var(--rose); }
         .status-running { background: var(--primary-soft); color: var(--primary-light); }
         .status-pending { background: var(--bg-surface-alt); color: var(--text-muted); }
 
@@ -2080,7 +2123,7 @@
     <section class="hero container">
         <div class="hero-badge">
             <span class="pulse-dot"></span>
-            100% Offline • Zero Tracking • Air-Gapped Privacy
+            100% Offline Desktop • Zero Tracking • Offline-Ready Web PWA
         </div>
         <h1>The All-in-One Offline Studio for Serious<br>Academic & Creative Authors</h1>
         <p>
@@ -2165,7 +2208,7 @@
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk">💾 Save File</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON">📦 Save Project (.json)</button>
-                    <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts to defaults" aria-label="Reset drafts to defaults">↺ Reset Drafts</button>
+                    <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults">↺ Reset Demo</button>
                 </div>
             </div>
 
@@ -2420,6 +2463,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(245,158,11,0.2); border:1px solid rgba(245,158,11,0.4);" onclick="runMailMergeDemo()">⚡ Mail Merge Batch</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(16,185,129,0.2); border:1px solid rgba(16,185,129,0.4);" onclick="inspectReadabilityScores()">📖 Readability Inspector</button>
+                        <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary);" onclick="exportWordDocxToDisk()">⬇ Export Word (.docx)</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4);" onclick="sendDocxToMarkdown()">📝 Send to Markdown</button>
                         <span id="docx-stats" style="font-size:0.8rem; color:var(--text-muted); margin-left:auto;">Words: 245 • Chars: 1,620 • Pages: ~1.0 pages (Word standard)</span>
                     </div>
@@ -2443,7 +2487,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
 | Metric | Target | Status | Verification |
 | :--- | :--- | :--- | :--- |
 | Encryption | AES-256-GCM | Verified | Pass |
-| Zero CDN Leaks | 0 Requests | Verified | Air-Gapped |
+| Desktop Network | 0 Outbound Requests | Verified | Air-Gapped |
 | Word Page Output | ~250 w/page | Active | Automated |
 
 ---pagebreak---
@@ -2497,7 +2541,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
                         <div class="spreadsheet-box">
                             <div class="formula-bar-container">
                                 <span style="font-weight:700; color:var(--primary); font-family:Consolas, monospace;">fx</span>
-                                <input type="text" id="formula-bar-input" class="formula-input" value="=SUM(C1:C5)" placeholder="Enter spreadsheet formula e.g. =SUM(C1:C5) or =A1*2 + B1">
+                                <input type="text" id="formula-bar-input" class="formula-input" value="=SUM(C1:C5)" placeholder="Enter formula e.g. =SUM(B2:B4), =AVG(B1:B4), or =B2*2+C2" onkeydown="if (event.key === 'Enter') { event.preventDefault(); evaluateFormula(); }">
                                 <button class="copy-btn" style="padding:3px 8px; font-size:0.75rem;" onclick="evaluateFormula()">Evaluate</button>
                                 <span id="formula-result-pill" style="font-size:0.78rem; color:var(--emerald); font-weight:700; margin-left:4px;">= $3,750,000</span>
                             </div>
@@ -2554,9 +2598,9 @@ This document outlines the operational deployment of our air-gapped quantum tele
                 <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:10px;">Click any card title or synopsis to edit inline; click a status badge to cycle <strong>To Do → Draft → Polished</strong>.</div>
                 <div class="corkboard-grid">
                     <div class="cork-card" data-card-id="1">
-                        <span class="cork-badge badge-final" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" title="Click to cycle status">Polished</span>
-                        <h4 class="cork-title" contenteditable="true" spellcheck="true">1. The Geneva Anomaly</h4>
-                        <p class="cork-synopsis" contenteditable="true" spellcheck="true">Dr. Thorne measures an unprecedented temporal dilation spike inside the containment reactor.</p>
+                        <span class="cork-badge badge-final" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" onkeydown="handleKeyActivate(event, () => cycleCorkCardStatus(this))" title="Click to cycle status">Polished</span>
+                        <h4 class="cork-title" contenteditable="true" spellcheck="true" oninput="saveCorkboardState()" onblur="saveCorkboardState()">1. The Geneva Anomaly</h4>
+                        <p class="cork-synopsis" contenteditable="true" spellcheck="true" oninput="saveCorkboardState()" onblur="saveCorkboardState()">Dr. Thorne measures an unprecedented temporal dilation spike inside the containment reactor.</p>
                         <div class="cork-footer">
                             <span>POV: Thorne</span>
                             <span>3,420 words</span>
@@ -2564,9 +2608,9 @@ This document outlines the operational deployment of our air-gapped quantum tele
                     </div>
 
                     <div class="cork-card" data-card-id="2">
-                        <span class="cork-badge badge-draft" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" title="Click to cycle status">Draft</span>
-                        <h4 class="cork-title" contenteditable="true" spellcheck="true">2. Blackout Protocol</h4>
-                        <p class="cork-synopsis" contenteditable="true" spellcheck="true">All network relays disconnect automatically. The team realizes they are completely isolated.</p>
+                        <span class="cork-badge badge-draft" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" onkeydown="handleKeyActivate(event, () => cycleCorkCardStatus(this))" title="Click to cycle status">Draft</span>
+                        <h4 class="cork-title" contenteditable="true" spellcheck="true" oninput="saveCorkboardState()" onblur="saveCorkboardState()">2. Blackout Protocol</h4>
+                        <p class="cork-synopsis" contenteditable="true" spellcheck="true" oninput="saveCorkboardState()" onblur="saveCorkboardState()">All network relays disconnect automatically. The team realizes they are completely isolated.</p>
                         <div class="cork-footer">
                             <span>POV: Evelyn</span>
                             <span>2,150 words</span>
@@ -2574,9 +2618,9 @@ This document outlines the operational deployment of our air-gapped quantum tele
                     </div>
 
                     <div class="cork-card" data-card-id="3">
-                        <span class="cork-badge badge-final" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" title="Click to cycle status">Polished</span>
-                        <h4 class="cork-title" contenteditable="true" spellcheck="true">3. Convergence</h4>
-                        <p class="cork-synopsis" contenteditable="true" spellcheck="true">The mathematical proof demonstrates that the anomaly is self-stabilizing across dimensions.</p>
+                        <span class="cork-badge badge-final" role="button" tabindex="0" onclick="cycleCorkCardStatus(this)" onkeydown="handleKeyActivate(event, () => cycleCorkCardStatus(this))" title="Click to cycle status">Polished</span>
+                        <h4 class="cork-title" contenteditable="true" spellcheck="true" oninput="saveCorkboardState()" onblur="saveCorkboardState()">3. Convergence</h4>
+                        <p class="cork-synopsis" contenteditable="true" spellcheck="true" oninput="saveCorkboardState()" onblur="saveCorkboardState()">The mathematical proof demonstrates that the anomaly is self-stabilizing across dimensions.</p>
                         <div class="cork-footer">
                             <span>POV: Thorne</span>
                             <span>4,810 words</span>
@@ -3013,7 +3057,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 <div style="background:var(--bg-canvas); border:1px solid var(--border); border-radius:10px; overflow:hidden;">
                     <div style="background:var(--bg-surface); padding:10px 14px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                         <span style="font-weight:700; color:var(--text-strong); font-size:0.88rem;">Auto-Version Snapshot Comparison (SHA-256 Deduplicated)</span>
-                        <span style="font-size:0.76rem; color:var(--emerald); font-weight:600;">Author: Yonatan Wolberg · 0 unverified edits</span>
+                        <span id="diff-author-meta" style="font-size:0.76rem; color:var(--emerald); font-weight:600;">Author: Author (You) · 0 unverified edits</span>
                     </div>
                     <div style="padding:14px; display:flex; flex-direction:column; gap:4px;">
                         <div class="diff-line-ctx">  # The Quantum Horizon</div>
@@ -3112,8 +3156,8 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
     <!-- In-Browser Universal Command Palette Overlay (Ctrl+K) -->
     <div class="web-cmd-backdrop" id="web-cmd-palette-backdrop" role="dialog" aria-modal="true" aria-label="Command Palette" onclick="if (event.target === this) closeWebCommandPalette();">
         <div class="web-cmd-modal">
-            <input type="text" id="web-cmd-input" class="web-cmd-input" placeholder="Type a command, workspace, theme, or chapter... (Esc to close)" oninput="renderWebCommandPalette(this.value)" onkeydown="handleWebCommandKey(event)">
-            <div class="web-cmd-list" id="web-cmd-list"></div>
+            <input type="text" id="web-cmd-input" class="web-cmd-input" placeholder="Type a command, workspace, theme, or chapter... (↑↓ navigate, Enter run, Esc close)" oninput="renderWebCommandPalette(this.value)" onkeydown="handleWebCommandKey(event)">
+            <div class="web-cmd-list" id="web-cmd-list" role="listbox" aria-label="Command results"></div>
         </div>
     </div>
 
@@ -3217,7 +3261,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     <span class="test-status-badge status-pending" id="badge-19">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-20">
-                    <span>test_airgap_purge_and_offline_mermaid (Zero external CDN calls, local bundled assets)</span>
+                    <span>test_airgap_purge_and_offline_mermaid (Offline PWA, SRI-pinned optional KaTeX &amp; built-in offline math fallback)</span>
                     <span class="test-status-badge status-pending" id="badge-20">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-21">
@@ -3293,7 +3337,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             <div class="download-card">
                 <div class="card-icon">🍎</div>
                 <h3 class="card-title">macOS</h3>
-                <p class="card-desc">macOS 11+ (Desktop .app)<br>Standalone Application bundle (.app, LGPLv3 PySide6) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
+                <p class="card-desc">macOS 13+ (Ventura, Desktop .app)<br>Standalone Application bundle (.app, LGPLv3 PySide6) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS.zip" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Download for macOS (.zip)
                 </a>
@@ -3605,12 +3649,141 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             docx: "mw_playground_docx_v1",
             scene: "mw_playground_scene_v1",
             snowflake: "mw_playground_snowflake_v1",
+            snowflakeSteps: "mw_playground_snowflake_steps_v1",
+            snowflakeActiveStep: "mw_playground_snowflake_active_step_v1",
+            corkboard: "mw_playground_corkboard_v1",
+            binderDocs: "mw_playground_binder_docs_v1",
+            activeBinderDoc: "mw_playground_active_binder_doc_v1",
+            authorName: "mw_web_author_name_v1",
             datastudio: "mw_playground_datastudio_v1",
             activeTab: "mw_playground_active_tab_v1"
         };
 
         const PLAYGROUND_DEFAULTS = {};
         const localFileHandles = {};
+        let activeBinderDocKey = "ch1";
+        let binderDocState = {};
+        let snowflakeUserTexts = {};
+        let playgroundHydrated = false;
+
+        function getActiveAuthorName() {
+            const stored = safeStorageGet(PLAYGROUND_STORAGE_KEYS.authorName);
+            const clean = stored ? String(stored).trim() : "";
+            return clean || "Author (You)";
+        }
+
+        function updateDiffAuthorDisplay() {
+            const el = document.getElementById("diff-author-meta");
+            if (el) {
+                el.textContent = `Author: ${getActiveAuthorName()} · 0 unverified edits`;
+            }
+        }
+
+        function setActiveAuthorName(name) {
+            const clean = String(name || "").trim();
+            if (clean) {
+                safeStorageSet(PLAYGROUND_STORAGE_KEYS.authorName, clean);
+            } else {
+                safeStorageRemove(PLAYGROUND_STORAGE_KEYS.authorName);
+            }
+            updateDiffAuthorDisplay();
+            return getActiveAuthorName();
+        }
+
+        const CORKBOARD_STATUS_ORDER = [
+            { text: "To Do", cls: "cork-badge badge-todo" },
+            { text: "Draft", cls: "cork-badge badge-draft" },
+            { text: "Polished", cls: "cork-badge badge-final" }
+        ];
+
+        function getCorkboardCardElements() {
+            if (typeof document.querySelectorAll !== "function") return [];
+            let cards = Array.from(document.querySelectorAll("#tab-corkboard .cork-card"));
+            if (cards.length === 0) {
+                cards = Array.from(document.querySelectorAll(".cork-card"));
+            }
+            return cards;
+        }
+
+        function getCorkboardState() {
+            return getCorkboardCardElements().map((card, idx) => {
+                const titleEl = typeof card.querySelector === "function" ? card.querySelector(".cork-title") : null;
+                const synEl = typeof card.querySelector === "function" ? card.querySelector(".cork-synopsis") : null;
+                const badgeEl = typeof card.querySelector === "function" ? card.querySelector(".cork-badge") : null;
+                const cardId = (typeof card.getAttribute === "function" && card.getAttribute("data-card-id")) || String(idx + 1);
+                return {
+                    id: String(cardId),
+                    title: titleEl ? String(titleEl.textContent || "") : "",
+                    synopsis: synEl ? String(synEl.textContent || "") : "",
+                    status: badgeEl ? String(badgeEl.textContent || "").trim() : "Draft"
+                };
+            });
+        }
+
+        function saveCorkboardState() {
+            const cards = getCorkboardState();
+            if (cards.length === 0) return false;
+            const ok = safeStorageSet(PLAYGROUND_STORAGE_KEYS.corkboard, JSON.stringify(cards));
+            if (ok) setAutosaveStatus("● Saved Locally");
+            return ok;
+        }
+
+        function applyCorkboardState(cardsArray) {
+            if (!Array.isArray(cardsArray) || cardsArray.length === 0) return false;
+            const cardEls = getCorkboardCardElements();
+            if (cardEls.length === 0) return false;
+            let applied = false;
+            cardEls.forEach((card, idx) => {
+                const cardId = (typeof card.getAttribute === "function" && card.getAttribute("data-card-id")) || String(idx + 1);
+                const match = cardsArray.find((c) => c && String(c.id) === String(cardId)) || cardsArray[idx];
+                if (!match || typeof match !== "object") return;
+                const titleEl = typeof card.querySelector === "function" ? card.querySelector(".cork-title") : null;
+                const synEl = typeof card.querySelector === "function" ? card.querySelector(".cork-synopsis") : null;
+                const badgeEl = typeof card.querySelector === "function" ? card.querySelector(".cork-badge") : null;
+                if (titleEl && typeof match.title === "string") {
+                    titleEl.textContent = match.title;
+                    applied = true;
+                }
+                if (synEl && typeof match.synopsis === "string") {
+                    synEl.textContent = match.synopsis;
+                    applied = true;
+                }
+                if (badgeEl && typeof match.status === "string") {
+                    const spec = CORKBOARD_STATUS_ORDER.find((s) => s.text.toLowerCase() === match.status.trim().toLowerCase()) || CORKBOARD_STATUS_ORDER[1];
+                    badgeEl.textContent = spec.text;
+                    badgeEl.className = spec.cls;
+                    applied = true;
+                }
+            });
+            return applied;
+        }
+
+        function saveCurrentBinderDocState() {
+            const md = document.getElementById("live-markdown-input");
+            const lx = document.getElementById("live-latex-input");
+            const dx = document.getElementById("live-docx-input");
+            const key = activeBinderDocKey || "ch1";
+            const existing = binderDocState[key] || {};
+            binderDocState[key] = {
+                md: md ? md.value : (existing.md || ""),
+                latex: lx ? lx.value : (existing.latex || ""),
+                docx: dx ? dx.value : (existing.docx || "")
+            };
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.binderDocs, JSON.stringify(binderDocState));
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.activeBinderDoc, key);
+            return binderDocState[key];
+        }
+
+        function saveCurrentSnowflakeStepState() {
+            const sn = document.getElementById("snow-step-input");
+            if (!sn) return false;
+            const stepKey = String(typeof currentSnowflakeStep === "number" ? currentSnowflakeStep : 1);
+            snowflakeUserTexts[stepKey] = sn.value;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflake, sn.value);
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflakeSteps, JSON.stringify(snowflakeUserTexts));
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflakeActiveStep, stepKey);
+            return true;
+        }
 
         function sanitizeDisplayFilename(name) {
             return String(name || "untitled")
@@ -3668,6 +3841,13 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             if (sc) PLAYGROUND_DEFAULTS.scene = sc.value;
             if (sn) PLAYGROUND_DEFAULTS.snowflake = sn.value;
             PLAYGROUND_DEFAULTS.datastudio = JSON.parse(JSON.stringify(datasets));
+            PLAYGROUND_DEFAULTS.corkboard = getCorkboardState();
+            PLAYGROUND_DEFAULTS.snowflakeSteps = {};
+            if (typeof snowflakeSteps === "object" && snowflakeSteps) {
+                Object.keys(snowflakeSteps).forEach((k) => {
+                    PLAYGROUND_DEFAULTS.snowflakeSteps[String(k)] = snowflakeSteps[k].text;
+                });
+            }
         }
 
         function savePlaygroundState() {
@@ -3680,12 +3860,62 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             if (lx) safeStorageSet(PLAYGROUND_STORAGE_KEYS.latex, lx.value);
             if (dx) safeStorageSet(PLAYGROUND_STORAGE_KEYS.docx, dx.value);
             if (sc) safeStorageSet(PLAYGROUND_STORAGE_KEYS.scene, sc.value);
-            if (sn) safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflake, sn.value);
+            if (sn) saveCurrentSnowflakeStepState();
+            saveCurrentBinderDocState();
+            saveCorkboardState();
             saveDataStudioState();
             setAutosaveStatus("● Saved Locally");
         }
 
         function restorePlaygroundState() {
+            let restoredAny = false;
+
+            // Restore per-chapter Binder doc map & active chapter
+            const savedBinderDocs = safeStorageGet(PLAYGROUND_STORAGE_KEYS.binderDocs);
+            if (savedBinderDocs !== null) {
+                try {
+                    const parsedDocs = JSON.parse(savedBinderDocs);
+                    if (parsedDocs && typeof parsedDocs === "object" && !Array.isArray(parsedDocs)) {
+                        binderDocState = {};
+                        Object.keys(parsedDocs).forEach((k) => {
+                            const entry = parsedDocs[k];
+                            if (entry && typeof entry === "object") {
+                                binderDocState[k] = {
+                                    md: typeof entry.md === "string" ? entry.md : "",
+                                    latex: typeof entry.latex === "string" ? entry.latex : "",
+                                    docx: typeof entry.docx === "string" ? entry.docx : ""
+                                };
+                            }
+                        });
+                        if (Object.keys(binderDocState).length > 0) restoredAny = true;
+                    }
+                } catch (e) {
+                    // Ignore malformed binder doc state
+                }
+            }
+            const savedActiveDoc = safeStorageGet(PLAYGROUND_STORAGE_KEYS.activeBinderDoc);
+            if (savedActiveDoc && PREVIEW_BINDER_DOCS[savedActiveDoc]) {
+                activeBinderDocKey = savedActiveDoc;
+                const meta = PREVIEW_BINDER_DOCS[savedActiveDoc];
+                document.querySelectorAll("#preview-binder-tree .binder-node-btn").forEach((b) => {
+                    b.classList.toggle("active", b.getAttribute("data-doc") === savedActiveDoc);
+                });
+                const crumbEl = document.getElementById("desktop-breadcrumb-path");
+                if (crumbEl) crumbEl.textContent = meta.crumb;
+                const winTitle = document.getElementById("studio-window-doc-title");
+                if (winTitle) winTitle.textContent = meta.title;
+                const savedEntry = binderDocState[savedActiveDoc];
+                if (savedEntry) {
+                    const md = document.getElementById("live-markdown-input");
+                    const lx = document.getElementById("live-latex-input");
+                    const dx = document.getElementById("live-docx-input");
+                    if (md) md.value = savedEntry.md;
+                    if (lx) lx.value = savedEntry.latex;
+                    if (dx) dx.value = savedEntry.docx;
+                    restoredAny = true;
+                }
+            }
+
             const mappings = [
                 ["live-markdown-input", PLAYGROUND_STORAGE_KEYS.markdown],
                 ["live-latex-input", PLAYGROUND_STORAGE_KEYS.latex],
@@ -3693,7 +3923,6 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 ["scene-editor-text", PLAYGROUND_STORAGE_KEYS.scene],
                 ["snow-step-input", PLAYGROUND_STORAGE_KEYS.snowflake]
             ];
-            let restoredAny = false;
             mappings.forEach(([elId, key]) => {
                 const saved = safeStorageGet(key);
                 const el = document.getElementById(elId);
@@ -3702,6 +3931,50 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     restoredAny = true;
                 }
             });
+
+            // Restore Snowflake per-step edits & active step
+            const savedSnowSteps = safeStorageGet(PLAYGROUND_STORAGE_KEYS.snowflakeSteps);
+            if (savedSnowSteps !== null) {
+                try {
+                    const parsedSteps = JSON.parse(savedSnowSteps);
+                    if (parsedSteps && typeof parsedSteps === "object" && !Array.isArray(parsedSteps)) {
+                        snowflakeUserTexts = {};
+                        Object.keys(parsedSteps).forEach((k) => {
+                            if (typeof parsedSteps[k] === "string") {
+                                snowflakeUserTexts[String(k)] = parsedSteps[k];
+                            }
+                        });
+                        if (Object.keys(snowflakeUserTexts).length > 0) restoredAny = true;
+                    }
+                } catch (e) {
+                    // Ignore malformed Snowflake step payload
+                }
+            }
+            const savedSnowActive = parseInt(safeStorageGet(PLAYGROUND_STORAGE_KEYS.snowflakeActiveStep) || "", 10);
+            if (savedSnowActive >= 1 && savedSnowActive <= 6) {
+                showSnowflakeStep(savedSnowActive, { skipSaveCurrent: true });
+                restoredAny = true;
+            } else if (Object.prototype.hasOwnProperty.call(snowflakeUserTexts, "1")) {
+                const sn = document.getElementById("snow-step-input");
+                if (sn) sn.value = snowflakeUserTexts["1"];
+            }
+
+            // Restore Corkboard inline edits & statuses
+            const savedCorkboard = safeStorageGet(PLAYGROUND_STORAGE_KEYS.corkboard);
+            if (savedCorkboard !== null) {
+                try {
+                    const parsedCards = JSON.parse(savedCorkboard);
+                    if (applyCorkboardState(parsedCards)) {
+                        restoredAny = true;
+                    }
+                } catch (e) {
+                    // Ignore malformed Corkboard payload
+                }
+            }
+
+            // Restore configurable author display
+            updateDiffAuthorDisplay();
+
             const savedDataStudio = safeStorageGet(PLAYGROUND_STORAGE_KEYS.datastudio);
             if (savedDataStudio !== null) {
                 try {
@@ -3723,10 +3996,26 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         }
 
         function resetPlaygroundState() {
+            const wasHydrated = playgroundHydrated;
+            playgroundHydrated = false;
             Object.values(PLAYGROUND_STORAGE_KEYS).forEach(safeStorageRemove);
             Object.keys(localFileHandles).forEach((k) => {
                 delete localFileHandles[k];
             });
+            binderDocState = {};
+            activeBinderDocKey = "ch1";
+            snowflakeUserTexts = {};
+            if (typeof currentSnowflakeStep === "number") currentSnowflakeStep = 1;
+
+            document.querySelectorAll("#preview-binder-tree .binder-node-btn").forEach((b) => {
+                b.classList.toggle("active", b.getAttribute("data-doc") === "ch1");
+            });
+            const ch1Meta = PREVIEW_BINDER_DOCS.ch1;
+            const crumbEl = document.getElementById("desktop-breadcrumb-path");
+            if (crumbEl && ch1Meta) crumbEl.textContent = ch1Meta.crumb;
+            const winTitle = document.getElementById("studio-window-doc-title");
+            if (winTitle && ch1Meta) winTitle.textContent = ch1Meta.title;
+
             const md = document.getElementById("live-markdown-input");
             const lx = document.getElementById("live-latex-input");
             const dx = document.getElementById("live-docx-input");
@@ -3737,6 +4026,14 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             if (dx && PLAYGROUND_DEFAULTS.docx !== undefined) dx.value = PLAYGROUND_DEFAULTS.docx;
             if (sc && PLAYGROUND_DEFAULTS.scene !== undefined) sc.value = PLAYGROUND_DEFAULTS.scene;
             if (sn && PLAYGROUND_DEFAULTS.snowflake !== undefined) sn.value = PLAYGROUND_DEFAULTS.snowflake;
+            if (typeof showSnowflakeStep === "function" && typeof snowflakeSteps === "object") {
+                showSnowflakeStep(1, { skipSaveCurrent: true });
+                if (sn && PLAYGROUND_DEFAULTS.snowflake !== undefined) sn.value = PLAYGROUND_DEFAULTS.snowflake;
+            }
+            if (Array.isArray(PLAYGROUND_DEFAULTS.corkboard)) {
+                applyCorkboardState(PLAYGROUND_DEFAULTS.corkboard);
+            }
+            updateDiffAuthorDisplay();
             if (PLAYGROUND_DEFAULTS.datastudio) {
                 const restoredDefaults = JSON.parse(JSON.stringify(PLAYGROUND_DEFAULTS.datastudio));
                 Object.keys(datasets).forEach((k) => {
@@ -3756,7 +4053,8 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             renderSpreadsheet();
             evaluateFormula();
             renderTableauChart();
-            setAutosaveStatus("● Drafts Reset to Defaults");
+            playgroundHydrated = wasHydrated;
+            setAutosaveStatus("● Demo Content Reset to Defaults");
         }
 
         // Operating System Detection & Smart Download Config
@@ -3780,7 +4078,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 name: "macOS",
                 icon: "🍎",
                 label: "Download for macOS (.app Bundle)",
-                sub: "Multi-Writer v1.4.0 • macOS 11+ Desktop Bundle (.zip)",
+                sub: "Multi-Writer v1.4.0 • macOS 13+ (Ventura) Desktop Bundle (.zip)",
                 url: `${releaseBase}/Multi-Writer-macOS.zip`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
@@ -3931,16 +4229,12 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
         function cycleCorkCardStatus(badgeEl) {
             if (!badgeEl) return;
-            const order = [
-                { text: "To Do", cls: "cork-badge badge-todo" },
-                { text: "Draft", cls: "cork-badge badge-draft" },
-                { text: "Polished", cls: "cork-badge badge-final" }
-            ];
             const cur = (badgeEl.textContent || "").trim();
-            const idx = order.findIndex(o => o.text === cur);
-            const next = order[(idx + 1) % order.length];
+            const idx = CORKBOARD_STATUS_ORDER.findIndex(o => o.text === cur);
+            const next = CORKBOARD_STATUS_ORDER[(idx + 1) % CORKBOARD_STATUS_ORDER.length];
             badgeEl.textContent = next.text;
             badgeEl.className = next.cls;
+            saveCorkboardState();
             setAutosaveStatus(`● Corkboard Card → ${next.text}`);
         }
 
@@ -4097,6 +4391,13 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         function selectBinderPreviewDoc(docKey) {
             const doc = PREVIEW_BINDER_DOCS[docKey];
             if (!doc) return;
+            // Persist current chapter's Markdown, LaTeX & Word edits BEFORE switching
+            if (activeBinderDocKey) {
+                saveCurrentBinderDocState();
+            }
+            activeBinderDocKey = docKey;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.activeBinderDoc, docKey);
+
             document.querySelectorAll("#preview-binder-tree .binder-node-btn").forEach((b) => {
                 b.classList.toggle("active", b.getAttribute("data-doc") === docKey);
             });
@@ -4104,19 +4405,35 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             if (crumbEl) crumbEl.textContent = doc.crumb;
             const winTitle = document.getElementById("studio-window-doc-title");
             if (winTitle) winTitle.textContent = doc.title;
+
             const mdEl = document.getElementById("live-markdown-input");
             const docxEl = document.getElementById("live-docx-input");
             const texEl = document.getElementById("live-latex-input");
-            if (mdEl) mdEl.value = doc.md;
-            if (docxEl) docxEl.value = doc.md;
-            if (texEl) texEl.value = convertMarkdownToQuickLatex(doc.md, doc.title);
+
+            const savedDoc = binderDocState[docKey];
+            if (savedDoc && typeof savedDoc === "object") {
+                if (mdEl) mdEl.value = savedDoc.md;
+                if (docxEl) docxEl.value = savedDoc.docx;
+                if (texEl) texEl.value = savedDoc.latex;
+            } else {
+                const defaultLatex = convertMarkdownToQuickLatex(doc.md, doc.title);
+                if (mdEl) mdEl.value = doc.md;
+                if (docxEl) docxEl.value = doc.md;
+                if (texEl) texEl.value = defaultLatex;
+                binderDocState[docKey] = {
+                    md: doc.md,
+                    latex: defaultLatex,
+                    docx: doc.md
+                };
+                safeStorageSet(PLAYGROUND_STORAGE_KEYS.binderDocs, JSON.stringify(binderDocState));
+            }
             updateLivePreview();
             updateLiveLatexPreview();
             updateLiveDocxPreview();
             if (WEB_TAB_TO_WORKSPACE[getActiveStudioTabId()] !== "write") {
                 showStudioTab("editor");
             }
-            setAutosaveStatus(`● Opened ${doc.title} (Synced)`);
+            setAutosaveStatus(`● Opened ${doc.title} (Edits Preserved)`);
         }
 
         function adjustPreviewZoom(delta) {
@@ -4179,10 +4496,42 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             { id: "doc-ch3", cat: "Binder", label: "Jump to: Ch 3: Dimensional Resonance", run: () => selectBinderPreviewDoc("ch3") },
             { id: "doc-notes", cat: "Binder", label: "Jump to: Literature Notes", run: () => selectBinderPreviewDoc("notes") },
             { id: "io-open", cat: "File", label: "Open Local File from Disk (.md/.tex/.csv/.json)", run: () => openLocalDiskFile() },
-            { id: "io-save", cat: "File", label: "Save Active Tab to Local Disk", run: () => saveActiveTabToDisk() }
+            { id: "io-save", cat: "File", label: "Save Active Tab to Local Disk", run: () => saveActiveTabToDisk() },
+            { id: "io-export-docx", cat: "Export", label: "Export Genuine Microsoft Word (.docx)", run: () => exportWordDocxToDisk() },
+            { id: "io-reset-demo", cat: "Reset", label: "Reset Demo Content to Defaults", run: () => resetPlaygroundState() }
         ];
 
         let webCmdFiltered = WEB_COMMAND_PALETTE_ITEMS.slice();
+        let webCmdSelectedIndex = 0;
+
+        function getWebCommandSelectedIndex() {
+            return webCmdSelectedIndex;
+        }
+
+        function updateWebCommandSelection(newIndex) {
+            if (!webCmdFiltered.length) {
+                webCmdSelectedIndex = 0;
+                return -1;
+            }
+            webCmdSelectedIndex = ((newIndex % webCmdFiltered.length) + webCmdFiltered.length) % webCmdFiltered.length;
+            const listEl = document.getElementById("web-cmd-list");
+            if (listEl && listEl.children) {
+                Array.from(listEl.children).forEach((btn, idx) => {
+                    const isSel = idx === webCmdSelectedIndex;
+                    if (btn.classList && typeof btn.classList.toggle === "function") {
+                        btn.classList.toggle("selected", isSel);
+                    }
+                    btn.className = isSel ? "web-cmd-item selected" : "web-cmd-item";
+                    if (typeof btn.setAttribute === "function") {
+                        btn.setAttribute("aria-selected", isSel ? "true" : "false");
+                    }
+                    if (isSel && typeof btn.scrollIntoView === "function") {
+                        btn.scrollIntoView({ block: "nearest" });
+                    }
+                });
+            }
+            return webCmdSelectedIndex;
+        }
 
         function renderWebCommandPalette(query) {
             const q = String(query || "").trim().toLowerCase();
@@ -4191,12 +4540,23 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 if (!q) return true;
                 return (`${item.cat} ${item.label}`).toLowerCase().includes(q);
             });
+            webCmdSelectedIndex = 0;
             if (!listEl) return webCmdFiltered;
             listEl.innerHTML = "";
+            if (Array.isArray(listEl.children)) listEl.children.length = 0;
             webCmdFiltered.forEach((item, idx) => {
                 const btn = document.createElement("button");
                 btn.type = "button";
                 btn.className = idx === 0 ? "web-cmd-item selected" : "web-cmd-item";
+                if (btn.classList && typeof btn.classList.add === "function") {
+                    btn.classList.add("web-cmd-item");
+                    if (idx === 0) btn.classList.add("selected");
+                }
+                if (typeof btn.setAttribute === "function") {
+                    btn.setAttribute("role", "option");
+                    btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+                    btn.setAttribute("data-cmd-id", item.id);
+                }
                 const catSpan = document.createElement("span");
                 catSpan.className = "web-cmd-cat";
                 catSpan.textContent = item.cat;
@@ -4205,6 +4565,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 lblSpan.textContent = item.label;
                 btn.appendChild(catSpan);
                 btn.appendChild(lblSpan);
+                btn.onmouseenter = () => updateWebCommandSelection(idx);
                 btn.onclick = () => executeWebCommand(item.id);
                 listEl.appendChild(btn);
             });
@@ -4240,10 +4601,24 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         function handleWebCommandKey(event) {
             if (!event) return;
             if (event.key === "Escape") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
                 closeWebCommandPalette();
+            } else if (event.key === "ArrowDown") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                updateWebCommandSelection(webCmdSelectedIndex + 1);
+            } else if (event.key === "ArrowUp") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                updateWebCommandSelection(webCmdSelectedIndex - 1);
+            } else if (event.key === "Home") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                updateWebCommandSelection(0);
+            } else if (event.key === "End") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                updateWebCommandSelection(webCmdFiltered.length - 1);
             } else if (event.key === "Enter" && webCmdFiltered.length > 0) {
-                event.preventDefault();
-                executeWebCommand(webCmdFiltered[0].id);
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                const chosen = webCmdFiltered[webCmdSelectedIndex] || webCmdFiltered[0];
+                if (chosen) executeWebCommand(chosen.id);
             }
         }
 
@@ -4277,21 +4652,131 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             safeStorageSet(PLAYGROUND_STORAGE_KEYS.activeTab, tabId);
         }
 
-        // Math Typography via KaTeX (trust: false + strict escapeHtml fallback)
+        // Built-in Offline Unicode/HTML Math Renderer (zero external dependency, strictly XSS-safe)
+        function extractLatexBraceArg(str, startIdx) {
+            if (str[startIdx] !== "{") return null;
+            let depth = 0;
+            for (let i = startIdx; i < str.length; i++) {
+                if (str[i] === "{") depth++;
+                else if (str[i] === "}") {
+                    depth--;
+                    if (depth === 0) {
+                        return { content: str.slice(startIdx + 1, i), endIdx: i + 1 };
+                    }
+                }
+            }
+            return null;
+        }
+
+        function replaceLatexUnaryCmd(str, cmd, wrapFn) {
+            let out = str;
+            let guard = 0;
+            while (guard++ < 40) {
+                const pos = out.indexOf(cmd + "{");
+                if (pos === -1) break;
+                const arg = extractLatexBraceArg(out, pos + cmd.length);
+                if (!arg) break;
+                out = out.slice(0, pos) + wrapFn(arg.content) + out.slice(arg.endIdx);
+            }
+            return out;
+        }
+
+        function replaceLatexBinaryCmd(str, cmd, wrapFn) {
+            let out = str;
+            let guard = 0;
+            while (guard++ < 40) {
+                const pos = out.indexOf(cmd + "{");
+                if (pos === -1) break;
+                const arg1 = extractLatexBraceArg(out, pos + cmd.length);
+                if (!arg1) break;
+                let nextIdx = arg1.endIdx;
+                while (nextIdx < out.length && out[nextIdx] === " ") nextIdx++;
+                const arg2 = extractLatexBraceArg(out, nextIdx);
+                if (!arg2) break;
+                out = out.slice(0, pos) + wrapFn(arg1.content, arg2.content) + out.slice(arg2.endIdx);
+            }
+            return out;
+        }
+
+        function renderOfflineMathHtml(latex, isDisplay = false) {
+            // Strictly escape raw HTML FIRST so zero XSS can enter offline math output
+            let s = escapeHtml(String(latex || "").trim());
+
+            const symbols = {
+                "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ",
+                "\\epsilon": "ε", "\\varepsilon": "ε", "\\zeta": "ζ", "\\eta": "η",
+                "\\theta": "θ", "\\vartheta": "ϑ", "\\iota": "ι", "\\kappa": "κ",
+                "\\lambda": "λ", "\\mu": "μ", "\\nu": "ν", "\\xi": "ξ",
+                "\\pi": "π", "\\rho": "ρ", "\\sigma": "σ", "\\tau": "τ",
+                "\\upsilon": "υ", "\\phi": "φ", "\\varphi": "φ", "\\chi": "χ",
+                "\\psi": "ψ", "\\omega": "ω",
+                "\\Gamma": "Γ", "\\Delta": "Δ", "\\Theta": "Θ", "\\Lambda": "Λ",
+                "\\Xi": "Ξ", "\\Pi": "Π", "\\Sigma": "Σ", "\\Phi": "Φ",
+                "\\Psi": "Ψ", "\\Omega": "Ω",
+                "\\int": "∫", "\\iint": "∬", "\\oint": "∮", "\\sum": "∑", "\\prod": "∏",
+                "\\infty": "∞", "\\partial": "∂", "\\nabla": "∇", "\\hbar": "ℏ",
+                "\\pm": "±", "\\mp": "∓", "\\times": "×", "\\cdot": "·", "\\div": "÷",
+                "\\neq": "≠", "\\ne": "≠", "\\leq": "≤", "\\le": "≤",
+                "\\geq": "≥", "\\ge": "≥", "\\approx": "≈", "\\equiv": "≡",
+                "\\sim": "∼", "\\propto": "∝", "\\parallel": "∥", "\\perp": "⊥",
+                "\\rightarrow": "→", "\\to": "→", "\\leftarrow": "←",
+                "\\Rightarrow": "⇒", "\\Leftarrow": "⇐", "\\Leftrightarrow": "⇔",
+                "\\forall": "∀", "\\exists": "∃", "\\in": "∈", "\\notin": "∉",
+                "\\subset": "⊂", "\\subseteq": "⊆", "\\cup": "∪", "\\cap": "∩",
+                "\\emptyset": "∅", "\\dots": "…", "\\ldots": "…", "\\cdots": "⋯",
+                "\\deg": "°", "\\circ": "∘", "\\langle": "⟨", "\\rangle": "⟩"
+            };
+
+            // 1. Structural macros with balanced braces
+            s = replaceLatexUnaryCmd(s, "\\text", (c) => `<span class="math-roman">${c}</span>`);
+            s = replaceLatexUnaryCmd(s, "\\mathrm", (c) => `<span class="math-roman">${c}</span>`);
+            s = replaceLatexUnaryCmd(s, "\\operatorname", (c) => `<span class="math-roman">${c}</span>`);
+            s = replaceLatexUnaryCmd(s, "\\mathbf", (c) => `<strong>${c}</strong>`);
+            s = replaceLatexBinaryCmd(s, "\\frac", (num, den) =>
+                `<span class="math-frac"><span class="math-num">${num}</span><span class="math-den">${den}</span></span>`
+            );
+            s = replaceLatexUnaryCmd(s, "\\sqrt", (c) => `√<span class="math-sqrt">${c}</span>`);
+
+            // 2. Replace LaTeX commands with Unicode symbols (longest-first to prevent prefix collisions)
+            const cmdKeys = Object.keys(symbols).sort((a, b) => b.length - a.length);
+            cmdKeys.forEach((cmd) => {
+                const rx = new RegExp(cmd.replace(/\\/g, "\\\\") + "(?![a-zA-Z])", "g");
+                s = s.replace(rx, symbols[cmd]);
+            });
+
+            // 3. Clean sizing/spacing directives and preserve escaped underscores
+            s = s
+                .replace(/\\_/g, "&#95;")
+                .replace(/\\(?:left|right|bigl|bigr|Bigl|Bigr)\b/g, "")
+                .replace(/\\(?:quad|qquad|,|;|!)/g, " ")
+                .replace(/\\\\/g, "<br>");
+
+            // 4. Superscripts & subscripts (braced first, then single token)
+            s = replaceLatexUnaryCmd(s, "^", (c) => `<sup>${c}</sup>`);
+            s = replaceLatexUnaryCmd(s, "_", (c) => `<sub>${c}</sub>`);
+            s = s.replace(/\^([a-zA-Z0-9+\-∞π])/g, "<sup>$1</sup>");
+            s = s.replace(/_([a-zA-Z0-9+\-∞π])/g, "<sub>$1</sub>");
+
+            const cls = isDisplay
+                ? "math-fallback math-offline-unicode math-display-offline"
+                : "math-fallback math-offline-unicode";
+            return `<span class="${cls}" data-math-engine="offline-unicode">${s}</span>`;
+        }
+
+        // Math Typography via SRI-pinned KaTeX when online + automatic built-in Offline Unicode/HTML fallback
         function renderMathSafely(latex, isDisplay = false) {
-            const safeFallback = escapeHtml(latex);
             if (window.katex) {
                 try {
-                    return window.katex.renderToString(latex.trim(), {
+                    return window.katex.renderToString(String(latex || "").trim(), {
                         displayMode: isDisplay,
                         throwOnError: false,
                         trust: false
                     });
                 } catch (e) {
-                    return `<span class="math-error" style="color:#f87171;">${safeFallback}</span>`;
+                    return renderOfflineMathHtml(latex, isDisplay);
                 }
             }
-            return `<span class="math-fallback" style="font-family:serif; font-style:italic;">${safeFallback}</span>`;
+            return renderOfflineMathHtml(latex, isDisplay);
         }
 
         // Live Markdown Previewer (XSS-safe: escape raw user HTML BEFORE Markdown/HTML rendering)
@@ -4340,6 +4825,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
             const input = elInput.value;
             safeStorageSet(PLAYGROUND_STORAGE_KEYS.markdown, input);
+            if (playgroundHydrated) saveCurrentBinderDocState();
 
             // Word & char counts
             const words = input.trim() ? input.trim().split(/\s+/).length : 0;
@@ -4511,12 +4997,13 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
             const input = elInput.value;
             safeStorageSet(PLAYGROUND_STORAGE_KEYS.latex, input);
+            if (playgroundHydrated) saveCurrentBinderDocState();
 
             const lines = input.trim() ? input.split("\n").length : 0;
             const hasKatex = !!window.katex;
             const statsEl = document.getElementById("latex-stats");
             if (statsEl) {
-                statsEl.textContent = `Overleaf Mode • ${lines} lines • ${hasKatex ? "KaTeX Active" : "KaTeX Fallback"}`;
+                statsEl.textContent = `Overleaf Mode • ${lines} lines • ${hasKatex ? "KaTeX Active" : "Offline Math Engine"}`;
             }
 
             preview.innerHTML = renderLatexPreviewHtml(input);
@@ -4845,6 +5332,7 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
 
             const input = elInput.value;
             safeStorageSet(PLAYGROUND_STORAGE_KEYS.docx, input);
+            if (playgroundHydrated) saveCurrentBinderDocState();
 
             const words = input.trim() ? input.trim().split(/\s+/).length : 0;
             const chars = input.length;
@@ -5252,31 +5740,313 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             saveDataStudioState();
         }
 
-        function evaluateFormula() {
-            const formulaEl = document.getElementById("formula-bar-input");
-            const pill = document.getElementById("formula-result-pill");
-            const ds = getActiveDataset();
-            if (!formulaEl || !pill || !ds) return;
-            const formula = formulaEl.value.trim();
-            const numCol = getNumericColumnIndex(ds);
-            const nums = ds.rows.map(r => parseFloat(r[numCol])).filter(n => !isNaN(n));
+        function parseCellRef(refStr) {
+            const m = /^\$?([A-Za-z]+)\$?(\d+)$/.exec(String(refStr || "").trim());
+            if (!m) return null;
+            const colLetters = m[1].toUpperCase();
+            let col = 0;
+            for (let i = 0; i < colLetters.length; i++) {
+                col = col * 26 + (colLetters.charCodeAt(i) - 64);
+            }
+            const row = parseInt(m[2], 10) - 1;
+            if (col < 1 || row < 0) return null;
+            return { col: col - 1, row };
+        }
 
-            if (formula.startsWith("=SUM(")) {
-                const total = nums.reduce((a, b) => a + b, 0);
-                pill.textContent = `= ${total.toLocaleString()}`;
-            } else if (formula.startsWith("=AVERAGE(") || formula.startsWith("=MEAN(")) {
-                const avg = nums.length ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(2) : "0";
-                pill.textContent = `= ${parseFloat(avg).toLocaleString()}`;
-            } else if (formula.startsWith("=MAX(")) {
-                pill.textContent = nums.length ? `= ${Math.max(...nums).toLocaleString()}` : "= 0";
-            } else if (formula.startsWith("=MIN(")) {
-                pill.textContent = nums.length ? `= ${Math.min(...nums).toLocaleString()}` : "= 0";
-            } else {
-                pill.textContent = `= Validated`;
+        function getCellRawValue(ds, col, row) {
+            if (!ds || !Array.isArray(ds.rows) || row < 0 || row >= ds.rows.length) return undefined;
+            const rowArr = ds.rows[row];
+            if (!Array.isArray(rowArr) || col < 0 || col >= rowArr.length) return undefined;
+            return rowArr[col];
+        }
+
+        function toFiniteCellNumber(val) {
+            if (typeof val === "number") return Number.isFinite(val) ? val : NaN;
+            if (typeof val === "string") {
+                const cleaned = val.trim().replace(/[$,%\s]/g, "").replace(/,/g, "");
+                if (cleaned !== "" && /^-?\d+(\.\d+)?$/.test(cleaned)) {
+                    const n = Number(cleaned);
+                    return Number.isFinite(n) ? n : NaN;
+                }
+            }
+            return NaN;
+        }
+
+        function expandCellRangeValues(ds, startRefStr, endRefStr, includeNonNumeric = false) {
+            const a = parseCellRef(startRefStr);
+            const b = parseCellRef(endRefStr);
+            if (!a || !b || !ds) return [];
+            const rMin = Math.min(a.row, b.row);
+            const rMax = Math.max(a.row, b.row);
+            const cMin = Math.min(a.col, b.col);
+            const cMax = Math.max(a.col, b.col);
+            const out = [];
+            for (let r = rMin; r <= rMax; r++) {
+                for (let c = cMin; c <= cMax; c++) {
+                    const raw = getCellRawValue(ds, c, r);
+                    if (includeNonNumeric) {
+                        if (raw !== undefined && raw !== null && String(raw).trim() !== "") {
+                            out.push(raw);
+                        }
+                    } else {
+                        const num = toFiniteCellNumber(raw);
+                        if (Number.isFinite(num)) out.push(num);
+                    }
+                }
+            }
+            return out;
+        }
+
+        function tokenizeSpreadsheetFormula(expr) {
+            const tokens = [];
+            let i = 0;
+            while (i < expr.length) {
+                const ch = expr[i];
+                if (/\s/.test(ch)) { i++; continue; }
+                if ("+-*/^(),".includes(ch)) {
+                    tokens.push({ type: "OP", value: ch });
+                    i++;
+                    continue;
+                }
+                const numMatch = /^(?:\d+(?:\.\d+)?|\.\d+)/.exec(expr.slice(i));
+                if (numMatch) {
+                    tokens.push({ type: "NUM", value: Number(numMatch[0]) });
+                    i += numMatch[0].length;
+                    continue;
+                }
+                const rangeMatch = /^(\$?[A-Za-z]+\$?\d+)\s*:\s*(\$?[A-Za-z]+\$?\d+)/.exec(expr.slice(i));
+                if (rangeMatch) {
+                    tokens.push({ type: "RANGE", start: rangeMatch[1], end: rangeMatch[2] });
+                    i += rangeMatch[0].length;
+                    continue;
+                }
+                const identMatch = /^\$?[A-Za-z][A-Za-z0-9_$]*/.exec(expr.slice(i));
+                if (identMatch) {
+                    const raw = identMatch[0];
+                    const after = expr.slice(i + raw.length).trimStart();
+                    if (after.startsWith("(") && !raw.includes("$")) {
+                        tokens.push({ type: "FUNC", value: raw.toUpperCase() });
+                    } else if (/^\$?[A-Za-z]+\$?\d+$/.test(raw)) {
+                        tokens.push({ type: "CELL", value: raw });
+                    } else {
+                        return { error: "#NAME?" };
+                    }
+                    i += raw.length;
+                    continue;
+                }
+                return { error: "#ERR" };
+            }
+            return { tokens };
+        }
+
+        function evaluateFormulaExpression(formulaInput, datasetOverride) {
+            const ds = datasetOverride || getActiveDataset();
+            const raw = String(formulaInput == null ? "" : formulaInput).trim();
+            if (!raw) return { ok: false, error: "#EMPTY" };
+
+            if (!raw.startsWith("=")) {
+                const literal = toFiniteCellNumber(raw);
+                if (Number.isFinite(literal)) {
+                    return { ok: true, value: literal, formatted: Number.isInteger(literal) ? literal.toLocaleString() : Number(literal.toFixed(6)).toLocaleString(undefined, { maximumFractionDigits: 6 }) };
+                }
+                return { ok: false, error: "#ERR" };
+            }
+
+            const expr = raw.slice(1).trim();
+            if (!expr) return { ok: false, error: "#ERR" };
+            const lex = tokenizeSpreadsheetFormula(expr);
+            if (lex.error) return { ok: false, error: lex.error };
+            const tokens = lex.tokens;
+            let pos = 0;
+
+            function peek() { return tokens[pos] || null; }
+            function consume() { return tokens[pos++] || null; }
+
+            function evalFunc(fnName, argGroups) {
+                const flatNums = [];
+                argGroups.forEach((g) => {
+                    if (Array.isArray(g)) {
+                        g.forEach((v) => { if (typeof v === "number" && Number.isFinite(v)) flatNums.push(v); });
+                    } else if (typeof g === "number" && Number.isFinite(g)) {
+                        flatNums.push(g);
+                    }
+                });
+                if (fnName === "SUM") {
+                    return flatNums.reduce((a, b) => a + b, 0);
+                }
+                if (fnName === "AVG" || fnName === "AVERAGE" || fnName === "MEAN") {
+                    return flatNums.length ? flatNums.reduce((a, b) => a + b, 0) / flatNums.length : 0;
+                }
+                if (fnName === "MIN") {
+                    return flatNums.length ? Math.min(...flatNums) : 0;
+                }
+                if (fnName === "MAX") {
+                    return flatNums.length ? Math.max(...flatNums) : 0;
+                }
+                if (fnName === "COUNT") {
+                    return flatNums.length;
+                }
+                if (fnName === "COUNTA") {
+                    let count = 0;
+                    argGroups.forEach((g) => {
+                        count += Array.isArray(g) ? g.length : (g !== undefined && g !== null ? 1 : 0);
+                    });
+                    return count;
+                }
+                if (fnName === "MEDIAN") {
+                    if (!flatNums.length) return 0;
+                    const sorted = flatNums.slice().sort((a, b) => a - b);
+                    const mid = Math.floor(sorted.length / 2);
+                    return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+                }
+                if (fnName === "ABS") {
+                    if (flatNums.length !== 1) throw new Error("#VALUE!");
+                    return Math.abs(flatNums[0]);
+                }
+                if (fnName === "SQRT") {
+                    if (flatNums.length !== 1 || flatNums[0] < 0) throw new Error("#NUM!");
+                    return Math.sqrt(flatNums[0]);
+                }
+                if (fnName === "ROUND") {
+                    if (flatNums.length < 1 || flatNums.length > 2) throw new Error("#VALUE!");
+                    const digits = flatNums.length === 2 ? Math.trunc(flatNums[1]) : 0;
+                    const factor = Math.pow(10, digits);
+                    return Math.round(flatNums[0] * factor) / factor;
+                }
+                throw new Error("#NAME?");
+            }
+
+            function parseExpr() {
+                let left = parseTerm();
+                while (peek() && peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
+                    const op = consume().value;
+                    const right = parseTerm();
+                    left = op === "+" ? left + right : left - right;
+                }
+                return left;
+            }
+
+            function parseTerm() {
+                let left = parsePower();
+                while (peek() && peek().type === "OP" && (peek().value === "*" || peek().value === "/")) {
+                    const op = consume().value;
+                    const right = parsePower();
+                    if (op === "/") {
+                        if (right === 0) throw new Error("#DIV/0!");
+                        left = left / right;
+                    } else {
+                        left = left * right;
+                    }
+                }
+                return left;
+            }
+
+            function parsePower() {
+                let base = parseUnary();
+                if (peek() && peek().type === "OP" && peek().value === "^") {
+                    consume();
+                    const exp = parsePower();
+                    base = Math.pow(base, exp);
+                }
+                return base;
+            }
+
+            function parseUnary() {
+                if (peek() && peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
+                    const op = consume().value;
+                    const val = parseUnary();
+                    return op === "-" ? -val : val;
+                }
+                return parsePrimary();
+            }
+
+            function parsePrimary() {
+                const tok = peek();
+                if (!tok) throw new Error("#ERR");
+                if (tok.type === "NUM") {
+                    consume();
+                    return tok.value;
+                }
+                if (tok.type === "CELL") {
+                    consume();
+                    const ref = parseCellRef(tok.value);
+                    if (!ref) throw new Error("#REF!");
+                    const rawVal = getCellRawValue(ds, ref.col, ref.row);
+                    if (rawVal === undefined || rawVal === null || String(rawVal).trim() === "") return 0;
+                    const num = toFiniteCellNumber(rawVal);
+                    if (!Number.isFinite(num)) throw new Error("#VALUE!");
+                    return num;
+                }
+                if (tok.type === "FUNC") {
+                    const fnName = consume().value;
+                    const openParen = consume();
+                    if (!openParen || openParen.type !== "OP" || openParen.value !== "(") throw new Error("#ERR");
+                    const argGroups = [];
+                    if (!(peek() && peek().type === "OP" && peek().value === ")")) {
+                        while (true) {
+                            if (peek() && peek().type === "RANGE") {
+                                const rTok = consume();
+                                argGroups.push(expandCellRangeValues(ds, rTok.start, rTok.end, fnName === "COUNTA"));
+                            } else {
+                                argGroups.push(parseExpr());
+                            }
+                            if (peek() && peek().type === "OP" && peek().value === ",") {
+                                consume();
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                    const closeParen = consume();
+                    if (!closeParen || closeParen.type !== "OP" || closeParen.value !== ")") throw new Error("#ERR");
+                    return evalFunc(fnName, argGroups);
+                }
+                if (tok.type === "OP" && tok.value === "(") {
+                    consume();
+                    const inner = parseExpr();
+                    const closeParen = consume();
+                    if (!closeParen || closeParen.type !== "OP" || closeParen.value !== ")") throw new Error("#ERR");
+                    return inner;
+                }
+                throw new Error("#ERR");
+            }
+
+            try {
+                const val = parseExpr();
+                if (pos !== tokens.length || !Number.isFinite(val)) {
+                    return { ok: false, error: "#ERR" };
+                }
+                const rounded = Math.abs(val - Math.round(val)) < 1e-10 ? Math.round(val) : Number(val.toFixed(6));
+                const formatted = Number.isInteger(rounded)
+                    ? rounded.toLocaleString()
+                    : rounded.toLocaleString(undefined, { maximumFractionDigits: 6 });
+                return { ok: true, value: rounded, formatted };
+            } catch (err) {
+                const msg = err && err.message && err.message.startsWith("#") ? err.message : "#ERR";
+                return { ok: false, error: msg };
             }
         }
 
-        // Tableau SVG Plotter Engine
+        function evaluateFormula(optionalFormula) {
+            const formulaEl = document.getElementById("formula-bar-input");
+            const pill = document.getElementById("formula-result-pill");
+            const ds = getActiveDataset();
+            if (!ds) return NaN;
+            const formula = typeof optionalFormula === "string"
+                ? optionalFormula.trim()
+                : (formulaEl ? formulaEl.value.trim() : "");
+            if (typeof optionalFormula === "string" && formulaEl) {
+                formulaEl.value = formula;
+            }
+            const res = evaluateFormulaExpression(formula, ds);
+            if (pill) {
+                pill.textContent = res.ok ? `= ${res.formatted}` : `= ${res.error}`;
+                pill.style.color = res.ok ? "var(--emerald)" : "var(--rose)";
+            }
+            return res.ok ? res.value : NaN;
+        }
+
+        // Tableau SVG Plotter Engine (9 Distinct Real Vector Chart Renderers)
         const palettes = {
             tableau10: ["#4e79a7", "#f28e2c", "#e1575c", "#76b7b2", "#59a14f", "#edc949", "#af7aa1", "#ff9da7", "#9c755f", "#bab0ab"],
             viridis: ["#440154", "#482878", "#3e4989", "#31688e", "#26828e", "#1f9e89", "#35b779", "#6ece58", "#b5de2b", "#fde725"],
@@ -5285,27 +6055,61 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             slate: ["#38bdf8", "#818cf8", "#a855f7", "#ec4899", "#64748b", "#94a3b8", "#cbd5e1"]
         };
 
-        function renderTableauChart() {
-            const container = document.getElementById("tableau-plot-container");
-            const elType = document.getElementById("chart-type-select");
-            const elPal = document.getElementById("chart-palette-select");
-            if (!container || !elType || !elPal) return;
+        function formatCompactNumber(v) {
+            const abs = Math.abs(v);
+            if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+            if (abs >= 1e3) return `${(v / 1e3).toFixed(abs >= 1e4 ? 0 : 1)}k`;
+            return Number.isInteger(v) ? String(v) : v.toFixed(1);
+        }
 
-            const chartType = elType.value;
-            const palKey = elPal.value;
+        function computeLinearQuantile(sortedNums, p) {
+            if (!sortedNums.length) return 0;
+            if (sortedNums.length === 1) return sortedNums[0];
+            const idx = (sortedNums.length - 1) * p;
+            const lo = Math.floor(idx);
+            const hi = Math.ceil(idx);
+            if (lo === hi) return sortedNums[lo];
+            return sortedNums[lo] + (sortedNums[hi] - sortedNums[lo]) * (idx - lo);
+        }
+
+        function hexToRgbTuple(hex) {
+            const clean = String(hex || "#4e79a7").replace("#", "");
+            const full = clean.length === 3 ? clean.split("").map(c => c + c).join("") : clean;
+            const n = parseInt(full, 16);
+            return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+        }
+
+        function samplePaletteColor(colors, t) {
+            const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
+            if (colors.length === 1) return { css: colors[0], lum: 128 };
+            const scaled = clamped * (colors.length - 1);
+            const lo = Math.floor(scaled);
+            const hi = Math.min(colors.length - 1, Math.ceil(scaled));
+            const frac = scaled - lo;
+            const [r1, g1, b1] = hexToRgbTuple(colors[lo]);
+            const [r2, g2, b2] = hexToRgbTuple(colors[hi]);
+            const r = Math.round(r1 + (r2 - r1) * frac);
+            const g = Math.round(g1 + (g2 - g1) * frac);
+            const b = Math.round(b1 + (b2 - b1) * frac);
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            return { css: `rgb(${r},${g},${b})`, lum };
+        }
+
+        function buildTableauChartSvg(chartType, ds, palKey) {
+            if (!ds) return "";
             const colors = palettes[palKey] || palettes.tableau10;
-            const ds = getActiveDataset();
-            if (!ds) return;
-
             const w = 480;
             const h = 320;
-            const margin = { top: 35, right: 25, bottom: 50, left: 65 };
+            const margin = { top: 38, right: 25, bottom: 52, left: 68 };
             const innerW = w - margin.left - margin.right;
             const innerH = h - margin.top - margin.bottom;
 
             const numCol = getNumericColumnIndex(ds);
             const labels = ds.rows.map(r => escapeHtml(r[0] !== undefined ? r[0] : ""));
-            const values = ds.rows.map(r => parseFloat(r[numCol]) || 0);
+            const values = ds.rows.map(r => {
+                const n = toFiniteCellNumber(r[numCol]);
+                return Number.isFinite(n) ? n : 0;
+            });
             const maxVal = Math.max(...values, 1);
 
             const activeTheme = (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute("data-theme")) || "light";
@@ -5315,31 +6119,36 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             const svgValueFill = activeTheme === "dark" ? "#8d97aa" : (activeTheme === "sepia" ? "#72614f" : "#646a76");
             const svgAxisStroke = activeTheme === "dark" ? "#334155" : (activeTheme === "sepia" ? "#c9ba9d" : "#cbd5e1");
 
-            let chartContent = '';
+            let chartContent = "";
+            let drawAxes = chartType !== "pie" && chartType !== "heatmap";
 
             if (chartType === "bar") {
-                const barW = innerW / values.length * 0.65;
-                const gap = innerW / values.length;
+                const barW = (innerW / Math.max(values.length, 1)) * 0.65;
+                const gap = innerW / Math.max(values.length, 1);
+                chartContent += `<g data-chart="bar">`;
                 values.forEach((v, i) => {
                     const barH = (v / maxVal) * innerH;
                     const x = margin.left + i * gap + (gap - barW) / 2;
                     const y = margin.top + innerH - barH;
                     const col = colors[i % colors.length];
-                    chartContent += `<rect x="${x}" y="${y}" width="${barW}" height="${barH}" fill="${col}" rx="4"><title>${labels[i]}: ${v.toLocaleString()}</title></rect>`;
-                    chartContent += `<text x="${x + barW / 2}" y="${y - 6}" font-size="10" fill="${svgValueFill}" text-anchor="middle">${v > 1000 ? (v / 1000).toFixed(0) + 'k' : v}</text>`;
-                    chartContent += `<text x="${x + barW / 2}" y="${margin.top + innerH + 18}" font-size="10.5" fill="${svgLabelFill}" text-anchor="middle">${labels[i]}</text>`;
+                    chartContent += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" fill="${col}" rx="4"><title>${labels[i]}: ${v.toLocaleString()}</title></rect>`;
+                    chartContent += `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 6).toFixed(1)}" font-size="10" fill="${svgValueFill}" text-anchor="middle">${formatCompactNumber(v)}</text>`;
+                    chartContent += `<text x="${(x + barW / 2).toFixed(1)}" y="${margin.top + innerH + 18}" font-size="10.5" fill="${svgLabelFill}" text-anchor="middle">${labels[i]}</text>`;
                 });
+                chartContent += `</g>`;
             } else if (chartType === "horizontal_bar") {
-                const rowH = innerH / values.length * 0.65;
-                const gap = innerH / values.length;
+                const rowH = (innerH / Math.max(values.length, 1)) * 0.65;
+                const gap = innerH / Math.max(values.length, 1);
+                chartContent += `<g data-chart="horizontal_bar">`;
                 values.forEach((v, i) => {
                     const barW = (v / maxVal) * innerW;
                     const y = margin.top + i * gap + (gap - rowH) / 2;
                     const col = colors[i % colors.length];
-                    chartContent += `<rect x="${margin.left}" y="${y}" width="${barW}" height="${rowH}" fill="${col}" rx="3"><title>${labels[i]}: ${v.toLocaleString()}</title></rect>`;
-                    chartContent += `<text x="${margin.left - 8}" y="${y + rowH / 2 + 4}" font-size="10.5" fill="${svgLabelFill}" text-anchor="end">${labels[i]}</text>`;
-                    chartContent += `<text x="${margin.left + barW + 6}" y="${y + rowH / 2 + 4}" font-size="10" fill="${svgValueFill}">${v > 1000 ? (v / 1000).toFixed(0) + 'k' : v}</text>`;
+                    chartContent += `<rect x="${margin.left}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${rowH.toFixed(1)}" fill="${col}" rx="3"><title>${labels[i]}: ${v.toLocaleString()}</title></rect>`;
+                    chartContent += `<text x="${margin.left - 8}" y="${(y + rowH / 2 + 4).toFixed(1)}" font-size="10.5" fill="${svgLabelFill}" text-anchor="end">${labels[i]}</text>`;
+                    chartContent += `<text x="${(margin.left + barW + 6).toFixed(1)}" y="${(y + rowH / 2 + 4).toFixed(1)}" font-size="10" fill="${svgValueFill}">${formatCompactNumber(v)}</text>`;
                 });
+                chartContent += `</g>`;
             } else if (chartType === "line" || chartType === "area") {
                 const step = innerW / (values.length - 1 || 1);
                 const points = values.map((v, i) => {
@@ -5347,27 +6156,29 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                     const y = margin.top + innerH - (v / maxVal) * innerH;
                     return { x, y, v, l: labels[i] };
                 });
-                const dLine = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-
+                const dLine = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+                chartContent += `<g data-chart="${chartType}">`;
                 if (chartType === "area") {
-                    const dArea = `${dLine} L ${points[points.length - 1].x} ${margin.top + innerH} L ${points[0].x} ${margin.top + innerH} Z`;
+                    const dArea = `${dLine} L ${points[points.length - 1].x.toFixed(1)} ${margin.top + innerH} L ${points[0].x.toFixed(1)} ${margin.top + innerH} Z`;
                     chartContent += `<path d="${dArea}" fill="${colors[0]}" fill-opacity="0.22"></path>`;
                 }
-
                 chartContent += `<path d="${dLine}" fill="none" stroke="${colors[0]}" stroke-width="3.5" stroke-linecap="round"></path>`;
                 points.forEach(p => {
-                    chartContent += `<circle cx="${p.x}" cy="${p.y}" r="5" fill="${svgBg}" stroke="${colors[0]}" stroke-width="3"><title>${p.l}: ${p.v.toLocaleString()}</title></circle>`;
-                    chartContent += `<text x="${p.x}" y="${margin.top + innerH + 18}" font-size="10.5" fill="${svgLabelFill}" text-anchor="middle">${p.l}</text>`;
+                    chartContent += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="5" fill="${svgBg}" stroke="${colors[0]}" stroke-width="3"><title>${p.l}: ${p.v.toLocaleString()}</title></circle>`;
+                    chartContent += `<text x="${p.x.toFixed(1)}" y="${margin.top + innerH + 18}" font-size="10.5" fill="${svgLabelFill}" text-anchor="middle">${p.l}</text>`;
                 });
+                chartContent += `</g>`;
             } else if (chartType === "scatter") {
                 const step = innerW / (values.length - 1 || 1);
+                chartContent += `<g data-chart="scatter">`;
                 values.forEach((v, i) => {
                     const x = margin.left + i * step;
                     const y = margin.top + innerH - (v / maxVal) * innerH;
                     const col = colors[i % colors.length];
-                    chartContent += `<circle cx="${x}" cy="${y}" r="8" fill="${col}" fill-opacity="0.85" stroke="${svgBg}" stroke-width="2"><title>${labels[i]}: ${v}</title></circle>`;
-                    chartContent += `<text x="${x}" y="${margin.top + innerH + 18}" font-size="10" fill="${svgLabelFill}" text-anchor="middle">${labels[i]}</text>`;
+                    chartContent += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8" fill="${col}" fill-opacity="0.85" stroke="${svgBg}" stroke-width="2"><title>${labels[i]}: ${v}</title></circle>`;
+                    chartContent += `<text x="${x.toFixed(1)}" y="${margin.top + innerH + 18}" font-size="10" fill="${svgLabelFill}" text-anchor="middle">${labels[i]}</text>`;
                 });
+                chartContent += `</g>`;
             } else if (chartType === "pie") {
                 const cx = w / 2;
                 const cy = h / 2 + 5;
@@ -5375,7 +6186,7 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 const rHole = 45;
                 const sum = values.reduce((a, b) => a + b, 0) || 1;
                 let curAngle = 0;
-
+                chartContent += `<g data-chart="pie">`;
                 values.forEach((v, i) => {
                     const sliceAngle = (v / sum) * 2 * Math.PI;
                     const x1 = cx + r * Math.cos(curAngle);
@@ -5388,35 +6199,204 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                     const yi2 = cy + rHole * Math.sin(curAngle + sliceAngle);
                     const large = sliceAngle > Math.PI ? 1 : 0;
                     const col = colors[i % colors.length];
-                    const d = `M ${xi1} ${yi1} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} L ${xi2} ${yi2} A ${rHole} ${rHole} 0 ${large} 0 ${xi1} ${yi1} Z`;
-                    chartContent += `<path d="${d}" fill="${col}" stroke="${svgBg}" stroke-width="2"><title>${labels[i]}: ${((v/sum)*100).toFixed(1)}%</title></path>`;
+                    const d = `M ${xi1.toFixed(1)} ${yi1.toFixed(1)} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L ${xi2.toFixed(1)} ${yi2.toFixed(1)} A ${rHole} ${rHole} 0 ${large} 0 ${xi1.toFixed(1)} ${yi1.toFixed(1)} Z`;
+                    chartContent += `<path d="${d}" fill="${col}" stroke="${svgBg}" stroke-width="2"><title>${labels[i]}: ${((v / sum) * 100).toFixed(1)}%</title></path>`;
                     curAngle += sliceAngle;
                 });
-            } else {
-                // Default / Box / Heatmap
-                const cellW = innerW / values.length;
-                values.forEach((v, i) => {
-                    const x = margin.left + i * cellW;
-                    const intensity = (v / maxVal);
-                    const col = colors[Math.min(colors.length - 1, Math.floor(intensity * colors.length))];
-                    chartContent += `<rect x="${x}" y="${margin.top + 20}" width="${cellW - 4}" height="${innerH - 40}" fill="${col}" rx="4"><title>${labels[i]}: ${v}</title></rect>`;
-                    chartContent += `<text x="${x + cellW / 2}" y="${margin.top + innerH / 2}" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">${v > 1000 ? (v / 1000).toFixed(0) + 'k' : v}</text>`;
-                    chartContent += `<text x="${x + cellW / 2}" y="${margin.top + innerH + 18}" font-size="10.5" fill="${svgLabelFill}" text-anchor="middle">${labels[i]}</text>`;
+                chartContent += `</g>`;
+            } else if (chartType === "histogram") {
+                // True binned frequency distribution histogram with mean reference line
+                const minV = Math.min(...values);
+                const maxV = Math.max(...values);
+                const span = maxV - minV || 1;
+                const binCount = Math.max(4, Math.min(6, Math.ceil(Math.sqrt(values.length)) + 2));
+                const binWidthVal = span / binCount;
+                const bins = Array.from({ length: binCount }, (_, bIdx) => ({
+                    lo: minV + bIdx * binWidthVal,
+                    hi: minV + (bIdx + 1) * binWidthVal,
+                    count: 0
+                }));
+                values.forEach((v) => {
+                    const idx = Math.min(binCount - 1, Math.max(0, Math.floor((v - minV) / binWidthVal)));
+                    bins[idx].count += 1;
                 });
+                const maxFreq = Math.max(...bins.map(b => b.count), 1);
+                const meanVal = values.reduce((a, b) => a + b, 0) / Math.max(values.length, 1);
+                const meanX = margin.left + ((meanVal - minV) / span) * innerW;
+                const slotW = innerW / binCount;
+
+                chartContent += `<g data-chart="histogram">`;
+                // Y-axis frequency ticks
+                for (let f = 0; f <= maxFreq; f++) {
+                    const ty = margin.top + innerH - (f / maxFreq) * innerH;
+                    chartContent += `<line x1="${margin.left - 4}" y1="${ty.toFixed(1)}" x2="${margin.left + innerW}" y2="${ty.toFixed(1)}" stroke="${svgAxisStroke}" stroke-opacity="0.35" stroke-dasharray="2,3"></line>`;
+                    chartContent += `<text x="${margin.left - 8}" y="${(ty + 3.5).toFixed(1)}" font-size="9.5" fill="${svgValueFill}" text-anchor="end">${f}</text>`;
+                }
+                bins.forEach((b, i) => {
+                    const barH = (b.count / maxFreq) * innerH;
+                    const x = margin.left + i * slotW + 1;
+                    const y = margin.top + innerH - barH;
+                    const col = colors[0];
+                    chartContent += `<rect class="chart-histogram-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(4, slotW - 2).toFixed(1)}" height="${barH.toFixed(1)}" fill="${col}" fill-opacity="0.82" stroke="${svgBg}" stroke-width="1.2"><title>Bin [${formatCompactNumber(b.lo)}, ${formatCompactNumber(b.hi)}]: n=${b.count}</title></rect>`;
+                    if (b.count > 0) {
+                        chartContent += `<text x="${(x + (slotW - 2) / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" font-size="10" font-weight="700" fill="${svgTitleFill}" text-anchor="middle">n=${b.count}</text>`;
+                    }
+                    chartContent += `<text x="${(x + (slotW - 2) / 2).toFixed(1)}" y="${margin.top + innerH + 16}" font-size="9" fill="${svgLabelFill}" text-anchor="middle">${formatCompactNumber(b.lo)}–${formatCompactNumber(b.hi)}</text>`;
+                });
+                chartContent += `<line class="histogram-mean-line" x1="${meanX.toFixed(1)}" y1="${margin.top}" x2="${meanX.toFixed(1)}" y2="${margin.top + innerH}" stroke="${colors[2] || '#e1575c'}" stroke-width="2" stroke-dasharray="5,3"></line>`;
+                chartContent += `<text x="${Math.min(w - 30, Math.max(margin.left + 20, meanX)).toFixed(1)}" y="${margin.top - 4}" font-size="9.5" font-weight="700" fill="${colors[2] || '#e1575c'}" text-anchor="middle">μ = ${formatCompactNumber(meanVal)}</text>`;
+                chartContent += `<text x="${margin.left - 36}" y="${(margin.top + innerH / 2).toFixed(1)}" font-size="10" fill="${svgLabelFill}" text-anchor="middle" transform="rotate(-90 ${margin.left - 36} ${(margin.top + innerH / 2).toFixed(1)})">Frequency (n)</text>`;
+                chartContent += `<text x="${(margin.left + innerW / 2).toFixed(1)}" y="${h - 8}" font-size="10" fill="${svgValueFill}" text-anchor="middle">${escapeHtml(ds.headers[numCol] || 'Value')} Distribution Bins</text>`;
+                chartContent += `</g>`;
+            } else if (chartType === "box") {
+                // True Tukey Box-and-Whisker Plot (Min, Q1, Median, Q3, Max, Mean & Jittered Observations)
+                const sorted = values.slice().sort((a, b) => a - b);
+                const minV = sorted[0] ?? 0;
+                const maxV = sorted[sorted.length - 1] ?? 1;
+                const q1 = computeLinearQuantile(sorted, 0.25);
+                const med = computeLinearQuantile(sorted, 0.5);
+                const q3 = computeLinearQuantile(sorted, 0.75);
+                const iqr = q3 - q1;
+                const meanVal = sorted.reduce((a, b) => a + b, 0) / Math.max(sorted.length, 1);
+                const padSpan = (maxV - minV) || 1;
+                const yMin = minV - padSpan * 0.08;
+                const yMax = maxV + padSpan * 0.08;
+                const scaleY = (v) => margin.top + innerH - ((v - yMin) / (yMax - yMin)) * innerH;
+
+                const boxCx = margin.left + innerW * 0.36;
+                const boxW = 74;
+                const yMinPx = scaleY(minV);
+                const yQ1Px = scaleY(q1);
+                const yMedPx = scaleY(med);
+                const yQ3Px = scaleY(q3);
+                const yMaxPx = scaleY(maxV);
+                const yMeanPx = scaleY(meanVal);
+                const colPrimary = colors[0];
+                const colAccent = colors[1] || "#f28e2c";
+
+                chartContent += `<g data-chart="box">`;
+                // Y-axis ticks for Min / Median / Max
+                [minV, q1, med, q3, maxV].forEach((tickV) => {
+                    const ty = scaleY(tickV);
+                    chartContent += `<line x1="${margin.left - 4}" y1="${ty.toFixed(1)}" x2="${margin.left + 4}" y2="${ty.toFixed(1)}" stroke="${svgAxisStroke}" stroke-width="1.2"></line>`;
+                    chartContent += `<text x="${margin.left - 8}" y="${(ty + 3.5).toFixed(1)}" font-size="9.5" fill="${svgValueFill}" text-anchor="end">${formatCompactNumber(tickV)}</text>`;
+                });
+                // Whiskers + Caps
+                chartContent += `<line class="boxplot-whisker" x1="${boxCx}" y1="${yMaxPx.toFixed(1)}" x2="${boxCx}" y2="${yQ3Px.toFixed(1)}" stroke="${colPrimary}" stroke-width="2"></line>`;
+                chartContent += `<line class="boxplot-whisker" x1="${boxCx}" y1="${yQ1Px.toFixed(1)}" x2="${boxCx}" y2="${yMinPx.toFixed(1)}" stroke="${colPrimary}" stroke-width="2"></line>`;
+                chartContent += `<line class="boxplot-cap" x1="${boxCx - 22}" y1="${yMaxPx.toFixed(1)}" x2="${boxCx + 22}" y2="${yMaxPx.toFixed(1)}" stroke="${colPrimary}" stroke-width="2.2"></line>`;
+                chartContent += `<line class="boxplot-cap" x1="${boxCx - 22}" y1="${yMinPx.toFixed(1)}" x2="${boxCx + 22}" y2="${yMinPx.toFixed(1)}" stroke="${colPrimary}" stroke-width="2.2"></line>`;
+                // IQR Box
+                chartContent += `<rect class="boxplot-iqr" x="${(boxCx - boxW / 2).toFixed(1)}" y="${yQ3Px.toFixed(1)}" width="${boxW}" height="${Math.max(4, yQ1Px - yQ3Px).toFixed(1)}" fill="${colPrimary}" fill-opacity="0.24" stroke="${colPrimary}" stroke-width="2.2" rx="3"><title>IQR: ${formatCompactNumber(q1)} – ${formatCompactNumber(q3)}</title></rect>`;
+                // Median Bar
+                chartContent += `<line class="boxplot-median" x1="${(boxCx - boxW / 2).toFixed(1)}" y1="${yMedPx.toFixed(1)}" x2="${(boxCx + boxW / 2).toFixed(1)}" y2="${yMedPx.toFixed(1)}" stroke="${colAccent}" stroke-width="3.2"></line>`;
+                // Mean Diamond
+                chartContent += `<polygon class="boxplot-mean" points="${boxCx},${(yMeanPx - 6).toFixed(1)} ${boxCx + 6},${yMeanPx.toFixed(1)} ${boxCx},${(yMeanPx + 6).toFixed(1)} ${boxCx - 6},${yMeanPx.toFixed(1)}" fill="${colAccent}" stroke="${svgBg}" stroke-width="1.5"><title>Mean: ${meanVal.toLocaleString()}</title></polygon>`;
+                // Jittered observation points
+                values.forEach((v, idx) => {
+                    const jitter = ((idx % 3) - 1) * 10;
+                    const px = boxCx + jitter;
+                    const py = scaleY(v);
+                    chartContent += `<circle class="boxplot-point" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.6" fill="${colors[idx % colors.length]}" stroke="${svgBg}" stroke-width="1"><title>${labels[idx]}: ${v.toLocaleString()}</title></circle>`;
+                });
+                // Right-side 5-number summary card
+                const cardX = margin.left + innerW * 0.62;
+                const cardY = margin.top + 18;
+                const summaryLines = [
+                    `Metric: ${escapeHtml(ds.headers[numCol] || "Value")}`,
+                    `Max: ${formatCompactNumber(maxV)}`,
+                    `Q3 (75%): ${formatCompactNumber(q3)}`,
+                    `Median: ${formatCompactNumber(med)}`,
+                    `Mean ◆: ${formatCompactNumber(meanVal)}`,
+                    `Q1 (25%): ${formatCompactNumber(q1)}`,
+                    `Min: ${formatCompactNumber(minV)}`,
+                    `IQR: ${formatCompactNumber(iqr)}`
+                ];
+                chartContent += `<rect x="${cardX.toFixed(1)}" y="${cardY}" width="136" height="${summaryLines.length * 18 + 14}" fill="${svgBg}" stroke="${svgAxisStroke}" stroke-width="1" rx="6"></rect>`;
+                summaryLines.forEach((line, lIdx) => {
+                    chartContent += `<text x="${(cardX + 10).toFixed(1)}" y="${cardY + 18 + lIdx * 18}" font-size="${lIdx === 0 ? 10 : 9.5}" font-weight="${lIdx === 0 || lIdx === 3 ? 700 : 500}" fill="${lIdx === 0 ? svgTitleFill : svgLabelFill}">${line}</text>`;
+                });
+                chartContent += `<text x="${boxCx}" y="${margin.top + innerH + 18}" font-size="10.5" fill="${svgLabelFill}" text-anchor="middle">${escapeHtml(ds.headers[numCol] || "Series")} (n=${values.length})</text>`;
+                chartContent += `</g>`;
+            } else {
+                // 2D Matrix Heatmap across all numeric columns (column-normalized intensity + color scale legend)
+                const numericCols = [];
+                for (let c = 0; c < ds.headers.length; c++) {
+                    if (ds.rows.some((r) => Number.isFinite(toFiniteCellNumber(r[c])))) {
+                        numericCols.push(c);
+                    }
+                }
+                const activeCols = numericCols.length > 0 ? numericCols : [numCol];
+                const heatLeft = 88;
+                const heatTop = 52;
+                const heatRight = 18;
+                const heatBottom = 46;
+                const gridW = w - heatLeft - heatRight;
+                const gridH = h - heatTop - heatBottom;
+                const cellW = gridW / Math.max(activeCols.length, 1);
+                const cellH = gridH / Math.max(ds.rows.length, 1);
+
+                const colStats = activeCols.map((cIdx) => {
+                    const colNums = ds.rows.map(r => toFiniteCellNumber(r[cIdx])).filter(Number.isFinite);
+                    const lo = colNums.length ? Math.min(...colNums) : 0;
+                    const hi = colNums.length ? Math.max(...colNums) : 1;
+                    return { cIdx, lo, hi, span: (hi - lo) || 1 };
+                });
+
+                chartContent += `<g data-chart="heatmap">`;
+                activeCols.forEach((cIdx, colPos) => {
+                    const cx = heatLeft + colPos * cellW + cellW / 2;
+                    chartContent += `<text class="heatmap-col-header" x="${cx.toFixed(1)}" y="${heatTop - 10}" font-size="10" font-weight="700" fill="${svgLabelFill}" text-anchor="middle">${escapeHtml(ds.headers[cIdx])}</text>`;
+                });
+                ds.rows.forEach((row, rIdx) => {
+                    const ry = heatTop + rIdx * cellH;
+                    chartContent += `<text class="heatmap-row-label" x="${heatLeft - 8}" y="${(ry + cellH / 2 + 4).toFixed(1)}" font-size="10" fill="${svgLabelFill}" text-anchor="end">${labels[rIdx]}</text>`;
+                    colStats.forEach((st, colPos) => {
+                        const rawVal = toFiniteCellNumber(row[st.cIdx]);
+                        const norm = Number.isFinite(rawVal) ? (rawVal - st.lo) / st.span : 0;
+                        const { css, lum } = samplePaletteColor(colors, norm);
+                        const txtFill = lum > 145 ? "#171a20" : "#ffffff";
+                        const rx = heatLeft + colPos * cellW + 1.5;
+                        const cellLabel = Number.isFinite(rawVal) ? formatCompactNumber(rawVal) : "—";
+                        chartContent += `<rect class="heatmap-cell" data-row="${rIdx}" data-col="${colPos}" x="${rx.toFixed(1)}" y="${(ry + 1.5).toFixed(1)}" width="${Math.max(4, cellW - 3).toFixed(1)}" height="${Math.max(4, cellH - 3).toFixed(1)}" fill="${css}" rx="3"><title>${labels[rIdx]} × ${escapeHtml(ds.headers[st.cIdx])}: ${Number.isFinite(rawVal) ? rawVal.toLocaleString() : 'N/A'} (${Math.round(norm * 100)}%)</title></rect>`;
+                        chartContent += `<text x="${(rx + (cellW - 3) / 2).toFixed(1)}" y="${(ry + cellH / 2 + 4).toFixed(1)}" font-size="10.5" font-weight="700" fill="${txtFill}" text-anchor="middle">${cellLabel}</text>`;
+                    });
+                });
+                // Color scale legend
+                const legendY = h - 22;
+                const legendW = 140;
+                const legendX = heatLeft + (gridW - legendW) / 2;
+                const steps = 10;
+                for (let s = 0; s < steps; s++) {
+                    const { css } = samplePaletteColor(colors, s / (steps - 1));
+                    chartContent += `<rect class="heatmap-legend-swatch" x="${(legendX + (s * legendW) / steps).toFixed(1)}" y="${legendY}" width="${(legendW / steps + 0.5).toFixed(1)}" height="8" fill="${css}"></rect>`;
+                }
+                chartContent += `<text x="${legendX - 6}" y="${legendY + 7}" font-size="9" fill="${svgValueFill}" text-anchor="end">Low</text>`;
+                chartContent += `<text x="${legendX + legendW + 6}" y="${legendY + 7}" font-size="9" fill="${svgValueFill}" text-anchor="start">High (col-norm)</text>`;
+                chartContent += `</g>`;
             }
 
             const title = escapeHtml(`${ds.name} — ${chartType.replace('_', ' ').toUpperCase()}`);
-            const svg = `
-                <svg width="100%" height="100%" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" style="background:${svgBg}; font-family:'Segoe UI', sans-serif;">
+            return `
+                <svg width="100%" height="100%" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" data-chart-type="${escapeHtml(chartType)}" style="background:${svgBg}; font-family:'Segoe UI', sans-serif;">
                     <text x="${w / 2}" y="20" font-size="13" font-weight="700" fill="${svgTitleFill}" text-anchor="middle">${title}</text>
-                    ${chartType !== 'pie' ? `
+                    ${drawAxes ? `
                     <line x1="${margin.left}" y1="${margin.top}" x2="${margin.left}" y2="${margin.top + innerH}" stroke="${svgAxisStroke}" stroke-width="1.5"></line>
                     <line x1="${margin.left}" y1="${margin.top + innerH}" x2="${margin.left + innerW}" y2="${margin.top + innerH}" stroke="${svgAxisStroke}" stroke-width="1.5"></line>
                     ` : ''}
                     ${chartContent}
                 </svg>
             `;
-            container.innerHTML = svg;
+        }
+
+        function renderTableauChart() {
+            const container = document.getElementById("tableau-plot-container");
+            const elType = document.getElementById("chart-type-select");
+            const elPal = document.getElementById("chart-palette-select");
+            if (!container || !elType || !elPal) return;
+            const ds = getActiveDataset();
+            if (!ds) return;
+            container.innerHTML = buildTableauChartSvg(elType.value, ds, elPal.value);
         }
 
         function exportDataToMarkdown() {
@@ -5822,18 +6802,36 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
 
         let currentSnowflakeStep = 1;
 
-        function showSnowflakeStep(step) {
-            currentSnowflakeStep = step;
+        function showSnowflakeStep(step, opts = {}) {
+            const targetStep = Number(step);
+            const data = snowflakeSteps[targetStep];
+            if (!data) return;
+
+            // Persist the previous step's edited text to localStorage BEFORE loading the next step
+            if (!opts.skipSaveCurrent) {
+                saveCurrentSnowflakeStepState();
+            }
+
+            currentSnowflakeStep = targetStep;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflakeActiveStep, String(targetStep));
+
             document.querySelectorAll(".snowflake-step-btn").forEach((btn, idx) => {
-                if (idx + 1 === step) btn.classList.add("active");
+                if (idx + 1 === targetStep) btn.classList.add("active");
                 else btn.classList.remove("active");
             });
 
-            const data = snowflakeSteps[step];
-            if (data) {
-                document.getElementById("snow-step-title").textContent = data.title;
-                document.getElementById("snow-step-instruction").textContent = data.instruction;
-                document.getElementById("snow-step-input").value = data.text;
+            const titleEl = document.getElementById("snow-step-title");
+            const instrEl = document.getElementById("snow-step-instruction");
+            const inputEl = document.getElementById("snow-step-input");
+            if (titleEl) titleEl.textContent = data.title;
+            if (instrEl) instrEl.textContent = data.instruction;
+            const stepKey = String(targetStep);
+            const nextText = Object.prototype.hasOwnProperty.call(snowflakeUserTexts, stepKey)
+                ? snowflakeUserTexts[stepKey]
+                : data.text;
+            if (inputEl) {
+                inputEl.value = nextText;
+                safeStorageSet(PLAYGROUND_STORAGE_KEYS.snowflake, nextText);
             }
         }
 
@@ -5843,11 +6841,13 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
         }
 
         function syncSnowflakeToBinder() {
+            saveCurrentSnowflakeStepState();
             const snowEl = document.getElementById("snow-step-input");
             const premise = snowEl ? snowEl.value.trim() : "";
             const firstCardSyn = document.querySelector("#tab-corkboard .cork-card .cork-synopsis");
             if (firstCardSyn && premise) {
                 firstCardSyn.textContent = premise.slice(0, 220);
+                saveCorkboardState();
             }
             showStudioTab("corkboard");
             showStudioToast("Snowflake Synced to Corkboard", `Updated Corkboard Card #1 synopsis from Snowflake Step ${currentSnowflakeStep} (${premise.length} chars).`);
@@ -5900,16 +6900,34 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 { id: 4, run: () => datasets.financials && datasets.financials.headers.length === 4 && datasets.financials.rows.length === 5 },
                 { id: 5, run: () => {
                     const baseline = (PLAYGROUND_DEFAULTS.datastudio && PLAYGROUND_DEFAULTS.datastudio.financials) || datasets.financials;
-                    const nums = baseline.rows.map(r => parseFloat(r[2]));
-                    const sum = nums.reduce((a, b) => a + b, 0);
-                    return sum === 3750000;
+                    const rSum = evaluateFormulaExpression("=SUM(C1:C5)", baseline);
+                    const rRange = evaluateFormulaExpression("=SUM(B2:B4)", baseline);
+                    const rArith = evaluateFormulaExpression("=B2*2+C2", baseline);
+                    const rMin = evaluateFormulaExpression("=MIN(D1:D5)", baseline);
+                    const rMax = evaluateFormulaExpression("=MAX(D1:D5)", baseline);
+                    const rCount = evaluateFormulaExpression("=COUNT(B1:B5)", baseline);
+                    return rSum.ok && rSum.value === 3750000 &&
+                        rRange.ok && rRange.value === 245 &&
+                        rArith.ok && rArith.value === 450090 &&
+                        rMin.ok && rMin.value === 8.4 &&
+                        rMax.ok && rMax.value === 24.2 &&
+                        rCount.ok && rCount.value === 5;
                 }},
                 { id: 6, run: () => {
                     renderTableauChart();
                     const svg = document.getElementById("tableau-plot-container");
-                    return !!svg && svg.innerHTML.includes("<svg") && (svg.innerHTML.includes("<rect") || svg.innerHTML.includes("<path") || svg.innerHTML.includes("<circle"));
+                    const ds = (PLAYGROUND_DEFAULTS.datastudio && PLAYGROUND_DEFAULTS.datastudio.financials) || datasets.financials;
+                    const histSvg = buildTableauChartSvg("histogram", ds, "tableau10");
+                    const boxSvg = buildTableauChartSvg("box", ds, "tableau10");
+                    const heatSvg = buildTableauChartSvg("heatmap", ds, "viridis");
+                    return !!svg && svg.innerHTML.includes("<svg") &&
+                        (svg.innerHTML.includes("<rect") || svg.innerHTML.includes("<path") || svg.innerHTML.includes("<circle")) &&
+                        histSvg.includes('data-chart="histogram"') &&
+                        boxSvg.includes('data-chart="box"') &&
+                        heatSvg.includes('data-chart="heatmap"') &&
+                        histSvg !== boxSvg && boxSvg !== heatSvg && histSvg !== heatSvg;
                 }},
-                { id: 7, run: () => document.querySelectorAll(".cork-card").length >= 3 },
+                { id: 7, run: () => document.querySelectorAll(".cork-card").length >= 3 && typeof saveCorkboardState === "function" && typeof saveCurrentBinderDocState === "function" },
                 { id: 8, run: () => {
                     const probeKey = "mw_diag_storage_probe";
                     const ok = safeStorageSet(probeKey, "persisted_ok");
@@ -5929,11 +6947,15 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                     const prev = safeStorageGet(PLAYGROUND_STORAGE_KEYS.markdown);
                     return prev !== null;
                 }},
-                { id: 13, run: () => escapeHtml('a & "b" <c>').indexOf("&amp;") !== -1 && escapeHtml('a & "b" <c>').indexOf("&quot;") !== -1 },
+                { id: 13, run: () => {
+                    const m = computeLiveReadability("Short clear sentence. Another clean thought.");
+                    return Number.isFinite(m.fre) && Number.isFinite(m.fkGrade) && escapeHtml('a & "b" <c>').indexOf("&amp;") !== -1 && escapeHtml('a & "b" <c>').indexOf("&quot;") !== -1;
+                }},
                 { id: 14, run: () => {
                     const rendered = renderMathSafely("E = mc^2", false);
+                    const offline = renderOfflineMathHtml("\\frac{a}{b} + \\sqrt{x} + e^{i\\pi}", true);
                     const safeMath = renderMathSafely("<img src=x onerror=alert(1)>", false);
-                    return rendered.length > 0 && !safeMath.includes("<img");
+                    return rendered.length > 0 && offline.includes("math-frac") && offline.includes("math-sqrt") && offline.includes("π") && !safeMath.includes("<img");
                 }},
                 { id: 15, run: () => latexTemplates.article.includes("\\usepackage{booktabs}") && latexTemplates.article.includes("\\usepackage{amsmath,amssymb}") },
                 { id: 16, run: () => Object.keys(latexTemplates).length >= 6 && !!latexTemplates.ieee && !!latexTemplates.dissertation },
@@ -5985,19 +7007,38 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                         !!lp && !lp.innerHTML.includes("<script");
                 }},
                 { id: 19, run: () => typeof transferLatexToMarkdown === "function" && typeof sendDocxToMarkdown === "function" },
-                { id: 20, run: () => "serviceWorker" in navigator && !!document.querySelector('link[rel="manifest"]') },
+                { id: 20, run: () => {
+                    const hasSw = "serviceWorker" in navigator && !!document.querySelector('link[rel="manifest"]');
+                    const extNodes = typeof document.querySelectorAll === "function"
+                        ? Array.from(document.querySelectorAll('link[rel="stylesheet"][href^="http"], script[src^="http"]'))
+                        : [];
+                    const allPinnedSri = extNodes.every((el) => {
+                        const integ = typeof el.getAttribute === "function" ? (el.getAttribute("integrity") || "") : "";
+                        const cors = typeof el.getAttribute === "function" ? (el.getAttribute("crossorigin") || "") : "";
+                        return integ.startsWith("sha384-") && cors === "anonymous";
+                    });
+                    const offlineMath = renderOfflineMathHtml("\\int_0^\\infty \\psi(x) dx = 1", true);
+                    const offlineSafe = !renderOfflineMathHtml(xssPayload, false).includes("<script");
+                    return hasSw && allPinnedSri && offlineMath.includes("∫") && offlineMath.includes("∞") && offlineMath.includes("ψ") && offlineSafe;
+                }},
                 { id: 21, run: () => {
                     const stats = document.getElementById("docx-stats");
-                    return !!stats && stats.textContent.includes("Words:") && stats.textContent.includes("Pages:");
+                    const docxBytes = buildWordExportDocxBytes("# Diagnostic Check\n\nGenuine OOXML paragraph.");
+                    const isPkZip = docxBytes instanceof Uint8Array && docxBytes.length > 100 &&
+                        docxBytes[0] === 0x50 && docxBytes[1] === 0x4B && docxBytes[2] === 0x03 && docxBytes[3] === 0x04;
+                    const asciiProbe = Array.from(docxBytes).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : "")).join("");
+                    return !!stats && stats.textContent.includes("Words:") && stats.textContent.includes("Pages:") &&
+                        isPkZip && asciiProbe.includes("[Content_Types].xml") && asciiProbe.includes("_rels/.rels") && asciiProbe.includes("word/document.xml");
                 }},
                 { id: 22, run: () => {
                     const pill = document.getElementById("formula-result-pill");
                     evaluateFormula();
-                    return !!pill && pill.textContent.startsWith("=");
+                    const avgRes = evaluateFormulaExpression("=AVG(10, 20, 30)");
+                    return !!pill && pill.textContent.startsWith("=") && avgRes.ok && avgRes.value === 20;
                 }},
                 { id: 23, run: () => Object.keys(datasets).length === 3 && datasets.physics.rows.length === 5 },
                 { id: 24, run: () => Object.keys(palettes).length >= 5 && palettes.viridis.length === 10 },
-                { id: 25, run: () => Object.keys(snowflakeSteps).length === 6 && typeof showSnowflakeStep === "function" },
+                { id: 25, run: () => Object.keys(snowflakeSteps).length === 6 && typeof showSnowflakeStep === "function" && typeof saveCurrentSnowflakeStepState === "function" },
                 { id: 26, run: () => {
                     const arch = document.getElementById("architecture");
                     return !!arch && arch.textContent.includes("MIT") && arch.textContent.includes("GPLv3") && arch.textContent.includes("Tauri v2");
@@ -6005,7 +7046,8 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 { id: 27, run: () => document.querySelectorAll(".tree-scene-item").length >= 6 && !!document.getElementById("scene-editor-text") },
                 { id: 28, run: () => {
                     const os = detectOS();
-                    return ["windows", "macos", "linux", "ios", "android"].includes(os);
+                    const m = computeLiveReadability("Academic clarity improves scientific dissemination.");
+                    return ["windows", "macos", "linux", "ios", "android"].includes(os) && Number.isFinite(m.cli);
                 }},
                 { id: 29, run: () => Object.keys(knimeNodeConfigs).length === 5 && typeof selectKnimeNode === "function" },
                 { id: 30, run: () => {
@@ -6094,35 +7136,304 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
             }
         }
 
-        function buildWordExportHtml() {
-            updateLiveDocxPreview();
-            const preview = document.getElementById("live-docx-preview");
-            const bodyHtml = preview ? preview.innerHTML : "";
-            return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>Multi-Writer Word Document</title>
-<style>
-  body { font-family: Calibri, "Segoe UI", Arial, sans-serif; color: #1e293b; max-width: 780px; margin: 40px auto; padding: 0 24px; line-height: 1.6; }
-  h1 { color: #1e3a8a; border-bottom: 2px solid #e2e8f0; padding-bottom: 6px; }
-  h2 { color: #1e40af; }
-  h3 { color: #2563eb; }
-  table { width: 100%; border-collapse: collapse; margin: 16px 0; }
-  th, td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
-  th { background: #f8fafc; }
-  blockquote { border-left: 3px solid #2563eb; padding-left: 12px; color: #475569; font-style: italic; }
-  .word-page-break { page-break-after: always; border-top: 1px dashed #94a3b8; margin: 24px 0; }
-</style>
-</head>
-<body>
-${bodyHtml}
-</body>
-</html>`;
+        // Pure-JS Zero-Dependency OOXML (.docx) PKZIP STORE Generator (CRC-32 + WordprocessingML)
+        function utf8ToBytes(str) {
+            const text = String(str == null ? "" : str);
+            if (typeof TextEncoder !== "undefined") {
+                return new TextEncoder().encode(text);
+            }
+            const out = [];
+            for (let i = 0; i < text.length; i++) {
+                let cp = text.charCodeAt(i);
+                if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < text.length) {
+                    const lo = text.charCodeAt(i + 1);
+                    if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                        cp = ((cp - 0xD800) << 10) + (lo - 0xDC00) + 0x10000;
+                        i++;
+                    }
+                }
+                if (cp < 0x80) {
+                    out.push(cp);
+                } else if (cp < 0x800) {
+                    out.push(0xC0 | (cp >> 6), 0x80 | (cp & 0x3F));
+                } else if (cp < 0x10000) {
+                    out.push(0xE0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+                } else {
+                    out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+                }
+            }
+            return new Uint8Array(out);
+        }
+
+        const ZIP_CRC32_TABLE = (() => {
+            const tbl = new Uint32Array(256);
+            for (let i = 0; i < 256; i++) {
+                let c = i;
+                for (let k = 0; k < 8; k++) {
+                    c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+                }
+                tbl[i] = c >>> 0;
+            }
+            return tbl;
+        })();
+
+        function crc32Bytes(bytes) {
+            let crc = 0xFFFFFFFF;
+            for (let i = 0; i < bytes.length; i++) {
+                crc = ZIP_CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+            }
+            return (crc ^ 0xFFFFFFFF) >>> 0;
+        }
+
+        function buildStoreZipUint8Array(entries) {
+            const now = new Date();
+            const dosTime = ((now.getHours() & 31) << 11) | ((now.getMinutes() & 63) << 5) | ((now.getSeconds() >> 1) & 31);
+            const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 127) << 9) | (((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+
+            const localParts = [];
+            const centralParts = [];
+            let localOffset = 0;
+
+            entries.forEach((entry) => {
+                const nameBytes = utf8ToBytes(entry.name);
+                const dataBytes = entry.data instanceof Uint8Array ? entry.data : utf8ToBytes(entry.data);
+                const crc = crc32Bytes(dataBytes);
+
+                const localHdr = new Uint8Array(30 + nameBytes.length);
+                const lv = new DataView(localHdr.buffer);
+                lv.setUint32(0, 0x04034B50, true);
+                lv.setUint16(4, 20, true);
+                lv.setUint16(6, 0x0800, true);
+                lv.setUint16(8, 0, true);
+                lv.setUint16(10, dosTime, true);
+                lv.setUint16(12, dosDate, true);
+                lv.setUint32(14, crc, true);
+                lv.setUint32(18, dataBytes.length, true);
+                lv.setUint32(22, dataBytes.length, true);
+                lv.setUint16(26, nameBytes.length, true);
+                lv.setUint16(28, 0, true);
+                localHdr.set(nameBytes, 30);
+
+                const cdHdr = new Uint8Array(46 + nameBytes.length);
+                const cv = new DataView(cdHdr.buffer);
+                cv.setUint32(0, 0x02014B50, true);
+                cv.setUint16(4, 20, true);
+                cv.setUint16(6, 20, true);
+                cv.setUint16(8, 0x0800, true);
+                cv.setUint16(10, 0, true);
+                cv.setUint16(12, dosTime, true);
+                cv.setUint16(14, dosDate, true);
+                cv.setUint32(16, crc, true);
+                cv.setUint32(20, dataBytes.length, true);
+                cv.setUint32(24, dataBytes.length, true);
+                cv.setUint16(28, nameBytes.length, true);
+                cv.setUint16(30, 0, true);
+                cv.setUint16(32, 0, true);
+                cv.setUint16(34, 0, true);
+                cv.setUint16(36, 0, true);
+                cv.setUint32(38, 0, true);
+                cv.setUint32(42, localOffset, true);
+                cdHdr.set(nameBytes, 46);
+
+                localParts.push(localHdr, dataBytes);
+                centralParts.push(cdHdr);
+                localOffset += localHdr.length + dataBytes.length;
+            });
+
+            const cdSize = centralParts.reduce((acc, part) => acc + part.length, 0);
+            const eocd = new Uint8Array(22);
+            const ev = new DataView(eocd.buffer);
+            ev.setUint32(0, 0x06054B50, true);
+            ev.setUint16(4, 0, true);
+            ev.setUint16(6, 0, true);
+            ev.setUint16(8, entries.length, true);
+            ev.setUint16(10, entries.length, true);
+            ev.setUint32(12, cdSize, true);
+            ev.setUint32(16, localOffset, true);
+            ev.setUint16(20, 0, true);
+
+            const totalLen = localOffset + cdSize + eocd.length;
+            const archive = new Uint8Array(totalLen);
+            let cursor = 0;
+            localParts.forEach((p) => { archive.set(p, cursor); cursor += p.length; });
+            centralParts.forEach((p) => { archive.set(p, cursor); cursor += p.length; });
+            archive.set(eocd, cursor);
+            return archive;
+        }
+
+        function escapeXml(str) {
+            return String(str == null ? "" : str)
+                .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&apos;");
+        }
+
+        function buildWordRunsXml(text, extraBold = false) {
+            const segments = [];
+            const rx = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
+            let lastIdx = 0;
+            let m;
+            while ((m = rx.exec(text)) !== null) {
+                if (m.index > lastIdx) {
+                    segments.push({ t: text.slice(lastIdx, m.index), bold: extraBold, italic: false, underline: false });
+                }
+                const tok = m[0];
+                if (tok.startsWith("**")) {
+                    segments.push({ t: tok.slice(2, -2), bold: true, italic: false, underline: false });
+                } else if (tok.startsWith("__")) {
+                    segments.push({ t: tok.slice(2, -2), bold: extraBold, italic: false, underline: true });
+                } else {
+                    segments.push({ t: tok.slice(1, -1), bold: extraBold, italic: true, underline: false });
+                }
+                lastIdx = m.index + tok.length;
+            }
+            if (lastIdx < text.length) {
+                segments.push({ t: text.slice(lastIdx), bold: extraBold, italic: false, underline: false });
+            }
+            if (segments.length === 0) {
+                segments.push({ t: "", bold: extraBold, italic: false, underline: false });
+            }
+            return segments.map((seg) => {
+                const props = [];
+                if (seg.bold) props.push("<w:b/>");
+                if (seg.italic) props.push("<w:i/>");
+                if (seg.underline) props.push('<w:u w:val="single"/>');
+                const rPr = props.length ? `<w:rPr>${props.join("")}</w:rPr>` : "";
+                return `<w:r>${rPr}<w:t xml:space="preserve">${escapeXml(seg.t)}</w:t></w:r>`;
+            }).join("");
+        }
+
+        function buildWordDocumentXml(rawInput) {
+            const lines = String(rawInput == null ? "" : rawInput).replace(/\r\n/g, "\n").split("\n");
+            const bodyXml = [];
+            let i = 0;
+
+            while (i < lines.length) {
+                const line = lines[i];
+                const trimmed = line.trim();
+
+                if (!trimmed) {
+                    i++;
+                    continue;
+                }
+                if (trimmed === "---pagebreak---") {
+                    bodyXml.push('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+                    i++;
+                    continue;
+                }
+                if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+                    const tblLines = [];
+                    while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+                        const rowLine = lines[i].trim();
+                        if (!/^\|\s*[:\-]+\s*(\|\s*[:\-]+\s*)+\|?$/.test(rowLine)) {
+                            tblLines.push(rowLine);
+                        }
+                        i++;
+                    }
+                    if (tblLines.length > 0) {
+                        const rowsXml = tblLines.map((rowLine, rIdx) => {
+                            const cells = rowLine.split("|").slice(1, -1).map((c) => c.trim());
+                            const cellsXml = cells.map((cell) =>
+                                `<w:tc><w:p>${buildWordRunsXml(cell, rIdx === 0)}</w:p></w:tc>`
+                            ).join("");
+                            return `<w:tr>${cellsXml}</w:tr>`;
+                        }).join("");
+                        bodyXml.push(
+                            `<w:tbl><w:tblPr><w:tblBorders>` +
+                            `<w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>` +
+                            `<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>` +
+                            `<w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>` +
+                            `<w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>` +
+                            `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>` +
+                            `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>` +
+                            `</w:tblBorders></w:tblPr>${rowsXml}</w:tbl>`
+                        );
+                    }
+                    continue;
+                }
+                if (trimmed.startsWith("### ")) {
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading3"/></w:pPr>${buildWordRunsXml(trimmed.slice(4))}</w:p>`);
+                } else if (trimmed.startsWith("## ")) {
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr>${buildWordRunsXml(trimmed.slice(3))}</w:p>`);
+                } else if (trimmed.startsWith("# ")) {
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${buildWordRunsXml(trimmed.slice(2))}</w:p>`);
+                } else if (trimmed.startsWith("> ")) {
+                    bodyXml.push(`<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="720"/></w:pPr>${buildWordRunsXml(trimmed.slice(2))}</w:p>`);
+                } else if (/^[-*]\s+/.test(trimmed)) {
+                    bodyXml.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${buildWordRunsXml("• " + trimmed.replace(/^[-*]\s+/, ""))}</w:p>`);
+                } else if (/^\d+\.\s+/.test(trimmed)) {
+                    bodyXml.push(`<w:p><w:pPr><w:ind w:left="360"/></w:pPr>${buildWordRunsXml(trimmed)}</w:p>`);
+                } else {
+                    bodyXml.push(`<w:p>${buildWordRunsXml(trimmed)}</w:p>`);
+                }
+                i++;
+            }
+
+            if (bodyXml.length === 0) {
+                bodyXml.push('<w:p><w:r><w:t xml:space="preserve"></w:t></w:r></w:p>');
+            }
+
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+                `<w:body>${bodyXml.join("")}` +
+                `<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>` +
+                `</w:body></w:document>`;
+        }
+
+        function buildWordExportDocxBytes(optionalRawText) {
+            const dxEl = document.getElementById("live-docx-input");
+            const rawText = typeof optionalRawText === "string" ? optionalRawText : (dxEl ? dxEl.value : "");
+            const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+                `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+                `<Default Extension="xml" ContentType="application/xml"/>` +
+                `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+                `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>` +
+                `</Types>`;
+            const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>` +
+                `</Relationships>`;
+            const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+                `</Relationships>`;
+            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+                `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:style>` +
+                `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:color w:val="1E3A8A"/><w:sz w:val="36"/></w:rPr></w:style>` +
+                `<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:color w:val="1E40AF"/><w:sz w:val="28"/></w:rPr></w:style>` +
+                `<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:color w:val="2563EB"/><w:sz w:val="24"/></w:rPr></w:style>` +
+                `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:rPr><w:i/><w:color w:val="475569"/></w:rPr></w:style>` +
+                `</w:styles>`;
+            const documentXml = buildWordDocumentXml(rawText);
+
+            return buildStoreZipUint8Array([
+                { name: "[Content_Types].xml", data: contentTypesXml },
+                { name: "_rels/.rels", data: rootRelsXml },
+                { name: "word/_rels/document.xml.rels", data: docRelsXml },
+                { name: "word/styles.xml", data: stylesXml },
+                { name: "word/document.xml", data: documentXml }
+            ]);
+        }
+
+        async function exportWordDocxToDisk() {
+            savePlaygroundState();
+            const spec = buildActiveTabExportSpec("docx");
+            const ok = await writeTextToDisk(spec, (name) => `● Exported Genuine Word (${name})`);
+            if (ok) {
+                showStudioToast("Genuine OOXML .docx Exported", `Generated standards-compliant PKZIP Word document (${spec.content.length.toLocaleString()} bytes) with [Content_Types].xml, _rels/.rels, word/styles.xml, and word/document.xml.`);
+            }
+            return ok;
         }
 
         function buildFullWorkspacePayload() {
             flushActiveInlineEdits();
+            saveCurrentBinderDocState();
+            saveCurrentSnowflakeStepState();
             const md = document.getElementById("live-markdown-input");
             const lx = document.getElementById("live-latex-input");
             const dx = document.getElementById("live-docx-input");
@@ -6133,11 +7444,15 @@ ${bodyHtml}
                 app: "Multi-Writer Web Studio",
                 saved_at: new Date().toISOString(),
                 active_tab: getActiveStudioTabId(),
+                active_binder_doc: activeBinderDocKey,
+                binder_docs: JSON.parse(JSON.stringify(binderDocState)),
                 markdown: md ? md.value : "",
                 latex: lx ? lx.value : "",
                 docx: dx ? dx.value : "",
                 scene: sc ? sc.value : "",
-                snowflake: sn ? sn.value : ""
+                snowflake: sn ? sn.value : "",
+                snowflake_steps: JSON.parse(JSON.stringify(snowflakeUserTexts)),
+                corkboard_cards: getCorkboardState()
             };
             if (document.getElementById("spreadsheet-table")) {
                 payload.datastudio = getDataStudioState();
@@ -6174,12 +7489,12 @@ ${bodyHtml}
             if (tabId === "docx") {
                 return {
                     handleKey: "docx",
-                    content: buildWordExportHtml(),
-                    suggestedName: "manuscript.html",
-                    mimeType: "text/html;charset=utf-8",
-                    pickerMime: "text/html",
-                    description: "Word-Compatible HTML Document",
-                    extensions: [".html"]
+                    content: buildWordExportDocxBytes(),
+                    suggestedName: "manuscript.docx",
+                    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    pickerMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    description: "Microsoft Word Document (.docx)",
+                    extensions: [".docx"]
                 };
             }
             if (tabId === "datastudio") {
@@ -6440,6 +7755,18 @@ ${bodyHtml}
                     }
                 });
 
+                if (parsed.binder_docs && typeof parsed.binder_docs === "object" && !Array.isArray(parsed.binder_docs)) {
+                    binderDocState = JSON.parse(JSON.stringify(parsed.binder_docs));
+                }
+                if (typeof parsed.active_binder_doc === "string" && PREVIEW_BINDER_DOCS[parsed.active_binder_doc]) {
+                    activeBinderDocKey = parsed.active_binder_doc;
+                }
+                if (parsed.snowflake_steps && typeof parsed.snowflake_steps === "object" && !Array.isArray(parsed.snowflake_steps)) {
+                    snowflakeUserTexts = JSON.parse(JSON.stringify(parsed.snowflake_steps));
+                }
+                if (Array.isArray(parsed.corkboard_cards)) {
+                    applyCorkboardState(parsed.corkboard_cards);
+                }
                 if (parsed.datastudio) {
                     applyDataStudioState(parsed.datastudio);
                 }
@@ -6662,6 +7989,8 @@ ${bodyHtml}
             setPreviewMinimalist(savedMin);
             capturePlaygroundDefaults();
             restorePlaygroundState();
+            playgroundHydrated = true;
+            updateDiffAuthorDisplay();
             const detected = detectOS();
             switchPlatform(detected);
             updateLivePreview();

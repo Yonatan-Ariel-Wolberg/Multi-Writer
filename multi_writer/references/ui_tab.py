@@ -20,11 +20,16 @@ Key Invariants & Design Notes:
     - PySide6-first via qt_compat with zero direct PyQt6 imports and dynamic
       headless widget shims; all library updates persist atomically via
       ReferenceManager.save().
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()`, locks table cells with `NoEditTriggers`, and
+      auto-focuses the Audit & Notes tab whenever audit/PDF/lookup runs.
 """
 
 import os
 from typing import Any, Dict, List, Optional
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from .manager import (
     ReferenceItem,
     ReferenceManager,
@@ -45,6 +50,7 @@ from ..ui.qt_compat import (
 )
 
 if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
+    QAbstractItemView = QtWidgets.QAbstractItemView
     QCheckBox = QtWidgets.QCheckBox
     QComboBox = QtWidgets.QComboBox
     QDialog = QtWidgets.QDialog
@@ -113,6 +119,9 @@ else:
             self._cols = 0
             self._selected_row = -1
             self._checked = False
+            self._tabs: List[tuple] = []
+            self._current_index: int = 0
+            self._edit_triggers: Any = None
 
         def __getattr__(self, name: str):
             # Auto-stub signals and layout setters so headless unit tests exercise full tab workflows
@@ -191,6 +200,28 @@ else:
         def selectionModel(self):
             return _DummySelectionModel(self)
 
+        def setEditTriggers(self, triggers):
+            self._edit_triggers = triggers
+
+        def editTriggers(self):
+            return self._edit_triggers
+
+        def addTab(self, widget, label=""):
+            self._tabs.append((widget, str(label)))
+            return len(self._tabs) - 1
+
+        def setCurrentIndex(self, idx: int):
+            self._current_index = int(idx)
+
+        def currentIndex(self) -> int:
+            return int(self._current_index)
+
+        def accept(self):
+            pass
+
+        def reject(self):
+            pass
+
         def horizontalHeader(self):
             class _H:
                 def setSectionResizeMode(self, *a, **k):
@@ -211,6 +242,10 @@ else:
     QTabWidget = _DummyWidget
     QFormLayout = _DummyWidget
     QTableWidgetItem = _DummyWidget
+
+    class QAbstractItemView:
+        class EditTrigger:
+            NoEditTriggers = 0
 
     class QTableWidget(_DummyWidget):
         class SelectionBehavior:
@@ -272,6 +307,9 @@ else:
             AlignCenter = 0
 
 
+_logger = get_logger("references.ui_tab")
+
+
 class ReferenceLibraryTab(QWidget):
     insert_citation_to_editor = pyqtSignal(str)
     insert_note_to_research = pyqtSignal(str)
@@ -281,9 +319,11 @@ class ReferenceLibraryTab(QWidget):
         self.manager = manager
         self.project = project
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._last_audit_result: Optional[Dict[str, Any]] = None
         self._last_pdf_notes: str = ""
         self._selected_citekey: Optional[str] = None
+        self._audit_tab_index: int = 2
 
         layout = QVBoxLayout(self)
 
@@ -295,20 +335,20 @@ class ReferenceLibraryTab(QWidget):
 
         self.btn_import = QPushButton("Import Library...")
         self.btn_import.setToolTip("Import from Zotero, Mendeley, BibTeX (.bib), RIS (.ris), or CSL-JSON (.json)")
-        self.btn_import.clicked.connect(self._import_library)
+        self.btn_import.clicked.connect(lambda _checked=False: self._import_library())
 
         self.btn_auto_zotero = QPushButton("Auto-Detect Zotero")
         self.btn_auto_zotero.setToolTip("Scan local machine for Zotero SQLite library and import automatically")
-        self.btn_auto_zotero.clicked.connect(self._auto_detect_zotero)
+        self.btn_auto_zotero.clicked.connect(lambda _checked=False: self._auto_detect_zotero())
 
         self.btn_export_bib = QPushButton("Export .bib")
-        self.btn_export_bib.clicked.connect(self._export_bib)
+        self.btn_export_bib.clicked.connect(lambda _checked=False: self._export_bib())
 
         self.btn_add_ref = QPushButton("Add Entry")
-        self.btn_add_ref.clicked.connect(self._add_entry_dialog)
+        self.btn_add_ref.clicked.connect(lambda _checked=False: self._add_entry_dialog())
 
         self.btn_insert = QPushButton("Insert [@key]")
-        self.btn_insert.clicked.connect(self._insert_active_citation)
+        self.btn_insert.clicked.connect(lambda _checked=False: self._insert_active_citation())
 
         toolbar.addWidget(self.search_input)
         toolbar.addWidget(self.btn_import)
@@ -323,11 +363,11 @@ class ReferenceLibraryTab(QWidget):
 
         self.btn_citation_audit = QPushButton("Citation Audit")
         self.btn_citation_audit.setToolTip("Scan all manuscript chapters for missing and uncited references")
-        self.btn_citation_audit.clicked.connect(self._on_citation_audit_clicked)
+        self.btn_citation_audit.clicked.connect(lambda _checked=False: self._on_citation_audit_clicked())
 
         self.btn_extract_pdf = QPushButton("Extract PDF Notes")
         self.btn_extract_pdf.setToolTip("Extract PDF /Highlight & /Text annotations into Markdown Research Notes")
-        self.btn_extract_pdf.clicked.connect(self._on_extract_pdf_clicked)
+        self.btn_extract_pdf.clicked.connect(lambda _checked=False: self._on_extract_pdf_clicked())
 
         self.txt_lookup_id = QLineEdit()
         self.txt_lookup_id.setPlaceholderText("DOI / PMID / arXiv / ISBN (opt-in lookup)...")
@@ -339,7 +379,7 @@ class ReferenceLibraryTab(QWidget):
 
         self.btn_lookup_id = QPushButton("Lookup DOI/PMID")
         self.btn_lookup_id.setToolTip("Fetch metadata & retraction status (requires opt-in checkbox)")
-        self.btn_lookup_id.clicked.connect(self._on_lookup_identifier_clicked)
+        self.btn_lookup_id.clicked.connect(lambda _checked=False: self._on_lookup_identifier_clicked())
 
         pro_bar.addWidget(self.btn_citation_audit)
         pro_bar.addWidget(self.btn_extract_pdf)
@@ -361,6 +401,8 @@ class ReferenceLibraryTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        # Prevent unpersisted in-place table edits; edits belong in Raw BibTeX or Add Entry dialogs
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         splitter.addWidget(self.table)
 
@@ -399,7 +441,7 @@ class ReferenceLibraryTab(QWidget):
         bibtex_layout.addWidget(self.txt_raw_bibtex)
 
         self.btn_apply_bibtex = QPushButton("Save Raw BibTeX")
-        self.btn_apply_bibtex.clicked.connect(self.apply_raw_bibtex)
+        self.btn_apply_bibtex.clicked.connect(lambda _checked=False: self.apply_raw_bibtex())
         bibtex_layout.addWidget(self.btn_apply_bibtex)
         self.inspector_tabs.addTab(bibtex_widget, "Raw BibTeX")
 
@@ -412,9 +454,11 @@ class ReferenceLibraryTab(QWidget):
         audit_layout.addWidget(self.txt_audit_output)
 
         self.btn_send_notes = QPushButton("Send PDF Notes to Research")
-        self.btn_send_notes.clicked.connect(self._emit_pdf_notes)
+        self.btn_send_notes.clicked.connect(lambda _checked=False: self._emit_pdf_notes())
         audit_layout.addWidget(self.btn_send_notes)
-        self.inspector_tabs.addTab(audit_widget, "Audit & Notes")
+        tab_idx = self.inspector_tabs.addTab(audit_widget, "Audit & Notes")
+        if isinstance(tab_idx, int) and tab_idx >= 0:
+            self._audit_tab_index = tab_idx
 
         splitter.addWidget(self.inspector_tabs)
         splitter.setSizes([580, 380])
@@ -423,36 +467,56 @@ class ReferenceLibraryTab(QWidget):
         # Parallel index mapping visual table rows to citekeys cleanly in both Qt and headless modes
         self.active_keys: List[str] = []
         self._refresh_table()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+
+    def _focus_audit_tab(self) -> None:
+        """Switches the right-hand inspector to Tab C (Audit & Notes) when audit/PDF/lookup writes output."""
+        if hasattr(self, "inspector_tabs") and hasattr(self.inspector_tabs, "setCurrentIndex"):
+            self.inspector_tabs.setCurrentIndex(getattr(self, "_audit_tab_index", 2))
 
     def set_project(self, project: Any) -> None:
         """Binds active manuscript project for manuscript-wide citation auditing."""
         self.project = project
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Synchronizes ReferenceLibraryTab surfaces with Dark, Light, or Book Sepia mode."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Synchronizes ReferenceLibraryTab surfaces with Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) mode."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
         if self._theme_mode == "sepia":
-            editor_css = "background-color: #faf4e6; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px;"
-            input_css = "background-color: #f5eedf; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px; padding: 3px 6px;"
-            table_css = "background-color: #faf4e6; color: #2f251b; gridline-color: #d4c6ab; border: 1px solid #d4c6ab;"
+            ed_bg = t["editor_bg"]
+            in_bg = t["input_bg"]
+            tbl_bg = t["editor_bg"]
         elif self._is_dark_theme:
-            editor_css = "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
-            input_css = "background-color: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 4px; padding: 3px 6px;"
-            table_css = "background-color: #0f172a; color: #f8fafc; gridline-color: #334155; border: 1px solid #334155;"
+            ed_bg = "#0f172a"
+            in_bg = t["surface"]
+            tbl_bg = "#0f172a"
         else:
-            editor_css = "background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
-            input_css = "background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px; padding: 3px 6px;"
-            table_css = "background-color: #ffffff; color: #0f172a; gridline-color: #e2e8f0; border: 1px solid #cbd5e1;"
+            ed_bg = "#ffffff"
+            in_bg = "#ffffff"
+            tbl_bg = "#ffffff"
+
+        self.setStyleSheet(
+            f"ReferenceLibraryTab, QWidget {{ background-color: {t['bg']}; color: {t['text']}; }}"
+        )
+        editor_css = f"background-color: {ed_bg}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px;"
+        input_css = f"background-color: {in_bg}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+        table_css = (
+            f"QTableWidget {{ background-color: {tbl_bg}; color: {t['text']}; gridline-color: {t['border']}; "
+            f"border: 1px solid {t['border']}; selection-background-color: {t['selection_bg']}; "
+            f"selection-color: {t['selection_text']}; }}"
+            f"QHeaderView::section {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; padding: 4px 8px; font-weight: bold; }}"
+        )
 
         for w in (self.txt_details, self.txt_style_preview, self.txt_raw_bibtex, self.txt_audit_output):
             w.setStyleSheet(editor_css)
-        for w in (self.search_input, self.txt_lookup_id):
+        for w in (self.search_input, self.txt_lookup_id, self.cb_style):
             w.setStyleSheet(input_css)
         self.table.setStyleSheet(table_css)
 
-    def _refresh_table(self):
+    def _refresh_table(self, *_args):
         query = self.search_input.text()
         refs = self.manager.search(query)
         self.table.setRowCount(0)
@@ -510,7 +574,7 @@ class ReferenceLibraryTab(QWidget):
                 self.txt_raw_bibtex.setPlainText(ref.to_bibtex())
                 self._update_preview()
 
-    def _update_preview(self):
+    def _update_preview(self, *_args):
         rows = self.table.selectionModel().selectedRows()
         if not rows:
             return
@@ -559,6 +623,7 @@ class ReferenceLibraryTab(QWidget):
         if target_proj is None:
             report_text = "No active manuscript project bound. Open a project to audit citations."
             self.txt_audit_output.setPlainText(report_text)
+            self._focus_audit_tab()
             return {
                 "cited_keys": [],
                 "missing_keys": [],
@@ -588,6 +653,7 @@ class ReferenceLibraryTab(QWidget):
             lines.append(f"  {ch_title}: {summary}")
 
         self.txt_audit_output.setPlainText("\n".join(lines))
+        self._focus_audit_tab()
         return audit
 
     def _on_citation_audit_clicked(self):
@@ -605,10 +671,12 @@ class ReferenceLibraryTab(QWidget):
             md_notes = format_pdf_annotations_markdown(annots, source_title=os.path.basename(path))
             self._last_pdf_notes = md_notes
             self.txt_audit_output.setPlainText(md_notes)
+            self._focus_audit_tab()
             if annots:
                 self.insert_note_to_research.emit(md_notes)
             return annots
         except Exception as exc:
+            log_suppressed(_logger, f"Failed to extract PDF annotations from {path}", exc)
             QMessageBox.warning(self, "PDF Annotation Error", f"Failed to extract annotations:\n{exc}")
             return []
 
@@ -653,6 +721,7 @@ class ReferenceLibraryTab(QWidget):
             f"Retracted:  {'YES — ' + res['retraction_notice'] if res['retracted'] else 'No retraction detected'}",
         ]
         self.txt_audit_output.setPlainText("\n".join(status_lines))
+        self._focus_audit_tab()
         return res
 
     def _on_lookup_identifier_clicked(self):
@@ -700,16 +769,25 @@ class ReferenceLibraryTab(QWidget):
         )
         path, _ = QFileDialog.getOpenFileName(self, "Import Reference Library", "", filters)
         if path:
-            count = self.manager.import_auto(path)
-            self.manager.save()
-            self._refresh_table()
-            QMessageBox.information(
-                self, "Import Successful",
-                f"Successfully loaded {count} references into library from:\n{path}"
-            )
+            try:
+                count = self.manager.import_auto(path)
+                self.manager.save()
+                self._refresh_table()
+                QMessageBox.information(
+                    self, "Import Successful",
+                    f"Successfully loaded {count} references into library from:\n{path}"
+                )
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed to import reference library from {path}", exc)
+                QMessageBox.critical(self, "Import Error", f"Failed to import reference library:\n{exc}")
 
     def _auto_detect_zotero(self):
-        zotero_path = self.manager.auto_detect_zotero_sqlite()
+        try:
+            zotero_path = self.manager.auto_detect_zotero_sqlite()
+        except Exception as exc:
+            log_suppressed(_logger, "Zotero auto-detect failed", exc)
+            QMessageBox.critical(self, "Zotero Error", f"Failed to scan for Zotero library:\n{exc}")
+            return
         if not zotero_path:
             QMessageBox.warning(
                 self, "Zotero Not Found",
@@ -724,13 +802,17 @@ class ReferenceLibraryTab(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
-            count = self.manager.import_zotero_sqlite(zotero_path)
-            self.manager.save()
-            self._refresh_table()
-            QMessageBox.information(
-                self, "Zotero Sync Complete",
-                f"Successfully imported {count} references from your local Zotero library!"
-            )
+            try:
+                count = self.manager.import_zotero_sqlite(zotero_path)
+                self.manager.save()
+                self._refresh_table()
+                QMessageBox.information(
+                    self, "Zotero Sync Complete",
+                    f"Successfully imported {count} references from your local Zotero library!"
+                )
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed to import Zotero SQLite {zotero_path}", exc)
+                QMessageBox.critical(self, "Zotero Import Error", f"Failed to import Zotero library:\n{exc}")
 
     def _import_bib(self):
         self._import_library()
@@ -738,12 +820,27 @@ class ReferenceLibraryTab(QWidget):
     def _export_bib(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export BibTeX File", "references.bib", "BibTeX Files (*.bib)")
         if path:
-            self.manager.export_bibtex(path)
-            QMessageBox.information(self, "Exported", f"Library successfully exported to:\n{path}")
+            try:
+                self.manager.export_bibtex(path)
+                QMessageBox.information(self, "Exported", f"Library successfully exported to:\n{path}")
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed to export BibTeX to {path}", exc)
+                QMessageBox.critical(self, "Export Error", f"Failed to export BibTeX file:\n{exc}")
 
-    def _add_entry_dialog(self):
+    def _build_add_entry_dialog(self):
+        """Constructs the 3-theme-styled Add Reference dialog with Save and Cancel buttons."""
         diag = QDialog(self)
         diag.setWindowTitle("Add New Reference")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
+        diag.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QLineEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 6px; }}"
+            f"QPushButton {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 5px 12px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
+        )
         form = QFormLayout(diag)
 
         k_in = QLineEdit()
@@ -760,16 +857,34 @@ class ReferenceLibraryTab(QWidget):
         form.addRow("Journal/Publisher:", j_in)
 
         btn_box = QHBoxLayout()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(lambda _checked=False: diag.reject())
         btn_save = QPushButton("Save")
-        btn_save.clicked.connect(diag.accept)
+        btn_save.setStyleSheet(
+            f"QPushButton {{ background-color: {t['accent']}; color: #ffffff; "
+            f"border: 1px solid {t['accent_pressed']}; border-radius: 5px; padding: 5px 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {t['accent_hover']}; }}"
+        )
+        btn_save.clicked.connect(lambda _checked=False: diag.accept())
+        btn_box.addStretch()
+        btn_box.addWidget(btn_cancel)
         btn_box.addWidget(btn_save)
         form.addRow(btn_box)
+
+        diag._fields = (k_in, t_in, a_in, y_in, j_in)
+        diag._btn_save = btn_save
+        diag._btn_cancel = btn_cancel
+        return diag
+
+    def _add_entry_dialog(self):
+        diag = self._build_add_entry_dialog()
+        k_in, t_in, a_in, y_in, j_in = diag._fields
 
         if diag.exec() == QDialog.DialogCode.Accepted:
             k = k_in.text().strip()
             if not k:
                 return
-            authors = [a.strip() for a in a_in.text().split(" and ")] if a_in.text() else []
+            authors = [a.strip() for a in a_in.text().split(" and ") if a.strip()] if a_in.text() else []
             item = ReferenceItem(
                 citekey=k,
                 title=t_in.text().strip(),
@@ -777,6 +892,10 @@ class ReferenceLibraryTab(QWidget):
                 year=y_in.text().strip(),
                 journal=j_in.text().strip()
             )
-            self.manager.add(item)
-            self.manager.save()
-            self._refresh_table()
+            try:
+                self.manager.add(item)
+                self.manager.save()
+                self._refresh_table()
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed to save new reference entry '{k}'", exc)
+                QMessageBox.critical(self, "Save Error", f"Failed to save reference entry:\n{exc}")

@@ -19,13 +19,17 @@ Key Invariants & Design Notes:
     - All timeline saves write atomically to `project.plottr_file`; switching
       projects resets in-memory state when `plottr.json` is absent so data
       never leaks across projects.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()`, and handles Qt6 drag-and-drop non-destructively via
+      CopyAction + deferred QTimer refresh so Qt never wipes swapped cells.
 """
 
 import json
-import logging
 import os
 from typing import Dict, List, Optional, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -58,6 +62,7 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QVBoxLayout = QtWidgets.QVBoxLayout
     QWidget = QtWidgets.QWidget
     Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
     QBrush = QtGui.QBrush
     QColor = QtGui.QColor
 else:
@@ -155,6 +160,7 @@ else:
         def setAcceptDrops(self, *a): pass
         def setDropIndicatorShown(self, *a): pass
         def setDragDropMode(self, *a): pass
+        def setDefaultDropAction(self, *a): pass
         def setSelectionMode(self, *a): pass
         def setSelectionBehavior(self, *a): pass
         def blockSignals(self, b): self._signals_blocked = bool(b)
@@ -219,6 +225,9 @@ else:
         def verticalHeaderItem(self, r):
             return getattr(self, "_vheaders", {}).get(r)
         def accept(self): pass
+        def reject(self): pass
+        def rowAt(self, y): return int(y)
+        def columnAt(self, x): return int(x)
 
     class QTableWidgetItem:
         def __init__(self, text=""):
@@ -261,8 +270,15 @@ else:
     class QDialog(_DummyWidget):
         class DialogCode:
             Accepted = 1
+            Rejected = 0
 
         def exec(self): return 0
+
+    class QTimer:
+        @staticmethod
+        def singleShot(_ms, callback):
+            if callable(callback):
+                callback()
 
     class QFormLayout(_DummyWidget): pass
     class QLineEdit(_DummyWidget): pass
@@ -347,6 +363,11 @@ else:
             ScrollBarAsNeeded = 0
             ScrollBarAlwaysOff = 1
 
+        class DropAction:
+            IgnoreAction = 0
+            CopyAction = 1
+            MoveAction = 2
+
 from .timeline import (
     DEFAULT_CARD_COLOR,
     DEFAULT_PLOTLINE_COLOR,
@@ -361,7 +382,7 @@ from .timeline import (
 from ..core.project import MultiWriterProject
 from ..core.recovery import atomic_write
 
-logger = logging.getLogger(__name__)
+logger = get_logger("plottr.ui_tab")
 
 
 def _contrasting_fg(hex_color: str, dark_theme: bool) -> str:
@@ -375,13 +396,13 @@ def _contrasting_fg(hex_color: str, dark_theme: bool) -> str:
             # ITU-R BT.601 relative luminance keeps card text legible over arbitrary custom hex backgrounds
             lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
             return "#0f172a" if lum > 0.58 else "#ffffff"
-        except ValueError:
-            pass
+        except ValueError as exc:
+            log_suppressed(logger, f"Invalid hex color '{hex_color}' in _contrasting_fg", exc)
     return "#f8fafc" if dark_theme else "#0f172a"
 
 
 class _PlottrMatrixTable(QTableWidget):
-    """QTableWidget supporting drag-and-drop scene card movement across plotlines & beats."""
+    """QTableWidget supporting non-destructive drag-and-drop scene card movement across plotlines & beats."""
 
     def __init__(self, on_card_dropped=None, parent=None):
         super().__init__(parent)
@@ -391,20 +412,24 @@ class _PlottrMatrixTable(QTableWidget):
             self.setDragEnabled(True)
             self.setAcceptDrops(True)
             self.setDropIndicatorShown(True)
-            self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+            # Use DragDrop + CopyAction (NOT InternalMove/MoveAction) so Qt6's QAbstractItemView::startDrag
+            # never executes clearOrRemove() to wipe the swapped source cell after dropEvent returns.
+            self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+            if hasattr(self, "setDefaultDropAction") and hasattr(Qt, "DropAction"):
+                self.setDefaultDropAction(Qt.DropAction.CopyAction)
             self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
             self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(logger, "PlottrMatrixTable drag-and-drop initialization failed", exc)
 
     def startDrag(self, supportedActions):  # pragma: no cover - real Qt6 drag path
-        # Capture source cell before Qt starts moving items so dropEvent can swap in PlotTimelineData
+        # Capture source cell before Qt starts dragging so dropEvent can swap in PlotTimelineData
         self._drag_origin = (self.currentRow(), self.currentColumn())
         if PYQT_AVAILABLE:
-            super().startDrag(supportedActions)
+            super().startDrag(Qt.DropAction.CopyAction)
 
-    def dropEvent(self, event):  # pragma: no cover - real Qt6 drop path
-        if PYQT_AVAILABLE and self._drag_origin is not None and self._on_card_dropped is not None:
+    def dropEvent(self, event):
+        if self._drag_origin is not None and self._on_card_dropped is not None:
             # Qt6 uses QDropEvent.position() (QPointF); fall back to legacy pos() for compatibility
             pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
             dst_row = self.rowAt(pos.y())
@@ -412,20 +437,32 @@ class _PlottrMatrixTable(QTableWidget):
             src_row, src_col = self._drag_origin
             self._drag_origin = None
             if dst_row >= 0 and dst_col >= 0 and (src_row != dst_row or src_col != dst_col):
-                self._on_card_dropped(src_row, src_col, dst_row, dst_col)
+                # Never let Qt execute MoveAction/clearOrRemove() or synchronous table.clear() inside dropEvent;
+                # use CopyAction and defer _refresh_matrix() to QTimer.singleShot(0, ...) under real Qt6.
+                if hasattr(Qt, "DropAction") and hasattr(event, "setDropAction"):
+                    event.setDropAction(Qt.DropAction.CopyAction)
                 event.accept()
+                self._on_card_dropped(src_row, src_col, dst_row, dst_col, defer_refresh=PYQT_AVAILABLE)
                 return
         # Reject Qt's built-in table item overwrite so PlotTimelineData remains the single source of truth
-        if PYQT_AVAILABLE:
+        if hasattr(event, "ignore"):
             event.ignore()
 
 
 class SceneCardDialog(QDialog):
-    def __init__(self, card: Optional[SceneCard] = None, parent=None):
+    def __init__(
+        self,
+        card: Optional[SceneCard] = None,
+        parent=None,
+        dark: bool = True,
+        mode: Optional[str] = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Edit Plottr Scene Card")
         self.resize(480, 420)
         self.card = card or SceneCard()
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
 
         layout = QFormLayout(self)
 
@@ -452,22 +489,46 @@ class SceneCardDialog(QDialog):
         layout.addRow("Card Color (Hex):", self.color_in)
 
         btns = QHBoxLayout()
-        btn_save = QPushButton("Save Card")
-        btn_save.clicked.connect(self.accept)
-        btn_del = QPushButton("Delete Card")
-        btn_del.clicked.connect(self._on_delete)
+        self.btn_save = QPushButton("Save Card")
+        self.btn_save.clicked.connect(lambda _checked=False: self.accept())
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.clicked.connect(lambda _checked=False: self.reject())
+        self.btn_del = QPushButton("Delete Card")
+        self.btn_del.clicked.connect(lambda _checked=False: self._on_delete())
         self.deleted = False
         self.link_action: Optional[str] = None
 
         link_label = "🔗 Open Linked Chapter" if self.card.binder_item_id else "🔗 Create & Link Chapter"
         self.btn_link_chapter = QPushButton(link_label)
-        self.btn_link_chapter.clicked.connect(self._on_link_chapter)
+        self.btn_link_chapter.clicked.connect(lambda _checked=False: self._on_link_chapter())
 
-        btns.addWidget(btn_del)
+        btns.addWidget(self.btn_del)
         btns.addWidget(self.btn_link_chapter)
         btns.addStretch()
-        btns.addWidget(btn_save)
+        btns.addWidget(self.btn_cancel)
+        btns.addWidget(self.btn_save)
         layout.addRow(btns)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
+
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Applies cohesive Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling to SceneCardDialog."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QLineEdit, QTextEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 6px; }}"
+            f"QPushButton {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 5px 12px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
+        )
+        self.btn_save.setStyleSheet(
+            f"QPushButton {{ background-color: {t['accent']}; color: #ffffff; "
+            f"border: 1px solid {t['accent_pressed']}; border-radius: 5px; padding: 5px 12px; font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {t['accent_hover']}; }}"
+        )
 
     def _on_delete(self):
         self.deleted = True
@@ -494,6 +555,7 @@ class PlottrTimelineTab(QWidget):
     open_binder_scene = pyqtSignal(str)
     open_binder_item_requested = pyqtSignal(str)
     create_linked_scene_requested = pyqtSignal(str, str)  # (title, synopsis)
+    binder_changed = pyqtSignal()
 
     def __init__(self, data: Optional[PlotTimelineData] = None, parent=None):
         super().__init__(parent)
@@ -501,6 +563,7 @@ class PlottrTimelineTab(QWidget):
         self.project: Optional[MultiWriterProject] = None
         self.series_bible: Optional[SeriesBible] = None
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._last_edited_cell: Optional[Tuple[str, str]] = None
         self._last_edited_card: Optional[SceneCard] = None
         self._displayed_plotlines: List[Plotline] = []
@@ -521,36 +584,36 @@ class PlottrTimelineTab(QWidget):
         tb.addWidget(self.lbl_title)
 
         self.btn_add_line = QPushButton("➕ Plotline")
-        self.btn_add_line.clicked.connect(self._add_plotline)
+        self.btn_add_line.clicked.connect(lambda _checked=False: self._add_plotline())
         self.btn_add_col = QPushButton("➕ Beat")
-        self.btn_add_col.clicked.connect(self._add_column)
+        self.btn_add_col.clicked.connect(lambda _checked=False: self._add_column())
 
         self.btn_plotline_color = QPushButton("🎨 Plotline Color")
         self.btn_plotline_color.setToolTip("Customize color for selected plotline")
-        self.btn_plotline_color.clicked.connect(self._pick_plotline_color)
+        self.btn_plotline_color.clicked.connect(lambda _checked=False: self._pick_plotline_color())
 
         self.btn_move_card = QPushButton("⇄ Move Card")
         self.btn_move_card.setToolTip("Move selected scene card to another plotline or beat")
-        self.btn_move_card.clicked.connect(self._move_selected_card_dialog)
+        self.btn_move_card.clicked.connect(lambda _checked=False: self._move_selected_card_dialog())
 
         self.cb_template = QComboBox()
         self.cb_template.addItems(list(PLOTTR_TEMPLATES.keys()) + ["Blank 5 Chapters"])
         self.cb_template.setCurrentText("Save the Cat (15 Beats)")
         self.btn_apply_template = QPushButton("Apply Template")
-        self.btn_apply_template.clicked.connect(self._apply_template)
+        self.btn_apply_template.clicked.connect(lambda _checked=False: self._apply_template())
 
         self.btn_series_export = QPushButton("📚 Export Series Bible")
-        self.btn_series_export.clicked.connect(self._export_series_bible_dialog)
+        self.btn_series_export.clicked.connect(lambda _checked=False: self._export_series_bible_dialog())
         self.btn_series_import = QPushButton("📥 Import Series Bible")
-        self.btn_series_import.clicked.connect(self._import_series_bible_dialog)
+        self.btn_series_import.clicked.connect(lambda _checked=False: self._import_series_bible_dialog())
 
         self.btn_export_html = QPushButton("🌐 Export HTML/SVG")
-        self.btn_export_html.clicked.connect(self._export_html_dialog)
+        self.btn_export_html.clicked.connect(lambda _checked=False: self._export_html_dialog())
         self.btn_export_md = QPushButton("📝 Export Outline")
-        self.btn_export_md.clicked.connect(self._export_markdown_dialog)
+        self.btn_export_md.clicked.connect(lambda _checked=False: self._export_markdown_dialog())
 
         self.btn_sync = QPushButton("⚡ Sync Cards to Binder")
-        self.btn_sync.clicked.connect(self._sync_to_binder)
+        self.btn_sync.clicked.connect(lambda _checked=False: self._sync_to_binder())
 
         for w in (
             self.btn_add_line,
@@ -602,7 +665,7 @@ class PlottrTimelineTab(QWidget):
         fb.addWidget(self.ed_filter_search)
 
         self.btn_clear_filters = QPushButton("Clear")
-        self.btn_clear_filters.clicked.connect(self.clear_filters)
+        self.btn_clear_filters.clicked.connect(lambda _checked=False: self.clear_filters(refresh=True))
         fb.addWidget(self.btn_clear_filters)
 
         self.lbl_filter_summary = QLabel("")
@@ -617,7 +680,7 @@ class PlottrTimelineTab(QWidget):
         self.table.itemDoubleClicked.connect(self._on_cell_double_click)
         layout.addWidget(self.table)
 
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     @staticmethod
     def _wrap_hscroll(widget: QWidget, object_name: str, height: int) -> QScrollArea:
@@ -634,105 +697,54 @@ class PlottrTimelineTab(QWidget):
         return sc
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies cohesive Dark, Light, or Book Sepia styling to the timeline matrix, filter bar, and toolbar."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies cohesive Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
-        if self._theme_mode == "sepia":
-            bar_bg = "#f5eedf"
-            border = "#d4c6ab"
-            fg = "#2f251b"
-            muted = "#7c6d5a"
-            ctrl_bg = "#faf4e6"
-            self.lbl_title.setStyleSheet("color: #2f251b;")
-            self.table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #faf4e6;
-                    color: #2f251b;
-                    gridline-color: #d4c6ab;
-                    border: 1px solid #d4c6ab;
-                    border-radius: 6px;
-                    selection-background-color: #e6d8be;
-                    selection-color: #2f251b;
-                }
-                QHeaderView::section {
-                    background-color: #eee6d4;
-                    color: #2f251b;
-                    border: 1px solid #d4c6ab;
-                    padding: 5px 8px;
-                    font-weight: bold;
-                }
-                QTableCornerButton::section {
-                    background-color: #eee6d4;
-                    border: 1px solid #d4c6ab;
-                }
-            """)
-        elif self._is_dark_theme:
-            bar_bg = "#111827"
-            border = "#334155"
-            fg = "#f8fafc"
-            muted = "#94a3b8"
-            ctrl_bg = "#1e293b"
-            self.lbl_title.setStyleSheet("color: #f8fafc;")
-            self.table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #0f172a;
-                    color: #f8fafc;
-                    gridline-color: #334155;
-                    border: 1px solid #334155;
-                    border-radius: 6px;
-                    selection-background-color: #3730a3;
-                    selection-color: #ffffff;
-                }
-                QHeaderView::section {
-                    background-color: #1e293b;
-                    color: #e2e8f0;
-                    border: 1px solid #334155;
-                    padding: 5px 8px;
-                    font-weight: bold;
-                }
-                QTableCornerButton::section {
-                    background-color: #1e293b;
-                    border: 1px solid #334155;
-                }
-            """)
-        else:
-            bar_bg = "#f8fafc"
-            border = "#cbd5e1"
-            fg = "#0f172a"
-            muted = "#64748b"
-            ctrl_bg = "#ffffff"
-            self.lbl_title.setStyleSheet("color: #0f172a;")
-            self.table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #ffffff;
-                    color: #0f172a;
-                    gridline-color: #e2e8f0;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    selection-background-color: #dbeafe;
-                    selection-color: #0f172a;
-                }
-                QHeaderView::section {
-                    background-color: #f1f5f9;
-                    color: #1e293b;
-                    border: 1px solid #cbd5e1;
-                    padding: 5px 8px;
-                    font-weight: bold;
-                }
-                QTableCornerButton::section {
-                    background-color: #f1f5f9;
-                    border: 1px solid #cbd5e1;
-                }
-            """)
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
+        bar_bg = t["surface"]
+        border = t["border"]
+        fg = t["text"]
+        muted = t["text_muted"]
+        ctrl_bg = t["input_bg"]
+        hdr_bg = t["bg"] if self._theme_mode == "sepia" else t["surface_alt"]
+
+        self.setStyleSheet(
+            f"PlottrTimelineTab, QWidget {{ background-color: {t['bg']}; color: {fg}; }}"
+        )
+        self.lbl_title.setStyleSheet(f"color: {fg}; background: transparent;")
+        self.table.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: {t['editor_bg']};
+                color: {fg};
+                gridline-color: {border};
+                border: 1px solid {border};
+                border-radius: 6px;
+                selection-background-color: {t['selection_bg']};
+                selection-color: {t['selection_text']};
+            }}
+            QHeaderView::section {{
+                background-color: {hdr_bg};
+                color: {fg};
+                border: 1px solid {border};
+                padding: 5px 8px;
+                font-weight: bold;
+            }}
+            QTableCornerButton::section {{
+                background-color: {hdr_bg};
+                border: 1px solid {border};
+            }}
+        """)
 
         bar_qss = (
             f"QWidget {{ background-color: {bar_bg}; color: {fg}; }}"
             f"QPushButton, QComboBox, QLineEdit {{ background-color: {ctrl_bg}; color: {fg}; "
             f"border: 1px solid {border}; border-radius: 4px; padding: 2px 7px; font-size: 11px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
         )
         self.toolbar_widget.setStyleSheet(bar_qss)
         self.filter_bar_widget.setStyleSheet(bar_qss)
-        self.lbl_filter_summary.setStyleSheet(f"color: {muted}; font-size: 11px;")
+        self.lbl_filter_summary.setStyleSheet(f"color: {muted}; background: transparent; font-size: 11px;")
         self._refresh_matrix()
 
     def set_project(self, project: Optional[MultiWriterProject]):
@@ -760,9 +772,13 @@ class PlottrTimelineTab(QWidget):
         """Atomically saves the current Plottr timeline to `project.plottr_file`."""
         if not self.project or not getattr(self.project, "plottr_file", None):
             return False
-        payload = json.dumps(self.data.to_dict(), indent=2)
-        atomic_write(self.project.plottr_file, payload)
-        return True
+        try:
+            payload = json.dumps(self.data.to_dict(), indent=2)
+            atomic_write(self.project.plottr_file, payload)
+            return True
+        except Exception as exc:
+            log_suppressed(logger, f"Failed to save plottr.json to {self.project.plottr_file}", exc)
+            return False
 
     # ------------------------------------------------------------------
     # Multi-Facet Filter Bar API
@@ -881,10 +897,23 @@ class PlottrTimelineTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
 
         is_dark = getattr(self, "_is_dark_theme", True)
-        default_card_bg = QColor("#1e3a5f") if is_dark else QColor("#eff6ff")
-        default_card_fg = QColor("#f8fafc") if is_dark else QColor("#0f172a")
-        empty_bg = QColor("#0f172a") if is_dark else QColor("#ffffff")
-        empty_fg = QColor("#64748b") if is_dark else QColor("#94a3b8")
+        theme_mode = normalize_theme_mode(mode=getattr(self, "_theme_mode", None), dark=is_dark)
+        t = get_theme_tokens(dark=is_dark, mode=theme_mode)
+        if theme_mode == "sepia":
+            default_card_bg = QColor(t["accent_subtle"])
+            default_card_fg = QColor(t["text"])
+            empty_bg = QColor(t["editor_bg"])
+            empty_fg = QColor(t["text_muted"])
+        elif is_dark:
+            default_card_bg = QColor("#1e3a5f")
+            default_card_fg = QColor("#f8fafc")
+            empty_bg = QColor(t["editor_bg"])
+            empty_fg = QColor(t["text_muted"])
+        else:
+            default_card_bg = QColor("#eff6ff")
+            default_card_fg = QColor("#0f172a")
+            empty_bg = QColor(t["editor_bg"])
+            empty_fg = QColor(t["text_muted"])
 
         for r_idx, line in enumerate(plotlines_to_show):
             # Tint plotline vertical header with its custom color swatch when set
@@ -972,7 +1001,15 @@ class PlottrTimelineTab(QWidget):
             self._refresh_matrix()
         return ok
 
-    def _on_table_card_dropped(self, src_row: int, src_col: int, dst_row: int, dst_col: int) -> bool:
+    def _on_table_card_dropped(
+        self,
+        src_row: int,
+        src_col: int,
+        dst_row: int,
+        dst_col: int,
+        *,
+        defer_refresh: bool = False,
+    ) -> bool:
         if not (0 <= src_row < len(self._displayed_plotlines) and 0 <= dst_row < len(self._displayed_plotlines)):
             return False
         if not (0 <= src_col < len(self.data.columns) and 0 <= dst_col < len(self.data.columns)):
@@ -984,7 +1021,16 @@ class PlottrTimelineTab(QWidget):
         card = self.data.get_card(src_line.id, src_col_obj.id)
         if card is None:
             return False
-        return self.move_card(card.id, dst_line.id, dst_col_obj.id, swap=True)
+        ok = self.data.move_card(card.id, dst_line.id, dst_col_obj.id, swap=True)
+        if ok:
+            if self.project:
+                self.project.mark_dirty()
+                self.save_to_project()
+            if defer_refresh and PYQT_AVAILABLE:
+                QTimer.singleShot(0, self._refresh_matrix)
+            else:
+                self._refresh_matrix()
+        return ok
 
     def _move_selected_card_dialog(self):
         row = self.table.currentRow()
@@ -1082,7 +1128,12 @@ class PlottrTimelineTab(QWidget):
             card = self.data.get_card(line.id, col.id)
             self._last_edited_cell = (line.id, col.id)
 
-            diag = SceneCardDialog(card, self)
+            diag = SceneCardDialog(
+                card,
+                self,
+                dark=self._is_dark_theme,
+                mode=getattr(self, "_theme_mode", None),
+            )
             if diag.exec() == QDialog.DialogCode.Accepted:
                 if diag.deleted:
                     self.data.remove_card(line.id, col.id)
@@ -1174,9 +1225,13 @@ class PlottrTimelineTab(QWidget):
             return
         if not path.lower().endswith(".json"):
             path += ".json"
-        title = getattr(self.project, "title", None) or "Series Bible"
-        self.export_series_bible(path, series_title=title)
-        QMessageBox.information(self, "Series Bible Exported", f"Series Bible saved to:\n{path}")
+        try:
+            title = getattr(self.project, "title", None) or "Series Bible"
+            self.export_series_bible(path, series_title=title)
+            QMessageBox.information(self, "Series Bible Exported", f"Series Bible saved to:\n{path}")
+        except Exception as exc:
+            log_suppressed(logger, f"Failed to export Series Bible to {path}", exc)
+            QMessageBox.critical(self, "Export Error", f"Failed to export Series Bible:\n{exc}")
 
     def _import_series_bible_dialog(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1193,6 +1248,7 @@ class PlottrTimelineTab(QWidget):
                 f"{len(bible.places)} locations, {len(bible.tags)} tags).",
             )
         except Exception as exc:
+            log_suppressed(logger, f"Failed to import Series Bible from {path}", exc)
             QMessageBox.critical(self, "Import Error", f"Failed to import Series Bible:\n{exc}")
 
     def _export_html_dialog(self):
@@ -1203,8 +1259,12 @@ class PlottrTimelineTab(QWidget):
             return
         if not path.lower().endswith(".html"):
             path += ".html"
-        self.data.export_html_file(path, dark=self._is_dark_theme)
-        QMessageBox.information(self, "Exported", f"Standalone HTML/SVG timeline saved to:\n{path}")
+        try:
+            self.data.export_html_file(path, dark=self._is_dark_theme)
+            QMessageBox.information(self, "Exported", f"Standalone HTML/SVG timeline saved to:\n{path}")
+        except Exception as exc:
+            log_suppressed(logger, f"Failed to export HTML/SVG timeline to {path}", exc)
+            QMessageBox.critical(self, "Export Error", f"Failed to export HTML/SVG timeline:\n{exc}")
 
     def _export_markdown_dialog(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -1214,14 +1274,19 @@ class PlottrTimelineTab(QWidget):
             return
         if not path.lower().endswith(".md"):
             path += ".md"
-        self.data.export_markdown_file(path)
-        QMessageBox.information(self, "Exported", f"Markdown outline saved to:\n{path}")
+        try:
+            self.data.export_markdown_file(path)
+            QMessageBox.information(self, "Exported", f"Markdown outline saved to:\n{path}")
+        except Exception as exc:
+            log_suppressed(logger, f"Failed to export Markdown outline to {path}", exc)
+            QMessageBox.critical(self, "Export Error", f"Failed to export Markdown outline:\n{exc}")
 
     def _sync_to_binder(self):
         if not self.project:
             QMessageBox.information(self, "Notice", "Open a project first to sync cards to Binder.")
             return
 
+        folder_created = False
         plot_folder_id = None
         for i_id, item in self.project.items.items():
             if item.title == "Plottr Scenes":
@@ -1231,6 +1296,7 @@ class PlottrTimelineTab(QWidget):
         if not plot_folder_id:
             folder = self.project.add_item("Plottr Scenes", item_type="folder")
             plot_folder_id = folder.id
+            folder_created = True
 
         created_count = 0
         for key, card in self.data.cards.items():
@@ -1256,6 +1322,8 @@ class PlottrTimelineTab(QWidget):
         self.save_to_project()
         self.project.save()
         self._refresh_matrix()
+        if created_count > 0 or folder_created:
+            self.binder_changed.emit()
         QMessageBox.information(
             self,
             "Sync Complete",

@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .headless_qt import (
     QDialog,
+    QEvent,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -63,37 +64,85 @@ class CommandPaletteDialog(QDialog):
             self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self.filter_commands)
         if hasattr(self.search_input, "returnPressed"):
-            self.search_input.returnPressed.connect(self.execute_selected)
+            self.search_input.returnPressed.connect(lambda: self.execute_selected())
+        if hasattr(self.search_input, "installEventFilter"):
+            self.search_input.installEventFilter(self)
         layout.addWidget(self.search_input)
 
         self.lbl_count = QLabel("")
         layout.addWidget(self.lbl_count)
 
         self.results_list = QListWidget()
+        # Connect ONLY itemDoubleClicked (not both itemDoubleClicked & itemActivated) so
+        # Qt double-clicks NEVER execute callbacks twice; Return/Up/Down/Esc handled via eventFilter.
         if hasattr(self.results_list, "itemDoubleClicked"):
             self.results_list.itemDoubleClicked.connect(lambda _item=None: self.execute_selected())
-        if hasattr(self.results_list, "itemActivated"):
-            self.results_list.itemActivated.connect(lambda _item=None: self.execute_selected())
+        if hasattr(self.results_list, "installEventFilter"):
+            self.results_list.installEventFilter(self)
         layout.addWidget(self.results_list, 1)
 
         btn_row = QHBoxLayout()
         btn_row.setContentsMargins(0, 2, 0, 0)
-        self.lbl_hint = QLabel("Enter to run · Esc to close · Every feature stays 1 keystroke away")
+        self.lbl_hint = QLabel("↑/↓ to navigate · Enter to run · Esc to close · Every feature stays 1 keystroke away")
         btn_row.addWidget(self.lbl_hint, 1)
 
         self.btn_run = QPushButton("Run")
         self.btn_run.setProperty("variant", "primary")
-        self.btn_run.clicked.connect(self.execute_selected)
+        self.btn_run.clicked.connect(lambda _checked=False: self.execute_selected())
         btn_row.addWidget(self.btn_run)
 
         self.btn_close = QPushButton("Close")
         self.btn_close.setProperty("variant", "subtle")
-        self.btn_close.clicked.connect(self.reject)
+        self.btn_close.clicked.connect(lambda _checked=False: self.reject())
         btn_row.addWidget(self.btn_close)
         layout.addLayout(btn_row)
 
         if hasattr(self.search_input, "setFocus"):
             self.search_input.setFocus()
+
+    def move_selection(self, delta: int) -> int:
+        """Move highlighted row in results_list by delta (+1 down / -1 up) with wrap-around."""
+        count = self.results_list.count() if hasattr(self.results_list, "count") else len(self._filtered_commands)
+        if count <= 0:
+            return -1
+        curr = self.results_list.currentRow() if hasattr(self.results_list, "currentRow") else 0
+        if curr < 0 or curr >= count:
+            next_row = 0 if delta >= 0 else count - 1
+        else:
+            next_row = (curr + int(delta)) % count
+        if hasattr(self.results_list, "setCurrentRow"):
+            self.results_list.setCurrentRow(next_row)
+        return next_row
+
+    def eventFilter(self, obj: Any, event: Any) -> bool:
+        """Enable pure-keyboard Up/Down/Return/Escape navigation from search_input and results_list."""
+        key_press_type = getattr(getattr(QEvent, "Type", None), "KeyPress", 6) if QEvent is not None else 6
+        ev_type = event.type() if (event is not None and hasattr(event, "type")) else None
+        if obj in (getattr(self, "search_input", None), getattr(self, "results_list", None)) and ev_type == key_press_type:
+            key = event.key() if hasattr(event, "key") else None
+            qt_key = getattr(Qt, "Key", None)
+            key_down = getattr(qt_key, "Key_Down", 0x01000015)
+            key_up = getattr(qt_key, "Key_Up", 0x01000013)
+            key_ret = getattr(qt_key, "Key_Return", 0x01000004)
+            key_ent = getattr(qt_key, "Key_Enter", 0x01000005)
+            key_esc = getattr(qt_key, "Key_Escape", 0x01000000)
+
+            if key == key_down:
+                self.move_selection(1)
+                return True
+            if key == key_up:
+                self.move_selection(-1)
+                return True
+            if key in (key_ret, key_ent):
+                self.execute_selected()
+                return True
+            if key == key_esc:
+                if hasattr(self, "reject"):
+                    self.reject()
+                return True
+        if hasattr(super(), "eventFilter"):
+            return bool(super().eventFilter(obj, event))
+        return False
 
     def filter_commands(self, query: str) -> List[Dict[str, Any]]:
         tokens = [tok for tok in str(query or "").strip().lower().split() if tok]

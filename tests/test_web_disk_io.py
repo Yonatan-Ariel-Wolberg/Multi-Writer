@@ -13,12 +13,17 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+import xml.etree.ElementTree as ET
+import zipfile
 
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DOCS_INDEX = os.path.join(REPO_ROOT, "docs", "index.html")
 ROOT_INDEX = os.path.join(REPO_ROOT, "index.html")
 DOCS_SW = os.path.join(REPO_ROOT, "docs", "sw.js")
+ROOT_SW = os.path.join(REPO_ROOT, "sw.js")
+DOCS_MANIFEST = os.path.join(REPO_ROOT, "docs", "manifest.json")
+ROOT_MANIFEST = os.path.join(REPO_ROOT, "manifest.json")
 
 
 def _sha256_file(path: str) -> str:
@@ -159,6 +164,228 @@ class TestWebDiskIO(unittest.TestCase):
         self.assertIn("text/html", self.sw)
         self.assertIn("fetch(event.request)", self.sw)
         self.assertIn("caches.match(event.request)", self.sw)
+        self.assertTrue(os.path.isfile(ROOT_SW), "Missing root sw.js mirror")
+        self.assertEqual(
+            _sha256_file(DOCS_SW),
+            _sha256_file(ROOT_SW),
+            "docs/sw.js and root sw.js must be byte-identical",
+        )
+        self.assertTrue(os.path.isfile(ROOT_MANIFEST), "Missing root manifest.json mirror")
+        for manifest_path, base_dir in ((DOCS_MANIFEST, os.path.join(REPO_ROOT, "docs")), (ROOT_MANIFEST, REPO_ROOT)):
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                parsed = json.load(fh)
+            self.assertEqual(parsed.get("background_color"), "#f3f2ee")
+            self.assertEqual(parsed.get("theme_color"), "#f3f2ee")
+            for icon in parsed.get("icons", []):
+                rel_src = icon["src"].lstrip("./")
+                full_icon = os.path.normpath(os.path.join(base_dir, rel_src))
+                self.assertTrue(
+                    os.path.isfile(full_icon),
+                    f"Manifest {manifest_path} references missing icon {icon['src']} -> {full_icon}",
+                )
+
+    def test_katex_sri_hygiene_macos13_and_css_tokens(self):
+        # Every external stylesheet/script must be pinned with SHA-384 SRI and crossorigin="anonymous"
+        ext_links = re.findall(r'<link\b[^>]*href="https?://[^"]+"[^>]*>', self.html, re.IGNORECASE)
+        ext_scripts = re.findall(r'<script\b[^>]*src="https?://[^"]+"[^>]*>', self.html, re.IGNORECASE)
+        self.assertGreaterEqual(len(ext_links), 1, "Expected SRI-pinned KaTeX CSS link")
+        self.assertGreaterEqual(len(ext_scripts), 1, "Expected SRI-pinned KaTeX JS script")
+        for tag in ext_links + ext_scripts:
+            self.assertRegex(tag, r'integrity="sha384-[A-Za-z0-9+/=]{64}"', f"Missing verified SHA-384 SRI on: {tag}")
+            self.assertIn('crossorigin="anonymous"', tag, f"Missing crossorigin=anonymous on: {tag}")
+
+        # macOS 13+ (Ventura) accuracy (PySide6/Qt 6.10 requires macOS 13+)
+        self.assertNotIn("macOS 11+", self.html, "Stale macOS 11+ claim found; PySide6/Qt 6.10 requires macOS 13+ (Ventura)")
+        self.assertIn("macOS 13+ (Ventura", self.html)
+
+        # CSS tokens & classes must be defined (no undefined --purple, .badge-todo, .status-fail)
+        self.assertIn("--purple:", self.html)
+        self.assertIn(".badge-todo", self.html)
+        self.assertIn(".status-fail", self.html)
+
+        # Generic Diff Viewer must not hardcode personal author name
+        self.assertNotIn("Author: Yonatan Wolberg", self.html)
+        self.assertIn("Author: Author (You)", self.html)
+
+        # Zero eval() / new Function() in inline scripts (safe formula parser required)
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
+        self.assertNotRegex(inline_js, r"\bnew\s+Function\s*\(", "new Function() is forbidden in Web Studio inline JS")
+
+        # Validate apple-touch-icon resolves cleanly from BOTH repo root and docs/
+        touch_match = re.search(r'<link\s+rel="apple-touch-icon"\s+href="([^"]+)"', self.html)
+        self.assertIsNotNone(touch_match)
+        touch_href = touch_match.group(1)
+        self.assertTrue(os.path.isfile(os.path.join(REPO_ROOT, touch_href)))
+        self.assertTrue(os.path.isfile(os.path.join(REPO_ROOT, "docs", touch_href)))
+
+    def test_node_service_worker_offline_cdn_resilience(self):
+        """Verify docs/sw.js installs cleanly when optional icons 404 and handles unreachable CDN without throwing."""
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        sw_harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const swCode = fs.readFileSync(process.argv[2], 'utf8');
+            const listeners = {};
+            const cacheStore = new Map();
+
+            class MockResponse {
+                constructor(body, init = {}) {
+                    this.body = body;
+                    this.status = init.status || 200;
+                    this.statusText = init.statusText || 'OK';
+                    this.ok = this.status >= 200 && this.status < 300;
+                    this.type = init.type || 'basic';
+                }
+                clone() { return new MockResponse(this.body, { status: this.status, statusText: this.statusText, type: this.type }); }
+            }
+
+            const mockCache = {
+                async addAll(urls) {
+                    for (const u of urls) cacheStore.set(u, new MockResponse('ok'));
+                },
+                async add(url) {
+                    if (url.includes('/assets/icon-')) {
+                        throw new Error('404 Not Found');
+                    }
+                    cacheStore.set(url, new MockResponse('ok'));
+                },
+                async put(req, res) { cacheStore.set(typeof req === 'string' ? req : req.url, res); }
+            };
+
+            const sandbox = {
+                console,
+                URL,
+                Response: MockResponse,
+                fetch: async (req) => {
+                    const url = typeof req === 'string' ? req : req.url;
+                    if (url.includes('cdn.jsdelivr.net')) {
+                        throw new TypeError('Failed to fetch (offline)');
+                    }
+                    return new MockResponse('online-ok');
+                },
+                caches: {
+                    async open() { return mockCache; },
+                    async match(req) {
+                        const key = typeof req === 'string' ? req : req.url;
+                        return cacheStore.get(key) || undefined;
+                    },
+                    async keys() { return ['multiwriter-v2', 'multiwriter-v3']; },
+                    async delete() { return true; }
+                },
+                self: {
+                    location: { origin: 'https://example.github.io' },
+                    addEventListener(type, fn) { listeners[type] = fn; },
+                    async skipWaiting() {},
+                    clients: { async claim() {} }
+                }
+            };
+            sandbox.globalThis = sandbox;
+            vm.createContext(sandbox);
+            vm.runInContext(swCode, sandbox);
+
+            (async () => {
+                // 1. Install must succeed even when optional icon-192/512 paths 404
+                let installPromise;
+                listeners.install({ waitUntil: (p) => { installPromise = p; } });
+                await installPromise;
+                assert.ok(cacheStore.has('./index.html'));
+                assert.ok(cacheStore.has('./manifest.json'));
+
+                // 2. Fetch for unreachable KaTeX CDN must resolve cleanly (503) without throwing
+                let cdnResponsePromise;
+                listeners.fetch({
+                    request: {
+                        method: 'GET',
+                        mode: 'cors',
+                        destination: 'script',
+                        url: 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js',
+                        headers: { get: () => '' }
+                    },
+                    respondWith: (p) => { cdnResponsePromise = p; }
+                });
+                const cdnRes = await cdnResponsePromise;
+                assert.strictEqual(cdnRes.status, 503);
+
+                // 3. Offline navigation fallback returns cached ./index.html
+                sandbox.fetch = async () => { throw new TypeError('Offline'); };
+                let navResponsePromise;
+                listeners.fetch({
+                    request: {
+                        method: 'GET',
+                        mode: 'navigate',
+                        destination: 'document',
+                        url: 'https://example.github.io/Multi-Writer/',
+                        headers: { get: () => 'text/html' }
+                    },
+                    respondWith: (p) => { navResponsePromise = p; }
+                });
+                const navRes = await navResponsePromise;
+                assert.strictEqual(navRes.status, 200);
+
+                // 4. Offline navigation when ./index.html is absent falls back to ./ via promise chaining
+                cacheStore.delete('./index.html');
+                let rootFallbackPromise;
+                listeners.fetch({
+                    request: {
+                        method: 'GET',
+                        mode: 'navigate',
+                        destination: 'document',
+                        url: 'https://example.github.io/Multi-Writer/missing',
+                        headers: { get: () => 'text/html' }
+                    },
+                    respondWith: (p) => { rootFallbackPromise = p; }
+                });
+                const rootFallbackRes = await rootFallbackPromise;
+                assert.ok(rootFallbackRes, 'Expected fallback Response from ./ cache');
+                assert.strictEqual(rootFallbackRes.status, 200);
+
+                // 5. Offline navigation with completely empty cache resolves cleanly to 503 (never undefined)
+                cacheStore.clear();
+                let emptyCachePromise;
+                listeners.fetch({
+                    request: {
+                        method: 'GET',
+                        mode: 'navigate',
+                        destination: 'document',
+                        url: 'https://example.github.io/Multi-Writer/',
+                        headers: { get: () => 'text/html' }
+                    },
+                    respondWith: (p) => { emptyCachePromise = p; }
+                });
+                const emptyCacheRes = await emptyCachePromise;
+                assert.ok(emptyCacheRes, 'Empty-cache offline navigation must resolve to a Response, never undefined');
+                assert.strictEqual(emptyCacheRes.status, 503);
+
+                console.log('SW_OFFLINE_CHECKS_PASSED');
+            })().catch(err => {
+                console.error(err);
+                process.exit(1);
+            });
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp:
+            runner_tmp.write(sw_harness)
+            runner_path = runner_tmp.name
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, DOCS_SW],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
+            self.assertEqual(proc.returncode, 0, f"SW offline harness failed:\n{proc.stderr}\n{proc.stdout}")
+            self.assertIn("SW_OFFLINE_CHECKS_PASSED", proc.stdout)
+        finally:
+            os.unlink(runner_path)
 
     def test_node_syntax_check_inline_js_and_sw(self):
         if not self.node_bin:
@@ -449,13 +676,17 @@ class TestWebDiskIO(unittest.TestCase):
                 assert.strictEqual(writtenChunks.length, 2);
                 assert.strictEqual(writtenChunks[1], '\\section{Updated}');
 
-                // 6. Test Blob fallback when showSaveFilePicker is absent
+                // 6. Test Blob fallback when showSaveFilePicker is absent (Word exports genuine PKZIP .docx)
                 delete sandbox.window.showSaveFilePicker;
                 sandbox.showStudioTab('docx');
                 await sandbox.saveActiveTabToDisk();
-                assert.strictEqual(downloads[downloads.length - 1].download, 'manuscript.html');
-                const htmlBlob = blobPayloads.get(downloads[downloads.length - 1].href);
-                assert.ok(htmlBlob.parts[0].includes('<!DOCTYPE html>'));
+                assert.strictEqual(downloads[downloads.length - 1].download, 'manuscript.docx');
+                const docxBlob = blobPayloads.get(downloads[downloads.length - 1].href);
+                assert.ok(ArrayBuffer.isView(docxBlob.parts[0]), 'Word export must emit binary Uint8Array PKZIP .docx');
+                assert.strictEqual(docxBlob.parts[0][0], 0x50);
+                assert.strictEqual(docxBlob.parts[0][1], 0x4B);
+                assert.strictEqual(docxBlob.parts[0][2], 0x03);
+                assert.strictEqual(docxBlob.parts[0][3], 0x04);
 
                 sandbox.showStudioTab('datastudio');
                 await sandbox.saveActiveTabToDisk();
@@ -664,12 +895,31 @@ class TestWebDiskIO(unittest.TestCase):
         self.assertIn(18, test_rows)
         self.assertIn("test_figure_generator_subfigures", test_rows[18])
 
+        ext_resources = []
+        for m in re.finditer(r'<(link|script)\b([^>]*)>', self.html, re.IGNORECASE):
+            tag_name = m.group(1).lower()
+            attrs_raw = m.group(2)
+            href_m = re.search(r'(?:href|src)="([^"]+)"', attrs_raw, re.IGNORECASE)
+            if not href_m or not href_m.group(1).startswith(("http://", "https://")):
+                continue
+            if tag_name == "link" and 'rel="stylesheet"' not in attrs_raw:
+                continue
+            integ_m = re.search(r'integrity="([^"]+)"', attrs_raw, re.IGNORECASE)
+            cors_m = re.search(r'crossorigin="([^"]+)"', attrs_raw, re.IGNORECASE)
+            ext_resources.append({
+                "tag": tag_name,
+                "url": href_m.group(1),
+                "integrity": integ_m.group(1) if integ_m else "",
+                "crossorigin": cors_m.group(1) if cors_m else "",
+            })
+
         fixture = {
             "textareas": textareas,
             "arch_text": arch_text,
             "meta_theme": meta_theme.group(1) if meta_theme else None,
             "meta_ios": meta_ios.group(1) if meta_ios else None,
             "has_manifest": has_manifest,
+            "ext_resources": ext_resources,
             "counts": class_counts,
             "test_ids": sorted(test_rows.keys()),
             "test_names": {str(k): v for k, v in test_rows.items()},
@@ -797,6 +1047,17 @@ class TestWebDiskIO(unittest.TestCase):
                     ? makeEl('', 'link', { attrs: { rel: 'manifest', href: 'manifest.json' } })
                     : null;
 
+                const extResourceNodes = (fixture.ext_resources || []).map((r, idx) =>
+                    makeEl(`ext-${idx}`, r.tag, {
+                        attrs: {
+                            href: r.url,
+                            src: r.url,
+                            integrity: r.integrity,
+                            crossorigin: r.crossorigin
+                        }
+                    })
+                );
+
                 const classNodes = {};
                 for (const [sel, cnt] of Object.entries(fixture.counts)) {
                     classNodes[sel] = Array.from({ length: cnt }, (_, idx) => makeEl(`${sel}-${idx}`, 'div'));
@@ -826,6 +1087,7 @@ class TestWebDiskIO(unittest.TestCase):
                     },
                     querySelectorAll: (sel) => {
                         if (classNodes[sel]) return classNodes[sel];
+                        if (sel === 'link[rel="stylesheet"][href^="http"], script[src^="http"]') return extResourceNodes;
                         if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
                         if (sel === '.inspector-pane') return [elements['insp-pane-ai']];
                         return [];
@@ -974,6 +1236,451 @@ class TestWebDiskIO(unittest.TestCase):
             os.unlink(js_path)
             os.unlink(fix_path)
             os.unlink(runner_path)
+
+    def test_node_wave_b_persistence_palette_formulas_charts_and_docx_zip(self):
+        """End-to-end Node.js + Python zipfile/XML verification of Wave B Web Studio hardening:
+        - Binder chapter switch preserves Markdown/LaTeX/Word edits across switches & reloads
+        - Snowflake step switch & Corkboard inline edits/statuses persist in localStorage
+        - Command Palette ArrowDown/ArrowUp/Enter/Escape navigation executes highlighted item
+        - Data Studio evaluateFormula() evaluates ranges & arithmetic safely; histogram/box/heatmap render distinct SVGs
+        - Offline Unicode/HTML math fallback works when window.katex is absent
+        - Configurable Diff Viewer author defaults to Author (You)
+        - Genuine OOXML .docx export yields a valid PKZIP archive parsed by Python zipfile & ElementTree
+        """
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        scripts = _extract_inline_scripts(self.html)
+        self.assertGreaterEqual(len(scripts), 1)
+        inline_js = "\n".join(scripts)
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const docxOutPath = process.argv[3];
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                const el = {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+                    removeChild(child) { this.children = this.children.filter(c => c !== child); return child; },
+                    remove() { if (this.parentNode) this.parentNode.removeChild(this); },
+                    querySelector(sel) {
+                        const cls = sel.startsWith('.') ? sel.slice(1) : null;
+                        if (!cls) return null;
+                        return this.children.find(c => c.classList.contains(cls) || (c.className || '').split(/\s+/).includes(cls)) || null;
+                    },
+                    scrollIntoView() {},
+                    focus() {},
+                    click() { this.clicked = true; },
+                    blur() {},
+                    closest() { return null; }
+                };
+                return el;
+            }
+
+            function buildMockEnvironment(sharedStorageMap) {
+                const binderBtns = ['ch1', 'ch2', 'ch3', 'notes'].map((k, idx) =>
+                    makeEl(`binder-${k}`, 'button', {
+                        classes: idx === 0 ? ['binder-node-btn', 'active'] : ['binder-node-btn'],
+                        attrs: { 'data-doc': k }
+                    })
+                );
+                const snowBtns = [1, 2, 3, 4, 5, 6].map((n) =>
+                    makeEl(`snow-step-btn-${n}`, 'button', {
+                        classes: n === 1 ? ['snowflake-step-btn', 'active'] : ['snowflake-step-btn']
+                    })
+                );
+
+                function makeCorkCard(cardId, statusText, statusCls, titleText, synText) {
+                    const card = makeEl(`cork-${cardId}`, 'div', { classes: ['cork-card'], attrs: { 'data-card-id': String(cardId) } });
+                    card.appendChild(makeEl(`cork-badge-${cardId}`, 'span', { classes: ['cork-badge', statusCls], textContent: statusText }));
+                    card.appendChild(makeEl(`cork-title-${cardId}`, 'h4', { classes: ['cork-title'], textContent: titleText }));
+                    card.appendChild(makeEl(`cork-syn-${cardId}`, 'p', { classes: ['cork-synopsis'], textContent: synText }));
+                    return card;
+                }
+                const corkCards = [
+                    makeCorkCard(1, 'Polished', 'badge-final', '1. The Geneva Anomaly', 'Initial card 1 synopsis.'),
+                    makeCorkCard(2, 'Draft', 'badge-draft', '2. Blackout Protocol', 'Initial card 2 synopsis.'),
+                    makeCorkCard(3, 'Polished', 'badge-final', '3. Convergence', 'Initial card 3 synopsis.')
+                ];
+
+                const elements = {
+                    'autosave-status': makeEl('autosave-status', 'span'),
+                    'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# Ch1 Default MD' }),
+                    'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                    'editor-stats': makeEl('editor-stats', 'span'),
+                    'live-latex-input': makeEl('live-latex-input', 'textarea', { value: '\\begin{document}Ch1 Default TeX\\end{document}' }),
+                    'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                    'latex-stats': makeEl('latex-stats', 'span'),
+                    'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '# Ch1 Default Docx' }),
+                    'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                    'docx-stats': makeEl('docx-stats', 'span'),
+                    'scene-editor-text': makeEl('scene-editor-text', 'textarea', { value: 'Scene 1' }),
+                    'snow-step-title': makeEl('snow-step-title', 'h4'),
+                    'snow-step-instruction': makeEl('snow-step-instruction', 'p'),
+                    'snow-step-input': makeEl('snow-step-input', 'textarea', { value: 'Default step 1 premise.' }),
+                    'spreadsheet-table': makeEl('spreadsheet-table', 'table'),
+                    'spreadsheet-summary-label': makeEl('spreadsheet-summary-label', 'span'),
+                    'formula-bar-input': makeEl('formula-bar-input', 'input', { value: '=SUM(C1:C5)' }),
+                    'formula-result-pill': makeEl('formula-result-pill', 'span'),
+                    'dataset-select': makeEl('dataset-select', 'select', { value: 'financials' }),
+                    'chart-type-select': makeEl('chart-type-select', 'select', { value: 'bar' }),
+                    'chart-palette-select': makeEl('chart-palette-select', 'select', { value: 'tableau10' }),
+                    'tableau-plot-container': makeEl('tableau-plot-container', 'div'),
+                    'detected-os-label': makeEl('detected-os-label', 'span'),
+                    'smart-btn-icon': makeEl('smart-btn-icon', 'span'),
+                    'smart-btn-text': makeEl('smart-btn-text', 'span'),
+                    'smart-btn-sub': makeEl('smart-btn-sub', 'div'),
+                    'smart-download-btn': makeEl('smart-download-btn', 'a'),
+                    'terminal-cmd': makeEl('terminal-cmd', 'div'),
+                    'copy-terminal-btn': makeEl('copy-terminal-btn', 'button'),
+                    'mode-install-btn': makeEl('mode-install-btn', 'button'),
+                    'mode-uninstall-btn': makeEl('mode-uninstall-btn', 'button'),
+                    'theme-toggle-btn': makeEl('theme-toggle-btn', 'button'),
+                    'desktop-studio-preview': makeEl('desktop-studio-preview', 'div', { classes: ['studio-preview', 'is-minimalist'] }),
+                    'desktop-binder-panel': makeEl('desktop-binder-panel', 'aside'),
+                    'desktop-inspector-panel': makeEl('desktop-inspector-panel', 'aside', { classes: ['collapsed'] }),
+                    'desktop-breadcrumb-path': makeEl('desktop-breadcrumb-path', 'span'),
+                    'studio-window-doc-title': makeEl('studio-window-doc-title', 'span'),
+                    'diff-author-meta': makeEl('diff-author-meta', 'span', { textContent: 'Author: Author (You) · 0 unverified edits' }),
+                    'web-cmd-palette-backdrop': makeEl('web-cmd-palette-backdrop', 'div'),
+                    'web-cmd-input': makeEl('web-cmd-input', 'input'),
+                    'web-cmd-list': makeEl('web-cmd-list', 'div'),
+                    'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                    'tab-latex': makeEl('tab-latex', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-datastudio': makeEl('tab-datastudio', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-snowflake': makeEl('tab-snowflake', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-corkboard': makeEl('tab-corkboard', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-diff': makeEl('tab-diff', 'div', { classes: ['studio-tab-content'] })
+                };
+
+                const downloads = [];
+                const blobPayloads = new Map();
+                let blobSeq = 0;
+                const listeners = {};
+                const docEl = makeEl('html', 'html');
+                const metaTheme = makeEl('meta-theme', 'meta', { attrs: { name: 'theme-color', content: '#f3f2ee' } });
+
+                const doc = {
+                    documentElement: docEl,
+                    body: makeEl('body', 'body'),
+                    getElementById: (id) => elements[id] || null,
+                    createElement: (tag) => {
+                        const node = makeEl('', tag);
+                        if (tag.toLowerCase() === 'a') {
+                            node.click = () => downloads.push({ download: node.download, href: node.href });
+                        }
+                        return node;
+                    },
+                    querySelector: (sel) => {
+                        if (sel === 'meta[name="theme-color"]') return metaTheme;
+                        if (sel === '.studio-tab-content.active') {
+                            return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                        }
+                        if (sel === '#tab-corkboard .cork-card .cork-synopsis') {
+                            return corkCards[0].querySelector('.cork-synopsis');
+                        }
+                        return null;
+                    },
+                    querySelectorAll: (sel) => {
+                        if (sel === '#preview-binder-tree .binder-node-btn') return binderBtns;
+                        if (sel === '.snowflake-step-btn') return snowBtns;
+                        if (sel === '#tab-corkboard .cork-card' || sel === '.cork-card') return corkCards;
+                        if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                        return [];
+                    },
+                    addEventListener: (evt, fn) => {
+                        listeners[evt] = listeners[evt] || [];
+                        listeners[evt].push(fn);
+                    }
+                };
+
+                const localStorage = {
+                    getItem: (k) => (sharedStorageMap.has(k) ? sharedStorageMap.get(k) : null),
+                    setItem: (k, v) => sharedStorageMap.set(k, String(v)),
+                    removeItem: (k) => sharedStorageMap.delete(k)
+                };
+
+                class MockBlob {
+                    constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ''; }
+                }
+                const MockURL = {
+                    createObjectURL: (b) => { const u = 'blob:mock/' + (++blobSeq); blobPayloads.set(u, b); return u; },
+                    revokeObjectURL: () => {}
+                };
+
+                const sandbox = {
+                    console,
+                    setTimeout: (fn) => { fn(); return 1; },
+                    document: doc,
+                    localStorage,
+                    Blob: MockBlob,
+                    URL: MockURL,
+                    navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 13_6)', platform: 'MacIntel', maxTouchPoints: 0 },
+                    performance: { now: () => Date.now() }
+                };
+                sandbox.window = sandbox;
+                sandbox.window.addEventListener = (evt, fn) => {
+                    listeners['win:' + evt] = listeners['win:' + evt] || [];
+                    listeners['win:' + evt].push(fn);
+                };
+
+                vm.createContext(sandbox);
+                vm.runInContext(scriptSrc, sandbox);
+                (listeners['win:DOMContentLoaded'] || []).forEach(fn => fn());
+
+                return { sandbox, elements, corkCards, downloads, blobPayloads, docEl };
+            }
+
+            (async () => {
+                const storage = new Map();
+                const env1 = buildMockEnvironment(storage);
+                const { sandbox: sb, elements: els, corkCards, downloads, blobPayloads, docEl } = env1;
+
+                // 1. Binder chapter switch preserves user edits (Ch1 -> Ch2 -> Ch1 -> Ch2)
+                els['live-markdown-input'].value = '# My Custom Chapter 1 Edits';
+                els['live-latex-input'].value = '\\section{Custom Ch1 TeX}';
+                els['live-docx-input'].value = '# Custom Ch1 Word';
+                sb.updateLivePreview();
+                sb.selectBinderPreviewDoc('ch2');
+                assert.ok(els['live-markdown-input'].value.includes('Severed Line'), 'Ch2 default should load on first visit');
+                els['live-markdown-input'].value = '# My Custom Chapter 2 Draft';
+                sb.updateLivePreview();
+                sb.selectBinderPreviewDoc('ch1');
+                assert.strictEqual(els['live-markdown-input'].value, '# My Custom Chapter 1 Edits', 'Returning to Ch1 must preserve user MD edits');
+                assert.strictEqual(els['live-latex-input'].value, '\\section{Custom Ch1 TeX}', 'Returning to Ch1 must preserve user LaTeX edits');
+                assert.strictEqual(els['live-docx-input'].value, '# Custom Ch1 Word', 'Returning to Ch1 must preserve user Word edits');
+                sb.selectBinderPreviewDoc('ch2');
+                assert.strictEqual(els['live-markdown-input'].value, '# My Custom Chapter 2 Draft', 'Returning to Ch2 must preserve user edits');
+
+                // 2. Snowflake step switch preserves edits across steps
+                els['snow-step-input'].value = 'Custom Step 1 Premise — zero data loss.';
+                sb.showSnowflakeStep(2);
+                assert.ok(els['snow-step-input'].value.includes('Disaster 1'), 'Step 2 default loads on first visit');
+                els['snow-step-input'].value = 'Custom Step 2 Three Disasters.';
+                sb.showSnowflakeStep(3);
+                sb.showSnowflakeStep(1);
+                assert.strictEqual(els['snow-step-input'].value, 'Custom Step 1 Premise — zero data loss.');
+                sb.showSnowflakeStep(2);
+                assert.strictEqual(els['snow-step-input'].value, 'Custom Step 2 Three Disasters.');
+
+                // 3. Corkboard inline edits + status badge cycle persist to localStorage
+                const c1Title = corkCards[0].querySelector('.cork-title');
+                const c1Syn = corkCards[0].querySelector('.cork-synopsis');
+                const c1Badge = corkCards[0].querySelector('.cork-badge');
+                c1Title.textContent = '1. Revised Anomaly Chapter';
+                c1Syn.textContent = 'User edited synopsis saved offline.';
+                sb.saveCorkboardState();
+                sb.cycleCorkCardStatus(c1Badge); // Polished -> To Do
+                assert.strictEqual(c1Badge.textContent, 'To Do');
+                assert.ok(c1Badge.className.includes('badge-todo'));
+
+                // 4. Configurable Diff Viewer author (no hardcoded Yonatan Wolberg)
+                assert.strictEqual(sb.getActiveAuthorName(), 'Author (You)');
+                sb.setActiveAuthorName('Dr. Ada Lovelace');
+                assert.strictEqual(els['diff-author-meta'].textContent, 'Author: Dr. Ada Lovelace · 0 unverified edits');
+
+                // 5. Simulate full browser page reload into fresh DOM backed by same localStorage
+                const env2 = buildMockEnvironment(storage);
+                assert.strictEqual(env2.elements['live-markdown-input'].value, '# My Custom Chapter 2 Draft', 'Reload must restore active Binder chapter edits');
+                env2.sandbox.selectBinderPreviewDoc('ch1');
+                assert.strictEqual(env2.elements['live-markdown-input'].value, '# My Custom Chapter 1 Edits', 'Reload must restore inactive Binder chapter edits');
+                assert.strictEqual(env2.elements['snow-step-input'].value, 'Custom Step 2 Three Disasters.', 'Reload must restore active Snowflake step edits');
+                env2.sandbox.showSnowflakeStep(1);
+                assert.strictEqual(env2.elements['snow-step-input'].value, 'Custom Step 1 Premise — zero data loss.', 'Reload must restore Step 1 Snowflake edits');
+                assert.strictEqual(env2.corkCards[0].querySelector('.cork-title').textContent, '1. Revised Anomaly Chapter');
+                assert.strictEqual(env2.corkCards[0].querySelector('.cork-synopsis').textContent, 'User edited synopsis saved offline.');
+                assert.strictEqual(env2.corkCards[0].querySelector('.cork-badge').textContent, 'To Do');
+                assert.strictEqual(env2.elements['diff-author-meta'].textContent, 'Author: Dr. Ada Lovelace · 0 unverified edits');
+
+                // Verify macOS 13+ Ventura label on macOS detection
+                assert.ok(env2.elements['smart-btn-sub'].textContent.includes('macOS 13+ (Ventura)'));
+
+                // 6. Command Palette Up/Down + Enter + Escape keyboard navigation
+                sb.openWebCommandPalette();
+                const themeMatches = sb.renderWebCommandPalette('Appearance:');
+                assert.strictEqual(themeMatches.length, 3, 'Expected Light, Dark, Sepia theme commands');
+                assert.strictEqual(sb.getWebCommandSelectedIndex(), 0);
+                let prevented = 0;
+                const mkKey = (key) => ({ key, preventDefault: () => { prevented++; } });
+                sb.handleWebCommandKey(mkKey('ArrowDown'));
+                assert.strictEqual(sb.getWebCommandSelectedIndex(), 1);
+                assert.ok(els['web-cmd-list'].children[1].classList.contains('selected'));
+                sb.handleWebCommandKey(mkKey('ArrowDown'));
+                assert.strictEqual(sb.getWebCommandSelectedIndex(), 2);
+                sb.handleWebCommandKey(mkKey('ArrowUp'));
+                assert.strictEqual(sb.getWebCommandSelectedIndex(), 1);
+                sb.handleWebCommandKey(mkKey('Enter'));
+                assert.strictEqual(docEl.getAttribute('data-theme'), 'dark', 'Enter must execute highlighted Dark theme command');
+                assert.strictEqual(els['web-cmd-palette-backdrop'].classList.contains('open'), false);
+                assert.ok(prevented >= 4);
+
+                sb.openWebCommandPalette();
+                sb.handleWebCommandKey(mkKey('Escape'));
+                assert.strictEqual(els['web-cmd-palette-backdrop'].classList.contains('open'), false);
+
+                // 7. Data Studio evaluateFormula() & distinct histogram/box/heatmap SVGs
+                sb.switchDataset('financials');
+                assert.strictEqual(sb.evaluateFormula('=SUM(B2:B4)'), 245);
+                assert.strictEqual(sb.evaluateFormula('=B2*2+C2'), 450090);
+                assert.strictEqual(sb.evaluateFormula('=SUM(C1:C5)'), 3750000);
+                assert.strictEqual(sb.evaluateFormula('=AVG(B1:B4)'), 98.75);
+                assert.strictEqual(sb.evaluateFormula('=MIN(D1:D5)'), 8.4);
+                assert.strictEqual(sb.evaluateFormula('=MAX(D1:D5)'), 24.2);
+                assert.strictEqual(sb.evaluateFormula('=COUNT(A1:D5)'), 15);
+                assert.strictEqual(sb.evaluateFormula('=(B1+B2)*3 - C5/1000'), 285);
+                assert.ok(Number.isNaN(sb.evaluateFormula('=10/0')));
+                assert.strictEqual(els['formula-result-pill'].textContent, '= #DIV/0!');
+                assert.notStrictEqual(els['formula-result-pill'].textContent, '= Validated');
+
+                els['chart-type-select'].value = 'histogram';
+                sb.renderTableauChart();
+                const histSvg = els['tableau-plot-container'].innerHTML;
+                els['chart-type-select'].value = 'box';
+                sb.renderTableauChart();
+                const boxSvg = els['tableau-plot-container'].innerHTML;
+                els['chart-type-select'].value = 'heatmap';
+                sb.renderTableauChart();
+                const heatSvg = els['tableau-plot-container'].innerHTML;
+
+                assert.ok(histSvg.includes('data-chart="histogram"') && histSvg.includes('chart-histogram-bar') && histSvg.includes('histogram-mean-line'));
+                assert.ok(boxSvg.includes('data-chart="box"') && boxSvg.includes('boxplot-iqr') && boxSvg.includes('boxplot-whisker') && boxSvg.includes('boxplot-median') && boxSvg.includes('boxplot-mean'));
+                assert.ok(heatSvg.includes('data-chart="heatmap"') && heatSvg.includes('heatmap-cell') && heatSvg.includes('heatmap-col-header') && heatSvg.includes('heatmap-legend-swatch'));
+                assert.notStrictEqual(histSvg, boxSvg);
+                assert.notStrictEqual(boxSvg, heatSvg);
+                assert.notStrictEqual(histSvg, heatSvg);
+
+                // 8. Offline Unicode/HTML math fallback when window.katex is absent
+                assert.strictEqual(sb.window.katex, undefined);
+                const offlineEq = sb.renderMathSafely('\\frac{\\omega_i}{\\sqrt{N}} + e^{i\\pi} = 0', true);
+                assert.ok(offlineEq.includes('math-frac') && offlineEq.includes('math-sqrt') && offlineEq.includes('ω') && offlineEq.includes('π') && offlineEq.includes('<sup>'));
+                const offlineXss = sb.renderMathSafely('<script>alert(1)<\/script>', false);
+                assert.ok(!offlineXss.includes('<script'));
+
+                // 9. Export genuine OOXML .docx and write raw bytes for Python zipfile/XML inspection
+                els['live-docx-input'].value = [
+                    '# Quarterly Research Report',
+                    '',
+                    'Verified **bold**, *italic*, __underline__, and literal XML <script>&"safe".',
+                    '',
+                    '| Metric | Value |',
+                    '| :--- | :--- |',
+                    '| Recall | 99.4% |',
+                    '',
+                    '---pagebreak---',
+                    '',
+                    '## Appendix Notes',
+                    '> Air-gapped verification passed.'
+                ].join('\n');
+                await sb.exportWordDocxToDisk();
+                const lastDl = downloads[downloads.length - 1];
+                assert.strictEqual(lastDl.download, 'manuscript.docx');
+                const docxBytes = blobPayloads.get(lastDl.href).parts[0];
+                assert.ok(ArrayBuffer.isView(docxBytes) && docxBytes.byteLength > 100, 'Expected binary Uint8Array .docx payload');
+                fs.writeFileSync(docxOutPath, Buffer.from(Uint8Array.from(docxBytes)));
+
+                // 10. Reset Demo Content cleanly restores defaults
+                sb.resetPlaygroundState();
+                assert.strictEqual(els['live-markdown-input'].value, '# Ch1 Default MD');
+                assert.strictEqual(sb.getActiveAuthorName(), 'Author (You)');
+
+                console.log('ALL_WAVE_B_HARDENING_CHECKS_PASSED');
+            })().catch(err => {
+                console.error(err);
+                process.exit(1);
+            });
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".docx", delete=False) as docx_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            docx_path = docx_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, docx_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave B hardening Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVE_B_HARDENING_CHECKS_PASSED", proc.stdout)
+
+            # Verify exported .docx using Python's stdlib zipfile + XML parser
+            self.assertTrue(zipfile.is_zipfile(docx_path), "Exported .docx is not a valid PKZIP archive")
+            with zipfile.ZipFile(docx_path, "r") as zf:
+                self.assertIsNone(zf.testzip(), "Exported .docx failed ZIP CRC-32 integrity check")
+                names = set(zf.namelist())
+                for required_part in (
+                    "[Content_Types].xml",
+                    "_rels/.rels",
+                    "word/_rels/document.xml.rels",
+                    "word/styles.xml",
+                    "word/document.xml",
+                ):
+                    self.assertIn(required_part, names, f"Missing OOXML part in exported .docx: {required_part}")
+                    xml_bytes = zf.read(required_part)
+                    ET.fromstring(xml_bytes)  # Must parse as valid well-formed XML
+
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                self.assertIn("Quarterly Research Report", doc_xml)
+                self.assertIn('w:val="Heading1"', doc_xml)
+                self.assertIn('w:val="Heading2"', doc_xml)
+                self.assertIn("<w:tbl>", doc_xml)
+                self.assertIn("99.4%", doc_xml)
+                self.assertIn('<w:br w:type="page"/>', doc_xml)
+                self.assertIn("&lt;script&gt;&amp;&quot;safe&quot;", doc_xml)
+                self.assertNotIn("<script>", doc_xml)
+        finally:
+            for p in (js_path, runner_path, docx_path):
+                if os.path.exists(p):
+                    os.unlink(p)
 
 
 if __name__ == "__main__":

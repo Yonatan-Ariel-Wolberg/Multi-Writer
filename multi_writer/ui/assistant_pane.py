@@ -25,6 +25,7 @@ Key Invariants & Design Notes:
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
 from multi_writer.ui.theme import get_theme_tokens, normalize_theme_mode
 from multi_writer.ui.qt_compat import (
     QtWidgets,
@@ -39,6 +40,8 @@ from multi_writer.ui.qt_compat import (
     WEBENGINE_AVAILABLE,
     can_use_webengine,
 )
+
+_logger = get_logger("ui.assistant_pane")
 
 if QT_AVAILABLE:
     QDockWidget = QtWidgets.QDockWidget
@@ -60,6 +63,7 @@ if QT_AVAILABLE:
     QDoubleSpinBox = QtWidgets.QDoubleSpinBox
     QCheckBox = QtWidgets.QCheckBox
     QFrame = QtWidgets.QFrame
+    QScrollArea = getattr(QtWidgets, "QScrollArea", QtWidgets.QWidget)
     Qt = QtCore.Qt
     QThread = QtCore.QThread
 else:
@@ -272,6 +276,26 @@ else:
 
         def setFrameShape(self, *a):
             pass
+
+    class QScrollArea(_DummyWidget):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._inner_widget = None
+
+        def setWidgetResizable(self, *a):
+            pass
+
+        def setFrameShape(self, *a):
+            pass
+
+        def setHorizontalScrollBarPolicy(self, *a):
+            pass
+
+        def setWidget(self, w):
+            self._inner_widget = w
+
+        def widget(self):
+            return self._inner_widget
 
     class QVBoxLayout(_DummyWidget):
         pass
@@ -519,6 +543,10 @@ else:
             RightDockWidgetArea = 2
             LeftDockWidgetArea = 1
 
+        class ScrollBarPolicy:
+            ScrollBarAlwaysOff = 1
+            ScrollBarAsNeeded = 0
+
 from ..ai.offline_ai import (
     DEFAULT_OFFLINE_MODEL,
     SAFE_OFFLINE_MODELS,
@@ -595,6 +623,7 @@ _PROMPT_PRESET_MAP: Dict[str, str] = {label: instr for label, instr in PROMPT_PR
 
 class EntityAnalysisWorker(QThread):
     finished = pyqtSignal(int, dict)
+    worker_stopped = pyqtSignal()
 
     def __init__(self, tracker: LocalEntityTracker, text: str, generation: int = 0):
         super().__init__()
@@ -610,15 +639,19 @@ class EntityAnalysisWorker(QThread):
         self.requestInterruption()
 
     def run(self):
-        if self.isInterruptionRequested() or self._cancel_event.is_set():
-            return
         try:
-            res = self.tracker.analyze(self.text)
-            if not (self.isInterruptionRequested() or self._cancel_event.is_set()):
-                self.finished.emit(self.generation, res)
-        except Exception:
-            if not (self.isInterruptionRequested() or self._cancel_event.is_set()):
-                self.finished.emit(self.generation, {"characters": [], "locations": [], "organizations": []})
+            if self.isInterruptionRequested() or self._cancel_event.is_set():
+                return
+            try:
+                res = self.tracker.analyze(self.text)
+                if not (self.isInterruptionRequested() or self._cancel_event.is_set()):
+                    self.finished.emit(self.generation, res)
+            except Exception as exc:
+                log_suppressed(_logger, "EntityAnalysisWorker analysis failed", exc)
+                if not (self.isInterruptionRequested() or self._cancel_event.is_set()):
+                    self.finished.emit(self.generation, {"characters": [], "locations": [], "organizations": []})
+        finally:
+            self.worker_stopped.emit()
 
 
 class LocalContextDock(QDockWidget):
@@ -717,15 +750,35 @@ class LocalContextDock(QDockWidget):
         for lst in (self.list_chars, self.list_locs, self.list_orgs):
             lst.setStyleSheet(list_style)
 
+    def _retire_worker(self, prev: Any) -> None:
+        if prev is None:
+            return
+        try:
+            prev.cancel()
+        except Exception as exc:
+            log_suppressed(_logger, "Failed cancelling previous EntityAnalysisWorker", exc)
+        if prev not in self._retired_workers:
+            self._retired_workers.append(prev)
+        if hasattr(prev, "finished"):
+            prev.finished.connect(lambda *_args, w=prev: self._cleanup_worker(w))
+        if hasattr(prev, "worker_stopped"):
+            prev.worker_stopped.connect(lambda *_args, w=prev: self._cleanup_worker(w))
+        self._prune_retired_workers()
+
+    def _prune_retired_workers(self) -> None:
+        for w in list(self._retired_workers):
+            try:
+                if hasattr(w, "isRunning") and not w.isRunning():
+                    self._retired_workers.remove(w)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed checking EntityAnalysisWorker running state", exc)
+
     def analyze_text(self, text: str):
         self._generation += 1
         current_gen = self._generation
 
         if self._worker and self._worker.isRunning():
-            prev = self._worker
-            prev.cancel()
-            self._retired_workers.append(prev)
-            prev.finished.connect(lambda *_args, w=prev: self._cleanup_worker(w))
+            self._retire_worker(self._worker)
 
         if not text.strip():
             self._update_ui(current_gen, {"characters": [], "locations": [], "organizations": []})
@@ -733,12 +786,50 @@ class LocalContextDock(QDockWidget):
 
         worker = EntityAnalysisWorker(self.tracker, text, generation=current_gen)
         worker.finished.connect(self._update_ui)
+        worker.worker_stopped.connect(lambda *_args, w=worker: self._cleanup_worker(w))
         self._worker = worker
         worker.start()
 
     def _cleanup_worker(self, worker):
+        if worker is None:
+            return
+        try:
+            if hasattr(worker, "isRunning") and worker.isRunning() and hasattr(worker, "wait"):
+                worker.wait(500)
+            if hasattr(worker, "isRunning") and worker.isRunning():
+                if worker not in self._retired_workers:
+                    self._retired_workers.append(worker)
+                return
+        except Exception as exc:
+            log_suppressed(_logger, "Failed waiting for EntityAnalysisWorker exit during cleanup", exc)
+            return
         if worker in self._retired_workers:
             self._retired_workers.remove(worker)
+
+    def shutdown(self, timeout_ms: int = 2000) -> None:
+        """Gracefully cancel and wait for any running EntityAnalysisWorker QThreads."""
+        self._generation += 1
+        candidates: List[Any] = []
+        if self._worker is not None:
+            candidates.append(self._worker)
+            self._worker = None
+        candidates.extend(self._retired_workers)
+        still_running: List[Any] = []
+        for w in candidates:
+            if w is None:
+                continue
+            try:
+                w.cancel()
+            except Exception as exc:
+                log_suppressed(_logger, "Failed cancelling EntityAnalysisWorker during shutdown", exc)
+            try:
+                if hasattr(w, "isRunning") and w.isRunning() and hasattr(w, "wait"):
+                    w.wait(int(timeout_ms))
+                if hasattr(w, "isRunning") and w.isRunning():
+                    still_running.append(w)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed waiting on EntityAnalysisWorker during shutdown", exc)
+        self._retired_workers = still_running
 
     def _update_ui(self, generation: int, entities: dict):
         if generation != self._generation:
@@ -763,6 +854,7 @@ class LocalOfflineReviewWorker(QThread):
     error = pyqtSignal(str)
     status_update = pyqtSignal(str)
     token_received = pyqtSignal(str)
+    worker_stopped = pyqtSignal()
 
     def __init__(
         self,
@@ -801,9 +893,9 @@ class LocalOfflineReviewWorker(QThread):
             self.run()
 
     def run(self):
-        if self._is_cancelled():
-            return
         try:
+            if self._is_cancelled():
+                return
             # Auto-start bundled managed Ollama on 127.0.0.1 ONLY when bundled & standing by
             if self.auto_start_bundled and self.runtime is not None:
                 try:
@@ -811,8 +903,8 @@ class LocalOfflineReviewWorker(QThread):
                         if self.runtime.find_ollama_binary() and self.runtime.has_bundled_model(self.config.model):
                             self.status_update.emit(f"Starting air-gapped Ollama ({self.config.model})...")
                             self.runtime.start_managed_daemon()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Auto-start bundled Ollama skipped", exc)
 
             if self._is_cancelled():
                 return
@@ -888,6 +980,8 @@ class LocalOfflineReviewWorker(QThread):
         except Exception as exc:
             if not self._is_cancelled():
                 self.error.emit(str(exc))
+        finally:
+            self.worker_stopped.emit()
 
 
 class OllamaActionWorker(QThread):
@@ -895,6 +989,7 @@ class OllamaActionWorker(QThread):
 
     finished = pyqtSignal(bool, str)
     progress = pyqtSignal(str)
+    worker_stopped = pyqtSignal()
 
     def __init__(self, runtime: ManagedOllamaRuntime, action: str, model_name: str = DEFAULT_LOCAL_MODEL):
         super().__init__()
@@ -917,9 +1012,9 @@ class OllamaActionWorker(QThread):
             self.run()
 
     def run(self):
-        if self._is_cancelled():
-            return
         try:
+            if self._is_cancelled():
+                return
             if self.action == "start":
                 ok, msg = self.runtime.start_managed_daemon()
             elif self.action == "pull":
@@ -936,6 +1031,8 @@ class OllamaActionWorker(QThread):
         except Exception as exc:
             if not self._is_cancelled():
                 self.finished.emit(False, str(exc))
+        finally:
+            self.worker_stopped.emit()
 
 
 class OfflineSkillWorker(QThread):
@@ -948,6 +1045,7 @@ class OfflineSkillWorker(QThread):
     error = pyqtSignal(str)
     status_update = pyqtSignal(str)
     token_received = pyqtSignal(str)
+    worker_stopped = pyqtSignal()
 
     def __init__(
         self,
@@ -982,17 +1080,17 @@ class OfflineSkillWorker(QThread):
             self.run()
 
     def run(self):
-        if self._is_cancelled():
-            return
         try:
+            if self._is_cancelled():
+                return
             if self.auto_start_bundled and self.runtime is not None:
                 try:
                     if not self.runtime.is_daemon_running():
                         if self.runtime.find_ollama_binary() and self.runtime.has_bundled_model(self.config.model):
                             self.status_update.emit(f"Starting air-gapped Ollama ({self.config.model})...")
                             self.runtime.start_managed_daemon()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Auto-start bundled Ollama for skill skipped", exc)
 
             if self._is_cancelled():
                 return
@@ -1019,6 +1117,8 @@ class OfflineSkillWorker(QThread):
         except Exception as exc:
             if not self._is_cancelled():
                 self.error.emit(str(exc))
+        finally:
+            self.worker_stopped.emit()
 
 
 class CustomSkillDialog(QDialog):
@@ -1028,6 +1128,8 @@ class CustomSkillDialog(QDialog):
         self,
         project_root: Optional[str],
         existing_skill: Optional[OfflineAISkill] = None,
+        dark: bool = True,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
@@ -1036,14 +1138,15 @@ class CustomSkillDialog(QDialog):
         self.saved_path: Optional[str] = None
         self.saved_skill_id: Optional[str] = None
         self.deleted_skill_id: Optional[str] = None
-        self._is_dark_theme: bool = True
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
 
         self.setWindowTitle("Custom Offline AI Skill (<project>/ai_skills/*.md)")
         self.resize(560, 480)
         self._init_ui()
         if existing_skill is not None:
             self._load_skill(existing_skill)
-        self.apply_theme(True)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -1203,20 +1306,20 @@ class CustomSkillDialog(QDialog):
             self.lbl_feedback.setText(f"Skill '{target_id}' could not be deleted (built-in or missing).")
         return ok
 
-    def apply_theme(self, dark: bool) -> None:
-        self._is_dark_theme = bool(dark)
-        if self._is_dark_theme:
-            input_css = (
-                "background-color: #0f172a; color: #f8fafc; "
-                "border: 1px solid #334155; border-radius: 5px; padding: 4px 6px;"
-            )
-            lbl_css = "color: #cbd5e1; font-size: 11px;"
-        else:
-            input_css = (
-                "background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 5px; padding: 4px 6px;"
-            )
-            lbl_css = "color: #334155; font-size: 11px;"
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QCheckBox {{ color: {t['text']}; font-size: 11px; }}"
+        )
+        input_css = (
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 6px;"
+        )
+        lbl_css = f"color: {t['text_muted']}; font-size: 11px;"
         for w in (
             self.txt_name,
             self.txt_skill_id,
@@ -1236,6 +1339,7 @@ class AntigravityReviewWorker(QThread):
 
     finished = pyqtSignal(str)
     error = pyqtSignal(str)
+    worker_stopped = pyqtSignal()
 
     def __init__(self, prompt: str, text: str, api_key: str):
         super().__init__()
@@ -1249,9 +1353,9 @@ class AntigravityReviewWorker(QThread):
         self.requestInterruption()
 
     def run(self):
-        if self.isInterruptionRequested() or self._cancel_event.is_set():
-            return
         try:
+            if self.isInterruptionRequested() or self._cancel_event.is_set():
+                return
             # Pass API key directly to the SDK client — never mutate process environment variables
             from google import genai
             client = genai.Client(api_key=self.api_key)
@@ -1264,6 +1368,8 @@ class AntigravityReviewWorker(QThread):
         except Exception as e:
             if not (self.isInterruptionRequested() or self._cancel_event.is_set()):
                 self.error.emit(str(e))
+        finally:
+            self.worker_stopped.emit()
 
 
 class AntigravityDock(QDockWidget):
@@ -1312,6 +1418,27 @@ class AntigravityDock(QDockWidget):
         self.lbl_project_index.setWordWrap(True)
         layout.addWidget(self.lbl_project_index)
 
+        # Collapsible, scrollable controls drawer so chat_display keeps generous vertical space on 768p-900p screens
+        self.btn_toggle_controls = QPushButton("▾ Controls, Skills & Runtime")
+        self.btn_toggle_controls.setProperty("variant", "subtle")
+        self.btn_toggle_controls.clicked.connect(lambda _checked=False: self.toggle_controls_section())
+        layout.addWidget(self.btn_toggle_controls)
+
+        self.controls_scroll = QScrollArea()
+        if hasattr(self.controls_scroll, "setWidgetResizable"):
+            self.controls_scroll.setWidgetResizable(True)
+        if hasattr(self.controls_scroll, "setFrameShape") and hasattr(QFrame, "Shape"):
+            self.controls_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        if hasattr(self.controls_scroll, "setHorizontalScrollBarPolicy") and hasattr(Qt, "ScrollBarPolicy"):
+            self.controls_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        if hasattr(self.controls_scroll, "setMaximumHeight"):
+            self.controls_scroll.setMaximumHeight(230)
+
+        self._controls_container = QWidget()
+        ctrl_vbox = QVBoxLayout(self._controls_container)
+        ctrl_vbox.setContentsMargins(0, 0, 2, 0)
+        ctrl_vbox.setSpacing(5)
+
         # 2. Context Scope Selector (Default: Entire Project!)
         scope_row = QHBoxLayout()
         scope_row.setSpacing(6)
@@ -1327,7 +1454,7 @@ class AntigravityDock(QDockWidget):
             "Choose whether the offline AI reasons across your entire project or only the active chapter"
         )
         scope_row.addWidget(self.cb_scope, 1)
-        layout.addLayout(scope_row)
+        ctrl_vbox.addLayout(scope_row)
 
         # 3. Trusted Local Model Selector
         model_row = QHBoxLayout()
@@ -1339,27 +1466,27 @@ class AntigravityDock(QDockWidget):
         self._populate_models()
         self.cb_model.currentIndexChanged.connect(self._on_model_or_thermal_changed)
         model_row.addWidget(self.cb_model, 1)
-        layout.addLayout(model_row)
+        ctrl_vbox.addLayout(model_row)
 
-        # 4. Hardware Thermal Safety Controls (CPU thread cap + Eco CPU-Only GPU=0)
+        # 4. Hardware Thermal Safety Controls (compact labels prevent horizontal overflow at 280-300px dock width)
         thermal_row = QHBoxLayout()
         thermal_row.setSpacing(6)
-        self.lbl_threads = QLabel("CPU Cap:")
+        self.lbl_threads = QLabel("CPU:")
         thermal_row.addWidget(self.lbl_threads)
 
         self.spin_threads = QSpinBox()
         self.spin_threads.setRange(1, 4)
         self.spin_threads.setValue(2)
-        self.spin_threads.setSuffix(" cores")
+        self.spin_threads.setSuffix("c")
         self.spin_threads.setToolTip("Limit CPU cores used by offline AI to keep laptop cool and quiet")
         self.spin_threads.valueChanged.connect(self._on_model_or_thermal_changed)
         thermal_row.addWidget(self.spin_threads)
 
-        self.chk_eco_cpu = QCheckBox("Eco CPU-Only (Cool & Low RAM)")
+        self.chk_eco_cpu = QCheckBox("Eco CPU-Only")
         self.chk_eco_cpu.setChecked(True)
         self.chk_eco_cpu.setToolTip("Disable GPU offloading (num_gpu=0) to prevent laptop heat & VRAM pressure")
         thermal_row.addWidget(self.chk_eco_cpu, 1)
-        layout.addLayout(thermal_row)
+        ctrl_vbox.addLayout(thermal_row)
 
         # 4b. Modular Offline AI Skill Picker (7 Built-In + Custom <project>/ai_skills/*.md)
         skill_row = QHBoxLayout()
@@ -1372,7 +1499,7 @@ class AntigravityDock(QDockWidget):
         )
         self.cb_skill.currentIndexChanged.connect(self._on_skill_selection_changed)
         skill_row.addWidget(self.cb_skill, 1)
-        layout.addLayout(skill_row)
+        ctrl_vbox.addLayout(skill_row)
 
         skill_btn_row = QHBoxLayout()
         skill_btn_row.setSpacing(4)
@@ -1384,7 +1511,7 @@ class AntigravityDock(QDockWidget):
         self.btn_run_skill.clicked.connect(self._on_run_skill_clicked)
         skill_btn_row.addWidget(self.btn_run_skill, 1)
 
-        self.btn_add_custom_skill = QPushButton("+ Custom Skill")
+        self.btn_add_custom_skill = QPushButton("+ Skill")
         self.btn_add_custom_skill.setToolTip("Create a custom per-project Markdown skill in <project>/ai_skills/")
         self.btn_add_custom_skill.clicked.connect(self._on_add_custom_skill_clicked)
         skill_btn_row.addWidget(self.btn_add_custom_skill)
@@ -1394,9 +1521,9 @@ class AntigravityDock(QDockWidget):
         self.btn_delete_custom_skill.setEnabled(False)
         self.btn_delete_custom_skill.clicked.connect(self._on_delete_custom_skill_clicked)
         skill_btn_row.addWidget(self.btn_delete_custom_skill)
-        layout.addLayout(skill_btn_row)
+        ctrl_vbox.addLayout(skill_btn_row)
 
-        # 5. Preset Prompt Selector + Free-Form Question Input
+        # 5. Preset Prompt Selector
         preset_row = QHBoxLayout()
         preset_row.setSpacing(6)
         self.lbl_preset = QLabel("Focus:")
@@ -1406,43 +1533,20 @@ class AntigravityDock(QDockWidget):
             self.cb_prompt_preset.addItem(preset_label, preset_label)
         self.cb_prompt_preset.currentIndexChanged.connect(self._on_preset_changed)
         preset_row.addWidget(self.cb_prompt_preset, 1)
-        layout.addLayout(preset_row)
-
-        self.txt_prompt = QLineEdit()
-        self.txt_prompt.setPlaceholderText("Ask anything about your project (chapters, bible, timeline, refs, data)...")
-        self.txt_prompt.returnPressed.connect(self._on_analyze_clicked)
-        layout.addWidget(self.txt_prompt)
-
-        # 6. Primary Offline Controls
-        primary_row = QHBoxLayout()
-        primary_row.setSpacing(4)
-        self.btn_analyze = QPushButton(self._DEFAULT_REVIEW_BTN_TEXT)
-        self.btn_analyze.setProperty("variant", "primary")
-        self.btn_analyze.setToolTip("Run 100% air-gapped offline AI review (zero outbound internet)")
-        self.btn_analyze.clicked.connect(self._on_analyze_clicked)
-        primary_row.addWidget(self.btn_analyze, 1)
-
-        self.btn_stop_ai = QPushButton("⏹ Stop")
-        self.btn_stop_ai.setToolTip("Cooperatively stop active offline AI token generation immediately")
-        self.btn_stop_ai.setEnabled(False)
-        self.btn_stop_ai.clicked.connect(self._on_stop_ai_clicked)
-        primary_row.addWidget(self.btn_stop_ai)
-        layout.addLayout(primary_row)
-        self._stream_buffer: List[str] = []
-        self._stream_header: str = ""
+        ctrl_vbox.addLayout(preset_row)
 
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(4)
-        self.btn_start_ai = QPushButton("🚀 Start Offline AI")
+        self.btn_start_ai = QPushButton("🚀 Start AI")
         self.btn_start_ai.setToolTip("Start the local loopback-only Ollama daemon (127.0.0.1)")
         self.btn_start_ai.clicked.connect(self._on_start_offline_ai)
         ctrl_row.addWidget(self.btn_start_ai)
 
-        self.btn_cool_down = QPushButton("🧊 Unload & Cool Down")
+        self.btn_cool_down = QPushButton("🧊 Cool Down")
         self.btn_cool_down.setToolTip("Immediately unload active model from RAM and stop managed Ollama")
         self.btn_cool_down.clicked.connect(self._on_cool_down_clicked)
         ctrl_row.addWidget(self.btn_cool_down)
-        layout.addLayout(ctrl_row)
+        ctrl_vbox.addLayout(ctrl_row)
 
         self.btn_setup_model = QPushButton("📥 One-Time Model Setup")
         self.btn_setup_model.setToolTip(
@@ -1450,16 +1554,16 @@ class AntigravityDock(QDockWidget):
             "then stay 100% offline forever"
         )
         self.btn_setup_model.clicked.connect(self._on_setup_model_clicked)
-        layout.addWidget(self.btn_setup_model)
+        ctrl_vbox.addWidget(self.btn_setup_model)
 
         # 7. Optional Cloud Gemini API (Strictly Disabled & Hidden by Default!)
-        self.chk_allow_cloud = QCheckBox("Enable Optional Cloud Gemini API (Requires Internet)")
+        self.chk_allow_cloud = QCheckBox("Optional Cloud Gemini API (Internet)")
         self.chk_allow_cloud.setChecked(False)
         self.chk_allow_cloud.setToolTip(
             "Disabled by default. Check only if you explicitly want to send drafts to Google Gemini Cloud."
         )
         self.chk_allow_cloud.toggled.connect(self._on_cloud_toggled)
-        layout.addWidget(self.chk_allow_cloud)
+        ctrl_vbox.addWidget(self.chk_allow_cloud)
 
         self.cloud_container = QWidget()
         cloud_layout = QVBoxLayout(self.cloud_container)
@@ -1478,17 +1582,45 @@ class AntigravityDock(QDockWidget):
         cloud_layout.addWidget(self.lbl_cloud_warn)
 
         self.cloud_container.setVisible(False)
-        layout.addWidget(self.cloud_container)
+        ctrl_vbox.addWidget(self.cloud_container)
 
         self.lbl_hint = QLabel(
             "100% air-gapped by default: runs on loopback 127.0.0.1 with Eco CPU caps, "
             "or falls back to zero-RAM heuristic review."
         )
         self.lbl_hint.setWordWrap(True)
-        layout.addWidget(self.lbl_hint)
+        ctrl_vbox.addWidget(self.lbl_hint)
 
-        # 8. Output Panel + Multi-Turn Actions
+        self.controls_scroll.setWidget(self._controls_container)
+        self._controls_expanded: bool = True
+        layout.addWidget(self.controls_scroll)
+
+        # Always-visible Prompt Input & Primary Offline Controls
+        self.txt_prompt = QLineEdit()
+        self.txt_prompt.setPlaceholderText("Ask anything about your project (chapters, bible, timeline, refs, data)...")
+        self.txt_prompt.returnPressed.connect(self._on_analyze_clicked)
+        layout.addWidget(self.txt_prompt)
+
+        primary_row = QHBoxLayout()
+        primary_row.setSpacing(4)
+        self.btn_analyze = QPushButton(self._DEFAULT_REVIEW_BTN_TEXT)
+        self.btn_analyze.setProperty("variant", "primary")
+        self.btn_analyze.setToolTip("Run 100% air-gapped offline AI review (zero outbound internet)")
+        self.btn_analyze.clicked.connect(self._on_analyze_clicked)
+        primary_row.addWidget(self.btn_analyze, 1)
+
+        self.btn_stop_ai = QPushButton("⏹ Stop")
+        self.btn_stop_ai.setToolTip("Cooperatively stop active offline AI token generation immediately")
+        self.btn_stop_ai.setEnabled(False)
+        self.btn_stop_ai.clicked.connect(self._on_stop_ai_clicked)
+        primary_row.addWidget(self.btn_stop_ai)
+        layout.addLayout(primary_row)
+        self._stream_buffer: List[str] = []
+        self._stream_header: str = ""
+
+        # 8. Output Panel + Multi-Turn Actions (guaranteed generous vertical budget on 768p-900p screens)
         self.chat_display = QTextBrowser()
+        self.chat_display.setMinimumHeight(180)
         self.chat_display.setPlaceholderText(
             "Offline AI whole-project reviews, continuity audits, and editorial feedback appear here..."
         )
@@ -1599,8 +1731,8 @@ class AntigravityDock(QDockWidget):
                     if installed_models:
                         self._populate_models(installed_models)
                     active_model = str(status.get("active_model") or selected)
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed checking local Ollama model status", exc)
             self._status_kind = "ready"
             self.lbl_ai_status.setText(
                 f"🟢 Offline AI Ready ({active_model} • Air-Gapped • {threads} CPU cores)"
@@ -1612,8 +1744,8 @@ class AntigravityDock(QDockWidget):
             try:
                 has_bin = bool(self.ollama_runtime.find_ollama_binary())
                 has_model = bool(self.ollama_runtime.has_bundled_model(selected))
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed probing local Ollama bundle availability", exc)
 
             if has_bin and has_model:
                 self._status_kind = "standby"
@@ -1649,6 +1781,17 @@ class AntigravityDock(QDockWidget):
         show_cloud = bool(checked)
         self.cloud_container.setVisible(show_cloud)
         self.btn_set_key.setVisible(show_cloud)
+
+    def toggle_controls_section(self, expanded: Optional[bool] = None) -> bool:
+        """Expand or collapse the scrollable AI controls drawer to maximize chat space."""
+        self._controls_expanded = (not self._controls_expanded) if expanded is None else bool(expanded)
+        if hasattr(self, "controls_scroll"):
+            self.controls_scroll.setVisible(self._controls_expanded)
+        if hasattr(self, "btn_toggle_controls"):
+            self.btn_toggle_controls.setText(
+                "▾ Controls, Skills & Runtime" if self._controls_expanded else "▸ Controls, Skills & Runtime"
+            )
+        return self._controls_expanded
 
     # ------------------------------------------------------------------
     # Modular Offline AI Skill Picker & Custom Skill CRUD
@@ -1779,8 +1922,13 @@ class AntigravityDock(QDockWidget):
                 "Open or create a project first to add custom skills in <project>/ai_skills/.",
             )
             return None
-        dlg = CustomSkillDialog(project_root=root, parent=self)
-        dlg.apply_theme(self._is_dark_theme)
+        dlg = CustomSkillDialog(
+            project_root=root,
+            dark=self._is_dark_theme,
+            mode=getattr(self, "_theme_mode", None),
+            parent=self,
+        )
+        dlg.apply_theme(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
         if exec_dialog:
             dlg.exec()
         if dlg.saved_skill_id:
@@ -1826,7 +1974,12 @@ class AntigravityDock(QDockWidget):
     def _on_skill_finished(self, res: Any) -> None:
         self.last_skill_result = res
         self._stream_buffer.clear()
-        self.chat_display.setMarkdown(self._format_skill_result_markdown(res))
+        rendered_md = self._format_skill_result_markdown(res)
+        clean_body = self._strip_status_chrome(rendered_md)
+        self.last_assistant_response = clean_body
+        if hasattr(self, "btn_insert_ai"):
+            self.btn_insert_ai.setEnabled(bool(clean_body))
+        self.chat_display.setMarkdown(rendered_md)
         if hasattr(self, "btn_run_skill"):
             self.btn_run_skill.setText("⚡ Run Skill")
             self.btn_run_skill.setEnabled(True)
@@ -1888,9 +2041,7 @@ class AntigravityDock(QDockWidget):
 
         if async_exec and PYQT_AVAILABLE:
             if self.worker and self.worker.isRunning():
-                prev = self.worker
-                prev.cancel()
-                self._retired_workers.append(prev)
+                self._retire_worker(self.worker)
             if hasattr(self, "btn_run_skill"):
                 self.btn_run_skill.setText("⏳ Running Skill...")
                 self.btn_run_skill.setEnabled(False)
@@ -1915,8 +2066,9 @@ class AntigravityDock(QDockWidget):
             )
             worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
             worker.token_received.connect(self._on_stream_token)
-            worker.finished.connect(self._on_skill_finished)
-            worker.error.connect(self._on_skill_error)
+            worker.finished.connect(lambda res, _w=worker: self._handle_skill_finished(_w, res))
+            worker.error.connect(lambda err, _w=worker: self._handle_skill_error(_w, err))
+            worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
             self.worker = worker
             worker.start()
             return worker
@@ -2102,6 +2254,14 @@ class AntigravityDock(QDockWidget):
         self.chk_eco_cpu.setStyleSheet(check_style)
         self.chk_allow_cloud.setStyleSheet(check_style)
         self.chat_display.setStyleSheet(browser_style)
+        if hasattr(self, "controls_scroll"):
+            self.controls_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        if hasattr(self, "btn_toggle_controls"):
+            self.btn_toggle_controls.setStyleSheet(
+                f"QPushButton {{ text-align: left; color: {t['text_muted']}; font-size: 11px; "
+                f"font-weight: 600; padding: 3px 6px; border-radius: 4px; background: {t['surface_alt']}; }}"
+                f"QPushButton:hover {{ color: {t['text']}; background: {t['hover_bg']}; }}"
+            )
 
     # ------------------------------------------------------------------
     # Primary Offline Runtime Controls
@@ -2136,12 +2296,12 @@ class AntigravityDock(QDockWidget):
         stopped = False
         try:
             unloaded = bool(self.ollama_runtime.unload_model(model_name))
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed unloading local Ollama model '{model_name}'", exc)
         try:
             stopped = bool(self.ollama_runtime.stop_managed_daemon())
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Failed stopping managed Ollama daemon during cool-down", exc)
         self.btn_analyze.setText(self._DEFAULT_REVIEW_BTN_TEXT)
         self.btn_analyze.setEnabled(True)
         self.refresh_status()
@@ -2159,8 +2319,8 @@ class AntigravityDock(QDockWidget):
         models_dir = ""
         try:
             models_dir = self.ollama_runtime.find_models_dir()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Failed locating local Ollama models directory", exc)
 
         confirm = QMessageBox.question(
             self,
@@ -2187,7 +2347,7 @@ class AntigravityDock(QDockWidget):
         worker.start()
 
     def _on_action_finished(self, ok: bool, message: str):
-        self.btn_start_ai.setText("🚀 Start Offline AI")
+        self.btn_start_ai.setText("🚀 Start AI")
         self.btn_start_ai.setEnabled(True)
         self.btn_setup_model.setText("📥 One-Time Model Setup")
         self.btn_setup_model.setEnabled(True)
@@ -2207,8 +2367,8 @@ class AntigravityDock(QDockWidget):
             val = keyring.get_password(self._KEYRING_SERVICE, self._KEYRING_ACCOUNT)
             if val:
                 return val
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "OS keyring read unavailable for Gemini API key", exc)
         return ""
 
     def _store_api_key(self, key: str) -> bool:
@@ -2266,24 +2426,89 @@ class AntigravityDock(QDockWidget):
             "Provide concise editorial feedback on clarity, structure, and flow.",
         )
 
+    def _cleanup_retired_worker(self, worker: Any) -> None:
+        if worker is None:
+            return
+        try:
+            if hasattr(worker, "isRunning") and worker.isRunning() and hasattr(worker, "wait"):
+                worker.wait(500)
+            if hasattr(worker, "isRunning") and worker.isRunning():
+                if worker not in self._retired_workers:
+                    self._retired_workers.append(worker)
+                return
+        except Exception as exc:
+            log_suppressed(_logger, "Failed waiting for retired AI worker exit during cleanup", exc)
+            return
+        if worker in self._retired_workers:
+            self._retired_workers.remove(worker)
+
+    def _prune_retired_workers(self) -> None:
+        for w in list(self._retired_workers):
+            try:
+                if hasattr(w, "isRunning") and not w.isRunning():
+                    self._retired_workers.remove(w)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed polling retired AI worker state", exc)
+
+    def _retire_worker(self, prev: Any) -> None:
+        """Cooperatively cancel and safely retain a running QThread until it completes."""
+        if prev is None:
+            return
+        try:
+            prev.cancel()
+        except Exception as exc:
+            log_suppressed(_logger, "Failed cancelling previous AI worker", exc)
+        if prev not in self._retired_workers:
+            self._retired_workers.append(prev)
+        for sig_name in ("finished", "error", "worker_stopped"):
+            sig = getattr(prev, sig_name, None)
+            if sig is not None and hasattr(sig, "connect"):
+                try:
+                    sig.connect(lambda *_args, _w=prev: self._cleanup_retired_worker(_w))
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed binding cleanup to worker.{sig_name}", exc)
+        self._prune_retired_workers()
+
+    def _handle_worker_finished(self, worker: Any, result: str) -> None:
+        self._cleanup_retired_worker(worker)
+        if worker is not self.worker:
+            return
+        self._on_finished(result)
+
+    def _handle_worker_error(self, worker: Any, err: str) -> None:
+        self._cleanup_retired_worker(worker)
+        if worker is not self.worker:
+            return
+        self._on_error(err)
+
+    def _handle_skill_finished(self, worker: Any, res: Any) -> None:
+        self._cleanup_retired_worker(worker)
+        if worker is not self.worker:
+            return
+        self._on_skill_finished(res)
+
+    def _handle_skill_error(self, worker: Any, err: str) -> None:
+        self._cleanup_retired_worker(worker)
+        if worker is not self.worker:
+            return
+        self._on_skill_error(err)
+
     def _cancel_active_workers(self) -> None:
         for attr in ("worker", "_action_worker"):
             w = getattr(self, attr, None)
             if w is not None:
                 try:
-                    w.cancel()
-                except Exception:
-                    pass
-                try:
-                    if w.isRunning():
-                        self._retired_workers.append(w)
-                except Exception:
-                    pass
+                    if hasattr(w, "isRunning") and w.isRunning():
+                        self._retire_worker(w)
+                    else:
+                        w.cancel()
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed cancelling {attr}", exc)
         for w in list(self._retired_workers):
             try:
                 w.cancel()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed cancelling retired AI worker", exc)
 
     def run_review(self, text: str = "", prompt: Optional[str] = None) -> None:
         """
@@ -2318,21 +2543,23 @@ class AntigravityDock(QDockWidget):
                 return
 
             if self.worker and self.worker.isRunning():
-                self.worker.cancel()
+                self._retire_worker(self.worker)
 
             self.btn_analyze.setText("⏳ Cloud analyzing...")
             self.btn_analyze.setEnabled(False)
-            self.worker = AntigravityReviewWorker(effective_prompt, text, api_key)
-            self.worker.finished.connect(self._on_finished)
-            self.worker.error.connect(self._on_error)
-            self.worker.start()
+            if hasattr(self, "btn_stop_ai"):
+                self.btn_stop_ai.setEnabled(True)
+            worker = AntigravityReviewWorker(effective_prompt, text, api_key)
+            worker.finished.connect(lambda res, _w=worker: self._handle_worker_finished(_w, res))
+            worker.error.connect(lambda err, _w=worker: self._handle_worker_error(_w, err))
+            worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
+            self.worker = worker
+            worker.start()
             return
 
         # Default 100% Air-Gapped Offline Branch (Eco-Mode Local Ollama + Pure-Python Heuristic)
         if self.worker and self.worker.isRunning():
-            prev = self.worker
-            prev.cancel()
-            self._retired_workers.append(prev)
+            self._retire_worker(self.worker)
 
         config = self.build_config()
         self.ollama_runtime.active_model = config.model
@@ -2356,8 +2583,9 @@ class AntigravityDock(QDockWidget):
         )
         worker.status_update.connect(lambda msg: self.chat_display.setMarkdown(f"*{msg}*"))
         worker.token_received.connect(self._on_stream_token)
-        worker.finished.connect(self._on_finished)
-        worker.error.connect(self._on_error)
+        worker.finished.connect(lambda res, _w=worker: self._handle_worker_finished(_w, res))
+        worker.error.connect(lambda err, _w=worker: self._handle_worker_error(_w, err))
+        worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
         self.worker = worker
         worker.start()
 
@@ -2444,19 +2672,29 @@ class AntigravityDock(QDockWidget):
         if hasattr(self, "btn_stop_ai"):
             self.btn_stop_ai.setEnabled(False)
 
-    def shutdown_runtime(self) -> None:
-        """Cooperatively cancels all active workers and stops any managed local Ollama process."""
+    def shutdown(self, timeout_ms: int = 2000) -> None:
+        """Cooperatively cancels and waits for all active/retired QThreads, then stops managed Ollama."""
         self._cancel_active_workers()
-        if PYQT_AVAILABLE:
-            for w in [self.worker, self._action_worker, *self._retired_workers]:
-                if w is not None and hasattr(w, "isRunning") and hasattr(w, "wait"):
-                    try:
-                        if w.isRunning():
-                            w.wait(300)
-                    except Exception:
-                        pass
-        self._retired_workers.clear()
+        candidates = [self.worker, self._action_worker, *list(self._retired_workers)]
+        still_running: List[Any] = []
+        for w in candidates:
+            if w is None:
+                continue
+            try:
+                if hasattr(w, "isRunning") and w.isRunning() and hasattr(w, "wait"):
+                    w.wait(int(timeout_ms))
+                if hasattr(w, "isRunning") and w.isRunning():
+                    still_running.append(w)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed waiting on AI worker QThread during shutdown", exc)
+        self._retired_workers = still_running
+        self.worker = None
+        self._action_worker = None
         try:
             self.ollama_runtime.stop_managed_daemon()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_logger, "Failed stopping managed local Ollama daemon during shutdown", exc)
+
+    def shutdown_runtime(self) -> None:
+        """Backward-compatible alias delegating to `shutdown()`."""
+        self.shutdown(timeout_ms=2000)

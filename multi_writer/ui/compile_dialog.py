@@ -21,14 +21,16 @@ Key Invariants & Design Notes:
 
 import os
 import re
+import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.project import MultiWriterProject, BinderItem
 from ..export.exporter import ManuscriptExporter
 from ..export.epub_fountain import Epub3Exporter, FountainParser, FountainExporter
 from ..export.quarto_slides import execute_code_chunks, SlideDeckExporter, TypstExporter
 from ..editors.live_preview import PreviewRenderer
-from .theme import get_theme_tokens
+from .theme import get_theme_tokens, normalize_theme_mode
 from multi_writer.ui.qt_compat import (
     QtWidgets,
     QtCore,
@@ -43,8 +45,11 @@ from multi_writer.ui.qt_compat import (
     can_use_webengine,
 )
 
+_logger = get_logger("ui.compile_dialog")
+
 if QT_AVAILABLE:
     QDialog = QtWidgets.QDialog
+    QWidget = QtWidgets.QWidget
     QVBoxLayout = QtWidgets.QVBoxLayout
     QHBoxLayout = QtWidgets.QHBoxLayout
     QLabel = QtWidgets.QLabel
@@ -56,6 +61,8 @@ if QT_AVAILABLE:
     QPlainTextEdit = QtWidgets.QPlainTextEdit
     QFileDialog = QtWidgets.QFileDialog
     QCheckBox = QtWidgets.QCheckBox
+    QProgressBar = getattr(QtWidgets, "QProgressBar", QtWidgets.QWidget)
+    QThread = getattr(QtCore, "QThread", object)
     Qt = QtCore.Qt
 else:
     class _HeadlessWidget:
@@ -64,6 +71,9 @@ else:
             self._stylesheet = ""
             self._props: Dict[str, Any] = {}
             self._tooltip = ""
+            self._enabled = True
+            self._visible = True
+            self._signals_blocked = False
 
         def setWindowTitle(self, t: str):
             self._title = str(t)
@@ -85,6 +95,26 @@ else:
 
         def toolTip(self) -> str:
             return self._tooltip
+
+        def setEnabled(self, val: bool):
+            self._enabled = bool(val)
+
+        def isEnabled(self) -> bool:
+            return self._enabled
+
+        def setVisible(self, val: bool):
+            self._visible = bool(val)
+
+        def isVisible(self) -> bool:
+            return self._visible
+
+        def isHidden(self) -> bool:
+            return not self._visible
+
+        def blockSignals(self, val: bool) -> bool:
+            prev = self._signals_blocked
+            self._signals_blocked = bool(val)
+            return prev
 
         def setContentsMargins(self, *a):
             pass
@@ -108,6 +138,10 @@ else:
             return 0
 
     class QDialog(_HeadlessWidget):
+        def closeEvent(self, event):
+            pass
+
+    class QWidget(_HeadlessWidget):
         pass
 
     class QVBoxLayout(_HeadlessWidget):
@@ -115,6 +149,43 @@ else:
 
     class QHBoxLayout(_HeadlessWidget):
         pass
+
+    class QProgressBar(_HeadlessWidget):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._min = 0
+            self._max = 100
+            self._val = 0
+
+        def setRange(self, lo: int, hi: int):
+            self._min = int(lo)
+            self._max = int(hi)
+
+        def setValue(self, val: int):
+            self._val = int(val)
+
+        def setTextVisible(self, *a):
+            pass
+
+    class QThread:
+        def __init__(self, *a, **k):
+            self._interrupted = False
+            self._running = False
+
+        def requestInterruption(self):
+            self._interrupted = True
+
+        def isInterruptionRequested(self) -> bool:
+            return self._interrupted
+
+        def isRunning(self) -> bool:
+            return self._running
+
+        def wait(self, msecs: int = 0) -> bool:
+            return True
+
+        def start(self):
+            self.run()
 
     class QLabel(_HeadlessWidget):
         def __init__(self, text: str = "", *a, **k):
@@ -183,6 +254,10 @@ else:
             self._idx = -1
             self.currentIndexChanged = Signal()
 
+        def clear(self):
+            self._entries.clear()
+            self._idx = -1
+
         def addItem(self, label: str, userData: Any = None):
             self._entries.append((str(label), userData))
             if self._idx == -1:
@@ -197,7 +272,8 @@ else:
         def setCurrentIndex(self, idx: int):
             if 0 <= idx < len(self._entries):
                 self._idx = idx
-                self.currentIndexChanged.emit(idx)
+                if not self._signals_blocked:
+                    self.currentIndexChanged.emit(idx)
 
         def currentData(self) -> Any:
             if 0 <= self._idx < len(self._entries):
@@ -245,8 +321,15 @@ else:
             self._text = str(text)
             self.clicked = Signal()
 
+        def setText(self, text: str):
+            self._text = str(text)
+
+        def text(self) -> str:
+            return self._text
+
         def click(self):
-            self.clicked.emit(False)
+            if self._enabled:
+                self.clicked.emit(False)
 
     class QCheckBox(_HeadlessWidget):
         def __init__(self, text: str = "", *a, **k):
@@ -581,40 +664,48 @@ def compile_project(
         }
 
     if fmt_key == "beamer":
+        beamer_theme = slide_theme if slide_theme and slide_theme.lower() not in ("dark", "light") else "Madrid"
         SlideDeckExporter.export_beamer(
             assembled,
             output_path=abs_out,
             title=title,
             author=author,
+            theme=beamer_theme,
         )
         return {
             **quarto_meta,
             "format": "beamer",
-            "output_path": abs_out,
-            "items_compiled": len(valid_ids),
-            "words": word_count,
-            "passed": os.path.isfile(abs_out),
-            "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to LaTeX Beamer Slides: {abs_out}",
-        }
-
-    if fmt_key == "reveal_html":
-        SlideDeckExporter.export_reveal_html(
-            assembled,
-            output_path=abs_out,
-            title=title,
-            author=author,
-            theme=slide_theme,
-        )
-        return {
-            **quarto_meta,
-            "format": "reveal_html",
+            "slide_theme": beamer_theme,
             "output_path": abs_out,
             "items_compiled": len(valid_ids),
             "words": word_count,
             "passed": os.path.isfile(abs_out),
             "summary": (
                 f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) "
-                f"to Reveal.js Offline HTML Slides: {abs_out}"
+                f"to LaTeX Beamer Slides (theme={beamer_theme}): {abs_out}"
+            ),
+        }
+
+    if fmt_key == "reveal_html":
+        reveal_theme = "light" if str(slide_theme or "").lower() == "light" else "dark"
+        SlideDeckExporter.export_reveal_html(
+            assembled,
+            output_path=abs_out,
+            title=title,
+            author=author,
+            theme=reveal_theme,
+        )
+        return {
+            **quarto_meta,
+            "format": "reveal_html",
+            "slide_theme": reveal_theme,
+            "output_path": abs_out,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(abs_out),
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) "
+                f"to Reveal.js Offline HTML Slides (theme={reveal_theme}): {abs_out}"
             ),
         }
 
@@ -626,7 +717,8 @@ def compile_project(
                 bib_target = os.path.join(os.path.dirname(abs_out), "references.bib")
                 ref_manager.export_bibtex(bib_target)
                 bib_rel = "references.bib"
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Failed exporting companion references.bib for Typst compile", exc)
                 bib_rel = None
         typ_res = TypstExporter.export_typst(
             content_md,
@@ -636,6 +728,12 @@ def compile_project(
             bibliography=bib_rel,
             compile_pdf=typst_compile_pdf,
         )
+        pdf_note = ""
+        if typst_compile_pdf:
+            if typ_res.get("compiled"):
+                pdf_note = f"\n  • Typst PDF: {typ_res.get('pdf_path')}"
+            else:
+                pdf_note = "\n  • Typst PDF: Not compiled (local `typst` CLI unavailable or returned error)"
         return {
             **quarto_meta,
             "format": "typst",
@@ -643,10 +741,11 @@ def compile_project(
             "typ_path": typ_res.get("typ_path"),
             "pdf_path": typ_res.get("pdf_path"),
             "compiled_pdf": bool(typ_res.get("compiled", False)),
+            "typst_compile_pdf": bool(typst_compile_pdf),
             "items_compiled": len(valid_ids),
             "words": word_count,
             "passed": os.path.isfile(abs_out),
-            "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Typst: {abs_out}",
+            "summary": f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Typst: {abs_out}{pdf_note}",
         }
 
     if fmt_key == "latex":
@@ -656,8 +755,8 @@ def compile_project(
             if ref_manager is not None and getattr(ref_manager, "references", None):
                 try:
                     ref_manager.export_bibtex(os.path.join(os.path.dirname(abs_out), "references.bib"))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed exporting companion references.bib alongside LaTeX compile", exc)
         else:
             ManuscriptExporter.export_latex(
                 assembled, abs_out, title=title, author=author, ref_manager=ref_manager
@@ -687,6 +786,8 @@ def compile_project(
         }
 
     if fmt_key == "docx":
+        degraded_fallback = False
+        fallback_reason = ""
         if is_latex_doc:
             try:
                 from ..export.dual_engine import compile_overleaf_docx
@@ -701,16 +802,42 @@ def compile_project(
                         bib_p = os.path.join(tmp_dir, "references.bib")
                         try:
                             ref_manager.export_bibtex(bib_p)
-                        except Exception:
+                        except Exception as exc:
+                            log_suppressed(_logger, "Failed exporting temporary BibTeX for LaTeX->DOCX compile", exc)
                             bib_p = None
                     compile_overleaf_docx(tex_p, abs_out, extra_bib=bib_p, title_override=title)
-            except Exception:
+            except Exception as exc:
+                degraded_fallback = True
+                fallback_reason = str(exc)
+                log_suppressed(
+                    _logger,
+                    "compile_overleaf_docx failed; falling back to lossy import_latex -> export_docx",
+                    exc,
+                )
                 md_fallback = ManuscriptExporter.import_latex(assembled).get("content", assembled)
                 ManuscriptExporter.export_docx(md_fallback, abs_out, title=title, author=author)
         else:
             ManuscriptExporter.export_docx(assembled, abs_out, title=title, author=author)
 
         openxml_audit = _safe_audit_openxml(abs_out) if os.path.isfile(abs_out) else {"passed": False}
+        warnings: List[str] = []
+        if degraded_fallback:
+            warn_msg = (
+                "WARNING (DEGRADED FALLBACK): Full LaTeX->DOCX compiler (compile_overleaf_docx) failed "
+                f"({fallback_reason}). Export fell back to lossy import_latex -> export_docx; "
+                "verify equations, cross-references, and complex LaTeX environments."
+            )
+            warnings.append(warn_msg)
+            summary_str = (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Word (.docx): {abs_out}\n"
+                f"⚠ {warn_msg}\n"
+                f"OpenXML Compliance: {'DEGRADED (fallback structural check PASS)' if openxml_audit.get('passed') else 'DEGRADED / CHECK FINDINGS'}"
+            )
+        else:
+            summary_str = (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Word (.docx): {abs_out}\n"
+                f"OpenXML Compliance: {'PASS' if openxml_audit.get('passed') else 'CHECK FINDINGS'}"
+            )
         return {
             **quarto_meta,
             "format": "docx",
@@ -718,11 +845,11 @@ def compile_project(
             "items_compiled": len(valid_ids),
             "words": word_count,
             "openxml_audit": openxml_audit,
+            "degraded_fallback": degraded_fallback,
+            "fallback_reason": fallback_reason,
+            "warnings": warnings,
             "passed": os.path.isfile(abs_out),
-            "summary": (
-                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) to Word (.docx): {abs_out}\n"
-                f"OpenXML Compliance: {'PASS' if openxml_audit.get('passed') else 'CHECK FINDINGS'}"
-            ),
+            "summary": summary_str,
         }
 
     # --- Dual-Engine Parity Export (Overleaf .zip + Native OpenXML .docx + Audit) ---
@@ -756,9 +883,12 @@ def compile_project(
             pdf_path = dual_report["pdf_compile"].get("pdf_path")
         used_dual_engine = True
     except Exception as exc:
+        log_suppressed(_logger, "dual_compile_and_certify failed; falling back to export_docx", exc)
         dual_report = {"fallback_reason": str(exc)}
 
+    degraded_dual = False
     if not os.path.isfile(docx_path):
+        degraded_dual = True
         md_fallback = ManuscriptExporter.import_latex(assembled).get("content", assembled) if is_latex_doc else assembled
         ManuscriptExporter.export_docx(md_fallback, docx_path, title=title, author=author)
         openxml_audit = _safe_audit_openxml(docx_path)
@@ -776,6 +906,11 @@ def compile_project(
         summary_lines.append(f"  • Overleaf PDF: {pdf_path}")
     else:
         summary_lines.append("  • Overleaf PDF: Skipped (local pdflatex/latexmk not available; Overleaf .zip ready)")
+    if degraded_dual or not used_dual_engine:
+        reason = dual_report.get("fallback_reason", "dual_engine unavailable")
+        summary_lines.append(
+            f"  • ⚠ WARNING (DEGRADED FALLBACK): Dual-engine certification fell back to lossy Markdown→DOCX ({reason})."
+        )
     summary_lines.append(
         f"  • ISO/IEC 29500 OpenXML Audit: {'PASS' if ooxml_passed else f'ISSUES ({len(findings)})'}"
     )
@@ -788,6 +923,7 @@ def compile_project(
         "docx_path": docx_path,
         "pdf_path": pdf_path,
         "used_dual_engine": used_dual_engine,
+        "degraded_fallback": bool(degraded_dual or not used_dual_engine),
         "openxml_audit": openxml_audit,
         "dual_report": dual_report,
         "items_compiled": len(valid_ids),
@@ -798,31 +934,112 @@ def compile_project(
 
 
 # ==============================================================================
-# Compile & Dual-Engine Export Dialog
+# Async QThread Worker & Compile / Dual-Engine Export Dialog
 # ==============================================================================
+
+
+class _CompileWorker(QThread):
+    """Runs `compile_project()` off the main Qt GUI thread with cooperative cancellation."""
+
+    finished = pyqtSignal(object)
+    error = pyqtSignal(str)
+    worker_stopped = pyqtSignal()
+
+    def __init__(
+        self,
+        project: MultiWriterProject,
+        selected_item_ids: Sequence[str],
+        fmt: str,
+        output_path: str,
+        ref_manager: Any = None,
+        compile_kwargs: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__()
+        self.project = project
+        self.selected_item_ids = list(selected_item_ids)
+        self.fmt = fmt
+        self.output_path = output_path
+        self.ref_manager = ref_manager
+        self.compile_kwargs = dict(compile_kwargs or {})
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        if hasattr(self, "requestInterruption"):
+            self.requestInterruption()
+
+    def _is_cancelled(self) -> bool:
+        interrupted = self.isInterruptionRequested() if hasattr(self, "isInterruptionRequested") else False
+        return bool(interrupted or self._cancel_event.is_set())
+
+    def run(self) -> None:
+        try:
+            if self._is_cancelled():
+                return
+            result = compile_project(
+                self.project,
+                self.selected_item_ids,
+                self.fmt,
+                self.output_path,
+                ref_manager=self.ref_manager,
+                **self.compile_kwargs,
+            )
+            if not self._is_cancelled():
+                self.finished.emit(result)
+        except Exception as exc:
+            if not self._is_cancelled():
+                self.error.emit(str(exc))
+        finally:
+            self.worker_stopped.emit()
 
 
 class CompileDialog(QDialog):
     """Interactive Manuscript Compiler & Dual-Engine Parity Export Dialog."""
 
+    EPUB_STYLE_OPTIONS: List[Tuple[str, str]] = [
+        ("Classic Literary", "classic"),
+        ("Modern Editorial", "modern"),
+        ("Minimal Swiss", "minimal"),
+        ("Academic Monograph", "academic"),
+    ]
+    REVEAL_THEME_OPTIONS: List[Tuple[str, str]] = [
+        ("Dark Slate", "dark"),
+        ("Clean Light", "light"),
+    ]
+    BEAMER_THEME_OPTIONS: List[Tuple[str, str]] = [
+        ("Madrid (Default)", "Madrid"),
+        ("Boadilla", "Boadilla"),
+        ("Berlin", "Berlin"),
+        ("Copenhagen", "Copenhagen"),
+        ("Metropolis", "metropolis"),
+    ]
+
     def __init__(
         self,
         project: Optional[MultiWriterProject] = None,
         ref_manager: Any = None,
+        dark: bool = True,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
         self.project: Optional[MultiWriterProject] = project
         self.ref_manager: Any = ref_manager
         self.last_result: Optional[Dict[str, Any]] = None
-        self._is_dark_theme: bool = True
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
+        self._last_suggested_output: str = ""
+        self._user_custom_output: bool = False
+        self._compile_worker: Optional[_CompileWorker] = None
+        self._retired_workers: List[Any] = []
 
         self.setWindowTitle("Compile & Dual-Engine Export")
-        self.resize(680, 560)
+        self.resize(700, 620)
         self._init_ui()
         self._populate_chapters()
-        self._suggest_default_output()
-        self.apply_theme(dark=True)
+        self._suggest_default_output(force=True)
+        self._update_format_options_visibility()
+        self.apply_theme(dark=self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -837,12 +1054,12 @@ class CompileDialog(QDialog):
 
         self.btn_select_all = QPushButton("Select All")
         self.btn_select_all.setProperty("variant", "subtle")
-        self.btn_select_all.clicked.connect(lambda: self._set_all_checked(True))
+        self.btn_select_all.clicked.connect(lambda _c=False: self._set_all_checked(True))
         hdr.addWidget(self.btn_select_all)
 
         self.btn_select_none = QPushButton("Select None")
         self.btn_select_none.setProperty("variant", "subtle")
-        self.btn_select_none.clicked.connect(lambda: self._set_all_checked(False))
+        self.btn_select_none.clicked.connect(lambda _c=False: self._set_all_checked(False))
         hdr.addWidget(self.btn_select_none)
 
         layout.addLayout(hdr)
@@ -857,9 +1074,46 @@ class CompileDialog(QDialog):
         self.cb_format = QComboBox()
         for label, key, _ext in COMPILE_FORMATS:
             self.cb_format.addItem(label, key)
-        self.cb_format.currentIndexChanged.connect(lambda _idx=0: self._suggest_default_output())
+        self.cb_format.currentIndexChanged.connect(self._on_format_changed)
         fmt_row.addWidget(self.cb_format, 1)
         layout.addLayout(fmt_row)
+
+        # Format-specific compiler options (Typst PDF, EPUB style/drop caps, Slide theme)
+        self.typst_opts_widget = QWidget()
+        typst_row = QHBoxLayout(self.typst_opts_widget)
+        typst_row.setContentsMargins(0, 0, 0, 0)
+        typst_row.setSpacing(8)
+        self.chk_typst_compile_pdf = QCheckBox("Compile Typst source to PDF (requires local typst CLI)")
+        self.chk_typst_compile_pdf.setChecked(False)
+        typst_row.addWidget(self.chk_typst_compile_pdf)
+        layout.addWidget(self.typst_opts_widget)
+
+        self.epub_opts_widget = QWidget()
+        epub_row = QHBoxLayout(self.epub_opts_widget)
+        epub_row.setContentsMargins(0, 0, 0, 0)
+        epub_row.setSpacing(8)
+        self.lbl_epub_style = QLabel("EPUB Style:")
+        epub_row.addWidget(self.lbl_epub_style)
+        self.cb_epub_style = QComboBox()
+        for lbl, val in self.EPUB_STYLE_OPTIONS:
+            self.cb_epub_style.addItem(lbl, val)
+        epub_row.addWidget(self.cb_epub_style, 1)
+        self.chk_epub_drop_caps = QCheckBox("Drop Caps")
+        self.chk_epub_drop_caps.setChecked(True)
+        epub_row.addWidget(self.chk_epub_drop_caps)
+        layout.addWidget(self.epub_opts_widget)
+
+        self.slide_opts_widget = QWidget()
+        slide_row = QHBoxLayout(self.slide_opts_widget)
+        slide_row.setContentsMargins(0, 0, 0, 0)
+        slide_row.setSpacing(8)
+        self.lbl_slide_theme = QLabel("Slide Theme:")
+        slide_row.addWidget(self.lbl_slide_theme)
+        self.cb_slide_theme = QComboBox()
+        for lbl, val in self.REVEAL_THEME_OPTIONS:
+            self.cb_slide_theme.addItem(lbl, val)
+        slide_row.addWidget(self.cb_slide_theme, 1)
+        layout.addWidget(self.slide_opts_widget)
 
         # Output path picker
         out_row = QHBoxLayout()
@@ -870,7 +1124,7 @@ class CompileDialog(QDialog):
         out_row.addWidget(self.txt_output, 1)
 
         self.btn_browse = QPushButton("Browse...")
-        self.btn_browse.clicked.connect(self._browse_output)
+        self.btn_browse.clicked.connect(lambda _c=False: self._browse_output())
         out_row.addWidget(self.btn_browse)
         layout.addLayout(out_row)
 
@@ -883,13 +1137,23 @@ class CompileDialog(QDialog):
         )
         layout.addWidget(self.chk_execute_quarto)
 
+        # Indeterminate progress indicator (visible only during async compile)
+        self.progress_bar = QProgressBar()
+        if hasattr(self.progress_bar, "setRange"):
+            self.progress_bar.setRange(0, 0)
+        if hasattr(self.progress_bar, "setTextVisible"):
+            self.progress_bar.setTextVisible(False)
+        if hasattr(self.progress_bar, "setVisible"):
+            self.progress_bar.setVisible(False)
+        layout.addWidget(self.progress_bar)
+
         # Live status & OpenXML audit summary
         self.lbl_status_hdr = QLabel("<b>Compile & Compliance Report:</b>")
         layout.addWidget(self.lbl_status_hdr)
 
         self.txt_status = QPlainTextEdit()
         self.txt_status.setReadOnly(True)
-        self.txt_status.setMaximumHeight(130)
+        self.txt_status.setMaximumHeight(140)
         self.txt_status.setPlainText("Ready to compile selected manuscript chapters.")
         layout.addWidget(self.txt_status)
 
@@ -897,16 +1161,47 @@ class CompileDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
 
+        self.btn_cancel_compile = QPushButton("Cancel Compile")
+        self.btn_cancel_compile.setVisible(False)
+        self.btn_cancel_compile.clicked.connect(lambda _c=False: self.cancel_compile())
+        btn_row.addWidget(self.btn_cancel_compile)
+
         self.btn_compile = QPushButton("Compile Manuscript")
         self.btn_compile.setProperty("variant", "primary")
-        self.btn_compile.clicked.connect(lambda: self.run_compile())
+        self.btn_compile.clicked.connect(lambda _c=False: self.run_compile(blocking=False))
         btn_row.addWidget(self.btn_compile)
 
         self.btn_close = QPushButton("Close")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(lambda _c=False: self.close())
         btn_row.addWidget(self.btn_close)
 
         layout.addLayout(btn_row)
+
+    def _on_format_changed(self, *_args) -> None:
+        self._suggest_default_output(force=False)
+        self._update_format_options_visibility()
+
+    def _update_format_options_visibility(self) -> None:
+        fmt_key = self.get_selected_format()
+        if hasattr(self, "typst_opts_widget"):
+            self.typst_opts_widget.setVisible(fmt_key == "typst")
+        if hasattr(self, "epub_opts_widget"):
+            self.epub_opts_widget.setVisible(fmt_key == "epub")
+        if hasattr(self, "slide_opts_widget"):
+            is_slides = fmt_key in ("beamer", "reveal_html")
+            self.slide_opts_widget.setVisible(is_slides)
+            if is_slides and hasattr(self, "cb_slide_theme"):
+                desired_opts = self.BEAMER_THEME_OPTIONS if fmt_key == "beamer" else self.REVEAL_THEME_OPTIONS
+                existing_vals = [self.cb_slide_theme.itemData(i) for i in range(self.cb_slide_theme.count())]
+                target_vals = [val for _lbl, val in desired_opts]
+                if existing_vals != target_vals:
+                    self.cb_slide_theme.blockSignals(True)
+                    try:
+                        self.cb_slide_theme.clear()
+                        for lbl, val in desired_opts:
+                            self.cb_slide_theme.addItem(lbl, val)
+                    finally:
+                        self.cb_slide_theme.blockSignals(False)
 
     def _populate_chapters(self) -> None:
         self.chapter_list.clear()
@@ -930,8 +1225,15 @@ class CompileDialog(QDialog):
             if li is not None:
                 li.setCheckState(state)
 
-    def _suggest_default_output(self) -> None:
+    def _suggest_default_output(self, force: bool = False) -> None:
         if not self.project:
+            return
+        current_text = self.txt_output.text().strip()
+        # Preserve any user-browsed or manually entered output path when switching formats
+        if not force and current_text and (
+            self._user_custom_output
+            or (self._last_suggested_output and current_text != self._last_suggested_output)
+        ):
             return
         safe_title = re.sub(r"[^A-Za-z0-9_\-]+", "_", self.project.title or "manuscript").strip("_") or "manuscript"
         fmt_key = self.get_selected_format()
@@ -939,15 +1241,19 @@ class CompileDialog(QDialog):
         ext = ext_map.get(fmt_key, ".docx")
         base_dir = os.path.join(self.project.root_dir, "exports")
         if fmt_key == "dual_parity":
-            self.txt_output.setText(os.path.join(base_dir, f"{safe_title}_dual_parity"))
+            suggested = os.path.join(base_dir, f"{safe_title}_dual_parity")
         else:
-            self.txt_output.setText(os.path.join(base_dir, f"{safe_title}{ext}"))
+            suggested = os.path.join(base_dir, f"{safe_title}{ext}")
+        self._last_suggested_output = suggested
+        self._user_custom_output = False
+        self.txt_output.setText(suggested)
 
     def _browse_output(self) -> None:
         fmt_key = self.get_selected_format()
         if fmt_key == "dual_parity":
             chosen = QFileDialog.getExistingDirectory(self, "Select Output Directory for Dual-Engine Export")
             if chosen:
+                self._user_custom_output = True
                 self.txt_output.setText(chosen)
             return
         filters = {
@@ -966,6 +1272,7 @@ class CompileDialog(QDialog):
             self, "Save Compiled Manuscript", self.txt_output.text(), filters.get(fmt_key, "All Files (*)")
         )
         if chosen:
+            self._user_custom_output = True
             self.txt_output.setText(chosen)
 
     def get_available_formats(self) -> List[str]:
@@ -976,6 +1283,43 @@ class CompileDialog(QDialog):
 
     def set_quarto_execute_enabled(self, enabled: bool) -> None:
         self.chk_execute_quarto.setChecked(bool(enabled))
+
+    def is_typst_compile_pdf_enabled(self) -> bool:
+        return bool(self.chk_typst_compile_pdf.isChecked())
+
+    def set_typst_compile_pdf_enabled(self, enabled: bool) -> None:
+        self.chk_typst_compile_pdf.setChecked(bool(enabled))
+
+    def get_epub_style(self) -> str:
+        val = self.cb_epub_style.currentData() if hasattr(self, "cb_epub_style") else None
+        return str(val) if val else "classic"
+
+    def set_epub_style(self, style: str) -> None:
+        if hasattr(self, "cb_epub_style"):
+            idx = self.cb_epub_style.findData(str(style).strip().lower())
+            if idx >= 0:
+                self.cb_epub_style.setCurrentIndex(idx)
+
+    def is_epub_drop_caps_enabled(self) -> bool:
+        return bool(self.chk_epub_drop_caps.isChecked()) if hasattr(self, "chk_epub_drop_caps") else True
+
+    def set_epub_drop_caps_enabled(self, enabled: bool) -> None:
+        if hasattr(self, "chk_epub_drop_caps"):
+            self.chk_epub_drop_caps.setChecked(bool(enabled))
+
+    def get_slide_theme(self) -> str:
+        val = self.cb_slide_theme.currentData() if hasattr(self, "cb_slide_theme") else None
+        if val:
+            return str(val)
+        return "Madrid" if self.get_selected_format() == "beamer" else "dark"
+
+    def set_slide_theme(self, theme: str) -> None:
+        if hasattr(self, "cb_slide_theme"):
+            idx = self.cb_slide_theme.findData(str(theme).strip())
+            if idx < 0:
+                idx = self.cb_slide_theme.findData(str(theme).strip().lower())
+            if idx >= 0:
+                self.cb_slide_theme.setCurrentIndex(idx)
 
     def get_selected_item_ids(self) -> List[str]:
         selected: List[str] = []
@@ -995,9 +1339,125 @@ class CompileDialog(QDialog):
         idx = self.cb_format.findData(fmt_key)
         if idx >= 0:
             self.cb_format.setCurrentIndex(idx)
+            self._update_format_options_visibility()
 
-    def run_compile(self) -> Optional[Dict[str, Any]]:
-        """Run compilation for checked chapters and display live status / OpenXML report."""
+    def _collect_compile_kwargs(self) -> Dict[str, Any]:
+        return {
+            "execute_quarto_chunks": self.is_quarto_execute_enabled(),
+            "epub_style": self.get_epub_style(),
+            "epub_drop_caps": self.is_epub_drop_caps_enabled(),
+            "slide_theme": self.get_slide_theme(),
+            "typst_compile_pdf": self.is_typst_compile_pdf_enabled(),
+        }
+
+    def _set_compiling_ui_state(self, compiling: bool) -> None:
+        self.btn_compile.setEnabled(not compiling)
+        if hasattr(self.btn_compile, "setText"):
+            self.btn_compile.setText("Compiling..." if compiling else "Compile Manuscript")
+        self.cb_format.setEnabled(not compiling)
+        self.btn_browse.setEnabled(not compiling)
+        self.progress_bar.setVisible(compiling)
+        self.btn_cancel_compile.setVisible(compiling)
+        self.btn_cancel_compile.setEnabled(compiling)
+
+    def _cleanup_retired_worker(self, worker: Any) -> None:
+        if worker is None:
+            return
+        try:
+            if hasattr(worker, "isRunning") and worker.isRunning() and hasattr(worker, "wait"):
+                worker.wait(500)
+            if hasattr(worker, "isRunning") and worker.isRunning():
+                # Keep live QThread reference retained until OS thread actually exits (zero SIGABRT)
+                if worker not in self._retired_workers:
+                    self._retired_workers.append(worker)
+                if worker is self._compile_worker:
+                    self._compile_worker = None
+                return
+        except Exception as exc:
+            log_suppressed(_logger, "Failed waiting for _CompileWorker exit during cleanup", exc)
+            return
+        if worker in self._retired_workers:
+            self._retired_workers.remove(worker)
+        if worker is self._compile_worker:
+            self._compile_worker = None
+
+    def _on_worker_finished(self, worker: Any, result: Dict[str, Any]) -> None:
+        is_current = (worker is self._compile_worker)
+        self._cleanup_retired_worker(worker)
+        if not is_current:
+            return
+        self.last_result = result
+        self._set_compiling_ui_state(False)
+        self.txt_status.setPlainText(result.get("summary", "Compilation succeeded."))
+
+    def _on_worker_error(self, worker: Any, err_msg: str) -> None:
+        is_current = (worker is self._compile_worker)
+        self._cleanup_retired_worker(worker)
+        if not is_current:
+            return
+        self._set_compiling_ui_state(False)
+        self.txt_status.setPlainText(f"Compilation failed:\n{err_msg}")
+
+    def cancel_compile(self) -> bool:
+        """Cooperatively cancel an in-flight async compile worker."""
+        worker = self._compile_worker
+        if worker is None:
+            return False
+        try:
+            worker.cancel()
+        except Exception as exc:
+            log_suppressed(_logger, "Failed cancelling active _CompileWorker", exc)
+        if worker not in self._retired_workers:
+            self._retired_workers.append(worker)
+        self._compile_worker = None
+        self._set_compiling_ui_state(False)
+        self.txt_status.setPlainText("Compilation cancelled by user.")
+        return True
+
+    def shutdown(self, timeout_ms: int = 2000) -> None:
+        """Gracefully cancel and wait for any active compile worker thread."""
+        candidates = []
+        if self._compile_worker is not None:
+            candidates.append(self._compile_worker)
+            self._compile_worker = None
+        candidates.extend(self._retired_workers)
+        still_running: List[Any] = []
+        for w in candidates:
+            if w is None:
+                continue
+            try:
+                w.cancel()
+            except Exception as exc:
+                log_suppressed(_logger, "Failed requesting cancellation on _CompileWorker during shutdown", exc)
+            try:
+                if hasattr(w, "isRunning") and w.isRunning() and hasattr(w, "wait"):
+                    w.wait(int(timeout_ms))
+                if hasattr(w, "isRunning") and w.isRunning():
+                    still_running.append(w)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed waiting on _CompileWorker during shutdown", exc)
+        self._retired_workers = still_running
+
+    def closeEvent(self, event) -> None:
+        self.shutdown(timeout_ms=2000)
+        if hasattr(super(), "closeEvent") and (
+            not PYQT_AVAILABLE
+            or (QtGui is not None and hasattr(QtGui, "QCloseEvent") and isinstance(event, QtGui.QCloseEvent))
+        ):
+            super().closeEvent(event)
+        if hasattr(event, "accept"):
+            event.accept()
+
+    def run_compile(self, *, blocking: Optional[bool] = None) -> Optional[Dict[str, Any]]:
+        """
+        Run compilation for checked chapters and display live status / OpenXML report.
+        Uses `_CompileWorker` (async `QThread`) when `PYQT_AVAILABLE` and either
+        `blocking=False` (GUI button click) or the dialog is visibly open (`isVisible()`).
+        Uses the synchronous path in headless mode or when `blocking=True` (or when called
+        programmatically on a hidden dialog in unit tests).
+        """
+        if self._compile_worker is not None and hasattr(self._compile_worker, "isRunning") and self._compile_worker.isRunning():
+            return None
         if not self.project:
             self.txt_status.setPlainText("No project loaded.")
             return None
@@ -1010,27 +1470,66 @@ class CompileDialog(QDialog):
             self.txt_status.setPlainText("Choose a valid output path first.")
             return None
 
+        fmt_key = self.get_selected_format()
+        kwargs = self._collect_compile_kwargs()
+
+        use_async = False
+        if blocking is False and PYQT_AVAILABLE:
+            use_async = True
+        elif blocking is None and PYQT_AVAILABLE and hasattr(self, "isVisible") and bool(self.isVisible()):
+            use_async = True
+
+        if use_async:
+            self._set_compiling_ui_state(True)
+            self.txt_status.setPlainText("Compiling...")
+            worker = _CompileWorker(
+                self.project,
+                selected,
+                fmt_key,
+                out_path,
+                ref_manager=self.ref_manager,
+                compile_kwargs=kwargs,
+            )
+            worker.finished.connect(lambda res, _w=worker: self._on_worker_finished(_w, res))
+            worker.error.connect(lambda err, _w=worker: self._on_worker_error(_w, err))
+            worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
+            self._compile_worker = worker
+            worker.start()
+            return None
+
+        self.txt_status.setPlainText("Compiling...")
         try:
             result = compile_project(
                 self.project,
                 selected,
-                self.get_selected_format(),
+                fmt_key,
                 out_path,
                 ref_manager=self.ref_manager,
-                execute_quarto_chunks=self.is_quarto_execute_enabled(),
+                **kwargs,
             )
             self.last_result = result
             self.txt_status.setPlainText(result.get("summary", "Compilation succeeded."))
             return result
         except Exception as exc:
+            log_suppressed(_logger, f"CompileDialog failed compiling format '{fmt_key}'", exc)
             self.txt_status.setPlainText(f"Compilation failed:\n{exc}")
             return None
 
-    def apply_theme(self, dark: bool) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QListWidget, QLineEdit, QComboBox {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+            f"QCheckBox {{ color: {t['text']}; font-size: 12px; }}"
+        )
         self.txt_status.setStyleSheet(
             f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
         )
-        if hasattr(self, "chk_execute_quarto"):
-            self.chk_execute_quarto.setStyleSheet(f"color: {t['text']}; font-size: 12px;")
+        for chk_attr in ("chk_execute_quarto", "chk_typst_compile_pdf", "chk_epub_drop_caps"):
+            chk = getattr(self, chk_attr, None)
+            if chk is not None and hasattr(chk, "setStyleSheet"):
+                chk.setStyleSheet(f"color: {t['text']}; font-size: 12px;")

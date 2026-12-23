@@ -27,7 +27,13 @@ Key Invariants & Design Notes:
       `DARK_THEME`, `LIGHT_THEME`, and every semantic QSS object selector.
 """
 
+import os
+import tempfile
 from typing import Any, Dict, Optional, Tuple
+
+from ..core.logging_utils import get_logger, log_suppressed
+
+_logger = get_logger("ui.theme")
 
 THEME_MODES: Tuple[str, ...] = ("light", "dark", "sepia")
 DEFAULT_THEME_MODE: str = "light"
@@ -153,12 +159,79 @@ def get_theme_tokens(dark: bool = True, mode: Optional[str] = None) -> Dict[str,
     return dict(_TOKENS_BY_MODE[key])
 
 
-def _build_theme_qss(t: Dict[str, str], *, is_dark: bool) -> str:
+def _ensure_qss_svg_icon(name: str, svg_markup: str) -> str:
+    """
+    Materializes a tiny vector SVG indicator icon in the system temp cache and
+    returns a forward-slash `url(...)` string usable in Qt6 QSS, or empty string
+    if temp storage is read-only.
+    """
+    try:
+        icon_dir = os.path.join(tempfile.gettempdir(), "multi_writer_qss_icons")
+        os.makedirs(icon_dir, exist_ok=True)
+        path = os.path.join(icon_dir, f"{name}.svg")
+        if not os.path.isfile(path):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(svg_markup)
+        else:
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    existing = fh.read()
+                if existing != svg_markup:
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(svg_markup)
+            except OSError as exc:
+                log_suppressed(_logger, f"Could not verify cached QSS icon {path}", exc)
+        posix_path = path.replace("\\", "/")
+        return f'url("{posix_path}")'
+    except OSError as exc:
+        log_suppressed(_logger, f"Could not cache QSS icon '{name}'", exc)
+        return ""
+
+
+def _build_theme_qss(t: Dict[str, str], *, is_dark: bool, mode_tag: str = "light") -> str:
     """Generate a cohesive, low-noise editorial Qt Style Sheet from semantic design tokens."""
     primary_btn_fg = "#ffffff"
     active_pill_fg = t["selection_text"] if not is_dark else t["selection_text"]
     active_rail_fg = t["text"] if is_dark else t["accent"]
     tab_selected_fg = t["text"] if is_dark else t["accent"]
+
+    check_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14">'
+        '<path d="M2.5 7.2 L5.6 10.3 L11.5 3.7" fill="none" stroke="#ffffff" '
+        'stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+        "</svg>"
+    )
+    chevron_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">'
+        f'<path d="M2.5 4.2 L6 7.8 L9.5 4.2" fill="none" stroke="{t["text_muted"]}" '
+        'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+        "</svg>"
+    )
+    check_url = _ensure_qss_svg_icon(f"check_{mode_tag}", check_svg)
+    chevron_url = _ensure_qss_svg_icon(f"chevron_{mode_tag}", chevron_svg)
+
+    checkbox_checked_extra = (
+        f"    image: {check_url};\n"
+        if check_url
+        else f"    border: 3px solid {t['accent']};\n    background-color: {t['accent_subtle']};\n"
+    )
+    combo_arrow_rules = (
+        f"""QComboBox::down-arrow {{
+    image: {chevron_url};
+    width: 11px;
+    height: 11px;
+}}"""
+        if chevron_url
+        else f"""QComboBox::down-arrow {{
+    image: none;
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid {t["text_muted"]};
+    margin-right: 6px;
+}}"""
+    )
 
     return f"""
 QMainWindow, QWidget {{
@@ -523,10 +596,15 @@ QLineEdit:disabled, QPlainTextEdit:disabled, QTextEdit:disabled, QComboBox:disab
 QComboBox::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 22px;
+    width: 24px;
     border-left: 1px solid {t["divider"]};
     border-top-right-radius: 6px;
     border-bottom-right-radius: 6px;
+    background-color: {t["surface_alt"]};
+}}
+{combo_arrow_rules}
+QComboBox::down-arrow:on {{
+    top: 1px;
 }}
 QComboBox QAbstractItemView {{
     background-color: {t["surface"]};
@@ -579,12 +657,22 @@ QCheckBox::indicator, QRadioButton::indicator {{
 QCheckBox::indicator {{
     border-radius: 4px;
 }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{
+    border-color: {t["accent"]};
+}}
+QCheckBox::indicator:checked {{
+    background-color: {t["accent"]};
+    border: 1px solid {t["accent"]};
+{checkbox_checked_extra}}}
 QRadioButton::indicator {{
     border-radius: 8px;
 }}
-QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
-    background-color: {t["accent"]};
-    border-color: {t["accent"]};
+QRadioButton::indicator:checked {{
+    background-color: {primary_btn_fg};
+    border: 4px solid {t["accent"]};
+    width: 9px;
+    height: 9px;
+    border-radius: 8px;
 }}
 
 QToolTip {{
@@ -685,9 +773,9 @@ QProgressBar::chunk {{
 """
 
 
-DARK_THEME: str = _build_theme_qss(DARK_TOKENS, is_dark=True)
-LIGHT_THEME: str = _build_theme_qss(LIGHT_TOKENS, is_dark=False)
-SEPIA_THEME: str = _build_theme_qss(SEPIA_TOKENS, is_dark=False)
+DARK_THEME: str = _build_theme_qss(DARK_TOKENS, is_dark=True, mode_tag="dark")
+LIGHT_THEME: str = _build_theme_qss(LIGHT_TOKENS, is_dark=False, mode_tag="light")
+SEPIA_THEME: str = _build_theme_qss(SEPIA_TOKENS, is_dark=False, mode_tag="sepia")
 
 _THEMES_BY_MODE: Dict[str, str] = {
     "dark": DARK_THEME,

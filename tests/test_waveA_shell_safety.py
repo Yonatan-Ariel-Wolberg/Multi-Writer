@@ -51,6 +51,13 @@ from multi_writer.scrivener import inspector as inspector_mod
 from multi_writer.scrivener.binder import BinderTreeWidget
 from multi_writer.scrivener.inspector import InspectorPanel
 from multi_writer.ui import main_window as main_window_mod
+from tests.qt_test_helpers import (
+    FakeCloseEvent,
+    cleanup_mainwindow,
+    cleanup_widget,
+    ensure_qapplication,
+    make_close_event,
+)
 
 
 class _InMemorySettings:
@@ -69,23 +76,7 @@ class _InMemorySettings:
         pass
 
 
-class _FakeCloseEvent:
-    """Lightweight QCloseEvent stand-in tracking accept() / ignore() without requiring QApplication."""
-
-    def __init__(self):
-        self.accepted = False
-        self.ignored = False
-
-    def accept(self):
-        self.accepted = True
-        self.ignored = False
-
-    def ignore(self):
-        self.ignored = True
-        self.accepted = False
-
-    def isAccepted(self):
-        return self.accepted and not self.ignored
+_FakeCloseEvent = FakeCloseEvent
 
 
 def _timer_is_active(tmr) -> bool:
@@ -110,25 +101,16 @@ class _ShellSafetyMixin:
         return app, mem_settings
 
     def _cleanup_app(self, app):
-        if app is None:
-            return
-        if hasattr(app, "_stop_all_background_timers"):
-            app._stop_all_background_timers()
-        if getattr(app, "project", None) is not None:
-            app.project._dirty = False
-            if hasattr(app.project, "release_lock"):
-                app.project.release_lock()
-        for attr in ("data_studio_tab", "docx_tab", "scrivenings_tab"):
-            w = getattr(app, attr, None)
-            if w is not None and hasattr(w, "_is_dirty"):
-                w._is_dirty = False
-        chars = getattr(app, "chars_tab", None)
-        if chars is not None and hasattr(chars, "_dirty_form"):
-            chars._dirty_form = False
+        cleanup_mainwindow(app)
 
 
 class TestStartupAndOpenProjectSafety(unittest.TestCase, _ShellSafetyMixin):
     """P0 #1 & #7: Startup fallback safety, corrupt JSON resilience, lock retention & cache clearing."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_second_instance_locked_default_project_never_wiped(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_lock_") as tmp_root:
@@ -293,6 +275,11 @@ class TestStartupAndOpenProjectSafety(unittest.TestCase, _ShellSafetyMixin):
 class TestFiveWaySyncCrossDocGuard(unittest.TestCase, _ShellSafetyMixin):
     """P0 #2: Guard sync_all_document_views() and _on_docx_document_edited() against cross-doc clobber."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_sync_and_docx_edits_never_clobber_active_document(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_sync_") as tmp_root:
             proj = MultiWriterProject(tmp_root)
@@ -352,6 +339,11 @@ class TestFiveWaySyncCrossDocGuard(unittest.TestCase, _ShellSafetyMixin):
 class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMixin):
     """P0 #4: closeEvent checks all dirty sources FIRST; Cancel preserves timers; Discard never flushes."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_close_event_cancel_keeps_timers_running_and_writes_zero_bytes(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_cancel_") as tmp_root:
             proj = MultiWriterProject(tmp_root)
@@ -372,7 +364,8 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 self.assertTrue(_timer_is_active(app.recovery_timer))
                 self.assertTrue(_timer_is_active(app.auto_version_timer))
 
-                ev = _FakeCloseEvent()
+                ev = make_close_event()
+                ev.accept()
                 with mock.patch.object(
                     main_window_mod.QMessageBox,
                     "question",
@@ -381,8 +374,7 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                     app.closeEvent(ev)
 
                 q_mock.assert_called_once()
-                self.assertTrue(ev.ignored)
-                self.assertFalse(ev.accepted)
+                self.assertFalse(ev.isAccepted())
                 # Zero disk writes!
                 with open(os.path.join(tmp_root, "docs", f"{doc_id}.md"), "r", encoding="utf-8") as fh:
                     self.assertEqual(fh.read(), disk_before)
@@ -411,7 +403,8 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 app._on_editor_text_changed()
                 self.assertIsNotNone(app._pending_save_text)
 
-                ev = _FakeCloseEvent()
+                ev = make_close_event()
+                ev.ignore()
                 with mock.patch.object(
                     main_window_mod.QMessageBox,
                     "question",
@@ -420,8 +413,7 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                     app.closeEvent(ev)
 
                 q_mock.assert_called_once()
-                self.assertTrue(ev.accepted)
-                self.assertFalse(ev.ignored)
+                self.assertTrue(ev.isAccepted())
                 # Disk file MUST remain identical to disk_before!
                 with open(os.path.join(tmp_root, "docs", f"{doc_id}.md"), "r", encoding="utf-8") as fh:
                     self.assertEqual(fh.read(), disk_before)
@@ -453,7 +445,8 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 docx_save_spy = mock.MagicMock()
                 app.docx_tab._save_docx = docx_save_spy
 
-                ev_cancel = _FakeCloseEvent()
+                ev_cancel = make_close_event()
+                ev_cancel.accept()
                 with mock.patch.object(
                     main_window_mod.QMessageBox,
                     "question",
@@ -461,7 +454,7 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 ) as q_mock:
                     app.closeEvent(ev_cancel)
                 q_mock.assert_called_once()
-                self.assertTrue(ev_cancel.ignored)
+                self.assertFalse(ev_cancel.isAccepted())
 
                 # 2. Characters dirty form ONLY -> prompts!
                 app.docx_tab._is_dirty = False
@@ -470,7 +463,8 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 char_save_spy = mock.MagicMock(side_effect=lambda **k: setattr(app.chars_tab, "_dirty_form", False))
                 app.chars_tab._save_sheet = char_save_spy
 
-                ev_cancel_2 = _FakeCloseEvent()
+                ev_cancel_2 = make_close_event()
+                ev_cancel_2.accept()
                 with mock.patch.object(
                     main_window_mod.QMessageBox,
                     "question",
@@ -478,7 +472,7 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 ) as q_mock_2:
                     app.closeEvent(ev_cancel_2)
                 q_mock_2.assert_called_once()
-                self.assertTrue(ev_cancel_2.ignored)
+                self.assertFalse(ev_cancel_2.isAccepted())
 
                 # 3. Scrivenings dirty + Characters dirty + pending doc edit + external DOCX -> Save flushes ALL!
                 app.docx_tab.current_filepath = ext_docx
@@ -487,7 +481,8 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 app.editor_tab.set_text("# Saved On Close\n\nCommitted cleanly.")
                 app._on_editor_text_changed()
 
-                ev_save = _FakeCloseEvent()
+                ev_save = make_close_event()
+                ev_save.ignore()
                 with mock.patch.object(
                     main_window_mod.QMessageBox,
                     "question",
@@ -495,7 +490,7 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
                 ):
                     app.closeEvent(ev_save)
 
-                self.assertTrue(ev_save.accepted)
+                self.assertTrue(ev_save.isAccepted())
                 char_save_spy.assert_called_once()
                 docx_save_spy.assert_called_once()
                 with open(os.path.join(tmp_root, "docs", f"{app.active_doc_id}.md"), "r", encoding="utf-8") as fh:
@@ -508,6 +503,11 @@ class TestCloseEventDiscardCancelSaveIntegrity(unittest.TestCase, _ShellSafetyMi
 
 class TestScriveningsDeletionConflictsSplitAndRecovery(unittest.TestCase, _ShellSafetyMixin):
     """P0 #5, #8 & P1 #6, #8: Scrivenings LaTeX safety, deleted active doc, conflicts, split debounce & recovery."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_scrivenings_editing_scene2_never_clobbers_untouched_latex_scene1(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_scriv_") as tmp_root:
@@ -846,6 +846,11 @@ class TestScriveningsDeletionConflictsSplitAndRecovery(unittest.TestCase, _Shell
 class TestBinderAndInspectorSafety(unittest.TestCase, _ShellSafetyMixin):
     """P0 #8, #9 & P1 snapshot race: Binder delete confirmation, Trash restore fallback, Inspector restore race."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_binder_prompt_delete_without_trash_requires_confirmation(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_bdel_") as tmp_root:
             proj = MultiWriterProject(tmp_root)
@@ -856,30 +861,34 @@ class TestBinderAndInspectorSafety(unittest.TestCase, _ShellSafetyMixin):
             self.assertIsNone(proj.get_trash_folder_id())
 
             tree = BinderTreeWidget()
-            tree.load_project(proj)
-            self.assertTrue(tree.select_item_by_id(doc.id))
+            try:
+                tree.load_project(proj)
+                self.assertTrue(tree.select_item_by_id(doc.id))
 
-            # User clicks No -> item and file MUST NOT be deleted
-            with mock.patch.object(
-                binder_mod.QMessageBox,
-                "question",
-                return_value=binder_mod.QMessageBox.StandardButton.No,
-            ) as q_no:
-                self.assertFalse(tree.prompt_delete_selected())
-                q_no.assert_called_once()
-            self.assertIn(doc.id, proj.items)
-            self.assertTrue(os.path.isfile(os.path.join(tmp_root, "docs", f"{doc.id}.md")))
+                # User clicks No -> item and file MUST NOT be deleted
+                with mock.patch.object(
+                    binder_mod.QMessageBox,
+                    "question",
+                    return_value=binder_mod.QMessageBox.StandardButton.No,
+                ) as q_no:
+                    self.assertFalse(tree.prompt_delete_selected())
+                    q_no.assert_called_once()
+                self.assertIn(doc.id, proj.items)
+                self.assertTrue(os.path.isfile(os.path.join(tmp_root, "docs", f"{doc.id}.md")))
 
-            # User clicks Yes -> item is permanently deleted
-            self.assertTrue(tree.select_item_by_id(doc.id))
-            with mock.patch.object(
-                binder_mod.QMessageBox,
-                "question",
-                return_value=binder_mod.QMessageBox.StandardButton.Yes,
-            ) as q_yes:
-                self.assertTrue(tree.prompt_delete_selected())
-                q_yes.assert_called_once()
-            self.assertNotIn(doc.id, proj.items)
+                # User clicks Yes -> item is permanently deleted
+                self.assertTrue(tree.select_item_by_id(doc.id))
+                with mock.patch.object(
+                    binder_mod.QMessageBox,
+                    "question",
+                    return_value=binder_mod.QMessageBox.StandardButton.Yes,
+                ) as q_yes:
+                    self.assertTrue(tree.prompt_delete_selected())
+                    q_yes.assert_called_once()
+                self.assertNotIn(doc.id, proj.items)
+            finally:
+                cleanup_widget(tree)
+                proj.release_lock()
 
     def test_binder_restore_from_trash_falls_back_to_manuscript_folder(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_brest_") as tmp_root:
@@ -894,35 +903,39 @@ class TestBinderAndInspectorSafety(unittest.TestCase, _ShellSafetyMixin):
             proj.save()
 
             tree = BinderTreeWidget()
-            tree.load_project(proj)
+            try:
+                tree.load_project(proj)
 
-            # Case 1: Move sc1 to Trash, then permanently delete its original parent ch1
-            self.assertTrue(tree.select_item_by_id(sc1.id))
-            self.assertTrue(tree.prompt_delete_selected())
-            self.assertTrue(proj.is_in_trash(sc1.id))
-            proj.delete_item(ch1.id, permanent=True)
-            proj.save()
+                # Case 1: Move sc1 to Trash, then permanently delete its original parent ch1
+                self.assertTrue(tree.select_item_by_id(sc1.id))
+                self.assertTrue(tree.prompt_delete_selected())
+                self.assertTrue(proj.is_in_trash(sc1.id))
+                proj.delete_item(ch1.id, permanent=True)
+                proj.save()
 
-            self.assertTrue(tree.restore_from_trash(sc1.id))
-            self.assertEqual(
-                proj.items[sc1.id].parent_id,
-                manuscript.id,
-                "Restoring with missing saved_parent must fall back to Manuscript folder, not None root!",
-            )
+                self.assertTrue(tree.restore_from_trash(sc1.id))
+                self.assertEqual(
+                    proj.items[sc1.id].parent_id,
+                    manuscript.id,
+                    "Restoring with missing saved_parent must fall back to Manuscript folder, not None root!",
+                )
 
-            # Case 2: Move sc2 to Trash, then also move its original parent ch2 into Trash
-            self.assertTrue(tree.select_item_by_id(sc2.id))
-            self.assertTrue(tree.prompt_delete_selected())
-            self.assertTrue(proj.is_in_trash(sc2.id))
-            proj.move_item(ch2.id, trash.id)
-            proj.save()
+                # Case 2: Move sc2 to Trash, then also move its original parent ch2 into Trash
+                self.assertTrue(tree.select_item_by_id(sc2.id))
+                self.assertTrue(tree.prompt_delete_selected())
+                self.assertTrue(proj.is_in_trash(sc2.id))
+                proj.move_item(ch2.id, trash.id)
+                proj.save()
 
-            self.assertTrue(tree.restore_from_trash(sc2.id))
-            self.assertEqual(
-                proj.items[sc2.id].parent_id,
-                manuscript.id,
-                "Restoring with trashed saved_parent must fall back to Manuscript folder, not None root!",
-            )
+                self.assertTrue(tree.restore_from_trash(sc2.id))
+                self.assertEqual(
+                    proj.items[sc2.id].parent_id,
+                    manuscript.id,
+                    "Restoring with trashed saved_parent must fall back to Manuscript folder, not None root!",
+                )
+            finally:
+                cleanup_widget(tree)
+                proj.release_lock()
 
     def test_inspector_snapshot_restore_flushes_cancels_debounce_credits_author_and_syncs_views(self):
         with tempfile.TemporaryDirectory(prefix="mw_wa_snap_") as tmp_root:
@@ -931,6 +944,7 @@ class TestBinderAndInspectorSafety(unittest.TestCase, _ShellSafetyMixin):
             proj.save()
 
             app = None
+            insp = None
             try:
                 app, _ = self._make_app(project_path=tmp_root)
                 doc_id = app.active_doc_id
@@ -1014,6 +1028,7 @@ class TestBinderAndInspectorSafety(unittest.TestCase, _ShellSafetyMixin):
                 app._flush_pending_doc_write()
                 self.assertEqual(app.project.get_text(doc_id), v1_text)
             finally:
+                cleanup_widget(insp)
                 self._cleanup_app(app)
 
 

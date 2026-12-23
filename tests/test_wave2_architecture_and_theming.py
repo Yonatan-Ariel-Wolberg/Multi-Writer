@@ -22,10 +22,16 @@ import ast
 import logging
 import os
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.qt_test_helpers import cleanup_mainwindow, ensure_qapplication
 
 
 def _read(rel_path: str) -> str:
@@ -150,6 +156,11 @@ class TestWave2PackageBoundariesAndQuarantine(unittest.TestCase):
 class TestWave2MainWindowModularity(unittest.TestCase):
     """Verifies main_window.py monolith decomposition and 100% backwards-compatible re-exports."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_main_window_slimmed_and_modular_files_exist(self):
         for rel in (
             "multi_writer/ui/headless_qt.py",
@@ -197,15 +208,20 @@ class TestWave2MainWindowModularity(unittest.TestCase):
                 entries = win.build_command_palette_entries()
                 cmd_ids = {e["id"] for e in entries}
                 self.assertIn("tool:log", cmd_ids, "Diagnostic Log command missing from Command Palette")
-                log_path = win.show_diagnostic_log()
+                with mock.patch.object(main_window.QMessageBox, "information"):
+                    log_path = win.show_diagnostic_log()
                 self.assertTrue(isinstance(log_path, str) and len(log_path) > 0)
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
 
 class TestWave2ThreeThemeParity(unittest.TestCase):
     """Verifies Book Sepia (`mode='sepia'`), Light, and Dark parity across all 8 sub-widgets."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     SUBWIDGET_FILES = [
         "multi_writer/scrivener/corkboard.py",
@@ -280,8 +296,7 @@ class TestWave2ThreeThemeParity(unittest.TestCase):
                 self.assertEqual(win.theme_mode, "light")
                 self.assertFalse(win.is_dark_theme)
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
     def test_theme_adaptive_logo_and_icon_sync_desktop_and_web(self):
         from multi_writer.ui.main_window import MultiWriterApp
@@ -326,8 +341,7 @@ class TestWave2ThreeThemeParity(unittest.TestCase):
                 win.set_theme_mode("light", persist=False)
                 self.assertIn("#2b64a8", win.current_logo_svg)
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
         # Verify Web Studio / GitHub Pages updates navbar logo, preview rail logo, and favicon
         for html_rel in ("docs/index.html", "index.html"):

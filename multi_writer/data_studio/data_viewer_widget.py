@@ -30,21 +30,31 @@ Key Invariants & Design Notes:
     - Re-entrancy flags (``_is_populating``, ``_is_restoring``) and Qt
       ``blockSignals`` prevent spurious dirty-state flips and recursive redraws
       during programmatic grid updates and project workspace restoration.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      ``get_theme_tokens()``, renders inline SVG/dashboards through
+      ``QWebEngineView`` or ``QtSvg`` instead of stripping shapes in
+      ``QTextBrowser``, and executes local Python/R scripts on a cancellable
+      air-gapped ``QThread`` worker with automatic ``TemporaryDirectory`` cleanup.
 """
 
 import os
 import ast
+import html as html_lib
+import importlib
 import json
-import logging
 import math
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from typing import Optional, List, Dict, Any
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata, safe_eval_arithmetic
 from .table_exporter import TableExporter
 from .plotter import TableauPlotterEngine, PlotConfig
@@ -71,16 +81,57 @@ from .knime_pipeline import (
     DuplicateRemoverNode,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger("data_studio.data_viewer_widget")
 
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
+    WEBENGINE_AVAILABLE,
+    QT_BINDING,
     QtWidgets,
     QtCore,
     QtGui,
+    QtWebEngineWidgets,
+    QtWebEngineCore,
     Signal,
     pyqtSignal,
+    can_use_webengine,
+)
+
+
+def _load_qt_svg_classes():
+    """Dynamically probe QtSvg / QtSvgWidgets for the active Qt6 binding without hard dependency."""
+    if not QT_AVAILABLE:
+        return None, None
+    prefixes = [QT_BINDING] if QT_BINDING in ("PySide6", "PyQt6") else ["PySide6", "PyQt6"]
+    svg_renderer = None
+    svg_widget = None
+    for prefix in prefixes:
+        if svg_renderer is None:
+            try:
+                mod_svg = importlib.import_module(f"{prefix}.QtSvg")
+                svg_renderer = getattr(mod_svg, "QSvgRenderer", None)
+            except ImportError as exc:
+                log_suppressed(logger, f"{prefix}.QtSvg unavailable", exc)
+        if svg_widget is None:
+            try:
+                mod_svgw = importlib.import_module(f"{prefix}.QtSvgWidgets")
+                svg_widget = getattr(mod_svgw, "QSvgWidget", None)
+            except ImportError as exc:
+                log_suppressed(logger, f"{prefix}.QtSvgWidgets unavailable", exc)
+    return svg_renderer, svg_widget
+
+
+QSvgRenderer, QSvgWidget = _load_qt_svg_classes()
+QWebEngineView = (
+    QtWebEngineWidgets.QWebEngineView
+    if (WEBENGINE_AVAILABLE and QtWebEngineWidgets is not None)
+    else None
+)
+QWebEngineSettings = (
+    QtWebEngineCore.QWebEngineSettings
+    if (WEBENGINE_AVAILABLE and QtWebEngineCore is not None)
+    else None
 )
 
 if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is not None:
@@ -104,9 +155,15 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QTextEdit = QtWidgets.QTextEdit
     QHeaderView = QtWidgets.QHeaderView
     QInputDialog = QtWidgets.QInputDialog
+    QScrollArea = QtWidgets.QScrollArea
+    QStackedLayout = QtWidgets.QStackedLayout
     Qt = QtCore.Qt
+    QThread = QtCore.QThread
+    QByteArray = QtCore.QByteArray
     QFont = QtGui.QFont
     QColor = QtGui.QColor
+    QPixmap = QtGui.QPixmap
+    QPainter = QtGui.QPainter
 else:
     # Headless Qt compatibility shims: mirror signal-blocking, cell storage, and
     # combo/tab state so CI tests and non-GUI scripts can instantiate and exercise
@@ -128,6 +185,7 @@ else:
             self._row = -1
             self._col = -1
             self._checked = False
+            self._enabled = True
         def __getattr__(self, name):
             if name.startswith("_"):
                 raise AttributeError(name)
@@ -136,6 +194,8 @@ else:
                     self._signals[name] = pyqtSignal()
                 return self._signals[name]
             return lambda *a, **k: self
+        def setEnabled(self, enabled): self._enabled = bool(enabled)
+        def isEnabled(self): return bool(self._enabled)
         def setContentsMargins(self, *a, **k): pass
         def setSpacing(self, *a, **k): pass
         def addWidget(self, *a, **k): pass
@@ -178,7 +238,12 @@ else:
             if changed and not self._signals_blocked and "textChanged" in self._signals:
                 self._signals["textChanged"].emit(new_val)
         def toPlainText(self): return getattr(self, "_current_text", "")
-        def setPlainText(self, text, *a, **k): self._current_text = str(text)
+        def setPlainText(self, text, *a, **k):
+            new_val = str(text)
+            changed = (new_val != self._current_text)
+            self._current_text = new_val
+            if changed and not self._signals_blocked and "textChanged" in self._signals:
+                self._signals["textChanged"].emit()
         def isChecked(self): return getattr(self, "_checked", True)
         def setChecked(self, val):
             new_val = bool(val)
@@ -263,6 +328,12 @@ else:
     QFormLayout = _DummyWidget
     QTextBrowser = _DummyWidget
     QTextEdit = _DummyWidget
+    QScrollArea = _DummyWidget
+    QStackedLayout = _DummyWidget
+    QThread = object
+    QByteArray = bytes
+    QPixmap = None
+    QPainter = None
     class QFont:
         def __init__(self, *a, **k): pass
     class QColor:
@@ -299,6 +370,417 @@ else:
         return _Signal()
 
 
+_SVG_FRAGMENT_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", flags=re.DOTALL | re.IGNORECASE)
+
+
+def _extract_svg_fragment(markup: str) -> str:
+    """Extracts the first `<svg>...</svg>` element from wrapped HTML or raw SVG markup."""
+    if not markup:
+        return ""
+    m = _SVG_FRAGMENT_RE.search(markup)
+    return m.group(0) if m else ""
+
+
+def _build_airgap_script_env(mpl_dir: str) -> Dict[str, str]:
+    """Constructs an air-gapped environment dictionary blocking proxy/network egress and GUI backends."""
+    env = os.environ.copy()
+    env["NO_PROXY"] = "*"
+    env["no_proxy"] = "*"
+    for proxy_var in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        env[proxy_var] = ""
+    env["MPLBACKEND"] = "Agg"
+    env["MPLCONFIGDIR"] = mpl_dir
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _execute_local_script_core(
+    script_src: str,
+    *,
+    is_r: bool,
+    dataset: Optional[TabularDataset],
+    project_path: Optional[str],
+    timeout: int = 15,
+    cancel_event: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """
+    Executes an opt-in Python/R script inside a self-cleaning TemporaryDirectory with air-gap env
+    and cooperative cancellation, collecting generated SVG/PNG figures before cleanup.
+    """
+    from .asset_shelf import ShelfAsset
+
+    if is_r:
+        rscript_bin = shutil.which("Rscript")
+        if not rscript_bin:
+            return {
+                "executed": False,
+                "blocked": False,
+                "cancelled": False,
+                "returncode": -1,
+                "stdout": "",
+                "stderr": "Rscript binary not found on PATH.",
+                "pinned_assets": [],
+            }
+
+    with tempfile.TemporaryDirectory(prefix="mw_ds_runner_") as run_dir:
+        if dataset is not None:
+            TabularDataLoader.save_csv(dataset, os.path.join(run_dir, "dataset.csv"))
+
+        mpl_dir = os.path.join(run_dir, ".mplconfig")
+        os.makedirs(mpl_dir, exist_ok=True)
+        env = _build_airgap_script_env(mpl_dir)
+
+        if is_r:
+            script_path = os.path.join(run_dir, "analysis.R")
+            atomic_write(script_path, script_src + "\n")
+            cmd = [rscript_bin, "--vanilla", script_path]
+        else:
+            script_path = os.path.join(run_dir, "analysis.py")
+            atomic_write(script_path, script_src + "\n")
+            cmd = [sys.executable, script_path]
+
+        proc = None
+        cancelled = False
+        rc, stdout, stderr = -1, "", ""
+        deadline = time.monotonic() + max(1, int(timeout))
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=run_dir,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=1.5)
+                    except Exception as term_exc:
+                        log_suppressed(logger, "Script terminate failed; escalating to kill", term_exc)
+                        try:
+                            proc.kill()
+                        except Exception as kill_exc:
+                            log_suppressed(logger, "Script kill failed", kill_exc)
+                    rc, stdout, stderr = -1, "", "Script execution cancelled by user."
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    try:
+                        proc.kill()
+                    except Exception as kill_exc:
+                        log_suppressed(logger, "Timed-out script kill failed", kill_exc)
+                    stdout_p, stderr_p = proc.communicate()
+                    rc, stdout, stderr = -1, stdout_p or "", f"Script timed out after {timeout}s.\n{stderr_p or ''}".strip()
+                    break
+                try:
+                    stdout_p, stderr_p = proc.communicate(timeout=min(0.15, remaining))
+                    rc, stdout, stderr = proc.returncode, stdout_p or "", stderr_p or ""
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except Exception as exc:
+            log_suppressed(logger, "Local script subprocess execution failed", exc)
+            rc, stdout, stderr = -1, "", f"Execution error: {exc}"
+
+        pinned_assets: List[ShelfAsset] = []
+        if not cancelled:
+            for fname in sorted(os.listdir(run_dir)):
+                low = fname.lower()
+                if not (low.endswith(".svg") or low.endswith(".png")):
+                    continue
+                fpath = os.path.join(run_dir, fname)
+                if not os.path.isfile(fpath):
+                    continue
+                asset_id = f"script_{os.path.splitext(fname)[0]}_{uuid.uuid4().hex[:6]}"
+                asset_type = "figure_svg" if low.endswith(".svg") else "figure_png"
+                content = ""
+                if asset_type == "figure_svg":
+                    try:
+                        with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
+                            content = fh.read()
+                    except OSError as read_exc:
+                        log_suppressed(logger, f"Failed reading generated SVG {fpath}", read_exc)
+                        content = ""
+
+                dest_rel = f"figures/{fname}"
+                if project_path:
+                    fig_dir = os.path.join(project_path, "figures")
+                    os.makedirs(fig_dir, exist_ok=True)
+                    dest_full = os.path.join(fig_dir, f"{asset_id}{os.path.splitext(fname)[1]}")
+                    shutil.copy2(fpath, dest_full)
+                    dest_rel = f"figures/{os.path.basename(dest_full)}"
+
+                asset = ShelfAsset(
+                    id=asset_id,
+                    title=f"Script Output: {fname}",
+                    caption=f"Generated by local {'R' if is_r else 'Python'} runner ({fname})",
+                    label=f"fig:{os.path.splitext(fname)[0]}",
+                    asset_type=asset_type,
+                    file_path=dest_rel,
+                    content=content,
+                    created_at=time.time(),
+                )
+                pinned_assets.append(asset)
+
+        return {
+            "executed": not cancelled,
+            "blocked": False,
+            "cancelled": cancelled,
+            "returncode": rc,
+            "stdout": stdout,
+            "stderr": stderr,
+            "pinned_assets": pinned_assets,
+        }
+
+
+if PYQT_AVAILABLE:
+
+    class _LocalScriptWorker(QThread):
+        """Cancellable background QThread running opt-in local Python/R scripts off the GUI thread."""
+        finished_result = Signal(object)
+
+        def __init__(
+            self,
+            script_src: str,
+            *,
+            is_r: bool,
+            dataset: Optional[TabularDataset],
+            project_path: Optional[str],
+            timeout: int = 15,
+            parent=None,
+        ):
+            super().__init__(parent)
+            self._script_src = script_src
+            self._is_r = is_r
+            self._dataset = dataset
+            self._project_path = project_path
+            self._timeout = timeout
+            self._cancel_event = threading.Event()
+
+        def cancel(self) -> None:
+            self._cancel_event.set()
+            self.requestInterruption()
+
+        def run(self) -> None:
+            res = _execute_local_script_core(
+                self._script_src,
+                is_r=self._is_r,
+                dataset=self._dataset,
+                project_path=self._project_path,
+                timeout=self._timeout,
+                cancel_event=self._cancel_event,
+            )
+            self.finished_result.emit(res)
+
+else:
+
+    class _LocalScriptWorker:
+        """Headless stub mirror of _LocalScriptWorker for non-Qt environments."""
+
+        def __init__(self, *args, **kwargs):
+            self._cancel_event = threading.Event()
+
+        def cancel(self) -> None:
+            self._cancel_event.set()
+
+        def isRunning(self) -> bool:
+            return False
+
+
+class _SvgHtmlPreviewWidget(QWidget):
+    """
+    Real-Qt SVG & HTML preview surface that avoids QTextBrowser's <svg>/<script> stripping.
+    Backend priority:
+      1. QWebEngineView (when `can_use_webengine()` is True) — full inline SVG + interactive HTML/CSS/JS
+      2. QtSvg (`QSvgRenderer` -> HiDPI `QPixmap` in `QLabel`, or `QSvgWidget`) + `QTextBrowser` HTML stack
+      3. Informative `QTextBrowser` fallback (when neither QtWebEngine nor QtSvg is installed)
+      4. Headless dummy surface (when `not QT_AVAILABLE`)
+    """
+
+    def __init__(self, parent=None, *, prefer_svg: bool = True):
+        super().__init__(parent)
+        self._html: str = ""
+        self._svg: str = ""
+        self._stylesheet: str = ""
+        self._prefer_svg: bool = prefer_svg
+        self._web_view = None
+        self._svg_scroll = None
+        self._svg_label = None
+        self._svg_widget = None
+        self._text_browser = None
+        self._stack = None
+        self.backend_name: str = "headless"
+
+        if not QT_AVAILABLE:
+            return
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        if can_use_webengine() and QWebEngineView is not None:
+            try:
+                wv = QWebEngineView(self)
+                if QWebEngineSettings is not None:
+                    try:
+                        settings = wv.settings()
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+                        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
+                    except Exception as settings_exc:
+                        log_suppressed(logger, "DataStudio WebEngine sandbox settings warning", settings_exc)
+                self._web_view = wv
+                self.backend_name = "webengine"
+                layout.addWidget(wv)
+                return
+            except Exception as web_exc:
+                log_suppressed(logger, "DataStudio QWebEngineView init failed; falling back to QtSvg/QTextBrowser", web_exc)
+
+        self._stack = QStackedLayout()
+        layout.addLayout(self._stack)
+
+        self._text_browser = QTextBrowser(self)
+        self._text_browser.setOpenExternalLinks(False)
+        self._stack.addWidget(self._text_browser)
+
+        if QSvgRenderer is not None or QSvgWidget is not None:
+            self._svg_scroll = QScrollArea(self)
+            self._svg_scroll.setWidgetResizable(True)
+            if QSvgRenderer is not None and QPixmap is not None and QPainter is not None:
+                self._svg_label = QLabel(self._svg_scroll)
+                self._svg_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self._svg_scroll.setWidget(self._svg_label)
+            elif QSvgWidget is not None:
+                self._svg_widget = QSvgWidget(self._svg_scroll)
+                self._svg_scroll.setWidget(self._svg_widget)
+            self._stack.addWidget(self._svg_scroll)
+            self.backend_name = "qtsvg"
+        else:
+            self.backend_name = "textbrowser"
+
+    def setOpenExternalLinks(self, enabled: bool) -> None:
+        if self._text_browser is not None and hasattr(self._text_browser, "setOpenExternalLinks"):
+            self._text_browser.setOpenExternalLinks(bool(enabled))
+
+    def setStyleSheet(self, css: str = "") -> None:
+        self._stylesheet = str(css)
+        if QT_AVAILABLE:
+            super().setStyleSheet(self._stylesheet)
+            if self._text_browser is not None:
+                self._text_browser.setStyleSheet(self._stylesheet)
+            if self._svg_scroll is not None:
+                self._svg_scroll.setStyleSheet(self._stylesheet)
+            if self._web_view is not None:
+                m = re.search(r"background-color\s*:\s*(#[0-9a-fA-F]{6})", self._stylesheet)
+                if m:
+                    try:
+                        self._web_view.page().setBackgroundColor(QColor(m.group(1)))
+                    except Exception as exc:
+                        log_suppressed(logger, "DataStudio WebEngine setBackgroundColor warning", exc)
+
+    def styleSheet(self) -> str:
+        if QT_AVAILABLE:
+            return super().styleSheet() or self._stylesheet
+        return self._stylesheet
+
+    def set_svg(self, svg: str, html_wrapper: str = "") -> None:
+        """Displays an inline SVG plot using WebEngine, QtSvg QSvgRenderer/QSvgWidget, or informative fallback."""
+        self._svg = str(svg or "")
+        self._html = str(html_wrapper or self._svg)
+        if not QT_AVAILABLE:
+            return
+        if self._web_view is not None:
+            self._web_view.setHtml(self._html)
+            return
+        if self._svg and self._svg_scroll is not None:
+            svg_bytes = self._svg.encode("utf-8")
+            if self._svg_label is not None and QSvgRenderer is not None:
+                try:
+                    renderer = QSvgRenderer(QByteArray(svg_bytes))
+                    if renderer.isValid():
+                        sz = renderer.defaultSize()
+                        w = max(320, sz.width() if sz.width() > 0 else 680)
+                        h = max(200, sz.height() if sz.height() > 0 else 400)
+                        dpr = 2.0
+                        pm = QPixmap(int(w * dpr), int(h * dpr))
+                        pm.setDevicePixelRatio(dpr)
+                        pm.fill(QColor("#ffffff"))
+                        painter = QPainter(pm)
+                        try:
+                            renderer.render(painter)
+                        finally:
+                            painter.end()
+                        self._svg_label.setPixmap(pm)
+                        self._stack.setCurrentWidget(self._svg_scroll)
+                        return
+                except Exception as exc:
+                    log_suppressed(logger, "QtSvg QSvgRenderer pixmap render failed", exc)
+            if self._svg_widget is not None:
+                try:
+                    self._svg_widget.load(QByteArray(svg_bytes))
+                    self._stack.setCurrentWidget(self._svg_scroll)
+                    return
+                except Exception as exc:
+                    log_suppressed(logger, "QSvgWidget load failed", exc)
+
+        # Informative fallback if neither QtWebEngine nor QtSvg can render the SVG
+        if self._text_browser is not None:
+            if self._svg:
+                title_m = re.search(r"<text[^>]*>(.*?)</text>", self._svg, flags=re.DOTALL | re.IGNORECASE)
+                chart_heading = html_lib.escape(title_m.group(1).strip()) if title_m else "SVG Visualization"
+                shapes = len(re.findall(r"<(?:rect|circle|path|line|polygon|polyline)\b", self._svg, flags=re.IGNORECASE))
+                fallback = (
+                    f"<div style='padding:16px; font-family:sans-serif;'>"
+                    f"<h3>{chart_heading}</h3>"
+                    f"<p><b>Vector SVG generated</b> ({len(self._svg):,} bytes, {shapes} vector primitives).</p>"
+                    f"<p>Inline SVG preview requires <code>QtWebEngineWidgets</code> or <code>QtSvg</code>. "
+                    f"Use <b>Save Plot as SVG...</b>, <b>Export 600-DPI PNG...</b>, or <b>Pin Plot to Asset Shelf</b> "
+                    f"to inspect or embed this figure at full vector fidelity.</p></div>"
+                )
+                self._text_browser.setHtml(fallback)
+            else:
+                self._text_browser.setHtml("")
+            if self._stack is not None:
+                self._stack.setCurrentWidget(self._text_browser)
+
+    def setHtml(self, html_str: str) -> None:
+        self._html = str(html_str or "")
+        svg_frag = _extract_svg_fragment(self._html)
+        if svg_frag and self._prefer_svg and self.backend_name != "webengine":
+            self.set_svg(svg_frag, html_wrapper=self._html)
+            return
+        self._svg = svg_frag
+        if not QT_AVAILABLE:
+            return
+        if self._web_view is not None:
+            self._web_view.setHtml(self._html)
+        elif self._text_browser is not None:
+            self._text_browser.setHtml(self._html)
+            if self._stack is not None:
+                self._stack.setCurrentWidget(self._text_browser)
+
+    def set_dashboard_html(self, full_html: str, fallback_html: str) -> None:
+        """Displays full interactive HTML in QWebEngineView or QTextDocument-safe table HTML otherwise."""
+        self._html = str(full_html or "")
+        if not QT_AVAILABLE:
+            return
+        if self._web_view is not None:
+            self._web_view.setHtml(self._html)
+        elif self._text_browser is not None:
+            self._text_browser.setHtml(str(fallback_html or self._html))
+            if self._stack is not None:
+                self._stack.setCurrentWidget(self._text_browser)
+
+    def get_rendered_html(self) -> str:
+        return self._html
+
+    def get_rendered_svg(self) -> str:
+        return self._svg
+
+
 class DataStudioWidget(QWidget):
     """
     Main Data Studio component.
@@ -307,9 +789,11 @@ class DataStudioWidget(QWidget):
     insert_markdown_requested = pyqtSignal(str)
     insert_latex_requested = pyqtSignal(str)
     insert_docx_requested = pyqtSignal(str)
+    insert_plot_requested = pyqtSignal(str, str)  # (md_snippet, latex_snippet)
     pin_to_shelf_requested = pyqtSignal(object)
     dataset_loaded = pyqtSignal(str)
     data_modified = pyqtSignal()
+    script_finished = pyqtSignal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -326,16 +810,21 @@ class DataStudioWidget(QWidget):
         # Re-entrancy guards suppress spurious dirty flags and recursive itemChanged
         # callbacks during programmatic grid population and workspace restoration.
         self._is_populating: bool = False
+        self._is_populating_wb: bool = False
         self._is_restoring: bool = False
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
+        self._unified_insert_handler_bound: bool = False
         self.workbook: CalcWorkbook = CalcWorkbook("Workbook")
         self.dashboard: Optional[ReactiveDashboard] = None
         self.knime_pipeline: KnimePipeline = KnimePipeline("Data Studio DAG")
         self._knime_steps: List[Dict[str, Any]] = []
         self._last_knime_output: Optional[TabularDataset] = None
         self._last_script_result: Optional[Dict[str, Any]] = None
+        self._script_worker: Optional[Any] = None
+        self._retired_script_workers: List[Any] = []
         self._init_ui()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
         self._is_dirty = False
 
     def _init_ui(self):
@@ -347,23 +836,20 @@ class DataStudioWidget(QWidget):
         ribbon_row1 = QHBoxLayout()
         ribbon_row1.setSpacing(6)
 
-        btn_open = QPushButton("📂 Open Dataset...")
-        btn_open.setToolTip("Open Excel (.xlsx), CSV, or TSV file")
-        btn_open.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_open.clicked.connect(self._on_open_file_dialog)
-        ribbon_row1.addWidget(btn_open)
+        self.btn_open = QPushButton("📂 Open Dataset...")
+        self.btn_open.setToolTip("Open Excel (.xlsx), CSV, or TSV file")
+        self.btn_open.clicked.connect(lambda _checked=False: self._on_open_file_dialog())
+        ribbon_row1.addWidget(self.btn_open)
 
-        btn_arc = QPushButton("🎭 Story Arc")
-        btn_arc.setToolTip("Extract and plot dramatic tension pacing arc across all manuscript scenes")
-        btn_arc.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_arc.clicked.connect(self._on_load_story_arc)
-        ribbon_row1.addWidget(btn_arc)
+        self.btn_arc = QPushButton("🎭 Story Arc")
+        self.btn_arc.setToolTip("Extract and plot dramatic tension pacing arc across all manuscript scenes")
+        self.btn_arc.clicked.connect(lambda _checked=False: self._on_load_story_arc())
+        ribbon_row1.addWidget(self.btn_arc)
 
-        btn_pov = QPushButton("👥 POV Balance")
-        btn_pov.setToolTip("Extract and plot Point-of-View word distribution across characters")
-        btn_pov.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_pov.clicked.connect(self._on_load_pov_balance)
-        ribbon_row1.addWidget(btn_pov)
+        self.btn_pov = QPushButton("👥 POV Balance")
+        self.btn_pov.setToolTip("Extract and plot Point-of-View word distribution across characters")
+        self.btn_pov.clicked.connect(lambda _checked=False: self._on_load_pov_balance())
+        ribbon_row1.addWidget(self.btn_pov)
 
         self.lbl_sheet = QLabel("Sheet:")
         self.cb_sheets = QComboBox()
@@ -381,20 +867,19 @@ class DataStudioWidget(QWidget):
         ribbon_row2 = QHBoxLayout()
         ribbon_row2.setSpacing(6)
 
-        btn_pin_table = QPushButton("📌 Pin Table")
-        btn_pin_table.setToolTip("Save this table to the Figures & Tables Shelf")
-        btn_pin_table.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_pin_table.clicked.connect(self._on_pin_table_to_shelf)
-        ribbon_row2.addWidget(btn_pin_table)
+        self.btn_pin_table = QPushButton("📌 Pin Table")
+        self.btn_pin_table.setToolTip("Save this table to the Figures & Tables Shelf")
+        self.btn_pin_table.clicked.connect(lambda _checked=False: self._on_pin_table_to_shelf())
+        ribbon_row2.addWidget(self.btn_pin_table)
 
         btn_insert_md = QPushButton("📋 Insert Markdown")
         btn_insert_md.setToolTip("Insert data table into active Markdown manuscript")
-        btn_insert_md.clicked.connect(self._on_insert_as_markdown)
+        btn_insert_md.clicked.connect(lambda _checked=False: self._on_insert_as_markdown())
         ribbon_row2.addWidget(btn_insert_md)
 
         btn_insert_latex = QPushButton("📄 Insert LaTeX")
         btn_insert_latex.setToolTip("Insert publication-grade booktabs table into LaTeX editor")
-        btn_insert_latex.clicked.connect(self._on_insert_as_latex)
+        btn_insert_latex.clicked.connect(lambda _checked=False: self._on_insert_as_latex())
         ribbon_row2.addWidget(btn_insert_latex)
 
         ribbon_row2.addStretch()
@@ -418,34 +903,33 @@ class DataStudioWidget(QWidget):
 
         btn_add_row = QPushButton("➕ Add Row")
         btn_add_row.setToolTip("Add new row to table")
-        btn_add_row.clicked.connect(self._on_add_row)
+        btn_add_row.clicked.connect(lambda _checked=False: self._on_add_row())
         edit_bar.addWidget(btn_add_row)
 
         btn_del_row = QPushButton("➖ Delete Row")
         btn_del_row.setToolTip("Delete currently selected row")
-        btn_del_row.clicked.connect(self._on_delete_row)
+        btn_del_row.clicked.connect(lambda _checked=False: self._on_delete_row())
         edit_bar.addWidget(btn_del_row)
 
         btn_add_col = QPushButton("➕ Add Column")
         btn_add_col.setToolTip("Add new column to table")
-        btn_add_col.clicked.connect(self._on_add_column)
+        btn_add_col.clicked.connect(lambda _checked=False: self._on_add_column())
         edit_bar.addWidget(btn_add_col)
 
         btn_del_col = QPushButton("➖ Delete Column")
         btn_del_col.setToolTip("Delete currently selected column")
-        btn_del_col.clicked.connect(self._on_delete_column)
+        btn_del_col.clicked.connect(lambda _checked=False: self._on_delete_column())
         edit_bar.addWidget(btn_del_col)
 
         edit_bar.addStretch()
 
-        btn_save = QPushButton("💾 Save Dataset")
-        btn_save.setToolTip("Save changes to disk (.csv, .tsv, .xlsx)")
-        btn_save.setStyleSheet("background-color: #2563eb; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_save.clicked.connect(self._on_save_dataset)
-        edit_bar.addWidget(btn_save)
+        self.btn_save = QPushButton("💾 Save Dataset")
+        self.btn_save.setToolTip("Save changes to disk (.csv, .tsv, .xlsx)")
+        self.btn_save.clicked.connect(lambda _checked=False: self._on_save_dataset())
+        edit_bar.addWidget(self.btn_save)
 
         btn_save_as = QPushButton("💾 Save As...")
-        btn_save_as.clicked.connect(self._on_save_dataset_as)
+        btn_save_as.clicked.connect(lambda _checked=False: self._on_save_dataset_as())
         edit_bar.addWidget(btn_save_as)
 
         tbl_layout.addLayout(edit_bar)
@@ -456,40 +940,40 @@ class DataStudioWidget(QWidget):
 
         self.btn_wrangle_join = QPushButton("🔗 Join...")
         self.btn_wrangle_join.setToolTip("Relational join (inner/left/full) with another CSV/TSV/XLSX table")
-        self.btn_wrangle_join.clicked.connect(self._on_wrangle_join_dialog)
+        self.btn_wrangle_join.clicked.connect(lambda _checked=False: self._on_wrangle_join_dialog())
         wrangle_bar.addWidget(self.btn_wrangle_join)
 
         self.btn_wrangle_pivot = QPushButton("🔀 Pivot...")
         self.btn_wrangle_pivot.setToolTip("Pivot long table to wide format")
-        self.btn_wrangle_pivot.clicked.connect(self._on_wrangle_pivot_dialog)
+        self.btn_wrangle_pivot.clicked.connect(lambda _checked=False: self._on_wrangle_pivot_dialog())
         wrangle_bar.addWidget(self.btn_wrangle_pivot)
 
         self.btn_wrangle_melt = QPushButton("📉 Melt...")
         self.btn_wrangle_melt.setToolTip("Unpivot wide columns into tidy long format")
-        self.btn_wrangle_melt.clicked.connect(self._on_wrangle_melt_dialog)
+        self.btn_wrangle_melt.clicked.connect(lambda _checked=False: self._on_wrangle_melt_dialog())
         wrangle_bar.addWidget(self.btn_wrangle_melt)
 
         self.btn_wrangle_calc = QPushButton("fx Calc Col...")
         self.btn_wrangle_calc.setToolTip("Add safe arithmetic calculated column (zero eval)")
-        self.btn_wrangle_calc.clicked.connect(self._on_wrangle_calc_dialog)
+        self.btn_wrangle_calc.clicked.connect(lambda _checked=False: self._on_wrangle_calc_dialog())
         wrangle_bar.addWidget(self.btn_wrangle_calc)
 
         self.btn_wrangle_impute = QPushButton("🩹 Impute...")
         self.btn_wrangle_impute.setToolTip("Impute missing values (mean/median/mode/constant)")
-        self.btn_wrangle_impute.clicked.connect(self._on_wrangle_impute_dialog)
+        self.btn_wrangle_impute.clicked.connect(lambda _checked=False: self._on_wrangle_impute_dialog())
         wrangle_bar.addWidget(self.btn_wrangle_impute)
 
         self.btn_wrangle_undo = QPushButton("↩ Undo")
-        self.btn_wrangle_undo.clicked.connect(self.wrangle_undo)
+        self.btn_wrangle_undo.clicked.connect(lambda _checked=False: self.wrangle_undo())
         wrangle_bar.addWidget(self.btn_wrangle_undo)
 
         self.btn_wrangle_redo = QPushButton("↪ Redo")
-        self.btn_wrangle_redo.clicked.connect(self.wrangle_redo)
+        self.btn_wrangle_redo.clicked.connect(lambda _checked=False: self.wrangle_redo())
         wrangle_bar.addWidget(self.btn_wrangle_redo)
 
         self.btn_load_sqlite = QPushButton("🗄 Load SQLite (RO)...")
         self.btn_load_sqlite.setToolTip("Open a SQLite table strictly in read-only mode (mode=ro)")
-        self.btn_load_sqlite.clicked.connect(self._on_load_sqlite_dialog)
+        self.btn_load_sqlite.clicked.connect(lambda _checked=False: self._on_load_sqlite_dialog())
         wrangle_bar.addWidget(self.btn_load_sqlite)
 
         wrangle_bar.addStretch()
@@ -579,31 +1063,29 @@ class DataStudioWidget(QWidget):
         shelf_layout.addWidget(form_box)
 
         # Plot Action Buttons
-        btn_plot_insert = QPushButton("📊 Insert Plot into Manuscript")
-        btn_plot_insert.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
-        btn_plot_insert.clicked.connect(self._on_insert_plot_to_editor)
-        shelf_layout.addWidget(btn_plot_insert)
+        self.btn_plot_insert = QPushButton("📊 Insert Plot into Manuscript")
+        self.btn_plot_insert.clicked.connect(lambda _checked=False: self._on_insert_plot_to_editor())
+        shelf_layout.addWidget(self.btn_plot_insert)
 
-        btn_pin_plot = QPushButton("📌 Pin Plot to Asset Shelf")
-        btn_pin_plot.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
-        btn_pin_plot.setToolTip("Save this visualization to the Figures & Tables Shelf for easy 1-click insertion anytime")
-        btn_pin_plot.clicked.connect(self._on_pin_plot_to_shelf)
-        shelf_layout.addWidget(btn_pin_plot)
+        self.btn_pin_plot = QPushButton("📌 Pin Plot to Asset Shelf")
+        self.btn_pin_plot.setToolTip("Save this visualization to the Figures & Tables Shelf for easy 1-click insertion anytime")
+        self.btn_pin_plot.clicked.connect(lambda _checked=False: self._on_pin_plot_to_shelf())
+        shelf_layout.addWidget(self.btn_pin_plot)
 
         btn_save_svg = QPushButton("💾 Save Plot as SVG...")
-        btn_save_svg.clicked.connect(self._on_save_svg_dialog)
+        btn_save_svg.clicked.connect(lambda _checked=False: self._on_save_svg_dialog())
         shelf_layout.addWidget(btn_save_svg)
 
         self.btn_save_png600 = QPushButton("🖼 Export 600-DPI PNG...")
         self.btn_save_png600.setToolTip("Export publication-grade 600-DPI lossless PNG")
-        self.btn_save_png600.clicked.connect(self._on_save_png_600dpi_dialog)
+        self.btn_save_png600.clicked.connect(lambda _checked=False: self._on_save_png_600dpi_dialog())
         shelf_layout.addWidget(self.btn_save_png600)
 
         shelf_layout.addStretch()
         splitter.addWidget(shelf_widget)
 
-        # Right: Live Interactive SVG Plot View
-        self.plot_preview = QTextBrowser()
+        # Right: Live Interactive SVG Plot View (QWebEngineView -> QtSvg -> informative fallback)
+        self.plot_preview = _SvgHtmlPreviewWidget(self, prefer_svg=True)
         self.plot_preview.setOpenExternalLinks(False)
         splitter.addWidget(self.plot_preview)
 
@@ -648,11 +1130,10 @@ class DataStudioWidget(QWidget):
         self.cb_math_preset.currentTextChanged.connect(self._on_math_preset_changed)
         math_ribbon_row1.addWidget(self.cb_math_preset)
 
-        btn_run_math = QPushButton("▶ Run Model")
-        btn_run_math.setToolTip("Execute statistical analysis or mathematical model")
-        btn_run_math.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_run_math.clicked.connect(self._on_run_math_analytics)
-        math_ribbon_row1.addWidget(btn_run_math)
+        self.btn_run_math = QPushButton("▶ Run Model")
+        self.btn_run_math.setToolTip("Execute statistical analysis or mathematical model")
+        self.btn_run_math.clicked.connect(lambda _checked=False: self._on_run_math_analytics())
+        math_ribbon_row1.addWidget(self.btn_run_math)
 
         math_ribbon_row1.addStretch()
         math_layout.addLayout(math_ribbon_row1)
@@ -660,22 +1141,21 @@ class DataStudioWidget(QWidget):
         math_ribbon_row2 = QHBoxLayout()
         math_ribbon_row2.setSpacing(6)
 
-        btn_pin_math = QPushButton("📌 Pin Report")
-        btn_pin_math.setToolTip("Save this statistical summary report to the Figures & Tables Shelf")
-        btn_pin_math.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        btn_pin_math.clicked.connect(self._on_pin_math_report_to_shelf)
-        math_ribbon_row2.addWidget(btn_pin_math)
+        self.btn_pin_math = QPushButton("📌 Pin Report")
+        self.btn_pin_math.setToolTip("Save this statistical summary report to the Figures & Tables Shelf")
+        self.btn_pin_math.clicked.connect(lambda _checked=False: self._on_pin_math_report_to_shelf())
+        math_ribbon_row2.addWidget(self.btn_pin_math)
 
         btn_insert_math_latex = QPushButton("📄 Insert LaTeX")
-        btn_insert_math_latex.clicked.connect(self._on_insert_math_latex)
+        btn_insert_math_latex.clicked.connect(lambda _checked=False: self._on_insert_math_latex())
         math_ribbon_row2.addWidget(btn_insert_math_latex)
 
         btn_insert_math_md = QPushButton("📋 Insert MD")
-        btn_insert_math_md.clicked.connect(self._on_insert_math_md)
+        btn_insert_math_md.clicked.connect(lambda _checked=False: self._on_insert_math_md())
         math_ribbon_row2.addWidget(btn_insert_math_md)
 
         btn_insert_math_docx = QPushButton("📝 Insert Word")
-        btn_insert_math_docx.clicked.connect(self._on_insert_math_docx)
+        btn_insert_math_docx.clicked.connect(lambda _checked=False: self._on_insert_math_docx())
         math_ribbon_row2.addWidget(btn_insert_math_docx)
 
         math_ribbon_row2.addStretch()
@@ -728,19 +1208,19 @@ class DataStudioWidget(QWidget):
         wb_bar.addWidget(self.cb_wb_sheets)
 
         self.btn_wb_add_sheet = QPushButton("➕ Add Sheet")
-        self.btn_wb_add_sheet.clicked.connect(self._on_wb_add_sheet)
+        self.btn_wb_add_sheet.clicked.connect(lambda _checked=False: self._on_wb_add_sheet())
         wb_bar.addWidget(self.btn_wb_add_sheet)
 
         self.btn_wb_sync_ds = QPushButton("📥 Import Active Dataset")
-        self.btn_wb_sync_ds.clicked.connect(self.sync_dataset_to_workbook)
+        self.btn_wb_sync_ds.clicked.connect(lambda _checked=False: self.sync_dataset_to_workbook())
         wb_bar.addWidget(self.btn_wb_sync_ds)
 
         self.btn_wb_recalc = QPushButton("⚡ Recalculate DAG")
-        self.btn_wb_recalc.clicked.connect(self.recalculate_workbook)
+        self.btn_wb_recalc.clicked.connect(lambda _checked=False: self.recalculate_workbook())
         wb_bar.addWidget(self.btn_wb_recalc)
 
         self.btn_wb_export_ods = QPushButton("💾 Export .ods")
-        self.btn_wb_export_ods.clicked.connect(self._on_wb_export_ods)
+        self.btn_wb_export_ods.clicked.connect(lambda _checked=False: self._on_wb_export_ods())
         wb_bar.addWidget(self.btn_wb_export_ods)
 
         wb_bar.addStretch()
@@ -752,12 +1232,13 @@ class DataStudioWidget(QWidget):
         self.txt_wb_formula.setPlaceholderText("A1 = 10   or   B1 =SUM(A1:A5)")
         wb_formula_bar.addWidget(self.txt_wb_formula)
         self.btn_wb_set_cell = QPushButton("Apply Formula")
-        self.btn_wb_set_cell.clicked.connect(self._on_wb_apply_formula_bar)
+        self.btn_wb_set_cell.clicked.connect(lambda _checked=False: self._on_wb_apply_formula_bar())
         wb_formula_bar.addWidget(self.btn_wb_set_cell)
         wb_layout.addLayout(wb_formula_bar)
 
         self.wb_grid = QTableWidget()
         self.wb_grid.setAlternatingRowColors(True)
+        self.wb_grid.itemChanged.connect(self._on_wb_cell_changed)
         wb_layout.addWidget(self.wb_grid)
         self.tabs.addTab(self.tab_workbook, "📗 Multi-Sheet Workbook")
 
@@ -779,17 +1260,17 @@ class DataStudioWidget(QWidget):
         dash_bar.addWidget(self.cb_dash_slice_val)
 
         self.btn_dash_refresh = QPushButton("🔄 Build Dashboard")
-        self.btn_dash_refresh.clicked.connect(self.build_dashboard)
+        self.btn_dash_refresh.clicked.connect(lambda _checked=False: self.build_dashboard())
         dash_bar.addWidget(self.btn_dash_refresh)
 
         self.btn_dash_export = QPushButton("💾 Export Offline HTML...")
-        self.btn_dash_export.clicked.connect(self._on_export_dashboard_html)
+        self.btn_dash_export.clicked.connect(lambda _checked=False: self._on_export_dashboard_html())
         dash_bar.addWidget(self.btn_dash_export)
 
         dash_bar.addStretch()
         dash_layout.addLayout(dash_bar)
 
-        self.dashboard_preview = QTextBrowser()
+        self.dashboard_preview = _SvgHtmlPreviewWidget(self, prefer_svg=False)
         self.dashboard_preview.setOpenExternalLinks(False)
         dash_layout.addWidget(self.dashboard_preview)
         self.tabs.addTab(self.tab_dashboard, "📊 Interactive Dashboard")
@@ -813,20 +1294,19 @@ class DataStudioWidget(QWidget):
         knime_bar.addWidget(self.txt_knime_config)
 
         self.btn_knime_add = QPushButton("➕ Add Node")
-        self.btn_knime_add.clicked.connect(self._on_knime_add_node)
+        self.btn_knime_add.clicked.connect(lambda _checked=False: self._on_knime_add_node())
         knime_bar.addWidget(self.btn_knime_add)
 
         self.btn_knime_run = QPushButton("▶ Run DAG")
-        self.btn_knime_run.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        self.btn_knime_run.clicked.connect(self.run_knime_pipeline)
+        self.btn_knime_run.clicked.connect(lambda _checked=False: self.run_knime_pipeline())
         knime_bar.addWidget(self.btn_knime_run)
 
         self.btn_knime_apply = QPushButton("📥 Load Output to Grid")
-        self.btn_knime_apply.clicked.connect(self._on_knime_load_output)
+        self.btn_knime_apply.clicked.connect(lambda _checked=False: self._on_knime_load_output())
         knime_bar.addWidget(self.btn_knime_apply)
 
         self.btn_knime_clear = QPushButton("🗑 Clear DAG")
-        self.btn_knime_clear.clicked.connect(self.clear_knime_pipeline)
+        self.btn_knime_clear.clicked.connect(lambda _checked=False: self.clear_knime_pipeline())
         knime_bar.addWidget(self.btn_knime_clear)
         knime_layout.addLayout(knime_bar)
 
@@ -854,9 +1334,13 @@ class DataStudioWidget(QWidget):
         scr_bar.addWidget(self.chk_allow_script_exec)
 
         self.btn_run_script = QPushButton("▶ Run & Pin Outputs")
-        self.btn_run_script.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
-        self.btn_run_script.clicked.connect(self._on_run_local_script_clicked)
+        self.btn_run_script.clicked.connect(lambda _checked=False: self._on_run_local_script_clicked())
         scr_bar.addWidget(self.btn_run_script)
+
+        self.btn_cancel_script = QPushButton("⏹ Cancel")
+        self.btn_cancel_script.setEnabled(False)
+        self.btn_cancel_script.clicked.connect(lambda _checked=False: self.cancel_local_script())
+        scr_bar.addWidget(self.btn_cancel_script)
         scr_bar.addStretch()
         scr_layout.addLayout(scr_bar)
 
@@ -868,6 +1352,7 @@ class DataStudioWidget(QWidget):
             "# Any .png/.svg figures written to the working directory are auto-pinned to the Asset Shelf!\n"
             "import csv\nprint('Ready to analyze dataset.csv')"
         )
+        self.txt_script_editor.textChanged.connect(self._on_script_editor_changed)
         scr_split.addWidget(self.txt_script_editor)
 
         self.txt_script_output = QTextEdit()
@@ -880,96 +1365,180 @@ class DataStudioWidget(QWidget):
 
         main_layout.addWidget(self.tabs)
 
+    def _on_script_editor_changed(self, *_args):
+        self._mark_dirty()
+
     def _wrap_plot_html(self, svg: str) -> str:
-        """Wraps an SVG figure with a theme-aware desk surround and clean paper card frame."""
-        is_dark = getattr(self, "_is_dark_theme", True)
-        if is_dark:
+        """Wraps an SVG figure with a 3-theme-aware desk surround and clean paper card frame."""
+        theme_mode = normalize_theme_mode(mode=getattr(self, "_theme_mode", None), dark=getattr(self, "_is_dark_theme", True))
+        t = get_theme_tokens(dark=(theme_mode == "dark"), mode=theme_mode)
+        if theme_mode == "sepia":
+            body_bg = t["surface"]
+            frame_bg = "#fffcf5"
+            frame_border = t["border"]
+            shadow = "0 4px 10px rgba(47,37,27,0.12)"
+        elif theme_mode == "dark":
             body_bg = "#0f172a"
-            frame_border = "#334155"
+            frame_bg = "#ffffff"
+            frame_border = t["border"]
             shadow = "0 4px 12px rgba(0,0,0,0.45)"
         else:
             body_bg = "#f8fafc"
-            frame_border = "#e2e8f0"
+            frame_bg = "#ffffff"
+            frame_border = t["border"]
             shadow = "0 4px 6px -1px rgba(0,0,0,0.1)"
-        # Keep an inner white paper frame around the SVG even in dark mode because
-        # publication plots use dark-ink axes and text calibrated for white pages.
+        # Keep a crisp light paper frame around the SVG so dark-ink publication axes remain readable.
         return f"""
         <html>
         <body style="margin:0; padding:12px; background:{body_bg}; display:flex; align-items:center; justify-content:center;">
-            <div style="background:#ffffff; border:1px solid {frame_border}; border-radius:8px; box-shadow:{shadow}; padding:10px;">
+            <div style="background:{frame_bg}; border:1px solid {frame_border}; border-radius:8px; box-shadow:{shadow}; padding:10px;">
                 {svg}
             </div>
         </body>
         </html>
         """
 
+    def _render_dashboard_fallback_html(self, dash: ReactiveDashboard) -> str:
+        """Renders a QTextDocument-safe HTML table summary of a ReactiveDashboard for non-WebEngine Qt."""
+        theme_mode = normalize_theme_mode(mode=getattr(self, "_theme_mode", None), dark=getattr(self, "_is_dark_theme", True))
+        t = get_theme_tokens(dark=(theme_mode == "dark"), mode=theme_mode)
+        kpi_cells = []
+        for card in dash.kpi_cards:
+            kpi_cells.append(
+                f"<td style='background:{t['card_bg']}; border:1px solid {t['border']}; padding:10px 14px;'>"
+                f"<div style='color:{t['text_muted']}; font-size:10px; font-weight:bold;'>{html_lib.escape(str(card.title))}</div>"
+                f"<div style='color:{t['text']}; font-size:18px; font-weight:bold; margin-top:4px;'>{html_lib.escape(str(card.formatted_value()))}</div>"
+                f"</td>"
+            )
+        kpi_row = f"<table width='100%' cellspacing='6' cellpadding='0'><tr>{''.join(kpi_cells)}</tr></table>" if kpi_cells else ""
+        hdrs = "".join(
+            f"<th align='left' style='background:{t['surface_alt']}; color:{t['text']}; padding:6px 8px; border:1px solid {t['border']};'>"
+            f"{html_lib.escape(str(c))}</th>"
+            for c in dash.filtered_dataset.columns
+        )
+        rows = "".join(
+            "<tr>" + "".join(
+                f"<td style='padding:5px 8px; border:1px solid {t['border']}; color:{t['text']};'>{html_lib.escape(str(v))}</td>"
+                for v in r
+            ) + "</tr>"
+            for r in dash.filtered_dataset.rows[:20]
+        )
+        return (
+            f"<html><body style='background:{t['editor_bg']}; color:{t['text']}; font-family:sans-serif; padding:12px;'>"
+            f"<h2 style='margin:0 0 8px 0; color:{t['text']};'>{html_lib.escape(dash.name)}</h2>"
+            f"<p style='color:{t['text_muted']}; font-size:11px; margin:0 0 10px 0;'>"
+            f"Filtered Data View ({len(dash.filtered_dataset.rows)} records)</p>"
+            f"{kpi_row}"
+            f"<table width='100%' cellspacing='0' cellpadding='0' style='border-collapse:collapse; margin-top:12px; font-size:11px;'>"
+            f"<thead><tr>{hdrs}</tr></thead><tbody>{rows}</tbody></table>"
+            f"</body></html>"
+        )
+
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Synchronizes Data Studio surfaces, stats bar, plot surround, and math console with Dark/Light/Sepia mode."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Synchronizes Data Studio surfaces, grids, inputs, buttons, and previews via get_theme_tokens (Light/Dark/Book Sepia #faf4e6 / #f5eedf)."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
         if self._theme_mode == "sepia":
-            if hasattr(self, "lbl_status"):
-                self.lbl_status.setStyleSheet("color: #7c6d5a; font-size: 11px;")
-            if hasattr(self, "lbl_col_stats"):
-                self.lbl_col_stats.setStyleSheet(
-                    "background-color: #f5eedf; border: 1px solid #d4c6ab; padding: 4px 8px; "
-                    "border-radius: 4px; color: #2f251b; font-size: 11px;"
-                )
-            if hasattr(self, "plot_preview"):
-                self.plot_preview.setStyleSheet(
-                    "background-color: #faf4e6; border: 1px solid #d4c6ab; border-radius: 6px; color: #2f251b;"
-                )
-            if hasattr(self, "txt_math_output"):
-                self.txt_math_output.setStyleSheet(
-                    "background-color: #faf4e6; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px;"
-                )
-            sepia_box = "background-color: #faf4e6; color: #2f251b; border: 1px solid #d4c6ab; border-radius: 4px;"
-            for attr in ("dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
-                if hasattr(self, attr):
-                    getattr(self, attr).setStyleSheet(sepia_box)
+            stats_bg = t["surface"]
+            preview_bg = t["editor_bg"]
+            box_bg = t["editor_bg"]
+            grid_bg = t["editor_bg"]
+            grid_alt = t["surface"]
+            hdr_bg = t["bg"]
+            input_bg = t["input_bg"]
         elif self._is_dark_theme:
-            if hasattr(self, "lbl_status"):
-                self.lbl_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
-            if hasattr(self, "lbl_col_stats"):
-                self.lbl_col_stats.setStyleSheet(
-                    "background-color: #1e293b; border: 1px solid #334155; padding: 4px 8px; "
-                    "border-radius: 4px; color: #cbd5e1; font-size: 11px;"
-                )
-            if hasattr(self, "plot_preview"):
-                self.plot_preview.setStyleSheet(
-                    "background-color: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #cbd5e1;"
-                )
-            if hasattr(self, "txt_math_output"):
-                self.txt_math_output.setStyleSheet(
-                    "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
-                )
-            dark_box = "background-color: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 4px;"
-            for attr in ("dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
-                if hasattr(self, attr):
-                    getattr(self, attr).setStyleSheet(dark_box)
+            stats_bg = "#1e293b"
+            preview_bg = "#0f172a"
+            box_bg = "#0f172a"
+            grid_bg = "#0f172a"
+            grid_alt = t["surface"]
+            hdr_bg = t["surface_alt"]
+            input_bg = t["input_bg"]
         else:
-            if hasattr(self, "lbl_status"):
-                self.lbl_status.setStyleSheet("color: #64748b; font-size: 11px;")
-            if hasattr(self, "lbl_col_stats"):
-                self.lbl_col_stats.setStyleSheet(
-                    "background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 8px; "
-                    "border-radius: 4px; color: #475569; font-size: 11px;"
-                )
-            if hasattr(self, "plot_preview"):
-                self.plot_preview.setStyleSheet(
-                    "background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; color: #0f172a;"
-                )
-            if hasattr(self, "txt_math_output"):
-                self.txt_math_output.setStyleSheet(
-                    "background-color: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
-                )
-            light_box = "background-color: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 4px;"
-            for attr in ("dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
-                if hasattr(self, attr):
-                    getattr(self, attr).setStyleSheet(light_box)
+            stats_bg = "#f8fafc"
+            preview_bg = "#f8fafc"
+            box_bg = "#f8fafc"
+            grid_bg = "#ffffff"
+            grid_alt = "#f8fafc"
+            hdr_bg = t["surface_alt"]
+            input_bg = t["input_bg"]
+
+        self.setStyleSheet(
+            f"DataStudioWidget, QWidget {{ background-color: {t['bg']}; color: {t['text']}; }}"
+        )
+        if hasattr(self, "lbl_status"):
+            self.lbl_status.setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        if hasattr(self, "lbl_col_stats"):
+            self.lbl_col_stats.setStyleSheet(
+                f"background-color: {stats_bg}; border: 1px solid {t['border']}; padding: 4px 8px; "
+                f"border-radius: 4px; color: {t['text']}; font-size: 11px;"
+            )
+        if hasattr(self, "plot_preview"):
+            self.plot_preview.setStyleSheet(
+                f"background-color: {preview_bg}; border: 1px solid {t['border']}; border-radius: 6px; color: {t['text']};"
+            )
+        box_css = f"background-color: {box_bg}; color: {t['text']}; border: 1px solid {t['border']}; border-radius: 4px;"
+        for attr in ("txt_math_input", "txt_math_output", "dashboard_preview", "txt_knime_output", "txt_script_editor", "txt_script_output"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(box_css)
+
+        input_css = (
+            f"background-color: {input_bg}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+        )
+        for attr in ("txt_search", "txt_title", "txt_wb_formula", "txt_knime_config"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(input_css)
+
+        table_css = (
+            f"QTableWidget {{ background-color: {grid_bg}; alternate-background-color: {grid_alt}; "
+            f"color: {t['text']}; gridline-color: {t['border']}; border: 1px solid {t['border']}; "
+            f"selection-background-color: {t['selection_bg']}; selection-color: {t['selection_text']}; }}"
+            f"QHeaderView::section {{ background-color: {hdr_bg}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; padding: 4px 8px; font-weight: bold; }}"
+        )
+        for attr in ("grid", "wb_grid"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(table_css)
+
+        primary_btn = (
+            f"QPushButton {{ background-color: {t['accent']}; color: #ffffff; font-weight: bold; "
+            f"border: 1px solid {t['accent_pressed']}; padding: 4px 10px; border-radius: 4px; }}"
+            f"QPushButton:hover {{ background-color: {t['accent_hover']}; }}"
+        )
+        success_btn = (
+            f"QPushButton {{ background-color: {t['success']}; color: #ffffff; font-weight: bold; "
+            f"border: 1px solid {t['border']}; padding: 4px 10px; border-radius: 4px; }}"
+        )
+        warn_btn = (
+            f"QPushButton {{ background-color: {t['warning']}; color: #ffffff; font-weight: bold; "
+            f"border: 1px solid {t['border']}; padding: 4px 10px; border-radius: 4px; }}"
+        )
+        subtle_btn = (
+            f"QPushButton {{ background-color: {t['surface_alt']}; color: {t['text']}; font-weight: 600; "
+            f"border: 1px solid {t['border']}; padding: 4px 10px; border-radius: 4px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
+        )
+        for attr in ("btn_open", "btn_save"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(primary_btn)
+        for attr in ("btn_arc", "btn_pov"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(subtle_btn)
+        for attr in ("btn_plot_insert", "btn_run_math", "btn_knime_run", "btn_run_script"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(success_btn)
+        for attr in ("btn_pin_table", "btn_pin_plot", "btn_pin_math"):
+            if hasattr(self, attr):
+                getattr(self, attr).setStyleSheet(warn_btn)
 
         if getattr(self, "_last_rendered_svg", "") and hasattr(self, "plot_preview"):
-            self.plot_preview.setHtml(self._wrap_plot_html(self._last_rendered_svg))
+            self.plot_preview.set_svg(self._last_rendered_svg, html_wrapper=self._wrap_plot_html(self._last_rendered_svg))
+        if getattr(self, "dashboard", None) is not None and hasattr(self, "dashboard_preview"):
+            full_html = self.dashboard.render_html_dashboard()
+            self.dashboard_preview.set_dashboard_html(full_html, self._render_dashboard_fallback_html(self.dashboard))
 
     def _mark_dirty(self):
         """Marks the Data Studio workspace dirty and notifies listeners unless restoring/populating."""
@@ -1003,8 +1572,85 @@ class DataStudioWidget(QWidget):
             return bool(widget.isChecked())
         return default
 
+    @staticmethod
+    def _sanitize_json_val(val: Any) -> Any:
+        if isinstance(val, float) and not math.isfinite(val):
+            return None
+        if isinstance(val, (str, int, float, bool)) or val is None:
+            return val
+        return str(val)
+
+    def _serialize_workbook(self) -> Dict[str, Any]:
+        """Serializes all CalcWorkbook sheets, cells, and formulas to JSON-safe dicts."""
+        sheets_out: Dict[str, Any] = {}
+        for s_name, sheet in self.workbook.sheets.items():
+            cells = []
+            for (r, c), cell in sorted(sheet._grid.items()):
+                if cell.value is None and not cell.formula:
+                    continue
+                cells.append({
+                    "row": int(r),
+                    "col": int(c),
+                    "value": self._sanitize_json_val(cell.value),
+                    "formula": cell.formula,
+                })
+            sheets_out[s_name] = {
+                "max_row": int(sheet.max_row),
+                "max_col": int(sheet.max_col),
+                "cells": cells,
+            }
+        return {
+            "name": self.workbook.name,
+            "active_sheet_name": self.workbook.active_sheet_name,
+            "sheets": sheets_out,
+        }
+
+    def _has_workbook_content(self) -> bool:
+        if list(self.workbook.sheets.keys()) != ["Sheet1"]:
+            return True
+        sh = self.workbook.sheets.get("Sheet1")
+        if sh is None:
+            return False
+        return any((cell.value is not None or cell.formula) for cell in sh._grid.values())
+
+    def _restore_workbook(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        sheets_map = payload.get("sheets")
+        if not isinstance(sheets_map, dict) or not sheets_map:
+            return
+        wb = CalcWorkbook(str(payload.get("name") or "Workbook"))
+        wb.sheets.clear()
+        for s_name, s_data in sheets_map.items():
+            if not isinstance(s_name, str) or not isinstance(s_data, dict):
+                continue
+            sheet = wb.add_sheet(s_name)
+            for cell_d in s_data.get("cells") or []:
+                if not isinstance(cell_d, dict):
+                    continue
+                try:
+                    r = int(cell_d.get("row", 0))
+                    c = int(cell_d.get("col", 0))
+                    if r >= 0 and c >= 0:
+                        sheet.set_cell(r, c, cell_d.get("value"), formula=cell_d.get("formula"))
+                except (ValueError, TypeError) as exc:
+                    log_suppressed(logger, f"Skipping malformed workbook cell in sheet '{s_name}'", exc)
+        if not wb.sheets:
+            wb.add_sheet("Sheet1")
+        active_name = payload.get("active_sheet_name")
+        wb.active_sheet_name = active_name if active_name in wb.sheets else next(iter(wb.sheets.keys()))
+        self.workbook = wb
+        if hasattr(self, "cb_wb_sheets"):
+            self.cb_wb_sheets.blockSignals(True)
+            self.cb_wb_sheets.clear()
+            self.cb_wb_sheets.addItems(list(self.workbook.sheets.keys()))
+            self.cb_wb_sheets.setCurrentText(self.workbook.active_sheet_name)
+            self.cb_wb_sheets.blockSignals(False)
+        self.workbook.evaluate_all()
+        self._refresh_workbook_grid()
+
     def get_workspace_state(self) -> Dict[str, Any]:
-        """Captures full serializable Data Studio state for project persistence."""
+        """Captures full serializable Data Studio state (dataset, plot, math, workbook, KNIME, script)."""
         plot_config = {
             "chart_type": self._safe_combo_text("cb_chart_type", "Bar Chart"),
             "x_col": self._safe_combo_text("cb_x_col", ""),
@@ -1016,14 +1662,21 @@ class DataStudioWidget(QWidget):
             "show_grid": self._safe_check_state("chk_grid", True),
             "show_labels": self._safe_check_state("chk_labels", False),
         }
+        script_code = self.txt_script_editor.toPlainText() if hasattr(self, "txt_script_editor") else ""
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "updated_at": time.time(),
             "current_file_path": self.current_file_path,
             "filter_text": self._safe_line_text("txt_search", ""),
             "dataset": self.dataset.to_dict() if self.dataset is not None else None,
             "plot_config": plot_config,
             "last_math_report": getattr(self, "_last_math_report", ""),
+            "workbook": self._serialize_workbook(),
+            "knime_steps": [dict(s) for s in self._knime_steps],
+            "script_editor": {
+                "language": self._safe_combo_text("cb_script_lang", "Python"),
+                "code": script_code,
+            },
         }
 
     def _apply_plot_config(self, plot_cfg: Dict[str, Any]) -> None:
@@ -1072,6 +1725,11 @@ class DataStudioWidget(QWidget):
             self._last_rendered_svg = ""
             self._last_math_report = ""
             self._is_dirty = False
+            self.workbook = CalcWorkbook("Workbook")
+            self.dashboard = None
+            self._knime_steps = []
+            self._last_knime_output = None
+            self.knime_pipeline = KnimePipeline("Data Studio DAG")
 
             if hasattr(self, "grid"):
                 self.grid.blockSignals(True)
@@ -1079,6 +1737,33 @@ class DataStudioWidget(QWidget):
                 self.grid.setRowCount(0)
                 self.grid.setColumnCount(0)
                 self.grid.blockSignals(False)
+
+            if hasattr(self, "cb_wb_sheets"):
+                self.cb_wb_sheets.blockSignals(True)
+                self.cb_wb_sheets.clear()
+                self.cb_wb_sheets.addItems(list(self.workbook.sheets.keys()))
+                self.cb_wb_sheets.blockSignals(False)
+            if hasattr(self, "wb_grid"):
+                self.wb_grid.blockSignals(True)
+                self.wb_grid.clear()
+                self.wb_grid.setRowCount(0)
+                self.wb_grid.setColumnCount(0)
+                self.wb_grid.blockSignals(False)
+
+            if hasattr(self, "txt_knime_output"):
+                self.txt_knime_output.setPlainText("")
+            if hasattr(self, "txt_script_editor"):
+                self.txt_script_editor.blockSignals(True)
+                self.txt_script_editor.setPlainText("")
+                self.txt_script_editor.blockSignals(False)
+            if hasattr(self, "txt_script_output"):
+                self.txt_script_output.setPlainText("")
+            if hasattr(self, "cb_script_lang"):
+                self.cb_script_lang.blockSignals(True)
+                self.cb_script_lang.setCurrentText("Python")
+                self.cb_script_lang.blockSignals(False)
+            if hasattr(self, "dashboard_preview"):
+                self.dashboard_preview.setHtml("")
 
             if hasattr(self, "txt_search"):
                 self.txt_search.blockSignals(True)
@@ -1135,8 +1820,11 @@ class DataStudioWidget(QWidget):
 
         has_dataset = self.dataset is not None
         has_math = bool(getattr(self, "_last_math_report", "").strip())
+        has_wb = self._has_workbook_content()
+        has_knime = bool(self._knime_steps)
+        has_script = bool(self.txt_script_editor.toPlainText().strip()) if hasattr(self, "txt_script_editor") else False
         has_existing = os.path.exists(workspace_path)
-        if not has_dataset and not has_math and not has_existing:
+        if not has_dataset and not has_math and not has_wb and not has_knime and not has_script and not has_existing:
             self._is_dirty = False
             return None
 
@@ -1148,8 +1836,8 @@ class DataStudioWidget(QWidget):
         elif os.path.exists(csv_path):
             try:
                 os.remove(csv_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                log_suppressed(logger, f"Failed removing stale CSV snapshot {csv_path}", exc)
 
         self._is_dirty = False
         if self.dataset is not None and hasattr(self, "lbl_status"):
@@ -1159,34 +1847,13 @@ class DataStudioWidget(QWidget):
             )
         return workspace_path
 
-    def load_from_project(self, project_root: Optional[str] = None) -> bool:
-        """
-        Resets current state cleanly and restores Data Studio workspace from
-        `<project_root>/data_studio/workspace.json` if present.
-        """
-        self._reset_workspace_state()
-
-        root = project_root or self.project_path or getattr(self.project, "root_dir", None)
-        if not root:
-            return False
-
-        workspace_path = os.path.join(os.path.abspath(root), "data_studio", "workspace.json")
-        if not os.path.isfile(workspace_path):
-            return False
-
-        try:
-            with open(workspace_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, json.JSONDecodeError, ValueError) as exc:
-            logger.warning("Failed to read Data Studio workspace %s: %s", workspace_path, exc)
-            self._is_dirty = False
-            return False
-
+    def restore_workspace_state(self, data: Any) -> bool:
+        """Restores Data Studio state (dataset, plot config, filter, math, workbook, KNIME, script) from dict."""
         if not isinstance(data, dict):
-            logger.warning("Malformed Data Studio workspace in %s: expected JSON object", workspace_path)
             self._is_dirty = False
             return False
 
+        self._reset_workspace_state()
         self._is_restoring = True
         try:
             saved_path = data.get("current_file_path")
@@ -1219,17 +1886,74 @@ class DataStudioWidget(QWidget):
                 if hasattr(self, "txt_math_output"):
                     self.txt_math_output.setPlainText(last_report)
 
+            wb_payload = data.get("workbook")
+            if isinstance(wb_payload, dict):
+                self._restore_workbook(wb_payload)
+
+            knime_steps = data.get("knime_steps")
+            if isinstance(knime_steps, list):
+                valid_steps = [
+                    dict(s) for s in knime_steps
+                    if isinstance(s, dict) and isinstance(s.get("type"), str)
+                ]
+                self._knime_steps = valid_steps
+                if valid_steps:
+                    self._render_knime_status()
+
+            script_payload = data.get("script_editor")
+            if isinstance(script_payload, dict):
+                lang = script_payload.get("language")
+                code = script_payload.get("code")
+                if isinstance(lang, str) and lang and hasattr(self, "cb_script_lang"):
+                    self.cb_script_lang.blockSignals(True)
+                    self.cb_script_lang.setCurrentText(lang)
+                    self.cb_script_lang.blockSignals(False)
+                if isinstance(code, str) and hasattr(self, "txt_script_editor"):
+                    self.txt_script_editor.blockSignals(True)
+                    self.txt_script_editor.setPlainText(code)
+                    self.txt_script_editor.blockSignals(False)
+
             if self.dataset is not None:
                 self._render_current_plot()
 
             self._is_dirty = False
             return True
         except Exception as exc:
-            logger.warning("Failed to restore Data Studio workspace from %s: %s", workspace_path, exc)
+            log_suppressed(logger, "Failed to restore Data Studio workspace state", exc)
             self._reset_workspace_state()
             return False
         finally:
             self._is_restoring = False
+
+    def load_from_project(self, project_root: Optional[str] = None) -> bool:
+        """
+        Resets current state cleanly and restores Data Studio workspace from
+        `<project_root>/data_studio/workspace.json` if present.
+        """
+        self._reset_workspace_state()
+
+        root = project_root or self.project_path or getattr(self.project, "root_dir", None)
+        if not root:
+            return False
+
+        workspace_path = os.path.join(os.path.abspath(root), "data_studio", "workspace.json")
+        if not os.path.isfile(workspace_path):
+            return False
+
+        try:
+            with open(workspace_path, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("Failed to read Data Studio workspace %s: %s", workspace_path, exc)
+            self._is_dirty = False
+            return False
+
+        if not isinstance(data, dict):
+            logger.warning("Malformed Data Studio workspace in %s: expected JSON object", workspace_path)
+            self._is_dirty = False
+            return False
+
+        return self.restore_workspace_state(data)
 
     def set_project(self, project: Any):
         """Binds the active project and automatically loads its saved Data Studio workspace."""
@@ -1322,22 +2046,26 @@ class DataStudioWidget(QWidget):
         if not os.path.isfile(file_path):
             return
 
-        ext = os.path.splitext(file_path)[1].lower()
-        if ext in (".xlsx", ".xlsm"):
-            sheets = TabularDataLoader.get_sheet_names(file_path)
-            self.cb_sheets.blockSignals(True)
-            self.cb_sheets.clear()
-            self.cb_sheets.addItems(sheets)
-            self.cb_sheets.blockSignals(False)
-            self.lbl_sheet.setVisible(True)
-            self.cb_sheets.setVisible(True)
-            dataset = TabularDataLoader.load_excel(file_path, sheet_name=sheets[0] if sheets else None)
-        else:
-            self.lbl_sheet.setVisible(False)
-            self.cb_sheets.setVisible(False)
-            dataset = TabularDataLoader.load_file(file_path)
+        try:
+            ext = os.path.splitext(file_path)[1].lower()
+            if ext in (".xlsx", ".xlsm"):
+                sheets = TabularDataLoader.get_sheet_names(file_path)
+                self.cb_sheets.blockSignals(True)
+                self.cb_sheets.clear()
+                self.cb_sheets.addItems(sheets)
+                self.cb_sheets.blockSignals(False)
+                self.lbl_sheet.setVisible(True)
+                self.cb_sheets.setVisible(True)
+                dataset = TabularDataLoader.load_excel(file_path, sheet_name=sheets[0] if sheets else None)
+            else:
+                self.lbl_sheet.setVisible(False)
+                self.cb_sheets.setVisible(False)
+                dataset = TabularDataLoader.load_file(file_path)
 
-        self.load_dataset(dataset, file_path=file_path)
+            self.load_dataset(dataset, file_path=file_path)
+        except Exception as exc:
+            log_suppressed(logger, f"Failed to load dataset file {file_path}", exc)
+            QMessageBox.critical(self, "Load Error", f"Failed to load dataset:\n{exc}")
 
     def _populate_grid(self, dataset: TabularDataset, row_indices: Optional[List[int]] = None):
         # Guard with both _is_populating and blockSignals so bulk cell insertion does
@@ -1486,7 +2214,7 @@ class DataStudioWidget(QWidget):
         except Exception as e:
             QMessageBox.critical(self, "Save Error", f"Failed to save dataset:\n{e}")
 
-    def _on_cell_selected(self, row: int, col: int):
+    def _on_cell_selected(self, row: int = -1, col: int = -1, *_args):
         if not self.dataset or col < 0 or col >= len(self.dataset.columns):
             return
         col_name = self.dataset.columns[col]
@@ -1568,12 +2296,12 @@ class DataStudioWidget(QWidget):
 
         svg = TableauPlotterEngine.render_svg(self.dataset, config)
         self._last_rendered_svg = svg
-        self.plot_preview.setHtml(self._wrap_plot_html(svg))
+        self.plot_preview.set_svg(svg, html_wrapper=self._wrap_plot_html(svg))
 
-    def _on_search_filter(self, query: str):
+    def _on_search_filter(self, query: str = "", *_args):
         if not self.dataset:
             return
-        q = query.strip().lower()
+        q = str(query or "").strip().lower()
         if not q:
             self._populate_grid(self.dataset)
             return
@@ -1590,10 +2318,14 @@ class DataStudioWidget(QWidget):
         filtered = TabularDataset(f"{self.dataset.name} (Filtered)", self.dataset.columns, filtered_rows)
         self._populate_grid(filtered, row_indices=matching_indices)
 
-    def _on_sheet_changed(self, sheet_name: str):
+    def _on_sheet_changed(self, sheet_name: str = "", *_args):
         if self.current_file_path and sheet_name:
-            ds = TabularDataLoader.load_excel(self.current_file_path, sheet_name=sheet_name)
-            self.load_dataset(ds, self.current_file_path)
+            try:
+                ds = TabularDataLoader.load_excel(self.current_file_path, sheet_name=sheet_name)
+                self.load_dataset(ds, self.current_file_path)
+            except Exception as exc:
+                log_suppressed(logger, f"Failed loading Excel sheet '{sheet_name}' from {self.current_file_path}", exc)
+                QMessageBox.critical(self, "Sheet Load Error", f"Failed to load sheet '{sheet_name}':\n{exc}")
 
     def _on_open_file_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -1625,11 +2357,15 @@ class DataStudioWidget(QWidget):
 
         # Determine target assets directory
         assets_dir = os.path.join(self.project_path or ".", "figures")
-        os.makedirs(assets_dir, exist_ok=True)
         filename = f"plot_{self.cb_chart_type.currentText().lower().replace(' ', '_')}.svg"
         full_path = os.path.join(assets_dir, filename)
-
-        TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
+        try:
+            os.makedirs(assets_dir, exist_ok=True)
+            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
+        except Exception as exc:
+            log_suppressed(logger, f"Failed saving plot SVG before editor insert to {full_path}", exc)
+            QMessageBox.critical(self, "Plot Export Error", f"Failed to save plot SVG:\n{exc}")
+            return
 
         caption = self.txt_title.text().strip() or "Visual Analytics Plot"
         label = f"fig:{filename.replace('.svg', '')}"
@@ -1637,15 +2373,24 @@ class DataStudioWidget(QWidget):
         md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{filename}", caption, label)
         latex_fig = TableauPlotterEngine.to_latex_figure(f"figures/{filename}", caption, label, prefer_pdf=True)
 
-        self.insert_markdown_requested.emit(md_fig)
-        self.insert_latex_requested.emit(latex_fig)
+        # Unified insert seam: when MainWindow binds insert_plot_requested, emit ONCE so active
+        # editor receives the right format without double-inserting or hijacking Markdown users to LaTeX.
+        if getattr(self, "_unified_insert_handler_bound", False):
+            self.insert_plot_requested.emit(md_fig, latex_fig)
+        else:
+            self.insert_markdown_requested.emit(md_fig)
+            self.insert_latex_requested.emit(latex_fig)
 
     def _on_save_svg_dialog(self):
         if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
             return
         file_path, _ = QFileDialog.getSaveFileName(self, "Save Plot as SVG", "plot.svg", "SVG Files (*.svg)")
         if file_path:
-            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, file_path)
+            try:
+                TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, file_path)
+            except Exception as exc:
+                log_suppressed(logger, f"Failed saving plot SVG to {file_path}", exc)
+                QMessageBox.critical(self, "SVG Export Error", f"Failed to save SVG:\n{exc}")
 
     def _on_save_png_600dpi_dialog(self):
         if not hasattr(self, '_last_rendered_svg') or not self._last_rendered_svg:
@@ -1671,11 +2416,16 @@ class DataStudioWidget(QWidget):
         filename = f"{asset_id}.svg"
 
         if self.project_path:
-            assets_dir = os.path.join(self.project_path, "figures")
-            os.makedirs(assets_dir, exist_ok=True)
-            full_path = os.path.join(assets_dir, filename)
-            TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
-            rel_path = f"figures/{filename}"
+            try:
+                assets_dir = os.path.join(self.project_path, "figures")
+                os.makedirs(assets_dir, exist_ok=True)
+                full_path = os.path.join(assets_dir, filename)
+                TableauPlotterEngine.save_plot_svg(self._last_rendered_svg, full_path)
+                rel_path = f"figures/{filename}"
+            except Exception as exc:
+                log_suppressed(logger, f"Failed saving pinned plot SVG to {self.project_path}", exc)
+                QMessageBox.critical(self, "Pin Plot Error", f"Failed to save plot file:\n{exc}")
+                return
         else:
             rel_path = f"figures/{filename}"
 
@@ -1694,8 +2444,8 @@ class DataStudioWidget(QWidget):
         if hasattr(self, "isVisible") and self.isVisible():
             try:
                 QMessageBox.information(self, "Asset Shelf", f"Pinned '{title}' to Figures & Tables Shelf!")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(logger, "Asset Shelf confirmation dialog failed", exc)
 
     def _on_pin_table_to_shelf(self):
         if not self.dataset:
@@ -1719,10 +2469,10 @@ class DataStudioWidget(QWidget):
         if hasattr(self, "isVisible") and self.isVisible():
             try:
                 QMessageBox.information(self, "Asset Shelf", f"Pinned '{name}' table to Figures & Tables Shelf!")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(logger, "Asset Shelf table confirmation dialog failed", exc)
 
-    def _on_math_preset_changed(self):
+    def _on_math_preset_changed(self, *_args):
         preset = self.cb_math_preset.currentText()
         cols = self.dataset.columns if self.dataset else ["Y", "X1", "X2"]
         num_cols = [c for c in cols if self.dataset and self.dataset.col_types.get(c) == "numeric"] or cols
@@ -1730,40 +2480,80 @@ class DataStudioWidget(QWidget):
         x_cols = num_cols[:-1] if len(num_cols) > 1 else num_cols
 
         if "R Linear Regression" in preset:
-            self.txt_math_input.setText(f"{y_col} ~ {' + '.join(x_cols[:3])}")
+            self.txt_math_input.setPlainText(f"{y_col} ~ {' + '.join(x_cols[:3])}")
         elif "Stata Robust OLS" in preset:
-            self.txt_math_input.setText(f"{y_col} ~ {' + '.join(x_cols[:3])}")
+            self.txt_math_input.setPlainText(f"{y_col} ~ {' + '.join(x_cols[:3])}")
         elif "Stata Summary Statistics" in preset:
-            self.txt_math_input.setText(y_col)
+            self.txt_math_input.setPlainText(y_col)
         elif "R Welch Two-Sample t-test" in preset:
-            self.txt_math_input.setText(f"x = {num_cols[0] if num_cols else 'X1'}\ny = {num_cols[1] if len(num_cols) > 1 else 'X2'}")
+            self.txt_math_input.setPlainText(f"x = {num_cols[0] if num_cols else 'X1'}\ny = {num_cols[1] if len(num_cols) > 1 else 'X2'}")
         elif "R One-Way ANOVA" in preset:
-            self.txt_math_input.setText(f"group = {cols[0]}\nmeasure = {y_col}")
+            self.txt_math_input.setPlainText(f"group = {cols[0]}\nmeasure = {y_col}")
+        elif "Biostats Mann-Whitney" in preset:
+            if self.dataset and len(num_cols) >= 2:
+                self.txt_math_input.setPlainText(
+                    f"# Mann-Whitney U non-parametric test (dataset column names or literal lists)\n"
+                    f"x = {num_cols[0]}\ny = {num_cols[1]}"
+                )
+            else:
+                self.txt_math_input.setPlainText(
+                    "# Mann-Whitney U non-parametric test\n"
+                    "x = [12.1, 14.3, 15.0, 13.8, 16.2]\n"
+                    "y = [18.5, 20.1, 19.4, 21.0, 22.3]"
+                )
+        elif "Biostats Kruskal-Wallis" in preset:
+            self.txt_math_input.setPlainText(
+                "# Kruskal-Wallis H test across 3+ independent groups\n"
+                "groups = [[10.2, 11.4, 12.1], [14.5, 15.8, 16.0], [19.1, 20.3, 21.5]]"
+            )
+        elif "Biostats Fisher Exact" in preset:
+            self.txt_math_input.setPlainText(
+                "# Fisher's Exact 2x2 table [[a, b], [c, d]] & Clopper-Pearson 95% CI\n"
+                "a = 12\nb = 3\nc = 2\nd = 15"
+            )
+        elif "Biostats Logistic Regression" in preset:
+            self.txt_math_input.setPlainText(
+                "# Binary Logistic Regression via Iteratively Reweighted Least Squares (IRLS)\n"
+                "X = [[1.0], [2.0], [3.0], [4.0], [5.0], [6.0]]\n"
+                "y = [0, 0, 0, 1, 1, 1]"
+            )
+        elif "Biostats Kaplan-Meier" in preset:
+            self.txt_math_input.setPlainText(
+                "# Kaplan-Meier survival curves & Log-Rank test (1 = event, 0 = censored)\n"
+                "t1 = [2, 4, 6, 8, 10]\ne1 = [1, 1, 0, 1, 1]\n"
+                "t2 = [5, 8, 12, 16, 20]\ne2 = [1, 0, 1, 0, 1]"
+            )
+        elif "Biostats ROC / PR" in preset:
+            self.txt_math_input.setPlainText(
+                "# ROC-AUC, PR-AUC, Brier Score & Expected Calibration Error (ECE)\n"
+                "y_true = [0, 0, 0, 1, 1, 1]\n"
+                "y_prob = [0.08, 0.22, 0.35, 0.71, 0.86, 0.94]"
+            )
         elif "Statistica Six Sigma Process Capability" in preset:
             vals = self.dataset.get_numeric_values(y_col) if self.dataset else [10]
             m = sum(vals) / len(vals) if vals else 10.0
-            self.txt_math_input.setText(f"variable = {y_col}\nUSL = {m + 3:.1f}\nLSL = {m - 3:.1f}")
+            self.txt_math_input.setPlainText(f"variable = {y_col}\nUSL = {m + 3:.1f}\nLSL = {m - 3:.1f}")
         elif "Statistica Shewhart X-bar & R" in preset:
-            self.txt_math_input.setText(f"variable = {y_col}\nsubgroup_size = 5")
+            self.txt_math_input.setPlainText(f"variable = {y_col}\nsubgroup_size = 5")
         elif "Statistica Principal Component Analysis" in preset:
-            self.txt_math_input.setText(f"variables = {', '.join(num_cols[:5])}")
+            self.txt_math_input.setPlainText(f"variables = {', '.join(num_cols[:5])}")
         elif "Excel Financial Analysis" in preset:
-            self.txt_math_input.setText("rate = 0.05 / 12\nnper = 360\npv = 250000\ncash_flows = [-250000, 15000, 20000, 30000, 45000, 60000]")
+            self.txt_math_input.setPlainText("rate = 0.05 / 12\nnper = 360\npv = 250000\ncash_flows = [-250000, 15000, 20000, 30000, 45000, 60000]")
         elif "Linear Programming Simplex" in preset:
-            self.txt_math_input.setText(
+            self.txt_math_input.setPlainText(
                 "# Minimize: c^T x  subject to: A_ub x <= b_ub, x >= 0\n"
                 "c = [-3.0, -2.0]\n"
                 "A_ub = [[1.0, 1.0], [2.0, 1.0]]\n"
                 "b_ub = [4.0, 5.0]"
             )
         elif "Matrix Equation Linear Solver" in preset:
-            self.txt_math_input.setText(
+            self.txt_math_input.setPlainText(
                 "# Solve A x = b\n"
                 "A = [[4.0, 7.0], [2.0, 6.0]]\n"
                 "b = [19.0, 14.0]"
             )
         elif "Custom Mathematical Script" in preset:
-            self.txt_math_input.setText(
+            self.txt_math_input.setPlainText(
                 "# Safe Literal / Arithmetic Calculator (arbitrary code execution disabled)\n"
                 "# Enter either a numeric arithmetic expression (e.g., (12.5 + 7.5) / 4)\n"
                 "# or JSON / key = literal parameters, or select a structured preset above.\n"
@@ -1780,12 +2570,12 @@ class DataStudioWidget(QWidget):
         # arithmetic (e.g. '0.05 / 12'), falling back to raw string — never eval/exec.
         try:
             return ast.literal_eval(s)
-        except (ValueError, SyntaxError):
-            pass
+        except (ValueError, SyntaxError) as exc:
+            log_suppressed(logger, "ast.literal_eval fell back to arithmetic parser", exc)
         try:
             return safe_eval_arithmetic(s)
-        except (ValueError, ZeroDivisionError, OverflowError, SyntaxError):
-            pass
+        except (ValueError, ZeroDivisionError, OverflowError, SyntaxError) as exc:
+            log_suppressed(logger, "safe_eval_arithmetic fell back to raw string", exc)
         return s
 
     @classmethod
@@ -2203,8 +2993,8 @@ class DataStudioWidget(QWidget):
         if hasattr(self, "isVisible") and self.isVisible():
             try:
                 QMessageBox.information(self, "Asset Shelf", f"Pinned '{preset}' statistical report to Figures & Tables Shelf!")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(logger, "Asset Shelf statistical report confirmation dialog failed", exc)
 
     def _on_insert_math_latex(self):
         if not self._last_math_report:
@@ -2397,6 +3187,7 @@ class DataStudioWidget(QWidget):
             self.cb_wb_sheets.setCurrentText(sheet.name)
             self.cb_wb_sheets.blockSignals(False)
         self._refresh_workbook_grid()
+        self._mark_dirty()
         return sheet
 
     def sync_dataset_to_workbook(self, sheet_name: Optional[str] = None) -> Optional[CalcSheet]:
@@ -2416,6 +3207,7 @@ class DataStudioWidget(QWidget):
                 else:
                     sheet.set_cell(ri, ci, val)
         self.recalculate_workbook()
+        self._mark_dirty()
         return sheet
 
     def recalculate_workbook(self) -> None:
@@ -2427,16 +3219,39 @@ class DataStudioWidget(QWidget):
         mat = sheet.to_matrix()
         nrows = max(len(mat), 1)
         ncols = max(sheet.max_col, 1)
+        self._is_populating_wb = True
         self.wb_grid.blockSignals(True)
-        self.wb_grid.clear()
-        self.wb_grid.setRowCount(nrows)
-        self.wb_grid.setColumnCount(ncols)
-        for r_i, row in enumerate(mat):
-            for c_i, val in enumerate(row):
-                self.wb_grid.setItem(r_i, c_i, QTableWidgetItem("" if val is None else str(val)))
-        self.wb_grid.blockSignals(False)
+        try:
+            self.wb_grid.clear()
+            self.wb_grid.setRowCount(nrows)
+            self.wb_grid.setColumnCount(ncols)
+            for r_i, row in enumerate(mat):
+                for c_i, val in enumerate(row):
+                    self.wb_grid.setItem(r_i, c_i, QTableWidgetItem("" if val is None else str(val)))
+        finally:
+            self.wb_grid.blockSignals(False)
+            self._is_populating_wb = False
 
-    def _on_wb_sheet_changed(self, name: str):
+    def _on_wb_cell_changed(self, item) -> None:
+        """Persists direct inline edits in the Multi-Sheet Workbook grid back into CalcSheet and recalculates DAG."""
+        if getattr(self, "_is_populating_wb", False) or getattr(self, "_is_restoring", False) or item is None:
+            return
+        row = item.row()
+        col = item.column()
+        if row < 0 or col < 0:
+            return
+        raw = item.text().strip()
+        sheet = self.workbook.get_sheet(self.workbook.active_sheet_name)
+        if raw.startswith("="):
+            sheet.set_cell(row, col, None, formula=raw)
+        elif raw == "":
+            sheet.set_cell(row, col, None, formula=None)
+        else:
+            sheet.set_cell(row, col, self._parse_safe_value(raw), formula=None)
+        self.recalculate_workbook()
+        self._mark_dirty()
+
+    def _on_wb_sheet_changed(self, name: str = "", *_args):
         if name and name in self.workbook.sheets:
             self.workbook.active_sheet_name = name
             self._refresh_workbook_grid()
@@ -2455,17 +3270,26 @@ class DataStudioWidget(QWidget):
             return
         ref, expr = parts[0].strip(), parts[1].strip()
         sheet = self.workbook.get_sheet(self.workbook.active_sheet_name)
-        if expr.startswith("="):
-            sheet.set_cell_by_ref(ref, None, formula=expr)
-        else:
-            sheet.set_cell_by_ref(ref, self._parse_safe_value(expr))
-        self.recalculate_workbook()
+        try:
+            if expr.startswith("="):
+                sheet.set_cell_by_ref(ref, None, formula=expr)
+            else:
+                sheet.set_cell_by_ref(ref, self._parse_safe_value(expr))
+            self.recalculate_workbook()
+            self._mark_dirty()
+        except Exception as exc:
+            log_suppressed(logger, f"Workbook formula bar edit failed for '{raw}'", exc)
+            QMessageBox.warning(self, "Formula Error", str(exc))
 
     def _on_wb_export_ods(self):
         path, _ = QFileDialog.getSaveFileName(self, "Export Workbook (.ods)", "workbook.ods", "OpenDocument Spreadsheet (*.ods)")
         if path:
-            self.workbook.export_ods(path)
-            QMessageBox.information(self, "Exported", f"Workbook exported to:\n{path}")
+            try:
+                self.workbook.export_ods(path)
+                QMessageBox.information(self, "Exported", f"Workbook exported to:\n{path}")
+            except Exception as exc:
+                log_suppressed(logger, f"Failed exporting workbook ODS to {path}", exc)
+                QMessageBox.critical(self, "Export Error", f"Failed to export workbook:\n{exc}")
 
     # ==========================================================================
     # Tab 5: Interactive ReactiveDashboard Integration
@@ -2508,7 +3332,7 @@ class DataStudioWidget(QWidget):
         self.dashboard = dash
         html_out = dash.render_html_dashboard()
         if hasattr(self, "dashboard_preview"):
-            self.dashboard_preview.setHtml(html_out)
+            self.dashboard_preview.set_dashboard_html(html_out, self._render_dashboard_fallback_html(dash))
         return html_out
 
     def set_dashboard_slice(self, value: str) -> Optional[str]:
@@ -2517,14 +3341,14 @@ class DataStudioWidget(QWidget):
         self.dashboard.set_slice_value(self.dashboard.slices[0].name, value)
         html_out = self.dashboard.render_html_dashboard()
         if hasattr(self, "dashboard_preview"):
-            self.dashboard_preview.setHtml(html_out)
+            self.dashboard_preview.set_dashboard_html(html_out, self._render_dashboard_fallback_html(self.dashboard))
         return html_out
 
-    def _on_dashboard_slice_col_changed(self, col_name: str):
+    def _on_dashboard_slice_col_changed(self, col_name: str = "", *_args):
         if self.dataset and col_name in self.dataset.columns:
             self.build_dashboard(slice_col=col_name)
 
-    def _on_dashboard_slice_val_changed(self, val: str):
+    def _on_dashboard_slice_val_changed(self, val: str = "", *_args):
         if self.dashboard and val:
             self.set_dashboard_slice(val)
 
@@ -2535,8 +3359,12 @@ class DataStudioWidget(QWidget):
             return
         path, _ = QFileDialog.getSaveFileName(self, "Export Offline Dashboard", "dashboard.html", "HTML Files (*.html)")
         if path:
-            atomic_write(path, self.dashboard.render_html_dashboard())
-            QMessageBox.information(self, "Exported", f"Offline dashboard saved to:\n{path}")
+            try:
+                atomic_write(path, self.dashboard.render_html_dashboard())
+                QMessageBox.information(self, "Exported", f"Offline dashboard saved to:\n{path}")
+            except Exception as exc:
+                log_suppressed(logger, f"Failed exporting dashboard HTML to {path}", exc)
+                QMessageBox.critical(self, "Export Error", f"Failed to export dashboard:\n{exc}")
 
     # ==========================================================================
     # Tab 6: KNIME DAG Pipeline Integration
@@ -2549,6 +3377,7 @@ class DataStudioWidget(QWidget):
         }
         self._knime_steps.append(step)
         self._render_knime_status()
+        self._mark_dirty()
         return step
 
     def clear_knime_pipeline(self) -> None:
@@ -2557,6 +3386,7 @@ class DataStudioWidget(QWidget):
         self.knime_pipeline = KnimePipeline("Data Studio DAG")
         if hasattr(self, "txt_knime_output"):
             self.txt_knime_output.setPlainText("KNIME DAG cleared.")
+        self._mark_dirty()
 
     def _render_knime_status(self) -> None:
         lines = ["=== KNIME DAG Pipeline Steps ==="]
@@ -2625,6 +3455,90 @@ class DataStudioWidget(QWidget):
     # ==========================================================================
     # Tab 7: Opt-In Local Python / Rscript Runner (Auto-Pins to Asset Shelf!)
     # ==========================================================================
+    def _finalize_script_result(self, res: Dict[str, Any]) -> Dict[str, Any]:
+        pinned_assets = list(res.get("pinned_assets") or [])
+        for asset in pinned_assets:
+            self.pin_to_shelf_requested.emit(asset)
+
+        rc = res.get("returncode", -1)
+        stdout = res.get("stdout", "")
+        stderr = res.get("stderr", "")
+        out_text = f"=== Exit Code: {rc} ===\n{stdout}"
+        if stderr.strip():
+            out_text += f"\n--- stderr ---\n{stderr}"
+        if pinned_assets:
+            out_text += f"\n--- Auto-Pinned to Asset Shelf ({len(pinned_assets)}) ---\n" + "\n".join(
+                f"  • {a.title} ({a.file_path})" for a in pinned_assets
+            )
+        if hasattr(self, "txt_script_output"):
+            self.txt_script_output.setPlainText(out_text)
+        if hasattr(self, "btn_run_script"):
+            self.btn_run_script.setEnabled(True)
+        if hasattr(self, "btn_cancel_script"):
+            self.btn_cancel_script.setEnabled(False)
+
+        self._last_script_result = res
+        self.script_finished.emit(res)
+        return res
+
+    def _cleanup_script_worker(self, worker: Any) -> None:
+        """Removes a completed script worker only after QThread::isRunning() is False to prevent SIGABRT."""
+        if worker is None:
+            return
+        try:
+            if hasattr(worker, "isRunning") and worker.isRunning() and hasattr(worker, "wait"):
+                worker.wait(500)
+            if hasattr(worker, "isRunning") and worker.isRunning():
+                return
+        except Exception as exc:
+            log_suppressed(logger, "DataStudio script worker cleanup wait warning", exc)
+            return
+        if worker is self._script_worker:
+            self._script_worker = None
+        if worker in self._retired_script_workers:
+            self._retired_script_workers.remove(worker)
+
+    def _on_script_worker_finished(self, res: Dict[str, Any], worker: Any = None) -> None:
+        if worker is not None and worker is self._script_worker:
+            # Retain worker in _retired_script_workers until Qt's native QThread.finished completes
+            if worker not in self._retired_script_workers:
+                self._retired_script_workers.append(worker)
+            self._script_worker = None
+            self._cleanup_script_worker(worker)
+        if isinstance(res, dict):
+            self._finalize_script_result(res)
+
+    def cancel_local_script(self) -> bool:
+        """Cancels any active background local script QThread worker cleanly."""
+        worker = getattr(self, "_script_worker", None)
+        if worker is not None and hasattr(worker, "isRunning") and worker.isRunning():
+            worker.cancel()
+            if hasattr(self, "btn_cancel_script"):
+                self.btn_cancel_script.setEnabled(False)
+            if hasattr(self, "txt_script_output"):
+                self.txt_script_output.setPlainText("Cancelling running script...")
+            return True
+        return False
+
+    def shutdown(self, timeout_ms: int = 2000) -> None:
+        """Gracefully cancels and waits on any running local script QThread workers."""
+        workers = []
+        if getattr(self, "_script_worker", None) is not None:
+            workers.append(self._script_worker)
+        workers.extend(list(getattr(self, "_retired_script_workers", [])))
+        for w in workers:
+            if w is None:
+                continue
+            try:
+                if hasattr(w, "cancel"):
+                    w.cancel()
+                if hasattr(w, "isRunning") and w.isRunning() and hasattr(w, "wait"):
+                    w.wait(int(timeout_ms))
+            except Exception as exc:
+                log_suppressed(logger, "DataStudio script worker shutdown wait warning", exc)
+        self._script_worker = None
+        self._retired_script_workers.clear()
+
     def run_local_script(
         self,
         code: Optional[str] = None,
@@ -2632,11 +3546,14 @@ class DataStudioWidget(QWidget):
         *,
         allow_execute: Optional[bool] = None,
         timeout: int = 15,
+        blocking: bool = True,
     ) -> Dict[str, Any]:
         """
         Opt-in isolated subprocess runner for local Python or Rscript analytics.
         Strictly blocked unless ``allow_execute=True`` or ``chk_allow_script_exec`` is checked.
-        Zero ``eval()`` or ``exec()``. Auto-pins any generated PNG/SVG figures to the Asset Shelf!
+        Zero ``eval()`` or ``exec()``. Uses air-gapped proxy env and self-cleaning TemporaryDirectory.
+        GUI clicks pass ``blocking=False`` to run on a cancellable QThread off the main GUI thread;
+        headless mode or ``blocking=True`` executes synchronously and returns the completed result dict.
         """
         permitted = self._safe_check_state("chk_allow_script_exec", False) if allow_execute is None else bool(allow_execute)
         script_src = code if code is not None else self.txt_script_editor.toPlainText()
@@ -2647,109 +3564,50 @@ class DataStudioWidget(QWidget):
             msg = "Execution blocked: local script execution is disabled by default (check Opt-In box or pass allow_execute=True)."
             if hasattr(self, "txt_script_output"):
                 self.txt_script_output.setPlainText(msg)
-            res = {"executed": False, "blocked": True, "stdout": "", "stderr": msg, "pinned_assets": []}
+            res = {"executed": False, "blocked": True, "cancelled": False, "stdout": "", "stderr": msg, "pinned_assets": []}
             self._last_script_result = res
             return res
 
-        # Isolate each run in a fresh temp directory and force headless Matplotlib
-        # ('Agg') with a private config dir to prevent GUI crashes or cache lock races.
-        run_dir = tempfile.mkdtemp(prefix="mw_ds_runner_")
-        if self.dataset is not None:
-            TabularDataLoader.save_csv(self.dataset, os.path.join(run_dir, "dataset.csv"))
+        # Snapshot dataset so background thread never races live GUI edits
+        ds_snapshot = TabularDataset.from_dict(self.dataset.to_dict()) if self.dataset is not None else None
 
-        mpl_dir = os.path.join(run_dir, ".mplconfig")
-        os.makedirs(mpl_dir, exist_ok=True)
-        env = os.environ.copy()
-        env["MPLBACKEND"] = "Agg"
-        env["MPLCONFIGDIR"] = mpl_dir
-        env["PYTHONIOENCODING"] = "utf-8"
+        if not blocking and PYQT_AVAILABLE:
+            # Retire any prior running worker without dropping its Python ref before finished
+            prev = self._script_worker
+            if prev is not None and hasattr(prev, "isRunning") and prev.isRunning():
+                prev.cancel()
+                if prev not in self._retired_script_workers:
+                    self._retired_script_workers.append(prev)
+                prev.finished.connect(lambda w=prev: self._cleanup_script_worker(w))
 
-        if is_r:
-            rscript_bin = shutil.which("Rscript")
-            if not rscript_bin:
-                err = "Rscript binary not found on PATH."
-                if hasattr(self, "txt_script_output"):
-                    self.txt_script_output.setPlainText(err)
-                return {"executed": False, "blocked": False, "returncode": -1, "stdout": "", "stderr": err, "pinned_assets": []}
-            script_path = os.path.join(run_dir, "analysis.R")
-            atomic_write(script_path, script_src + "\n")
-            cmd = [rscript_bin, "--vanilla", script_path]
-        else:
-            script_path = os.path.join(run_dir, "analysis.py")
-            atomic_write(script_path, script_src + "\n")
-            cmd = [sys.executable, script_path]
-
-        try:
-            proc = subprocess.run(cmd, cwd=run_dir, env=env, capture_output=True, text=True, timeout=max(1, int(timeout)))
-            rc, stdout, stderr = proc.returncode, proc.stdout or "", proc.stderr or ""
-        except subprocess.TimeoutExpired:
-            rc, stdout, stderr = -1, "", f"Script timed out after {timeout}s."
-
-        # Auto-pin generated PNG/SVG figures to Asset Shelf
-        from .asset_shelf import ShelfAsset
-
-        pinned_assets: List[ShelfAsset] = []
-        for fname in sorted(os.listdir(run_dir)):
-            low = fname.lower()
-            if not (low.endswith(".svg") or low.endswith(".png")):
-                continue
-            fpath = os.path.join(run_dir, fname)
-            if not os.path.isfile(fpath):
-                continue
-            asset_id = f"script_{os.path.splitext(fname)[0]}_{uuid.uuid4().hex[:6]}"
-            asset_type = "figure_svg" if low.endswith(".svg") else "figure_png"
-            content = ""
-            if asset_type == "figure_svg":
-                try:
-                    with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
-                        content = fh.read()
-                except OSError:
-                    content = ""
-
-            dest_rel = f"figures/{fname}"
-            if self.project_path:
-                fig_dir = os.path.join(self.project_path, "figures")
-                os.makedirs(fig_dir, exist_ok=True)
-                dest_full = os.path.join(fig_dir, f"{asset_id}{os.path.splitext(fname)[1]}")
-                shutil.copy2(fpath, dest_full)
-                dest_rel = f"figures/{os.path.basename(dest_full)}"
-            else:
-                dest_rel = fpath
-
-            asset = ShelfAsset(
-                id=asset_id,
-                title=f"Script Output: {fname}",
-                caption=f"Generated by local {'R' if is_r else 'Python'} runner ({fname})",
-                label=f"fig:{os.path.splitext(fname)[0]}",
-                asset_type=asset_type,
-                file_path=dest_rel,
-                content=content,
-                created_at=time.time(),
+            worker = _LocalScriptWorker(
+                script_src,
+                is_r=is_r,
+                dataset=ds_snapshot,
+                project_path=self.project_path,
+                timeout=timeout,
+                parent=self,
             )
-            pinned_assets.append(asset)
-            self.pin_to_shelf_requested.emit(asset)
+            self._script_worker = worker
+            worker.finished_result.connect(lambda res, w=worker: self._on_script_worker_finished(res, w))
+            worker.finished.connect(lambda w=worker: self._cleanup_script_worker(w))
+            if hasattr(self, "btn_run_script"):
+                self.btn_run_script.setEnabled(False)
+            if hasattr(self, "btn_cancel_script"):
+                self.btn_cancel_script.setEnabled(True)
+            if hasattr(self, "txt_script_output"):
+                self.txt_script_output.setPlainText("Running local script in isolated background thread...")
+            worker.start()
+            return {"executed": False, "running": True, "blocked": False, "cancelled": False, "pinned_assets": []}
 
-        out_text = f"=== Exit Code: {rc} ===\n{stdout}"
-        if stderr.strip():
-            out_text += f"\n--- stderr ---\n{stderr}"
-        if pinned_assets:
-            out_text += f"\n--- Auto-Pinned to Asset Shelf ({len(pinned_assets)}) ---\n" + "\n".join(
-                f"  • {a.title} ({a.file_path})" for a in pinned_assets
-            )
-        if hasattr(self, "txt_script_output"):
-            self.txt_script_output.setPlainText(out_text)
-
-        res = {
-            "executed": True,
-            "blocked": False,
-            "returncode": rc,
-            "stdout": stdout,
-            "stderr": stderr,
-            "run_dir": run_dir,
-            "pinned_assets": pinned_assets,
-        }
-        self._last_script_result = res
-        return res
+        res = _execute_local_script_core(
+            script_src,
+            is_r=is_r,
+            dataset=ds_snapshot,
+            project_path=self.project_path,
+            timeout=timeout,
+        )
+        return self._finalize_script_result(res)
 
     def _on_run_local_script_clicked(self):
-        self.run_local_script()
+        self.run_local_script(blocking=not PYQT_AVAILABLE)

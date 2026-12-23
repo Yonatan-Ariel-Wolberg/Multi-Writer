@@ -21,9 +21,12 @@ Key Invariants & Design Notes:
       re-import an image already residing inside ``<project>/figures/``.
     - Headless ``_Dummy`` Qt shims allow unit tests and CLI tooling to exercise
       shelf state and signal emission without a live display server.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()` and escapes LaTeX caption specials (`_`, `%`, `&`, `#`).
 """
 
 import os
+import re
 import json
 import time
 import uuid
@@ -31,6 +34,8 @@ import html
 from typing import List, Dict, Optional, Any
 from dataclasses import dataclass, asdict
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -135,6 +140,17 @@ else:
         return _Signal()
 
 
+_logger = get_logger("data_studio.asset_shelf")
+
+
+def _escape_latex_caption(text: str) -> str:
+    """Escapes TeX special characters (_, %, &, #) in figure/table captions without double-escaping."""
+    s = str(text or "")
+    for ch in ("&", "%", "#", "_"):
+        s = re.sub(rf"(?<!\\){re.escape(ch)}", lambda _m, c=ch: "\\" + c, s)
+    return s
+
+
 @dataclass
 class ShelfAsset:
     id: str
@@ -181,7 +197,8 @@ class ShelfAssetManager:
             with open(file_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 return [ShelfAsset.from_dict(item) for item in data]
-        except Exception:
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed to load asset shelf registry from {file_path}", exc)
             return []
 
     @classmethod
@@ -204,8 +221,8 @@ class ShelfAssetManager:
             if os.path.exists(tmp_path):
                 try:
                     os.remove(tmp_path)
-                except OSError:
-                    pass
+                except OSError as cleanup_exc:
+                    log_suppressed(_logger, f"Failed to clean up temp shelf file {tmp_path}", cleanup_exc)
             raise
 
 
@@ -225,6 +242,7 @@ class FigureTableAssetShelfDock(QDockWidget):
         self.project_path: Optional[str] = None
         self.assets: List[ShelfAsset] = []
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
 
         self._init_ui()
 
@@ -245,7 +263,7 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         btn_add_ext = QPushButton("➕ Import Image...")
         btn_add_ext.setToolTip("Import an external image or figure file into project shelf")
-        btn_add_ext.clicked.connect(self._on_import_external_figure)
+        btn_add_ext.clicked.connect(lambda _checked=False: self._on_import_external_figure())
         top_bar.addWidget(btn_add_ext)
 
         main_layout.addLayout(top_bar)
@@ -274,30 +292,35 @@ class FigureTableAssetShelfDock(QDockWidget):
         main_layout.addWidget(self.lbl_count)
 
         self.setWidget(container)
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies cohesive Dark, Light, or Book Sepia styling to the shelf tray and rebuilds cards."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies cohesive Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
         if self._theme_mode == "sepia":
-            self.scroll.setStyleSheet(
-                "QScrollArea { border: 1px solid #d4c6ab; background-color: #f5eedf; border-radius: 6px; }"
-            )
-            self.cards_container.setStyleSheet("background-color: #f5eedf;")
-            self.lbl_count.setStyleSheet("color: #7c6d5a; font-size: 11px;")
+            tray_bg = t["surface"]
         elif self._is_dark_theme:
-            self.scroll.setStyleSheet(
-                "QScrollArea { border: 1px solid #334155; background-color: #0f172a; border-radius: 6px; }"
-            )
-            self.cards_container.setStyleSheet("background-color: #0f172a;")
-            self.lbl_count.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            tray_bg = "#0f172a"
         else:
-            self.scroll.setStyleSheet(
-                "QScrollArea { border: 1px solid #cbd5e1; background-color: #f8fafc; border-radius: 6px; }"
-            )
-            self.cards_container.setStyleSheet("background-color: #f8fafc;")
-            self.lbl_count.setStyleSheet("color: #64748b; font-size: 11px;")
+            tray_bg = "#f8fafc"
+
+        self.setStyleSheet(
+            f"FigureTableAssetShelfDock, QDockWidget {{ background-color: {t['surface']}; color: {t['text']}; }}"
+        )
+        self.scroll.setStyleSheet(
+            f"QScrollArea {{ border: 1px solid {t['border']}; background-color: {tray_bg}; border-radius: 6px; }}"
+        )
+        self.cards_container.setStyleSheet(f"background-color: {tray_bg};")
+        self.lbl_count.setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        input_css = (
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
+        )
+        self.txt_search.setStyleSheet(input_css)
+        self.cb_filter.setStyleSheet(input_css)
         self._refresh_cards()
 
     def load_project(self, project: Any):
@@ -332,7 +355,7 @@ class FigureTableAssetShelfDock(QDockWidget):
             ShelfAssetManager.save_assets(self.project_path, self.assets)
         self._refresh_cards()
 
-    def _refresh_cards(self):
+    def _refresh_cards(self, *_args):
         """Re-renders asset cards in the shelf scroll container."""
         # Clear existing cards via deleteLater() so Qt destroys widgets safely
         # after the current event-loop tick instead of leaving dangling C++ pointers.
@@ -360,14 +383,15 @@ class FigureTableAssetShelfDock(QDockWidget):
         self.lbl_count.setText(f"{len(filtered)} asset{'s' if len(filtered) != 1 else ''} in shelf.")
 
         is_dark = getattr(self, "_is_dark_theme", True)
+        theme_mode = normalize_theme_mode(mode=getattr(self, "_theme_mode", None), dark=is_dark)
+        t = get_theme_tokens(dark=is_dark, mode=theme_mode)
         if not filtered:
             empty_lbl = QLabel(
                 "<i>No figures or tables pinned yet.<br>"
                 "Click <b>'📌 Pin to Shelf'</b> in Data Studio or import an image above.</i>"
             )
-            empty_color = "#94a3b8" if is_dark else "#64748b"
             empty_lbl.setStyleSheet(
-                f"color: {empty_color}; background: transparent; padding: 20px 10px; text-align: center;"
+                f"color: {t['text_muted']}; background: transparent; padding: 20px 10px; text-align: center;"
             )
             self.cards_layout.addWidget(empty_lbl)
             return
@@ -377,46 +401,39 @@ class FigureTableAssetShelfDock(QDockWidget):
             self.cards_layout.addWidget(card)
 
     def _create_asset_card(self, asset: ShelfAsset) -> QWidget:
-        """Constructs an individual interactive card for a saved asset."""
+        """Constructs an individual interactive card for a saved asset using active theme tokens."""
         is_dark = getattr(self, "_is_dark_theme", True)
+        theme_mode = normalize_theme_mode(mode=getattr(self, "_theme_mode", None), dark=is_dark)
+        t = get_theme_tokens(dark=is_dark, mode=theme_mode)
         card = QFrame()
         card.setFrameShape(QFrame.Shape.StyledPanel)
-        if is_dark:
-            card.setStyleSheet("""
-                QFrame {
-                    background-color: #1e293b;
-                    border: 1px solid #334155;
-                    border-radius: 6px;
-                    padding: 6px;
-                }
-                QFrame:hover {
-                    border: 1px solid #6366f1;
-                }
-            """)
-            badge_style = "background-color: #1e1b4b; color: #a5b4fc; padding: 2px 6px; border-radius: 4px; font-size: 10px;"
-            title_style = "color: #f8fafc; font-size: 12px; background: transparent;"
-            del_style = "color: #94a3b8; font-weight: bold; border: none; background: transparent; font-size: 14px;"
-            caption_color = "#cbd5e1"
-            ref_color = "#a5b4fc"
-            latex_btn_style = "background-color: #334155; color: #f8fafc; border: 1px solid #475569; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;"
-        else:
-            card.setStyleSheet("""
-                QFrame {
-                    background-color: #ffffff;
-                    border: 1px solid #e2e8f0;
-                    border-radius: 6px;
-                    padding: 6px;
-                }
-                QFrame:hover {
-                    border: 1px solid #3b82f6;
-                }
-            """)
-            badge_style = "background-color: #eff6ff; color: #2563eb; padding: 2px 6px; border-radius: 4px; font-size: 10px;"
-            title_style = "color: #0f172a; font-size: 12px; background: transparent;"
-            del_style = "color: #64748b; font-weight: bold; border: none; background: transparent; font-size: 14px;"
-            caption_color = "#475569"
-            ref_color = "#6d28d9"
-            latex_btn_style = "background-color: #1e293b; color: #ffffff; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;"
+        card.setStyleSheet(f"""
+            QFrame {{
+                background-color: {t['card_bg']};
+                border: 1px solid {t['card_border']};
+                border-radius: 6px;
+                padding: 6px;
+            }}
+            QFrame:hover {{
+                border: 1px solid {t['accent']};
+            }}
+        """)
+        badge_style = (
+            f"background-color: {t['accent_subtle']}; color: {t['accent']}; "
+            "padding: 2px 6px; border-radius: 4px; font-size: 10px;"
+        )
+        title_style = f"color: {t['text']}; font-size: 12px; background: transparent;"
+        del_style = f"color: {t['text_muted']}; font-weight: bold; border: none; background: transparent; font-size: 14px;"
+        caption_color = t["text_muted"]
+        ref_color = t["accent"]
+        latex_btn_style = (
+            f"background-color: {t['surface_alt']}; color: {t['text']}; border: 1px solid {t['border']}; "
+            "padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;"
+        )
+        accent_btn_style = (
+            f"background-color: {t['accent']}; color: #ffffff; border: 1px solid {t['accent_pressed']}; "
+            "padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;"
+        )
 
         layout = QVBoxLayout(card)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -469,14 +486,14 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         btn_md = QPushButton("📋 MD")
         btn_md.setToolTip("Insert figure or table into Markdown editor")
-        btn_md.setStyleSheet("background: #0284c7; color: white; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;")
-        btn_md.clicked.connect(lambda _, a=asset: self._insert_to_markdown(a))
+        btn_md.setStyleSheet(accent_btn_style)
+        btn_md.clicked.connect(lambda _checked=False, a=asset: self._insert_to_markdown(a))
         btn_box.addWidget(btn_md)
 
         btn_docx = QPushButton("📝 Word")
         btn_docx.setToolTip("Insert figure or table into Word (.docx) document")
-        btn_docx.setStyleSheet("background: #2563eb; color: white; padding: 3px 6px; border-radius: 3px; font-size: 10px; font-weight: bold;")
-        btn_docx.clicked.connect(lambda _, a=asset: self._insert_to_docx(a))
+        btn_docx.setStyleSheet(accent_btn_style)
+        btn_docx.clicked.connect(lambda _checked=False, a=asset: self._insert_to_docx(a))
         btn_box.addWidget(btn_docx)
 
         layout.addLayout(btn_box)
@@ -484,9 +501,10 @@ class FigureTableAssetShelfDock(QDockWidget):
 
     # Insertion Code Generators
     def _insert_to_latex(self, asset: ShelfAsset):
+        safe_caption = _escape_latex_caption(asset.caption or asset.title)
         if asset.asset_type.startswith("table"):
             code = asset.content if asset.content.startswith("\\begin{table") else (
-                f"\\begin{{table}}[htbp]\n  \\centering\n  \\caption{{{asset.caption or asset.title}}}\n  \\label{{{asset.label or 'tab:data'}}}\n"
+                f"\\begin{{table}}[htbp]\n  \\centering\n  \\caption{{{safe_caption}}}\n  \\label{{{asset.label or 'tab:data'}}}\n"
                 f"  {asset.content}\n\\end{{table}}"
             )
         else:
@@ -495,7 +513,7 @@ class FigureTableAssetShelfDock(QDockWidget):
                 f"\\begin{{figure}}[htbp]\n"
                 f"  \\centering\n"
                 f"  \\includegraphics[width=0.85\\linewidth]{{{rel_path}}}\n"
-                f"  \\caption{{{asset.caption or asset.title}}}\n"
+                f"  \\caption{{{safe_caption}}}\n"
                 f"  \\label{{{asset.label or 'fig:' + asset.id}}}\n"
                 f"\\end{{figure}}\n"
             )
@@ -536,28 +554,32 @@ class FigureTableAssetShelfDock(QDockWidget):
 
         import shutil
         fname = os.path.basename(file_path)
-        dest_dir = os.path.join(self.project_path, "figures")
-        os.makedirs(dest_dir, exist_ok=True)
-        dest_path = os.path.join(dest_dir, fname)
-        # Guard both lexical path equality and SameFileError: symlinks or
-        # case-insensitive filesystems can alias two paths to the same inode,
-        # where copyfile would otherwise raise or risk truncating the source.
         try:
-            if os.path.abspath(file_path) != os.path.abspath(dest_path):
-                shutil.copyfile(file_path, dest_path)
-        except shutil.SameFileError:
-            pass
+            dest_dir = os.path.join(self.project_path, "figures")
+            os.makedirs(dest_dir, exist_ok=True)
+            dest_path = os.path.join(dest_dir, fname)
+            # Guard both lexical path equality and SameFileError: symlinks or
+            # case-insensitive filesystems can alias two paths to the same inode,
+            # where copyfile would otherwise raise or risk truncating the source.
+            try:
+                if os.path.abspath(file_path) != os.path.abspath(dest_path):
+                    shutil.copyfile(file_path, dest_path)
+            except shutil.SameFileError as exc:
+                log_suppressed(_logger, f"Imported figure already resides at destination {dest_path}", exc)
 
-        base_name = os.path.splitext(fname)[0]
-        new_asset = ShelfAsset(
-            id=str(uuid.uuid4())[:8],
-            title=base_name.replace("_", " ").title(),
-            caption=f"Imported graphic: {fname}",
-            label=f"fig:{base_name.lower().replace(' ', '_')}",
-            asset_type="image" if not fname.endswith(".svg") else "figure_svg",
-            file_path=f"figures/{fname}",
-            content="",
-            created_at=time.time()
-        )
-        self.add_asset(new_asset)
-        QMessageBox.information(self, "Asset Shelf", f"Added '{fname}' to project shelf!")
+            base_name = os.path.splitext(fname)[0]
+            new_asset = ShelfAsset(
+                id=str(uuid.uuid4())[:8],
+                title=base_name.replace("_", " ").title(),
+                caption=f"Imported graphic: {fname}",
+                label=f"fig:{base_name.lower().replace(' ', '_')}",
+                asset_type="image" if not fname.endswith(".svg") else "figure_svg",
+                file_path=f"figures/{fname}",
+                content="",
+                created_at=time.time()
+            )
+            self.add_asset(new_asset)
+            QMessageBox.information(self, "Asset Shelf", f"Added '{fname}' to project shelf!")
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed to import external figure {file_path}", exc)
+            QMessageBox.critical(self, "Import Error", f"Failed to import figure '{fname}':\n{exc}")

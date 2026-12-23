@@ -570,6 +570,10 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self.editor_tab.text_changed.connect(self._on_editor_text_changed)
         self.editor_tab.request_citation_picker.connect(self.show_citation_picker)
         self.editor_tab.send_to_latex.connect(self._transfer_to_latex)
+        if hasattr(self.editor_tab, "comment_added"):
+            self.editor_tab.comment_added.connect(self._on_editor_comment_added)
+        if hasattr(self.editor_tab, "request_add_comment"):
+            self.editor_tab.request_add_comment.connect(self._on_editor_request_add_comment)
         self.tabs.addTab(self.editor_tab, "Markdown")
 
         self.latex_editor_tab = OverleafLaTeXEditor()
@@ -582,6 +586,10 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self.docx_tab.import_to_binder_requested.connect(self._import_docx_to_binder)
         if hasattr(self.docx_tab, "document_edited"):
             self.docx_tab.document_edited.connect(self._on_docx_document_edited)
+        if hasattr(self.docx_tab, "send_to_latex"):
+            self.docx_tab.send_to_latex.connect(self._on_docx_send_to_latex)
+        if hasattr(self.docx_tab, "send_to_markdown"):
+            self.docx_tab.send_to_markdown.connect(self._on_docx_send_to_markdown)
         self.tabs.addTab(self.docx_tab, "Word (DOCX)")
 
         if ScriveningsEditor is not None:
@@ -596,11 +604,15 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self.corkboard = CorkboardView()
         self.corkboard.open_document_requested.connect(self._open_document_by_id)
         self.corkboard.synopsis_changed.connect(self._on_corkboard_synopsis_changed)
+        if hasattr(self.corkboard, "order_changed"):
+            self.corkboard.order_changed.connect(self._on_planning_order_changed)
         self.tabs.addTab(self.corkboard, "Corkboard")
 
         self.outliner = OutlinerView()
         self.outliner.open_document_requested.connect(self._open_document_by_id)
         self.outliner.item_changed.connect(self._on_outliner_item_changed)
+        if hasattr(self.outliner, "order_changed"):
+            self.outliner.order_changed.connect(self._on_planning_order_changed)
         self.tabs.addTab(self.outliner, "Outliner")
 
         self.plottr_tab = PlottrTimelineTab()
@@ -608,14 +620,20 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             self.plottr_tab.open_binder_item_requested.connect(self._open_document_by_id)
         if hasattr(self.plottr_tab, "create_linked_scene_requested"):
             self.plottr_tab.create_linked_scene_requested.connect(self._on_plottr_create_linked_scene)
+        if hasattr(self.plottr_tab, "binder_changed"):
+            self.plottr_tab.binder_changed.connect(self._on_external_binder_changed)
         self.tabs.addTab(self.plottr_tab, "Timeline")
 
         self.chars_tab = CharacterDossierTab()
+        if hasattr(self.chars_tab, "binder_changed"):
+            self.chars_tab.binder_changed.connect(self._on_external_binder_changed)
         self.tabs.addTab(self.chars_tab, "Characters")
 
         # Cite Workspace Tab
         self.ref_tab = ReferenceLibraryTab(self.ref_manager)
         self.ref_tab.insert_citation_to_editor.connect(self._insert_citation_text)
+        if hasattr(self.ref_tab, "insert_note_to_research"):
+            self.ref_tab.insert_note_to_research.connect(self._on_insert_note_to_research)
         self.tabs.addTab(self.ref_tab, "References")
 
         # Data Workspace Tab
@@ -624,6 +642,9 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self.data_studio_tab.insert_latex_requested.connect(self._insert_data_to_latex_editor)
         if hasattr(self.data_studio_tab, "insert_docx_requested"):
             self.data_studio_tab.insert_docx_requested.connect(self._insert_data_to_docx_editor)
+        if hasattr(self.data_studio_tab, "insert_plot_requested"):
+            self.data_studio_tab._unified_insert_handler_bound = True
+            self.data_studio_tab.insert_plot_requested.connect(self._insert_plot_to_active_editor)
         if hasattr(self.data_studio_tab, "data_modified"):
             self.data_studio_tab.data_modified.connect(self._mark_modified)
         self.tabs.addTab(self.data_studio_tab, "Data Studio")
@@ -685,9 +706,12 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             )
         self.inspector.document_modified.connect(self._on_snapshot_restored)
         self.inspector.compare_snapshot_requested.connect(self._compare_snapshot_with_current)
+        if hasattr(self.inspector, "bookmark_activated"):
+            self.inspector.bookmark_activated.connect(self._on_inspector_bookmark_activated)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector)
 
         self.context_dock = LocalContextDock(self)
+        self.local_context_dock = self.context_dock
         if hasattr(self.context_dock, "entity_clicked"):
             self.context_dock.entity_clicked.connect(self._on_context_entity_clicked)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.context_dock)
@@ -958,6 +982,8 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self.binder.folder_selected.connect(self._on_binder_folder_selected)
         if hasattr(self.binder, "project_changed"):
             self.binder.project_changed.connect(self._on_binder_structure_changed)
+        if hasattr(self.binder, "collection_changed"):
+            self.binder.collection_changed.connect(self._on_binder_collection_signal)
 
         self.btn_binder_add_doc.clicked.connect(lambda: self.binder.prompt_add_document())
         self.btn_binder_add_folder.clicked.connect(lambda: self.binder.prompt_add_folder())
@@ -1570,6 +1596,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             ref_manager=self.ref_manager,
             initial_mode=mode,
             dark=self.is_dark_theme,
+            theme_mode=self.theme_mode,
             parent=self,
         )
         if exec_dialog:
@@ -1584,7 +1611,9 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
     def show_chronology_dialog(self, *, exec_dialog: bool = True) -> Optional[ChronologyTimelineDialog]:
         if not self.project:
             return None
-        dlg = ChronologyTimelineDialog(self.project, dark=self.is_dark_theme, parent=self)
+        dlg = ChronologyTimelineDialog(
+            self.project, dark=self.is_dark_theme, mode=self.theme_mode, parent=self
+        )
         if exec_dialog:
             dlg.exec()
         return dlg
@@ -1599,7 +1628,9 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         if not self.project:
             return None
         self._flush_pending_doc_write()
-        dlg = WordFrequencyDialog(self.project, dark=self.is_dark_theme, parent=self)
+        dlg = WordFrequencyDialog(
+            self.project, dark=self.is_dark_theme, mode=self.theme_mode, parent=self
+        )
         if exec_dialog:
             dlg.exec()
         return dlg
@@ -1623,10 +1654,16 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             doc_id=target_doc,
             dark=self.is_dark_theme,
             default_author=self.get_active_author(),
+            mode=self.theme_mode,
             parent=self,
         )
+        self._open_v130_dialogs.append(dlg)
         if exec_dialog:
-            dlg.exec()
+            try:
+                dlg.exec()
+            finally:
+                if dlg in self._open_v130_dialogs:
+                    self._open_v130_dialogs.remove(dlg)
         return dlg
 
     def run_readability_lint(
@@ -1647,7 +1684,9 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         exec_dialog: bool = True,
     ) -> Optional[ReadabilityLinterDialog]:
         target_text = self._get_active_document_text() if text is None else str(text)
-        dlg = ReadabilityLinterDialog(self.project, text=target_text, dark=self.is_dark_theme, parent=self)
+        dlg = ReadabilityLinterDialog(
+            self.project, text=target_text, dark=self.is_dark_theme, mode=self.theme_mode, parent=self
+        )
         if exec_dialog:
             dlg.exec()
         return dlg
@@ -1729,6 +1768,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             writing_days_per_week=self.writing_days_per_week,
             on_updated=self._on_deadline_updated,
             dark=self.is_dark_theme,
+            mode=self.theme_mode,
             parent=self,
         )
         if exec_dialog:
@@ -1809,6 +1849,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         if self.inspector_visible and hasattr(self, "inspector") and self.inspector is not None:
             if hasattr(self.inspector, "load_item"):
                 self.inspector.load_item(self.project, self.active_doc_id)
+        self._refresh_diff_sources()
         return snap_id
 
     def _build_doc_breadcrumb_segments(self) -> List[str]:
@@ -1898,6 +1939,10 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_compile.setShortcut(QKeySequence("Ctrl+Shift+E"))
         act_compile.triggered.connect(self.show_compile_dialog)
         menu_file.addAction(act_compile)
+
+        act_verified_backup = QAction("Export Verified Portable Backup (.mwbackup.zip)...", self)
+        act_verified_backup.triggered.connect(lambda _c=False: self.export_verified_project_backup())
+        menu_file.addAction(act_verified_backup)
 
         menu_file.addSeparator()
 
@@ -2177,7 +2222,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             act_col.triggered.connect(lambda _c=False, r=col_rule: self.select_binder_collection(r))
             menu_collections.addAction(act_col)
 
-        # --- &Review Menu (v1.3.0 Editorial & Readability Suite) ---
+        # --- &Review Menu (v1.3.0 + Wave 5 Editorial & Readability Suite) ---
         menu_review = mb.addMenu("&Review")
 
         act_rev_comments = QAction("Margin Comments & Track Changes...", self)
@@ -2196,42 +2241,18 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_rev_grammar.triggered.connect(self._check_grammar)
         menu_review.addAction(act_rev_grammar)
 
-        # --- &Tools Menu ---
+        menu_review.addSeparator()
+
+        act_rev_terminology = QAction("Terminology Audit (Acronyms, Spelling & Labels)...", self)
+        act_rev_terminology.triggered.connect(lambda _c=False: self.show_terminology_audit())
+        menu_review.addAction(act_rev_terminology)
+
+        # --- &Tools Menu (Deduplicated — Plan & Review items stay in their dedicated menus) ---
         menu_tools = mb.addMenu("&Tools")
-
-        act_grammar = QAction("Offline Grammar Check", self)
-        act_grammar.triggered.connect(self._check_grammar)
-        menu_tools.addAction(act_grammar)
-
-        act_readability = QAction("Hemingway / Vale Readability & Style Linter...", self)
-        act_readability.triggered.connect(lambda: self.show_readability_linter_dialog())
-        menu_tools.addAction(act_readability)
-
-        act_word_freq = QAction("Manuskript Word-Frequency Heatmap...", self)
-        act_word_freq.triggered.connect(lambda: self.show_word_frequency_dialog())
-        menu_tools.addAction(act_word_freq)
-
-        act_comments = QAction("Margin Comments & Track Changes...", self)
-        act_comments.triggered.connect(lambda: self.show_review_comments_dialog())
-        menu_tools.addAction(act_comments)
-
-        act_kg = QAction("Knowledge Graph & Visual Canvas...", self)
-        act_kg.triggered.connect(lambda: self.show_knowledge_graph_dialog(mode="graph"))
-        menu_tools.addAction(act_kg)
-
-        act_chrono = QAction("Aeon Chronology Timeline & Paradox Checker...", self)
-        act_chrono.triggered.connect(lambda: self.show_chronology_dialog())
-        menu_tools.addAction(act_chrono)
-
-        menu_tools.addSeparator()
 
         act_ai_review = QAction("Offline AI Manuscript Review...", self)
         act_ai_review.triggered.connect(self._request_ai_review)
         menu_tools.addAction(act_ai_review)
-
-        act_snowflake = QAction("Snowflake Structuring Wizard...", self)
-        act_snowflake.triggered.connect(self.show_snowflake_wizard)
-        menu_tools.addAction(act_snowflake)
 
         menu_tools.addSeparator()
 
@@ -2246,6 +2267,16 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_deadline = QAction("Deadline Word-Goal Scheduler...", self)
         act_deadline.triggered.connect(lambda: self.show_deadline_scheduler_dialog())
         menu_tools.addAction(act_deadline)
+
+        menu_tools.addSeparator()
+
+        act_health_check = QAction("Project Health Check...", self)
+        act_health_check.triggered.connect(lambda _c=False: self.show_project_health_check())
+        menu_tools.addAction(act_health_check)
+
+        act_diag_log = QAction("Diagnostic Log...", self)
+        act_diag_log.triggered.connect(lambda _c=False: self.show_diagnostic_log())
+        menu_tools.addAction(act_diag_log)
 
     def _rebuild_recent_projects_menu(self) -> None:
         menu = getattr(self, "recent_projects_menu", None)
@@ -2383,7 +2414,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             return None
         self._flush_pending_doc_write()
         dlg = ProjectSearchDialog(self.project, self)
-        dlg.apply_theme(self.is_dark_theme)
+        self._apply_dialog_theme(dlg)
         dlg.jump_to_item.connect(self._jump_to_search_hit)
         dlg.project_modified.connect(self._on_project_search_replaced)
         dlg.exec()
@@ -2427,20 +2458,26 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self._refresh_scrivenings()
         self.update_session_goal_chip()
 
-    def show_compile_dialog(self) -> Optional[CompileDialog]:
+    def show_compile_dialog(self, *, exec_dialog: bool = True) -> Optional[CompileDialog]:
         """Launch multi-format Compile & Dual-Engine Parity Export dialog."""
         if not self.project:
             return None
-        self._flush_pending_doc_write()
-        if self.active_doc_id:
-            self.project.save_text(
+        self._flush_all_dirty_editors()
+        if self.active_doc_id and self.active_doc_id in self.project.items:
+            self._save_project_text(
                 self.active_doc_id,
                 self._get_active_document_text(self.active_doc_id),
-                author=self.get_active_author(),
             )
-        dlg = CompileDialog(self.project, ref_manager=self.ref_manager, parent=self)
-        dlg.apply_theme(self.is_dark_theme)
-        dlg.exec()
+        dlg = CompileDialog(
+            self.project,
+            ref_manager=self.ref_manager,
+            dark=self.is_dark_theme,
+            mode=self.theme_mode,
+            parent=self,
+        )
+        dlg.apply_theme(self.is_dark_theme, mode=self.theme_mode)
+        if exec_dialog:
+            dlg.exec()
         return dlg
 
     def set_typewriter_mode(self, enabled: bool, persist: bool = True) -> None:
@@ -2472,12 +2509,19 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self._update_breadcrumb()
         self._refresh_assistant_project_index()
 
-    def show_snowflake_wizard(self) -> Optional[SnowflakeWizardDialog]:
+    def show_snowflake_wizard(self, *, exec_dialog: bool = True) -> Optional[SnowflakeWizardDialog]:
         """Launch the Snowflake Structuring Wizard modal dialog."""
         if not self.project:
             return None
-        dlg = SnowflakeWizardDialog(self.project, on_synced=self.apply_snowflake_wizard, parent=self)
-        dlg.exec()
+        dlg = SnowflakeWizardDialog(
+            self.project,
+            on_synced=self.apply_snowflake_wizard,
+            dark=self.is_dark_theme,
+            mode=self.theme_mode,
+            parent=self,
+        )
+        if exec_dialog:
+            dlg.exec()
         return dlg
 
     def set_session_word_goal(self, goal: int) -> None:
@@ -2721,6 +2765,8 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
 
         self.ref_manager = ReferenceManager(self.project.references_file)
         self.ref_tab.manager = self.ref_manager
+        if hasattr(self.ref_tab, "set_project"):
+            self.ref_tab.set_project(self.project)
         if hasattr(self.ref_tab, "_refresh_table"):
             self.ref_tab._refresh_table()
         self.editor_tab.set_references({})
@@ -2799,6 +2845,8 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self.ref_manager = ReferenceManager(self.project.references_file)
         self.ref_manager.load()
         self.ref_tab.manager = self.ref_manager
+        if hasattr(self.ref_tab, "set_project"):
+            self.ref_tab.set_project(self.project)
         if hasattr(self.ref_tab, "_refresh_table"):
             self.ref_tab._refresh_table()
         self.plottr_tab.set_project(self.project)
@@ -2868,20 +2916,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
     def save_project(self, show_dialog: bool = False):
         if not self.project:
             return
-        scriv = getattr(self, "scrivenings_tab", None)
-        scriv_modified_ids: List[str] = []
-        if scriv is not None and self._is_flag_true(scriv, "_is_dirty"):
-            scriv_modified_ids = self._save_dirty_scrivenings(scriv)
-        self._flush_pending_split_doc_write()
-        self._flush_pending_doc_write()
-
-        # Persist dirty Character/World dossier form cleanly if edited
-        chars_tab = getattr(self, "chars_tab", None)
-        if self._is_flag_true(chars_tab, "_dirty_form") and hasattr(chars_tab, "_save_sheet"):
-            try:
-                chars_tab._save_sheet(show_popup=False, reload_list=False)
-            except TypeError:
-                chars_tab._save_sheet()
+        scriv_modified_ids = self._flush_all_dirty_editors()
 
         if (
             self.active_doc_id
@@ -3074,6 +3109,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
 
     def show_citation_picker(self):
         diag = CitationPickerDialog(self.ref_manager, self)
+        self._apply_dialog_theme(diag)
         diag.citation_selected.connect(self._insert_citation_text)
         diag.exec()
 
@@ -3356,6 +3392,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
                 author=self.get_active_author(),
             )
             self.inspector.load_item(self.project, self.active_doc_id)
+            self._refresh_diff_sources()
 
     def _check_grammar(self):
         text = self._get_active_document_text()
@@ -3531,21 +3568,26 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
     def _export_overleaf_zip(self):
         if not self.project:
             return
+        self._flush_all_dirty_editors()
         path, _ = QFileDialog.getSaveFileName(
             self, "Export Overleaf Project Package", f"{self.project.title}_overleaf.zip", "ZIP Archives (*.zip)"
         )
         if path:
-            is_latex = (
-                self.tabs.currentWidget() == self.latex_editor_tab
-                or self._get_doc_editor_mode(self.active_doc_id) == "latex"
-            )
-            text = self.latex_editor_tab.get_text() if is_latex else self.editor_tab.get_text()
-            ManuscriptExporter.export_overleaf_package(
-                text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager
-            )
-            QMessageBox.information(
-                self, "Overleaf Package Exported", f"Ready-to-upload Overleaf package created at:\n{path}"
-            )
+            try:
+                is_latex = (
+                    self.tabs.currentWidget() == self.latex_editor_tab
+                    or self._get_doc_editor_mode(self.active_doc_id) == "latex"
+                )
+                text = self.latex_editor_tab.get_text() if is_latex else self.editor_tab.get_text()
+                ManuscriptExporter.export_overleaf_package(
+                    text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager
+                )
+                QMessageBox.information(
+                    self, "Overleaf Package Exported", f"Ready-to-upload Overleaf package created at:\n{path}"
+                )
+            except Exception as exc:
+                log_suppressed(_logger, f"Overleaf ZIP export failed for '{path}'", exc)
+                QMessageBox.critical(self, "Export Failed", f"Could not export Overleaf package:\n{exc}")
 
     def _compile_latex_source_to_docx(self, latex_text: str, output_docx: str) -> str:
         """Compiles LaTeX source to native OpenXML .docx via the unified dual_engine facade."""
@@ -3599,76 +3641,94 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
     def _export_docx(self):
         if not self.project:
             return
+        self._flush_all_dirty_editors()
         path, _ = QFileDialog.getSaveFileName(
             self, "Export Word Document", f"{self.project.title}.docx", "Word Documents (*.docx)"
         )
         if path:
-            is_latex = (
-                self.tabs.currentWidget() == self.latex_editor_tab
-                or self._get_doc_editor_mode(self.active_doc_id) == "latex"
-            )
-            if is_latex:
-                latex_text = self.latex_editor_tab.get_text()
-                try:
-                    saved_path = self._compile_latex_source_to_docx(latex_text, path)
-                except Exception:
-                    md_fallback = ManuscriptExporter.import_latex(latex_text).get("content", "")
-                    saved_path = ManuscriptExporter.export_docx(
-                        md_fallback, path, title=self.project.title, author=self.project.author
-                    )
-            else:
-                text = self.editor_tab.get_text()
-                saved_path = ManuscriptExporter.export_docx(
-                    text, path, title=self.project.title, author=self.project.author
+            try:
+                is_latex = (
+                    self.tabs.currentWidget() == self.latex_editor_tab
+                    or self._get_doc_editor_mode(self.active_doc_id) == "latex"
                 )
-            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{saved_path}")
+                degraded_msg = ""
+                if is_latex:
+                    latex_text = self.latex_editor_tab.get_text()
+                    try:
+                        saved_path = self._compile_latex_source_to_docx(latex_text, path)
+                    except Exception as exc:
+                        log_suppressed(_logger, "LaTeX->DOCX dual_engine export failed; using fallback", exc)
+                        degraded_msg = f"\n\n⚠ Warning: Full LaTeX->DOCX compiler failed ({exc}); used fallback Markdown->DOCX conversion."
+                        md_fallback = ManuscriptExporter.import_latex(latex_text).get("content", "")
+                        saved_path = ManuscriptExporter.export_docx(
+                            md_fallback, path, title=self.project.title, author=self.project.author
+                        )
+                else:
+                    text = self.editor_tab.get_text()
+                    saved_path = ManuscriptExporter.export_docx(
+                        text, path, title=self.project.title, author=self.project.author
+                    )
+                QMessageBox.information(self, "Exported", f"Successfully exported to:\n{saved_path}{degraded_msg}")
+            except Exception as exc:
+                log_suppressed(_logger, f"Word DOCX export failed for '{path}'", exc)
+                QMessageBox.critical(self, "Export Failed", f"Could not export Word document:\n{exc}")
 
     def _export_latex(self):
         if not self.project:
             return
+        self._flush_all_dirty_editors()
         path, _ = QFileDialog.getSaveFileName(
             self, "Export Overleaf LaTeX Document", f"{self.project.title}.tex", "LaTeX Files (*.tex)"
         )
         if path:
-            is_latex = (
-                self.tabs.currentWidget() == self.latex_editor_tab
-                or self._get_doc_editor_mode(self.active_doc_id) == "latex"
-            )
-            if is_latex:
-                text = self.latex_editor_tab.get_text()
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(text)
-                if self.ref_manager and self.ref_manager.references:
-                    target_bib = os.path.join(os.path.dirname(path), "references.bib")
-                    try:
-                        self.ref_manager.export_bibtex(target_bib)
-                    except Exception as exc:
-                        log_suppressed(_logger, f"Failed writing companion BibTeX to {target_bib}", exc)
-            else:
-                text = self.editor_tab.get_text()
-                ManuscriptExporter.export_latex(
-                    text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager
+            try:
+                is_latex = (
+                    self.tabs.currentWidget() == self.latex_editor_tab
+                    or self._get_doc_editor_mode(self.active_doc_id) == "latex"
                 )
-            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+                if is_latex:
+                    text = self.latex_editor_tab.get_text()
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(text)
+                    if self.ref_manager and self.ref_manager.references:
+                        target_bib = os.path.join(os.path.dirname(path), "references.bib")
+                        try:
+                            self.ref_manager.export_bibtex(target_bib)
+                        except Exception as exc:
+                            log_suppressed(_logger, f"Failed writing companion BibTeX to {target_bib}", exc)
+                else:
+                    text = self.editor_tab.get_text()
+                    ManuscriptExporter.export_latex(
+                        text, path, title=self.project.title, author=self.project.author, ref_manager=self.ref_manager
+                    )
+                QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+            except Exception as exc:
+                log_suppressed(_logger, f"LaTeX export failed for '{path}'", exc)
+                QMessageBox.critical(self, "Export Failed", f"Could not export LaTeX document:\n{exc}")
 
     def _export_markdown(self):
         if not self.project:
             return
+        self._flush_all_dirty_editors()
         path, _ = QFileDialog.getSaveFileName(
             self, "Export Markdown Document", f"{self.project.title}.md", "Markdown (*.md)"
         )
         if path:
-            is_latex = (
-                self.tabs.currentWidget() == self.latex_editor_tab
-                or self._get_doc_editor_mode(self.active_doc_id) == "latex"
-            )
-            text = (
-                ManuscriptExporter.import_latex(self.latex_editor_tab.get_text())["content"]
-                if is_latex
-                else self.editor_tab.get_text()
-            )
-            ManuscriptExporter.export_markdown(text, path)
-            QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+            try:
+                is_latex = (
+                    self.tabs.currentWidget() == self.latex_editor_tab
+                    or self._get_doc_editor_mode(self.active_doc_id) == "latex"
+                )
+                text = (
+                    ManuscriptExporter.import_latex(self.latex_editor_tab.get_text())["content"]
+                    if is_latex
+                    else self.editor_tab.get_text()
+                )
+                ManuscriptExporter.export_markdown(text, path)
+                QMessageBox.information(self, "Exported", f"Successfully exported to:\n{path}")
+            except Exception as exc:
+                log_suppressed(_logger, f"Markdown export failed for '{path}'", exc)
+                QMessageBox.critical(self, "Export Failed", f"Could not export Markdown document:\n{exc}")
 
     # ------------------------------------------------------------------
     # Focus Mode & Full Theme Propagation
@@ -4133,9 +4193,25 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             if hasattr(self.project, "release_lock"):
                 self.project.release_lock()
         self._save_preferences()
-        if hasattr(self, "assistant_dock") and hasattr(self.assistant_dock, "shutdown_runtime"):
-            self.assistant_dock.shutdown_runtime()
-        super().closeEvent(event)
+        if ds_tab is not None and hasattr(ds_tab, "shutdown"):
+            ds_tab.shutdown()
+        seen_ctx_docks = set()
+        for ctx_attr in ("local_context_dock", "context_dock"):
+            ctx_dock = getattr(self, ctx_attr, None)
+            if ctx_dock is not None and id(ctx_dock) not in seen_ctx_docks and hasattr(ctx_dock, "shutdown"):
+                seen_ctx_docks.add(id(ctx_dock))
+                ctx_dock.shutdown()
+        if hasattr(self, "assistant_dock") and self.assistant_dock is not None:
+            if hasattr(self.assistant_dock, "shutdown"):
+                self.assistant_dock.shutdown()
+            elif hasattr(self.assistant_dock, "shutdown_runtime"):
+                self.assistant_dock.shutdown_runtime()
+        if not PYQT_AVAILABLE or (
+            QtGui is not None
+            and hasattr(QtGui, "QCloseEvent")
+            and isinstance(event, QtGui.QCloseEvent)
+        ):
+            super().closeEvent(event)
         if hasattr(event, "accept"):
             event.accept()
 

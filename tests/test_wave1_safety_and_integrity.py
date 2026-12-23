@@ -21,9 +21,14 @@ Verifies every Wave 1 P0 blocker remediation:
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 from multi_writer.core.project import (
     ExternalEditConflictError,
@@ -34,6 +39,7 @@ from multi_writer.core.security import AirGapBlockedError, StrictAirGapPolicy
 from multi_writer.export.exporter import ManuscriptExporter
 from multi_writer.references.manager import _http_get_text, fetch_identifier_metadata
 from multi_writer.ui import main_window as main_window_mod
+from tests.qt_test_helpers import cleanup_mainwindow, ensure_qapplication
 
 
 class _InMemorySettings:
@@ -99,6 +105,11 @@ def score(tp, fp):
 
 
 class TestWave1LosslessSyncAndUndoSafety(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_complex_academic_latex_roundtrip_preserves_all_17_invariants(self):
         parsed = ManuscriptExporter.import_latex(COMPLEX_ACADEMIC_LATEX)
         md = parsed["content"]
@@ -192,16 +203,7 @@ class TestWave1LosslessSyncAndUndoSafety(unittest.TestCase):
                 self.assertIn(r"\parencites[see][p.~12]{smith2024}{jones2025}", tex_after)
                 self.assertNotIn("| ExomeDepth |", tex_after)
             finally:
-                for t_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer", "auto_version_timer"):
-                    tmr = getattr(app, t_attr, None)
-                    if tmr is not None and hasattr(tmr, "stop"):
-                        tmr.stop()
-                if app.project is not None:
-                    app.project._dirty = False
-                    app.project.release_lock()
-                if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-                    app.close()
-                    app.deleteLater()
+                cleanup_mainwindow(app)
 
     def test_markdown_with_inline_equation_is_not_misclassified_as_full_latex(self):
         md_with_eq = "# Methods\n\n\\begin{equation}\nE = mc^2\n\\end{equation}\n"

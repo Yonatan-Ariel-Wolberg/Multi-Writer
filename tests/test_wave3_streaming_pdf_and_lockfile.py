@@ -20,12 +20,17 @@ import json
 import os
 import pathlib
 import stat
+import sys
 import tempfile
 import threading
 import unittest
 from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
 
 
 class _FakeStreamResponse:
@@ -50,6 +55,11 @@ class _FakeStreamResponse:
 
 class TestWave3OfflineAIStreamingAndRAG(unittest.TestCase):
     """Tests NDJSON/SSE token streaming, cooperative mid-stream cancellation, and BM25 RAG sources."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_ollama_ndjson_streaming_emits_tokens_and_respects_cancel_event(self):
         from multi_writer.ai.offline_ai import LocalAIConfig, OfflineAIEngine
@@ -140,14 +150,17 @@ class TestWave3OfflineAIStreamingAndRAG(unittest.TestCase):
 
             # Verify AntigravityDock streaming buffer & Stop control work cleanly
             dock = AntigravityDock()
-            dock._stream_header = "**🟢 Streaming**\n\n"
-            dock._on_stream_token("Hello ")
-            dock._on_stream_token("world.")
-            self.assertIn("Hello world.", dock.chat_display.toPlainText())
-            dock._on_stop_ai_clicked()
-            self.assertIn("Generation stopped by author", dock.chat_display.toPlainText())
-            self.assertFalse(dock.btn_stop_ai.isEnabled())
-            proj.release_lock()
+            try:
+                dock._stream_header = "**🟢 Streaming**\n\n"
+                dock._on_stream_token("Hello ")
+                dock._on_stream_token("world.")
+                self.assertIn("Hello world.", dock.chat_display.toPlainText())
+                dock._on_stop_ai_clicked()
+                self.assertIn("Generation stopped by author", dock.chat_display.toPlainText())
+                self.assertFalse(dock.btn_stop_ai.isEnabled())
+            finally:
+                cleanup_widget(dock)
+                proj.release_lock()
 
 
 class TestWave3BundledTectonicAndTypst(unittest.TestCase):

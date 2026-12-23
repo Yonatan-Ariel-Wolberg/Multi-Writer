@@ -27,29 +27,26 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from unittest.mock import patch
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
 
 _QT_APP = None
 
 
 def _ensure_qt_app():
-    """Initialize and retain a singleton offscreen QApplication when PyQt6 is installed."""
+    """Initialize and retain a singleton offscreen QApplication via qt_compat (PySide6/PyQt6 safe)."""
     global _QT_APP
-    try:
-        from PyQt6.QtWidgets import QApplication
-    except ImportError:
-        return None
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    _QT_APP = app
-    return app
+    _QT_APP = ensure_qapplication()
+    return _QT_APP
 
 
 class TestDataStudioSecurityAndMath(unittest.TestCase):
@@ -75,9 +72,12 @@ class TestDataStudioSecurityAndMath(unittest.TestCase):
         from multi_writer.data_studio.data_viewer_widget import DataStudioWidget
 
         widget = DataStudioWidget()
-        self.assertIsNotNone(widget)
-        # Ensure filtered-row index tracking exists
-        self.assertTrue(hasattr(widget, "_filtered_row_indices"))
+        try:
+            self.assertIsNotNone(widget)
+            # Ensure filtered-row index tracking exists
+            self.assertTrue(hasattr(widget, "_filtered_row_indices"))
+        finally:
+            cleanup_widget(widget)
 
     def test_dataset_safe_formula_blocks_exponentiation_dos_and_fixes_bool_xlsx(self):
         from multi_writer.data_studio.dataset import TabularDataset, TabularDataLoader
@@ -239,13 +239,12 @@ class TestDataStudioSecurityAndMath(unittest.TestCase):
         self.assertAlmostEqual(two_tail_p, 0.05, places=4)
 
         # Verify against scipy.stats when available
-        try:
+        import importlib.util
+        if importlib.util.find_spec("scipy") is not None:
             from scipy import stats as sp_stats
             self.assertAlmostEqual(StatDistributions.pt(2.5706, df=5), float(sp_stats.t.cdf(2.5706, 5)), places=5)
             self.assertAlmostEqual(StatDistributions.pf(161.45, 1, 1), float(sp_stats.f.cdf(161.45, 1, 1)), places=5)
             self.assertAlmostEqual(StatDistributions.pchisq(10.8276, 1), float(sp_stats.chi2.cdf(10.8276, 1)), places=5)
-        except ImportError:
-            pass
 
         # Paired t-test alignment with None values: true aligned pairs are (10,10), (30,30), (40,40) -> diff=0
         t_res = RLibrary.t_test([10.0, None, 30.0, 40.0], [10.0, 100.0, 30.0, 40.0], paired=True)
@@ -259,7 +258,7 @@ class TestDataStudioSecurityAndMath(unittest.TestCase):
         self.assertLess(lm_res.f_p_value, 1e-4)
 
         # 3x3 PCA eigenvalue accuracy vs numpy.linalg.eigvalsh
-        try:
+        if importlib.util.find_spec("numpy") is not None:
             import numpy as np
             X = [
                 [1.0, 2.1, 3.0],
@@ -275,8 +274,6 @@ class TestDataStudioSecurityAndMath(unittest.TestCase):
             got_eigs = sorted(pca_res["eigenvalues"], reverse=True)
             for g, e in zip(got_eigs, exact_eigs):
                 self.assertAlmostEqual(g, float(e), places=4)
-        except ImportError:
-            pass
 
     def test_knime_pipeline_csv_linreg_joiner_missing_values(self):
         from multi_writer.data_studio.knime_pipeline import (

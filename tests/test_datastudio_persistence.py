@@ -25,44 +25,30 @@ from multi_writer.data_studio.data_viewer_widget import (
     PYQT_AVAILABLE,
 )
 from multi_writer.ui import main_window as main_window_mod
+from tests.qt_test_helpers import (
+    FakeCloseEvent,
+    cleanup_mainwindow,
+    ensure_qapplication,
+    make_close_event,
+)
 
 
 _QT_APP = None
 
 
 def _ensure_qt_app_if_available():
-    """Initialize and retain a singleton offscreen QApplication when PyQt6 is installed."""
+    """Initialize and retain a singleton offscreen QApplication via qt_compat (PySide6/PyQt6 safe)."""
     global _QT_APP
-    if main_window_mod.PYQT_AVAILABLE:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        app = main_window_mod.QApplication.instance()
-        if app is None:
-            app = main_window_mod.QApplication([])
-        _QT_APP = app
-        return app
-    return None
+    _QT_APP = ensure_qapplication()
+    return _QT_APP
 
 
-class _FakeCloseEvent:
-    def __init__(self):
-        self._accepted = True
-
-    def accept(self):
-        self._accepted = True
-
-    def ignore(self):
-        self._accepted = False
-
-    def isAccepted(self):
-        return self._accepted
+_FakeCloseEvent = FakeCloseEvent
 
 
 def _make_close_event():
-    """Return a real QCloseEvent when PyQt6 is installed so QMainWindow.closeEvent accepts it."""
-    if main_window_mod.PYQT_AVAILABLE:
-        from PyQt6.QtGui import QCloseEvent
-        return QCloseEvent()
-    return _FakeCloseEvent()
+    """Return a real QtGui.QCloseEvent when Qt is installed (PySide6 or PyQt6), else FakeCloseEvent."""
+    return make_close_event()
 
 
 class TestTabularDatasetSerializationAndAtomicExports(unittest.TestCase):
@@ -533,50 +519,52 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
                  mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
                  mock.patch.object(main_window_mod.QMessageBox, "information") as info_mock:
                 app = main_window_mod.MultiWriterApp(project_path=proj_dir)
+                try:
+                    # Reset dirty flags cleanly
+                    app.project._dirty = False
+                    app.data_studio_tab._is_dirty = False
 
-                # Reset dirty flags cleanly
-                app.project._dirty = False
-                app.data_studio_tab._is_dirty = False
+                    # Loading dataset into DataStudioWidget emits data_modified -> marks project dirty
+                    app.data_studio_tab.load_dataset(
+                        TabularDataset("MainWinDS", ["A", "B"], [["x", 10], ["y", 20]])
+                    )
+                    self.assertTrue(app.data_studio_tab._is_dirty)
+                    self.assertTrue(app.project._dirty)
 
-                # Loading dataset into DataStudioWidget emits data_modified -> marks project dirty
-                app.data_studio_tab.load_dataset(
-                    TabularDataset("MainWinDS", ["A", "B"], [["x", 10], ["y", 20]])
-                )
-                self.assertTrue(app.data_studio_tab._is_dirty)
-                self.assertTrue(app.project._dirty)
+                    # closeEvent when ONLY data_studio_tab._is_dirty is True must still prompt!
+                    app.project._dirty = False
+                    ev_cancel = _make_close_event()
+                    with mock.patch.object(
+                        main_window_mod.QMessageBox,
+                        "question",
+                        return_value=main_window_mod.QMessageBox.StandardButton.Cancel,
+                    ) as q_mock:
+                        app.closeEvent(ev_cancel)
+                    q_mock.assert_called_once()
+                    self.assertFalse(ev_cancel.isAccepted())
 
-                # closeEvent when ONLY data_studio_tab._is_dirty is True must still prompt!
-                app.project._dirty = False
-                ev_cancel = _make_close_event()
-                with mock.patch.object(
-                    main_window_mod.QMessageBox,
-                    "question",
-                    return_value=main_window_mod.QMessageBox.StandardButton.Cancel,
-                ) as q_mock:
-                    app.closeEvent(ev_cancel)
-                q_mock.assert_called_once()
-                self.assertFalse(ev_cancel.isAccepted())
+                    # closeEvent choosing Save triggers save_project() and persists workspace.json
+                    ev_save = _make_close_event()
+                    with mock.patch.object(
+                        main_window_mod.QMessageBox,
+                        "question",
+                        return_value=main_window_mod.QMessageBox.StandardButton.Save,
+                    ):
+                        app.closeEvent(ev_save)
 
-                # closeEvent choosing Save triggers save_project() and persists workspace.json
-                ev_save = _make_close_event()
-                with mock.patch.object(
-                    main_window_mod.QMessageBox,
-                    "question",
-                    return_value=main_window_mod.QMessageBox.StandardButton.Save,
-                ):
-                    app.closeEvent(ev_save)
-
-                self.assertTrue(ev_save.isAccepted())
-                self.assertFalse(app.data_studio_tab._is_dirty)
-                self.assertTrue(os.path.isfile(os.path.join(proj_dir, "data_studio", "workspace.json")))
-                self.assertTrue(os.path.isfile(os.path.join(proj_dir, "data_studio", "active_dataset.csv")))
-                # Verify non-blocking save confirmation (zero modal popup) mentioning datasets
-                info_mock.assert_not_called()
-                saved_msg = (
-                    getattr(app, "last_save_message", "")
-                    or (app.status_lbl.text() if hasattr(app, "status_lbl") else "")
-                )
-                self.assertIn("datasets", saved_msg.lower())
+                    self.assertTrue(ev_save.isAccepted())
+                    self.assertFalse(app.data_studio_tab._is_dirty)
+                    self.assertTrue(os.path.isfile(os.path.join(proj_dir, "data_studio", "workspace.json")))
+                    self.assertTrue(os.path.isfile(os.path.join(proj_dir, "data_studio", "active_dataset.csv")))
+                    # Verify non-blocking save confirmation (zero modal popup) mentioning datasets
+                    info_mock.assert_not_called()
+                    saved_msg = (
+                        getattr(app, "last_save_message", "")
+                        or (app.status_lbl.text() if hasattr(app, "status_lbl") else "")
+                    )
+                    self.assertIn("datasets", saved_msg.lower())
+                finally:
+                    cleanup_mainwindow(app)
 
 
 class TestVersionBumpParity(unittest.TestCase):

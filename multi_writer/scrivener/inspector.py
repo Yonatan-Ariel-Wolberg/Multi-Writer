@@ -93,6 +93,7 @@ else:
             self._checked = False
             self._items = []
             self._current_row = -1
+            self._stylesheet = ""
             self.textChanged = _DummySignal()
             self.currentTextChanged = _DummySignal()
             self.valueChanged = _DummySignal()
@@ -111,6 +112,8 @@ else:
         def setWidgetResizable(self, *a): pass
         def setMaximumHeight(self, *a): pass
         def setPlaceholderText(self, *a): pass
+        def setStyleSheet(self, ss: str = ""): self._stylesheet = str(ss)
+        def styleSheet(self) -> str: return self._stylesheet
         def setEnabled(self, val): self._enabled = bool(val)
         def isEnabled(self): return self._enabled
         def blockSignals(self, b): self._blocked = bool(b)
@@ -215,6 +218,7 @@ from ..core.chronology import (
     hydrate_project_metadata,
     persist_project_metadata,
 )
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 
 
 def _split_csv_tags(raw: str) -> List[str]:
@@ -234,6 +238,7 @@ class InspectorPanel(QDockWidget):
         self.project: Optional[MultiWriterProject] = None
         self.current_item_id: Optional[str] = None
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._host_window: Optional[Any] = parent
         self._pre_snapshot_flush_cb: Optional[Any] = None
         self._author_provider: Optional[Any] = None
@@ -465,7 +470,7 @@ class InspectorPanel(QDockWidget):
 
         snap_btns = QHBoxLayout()
         self.btn_take_snap = QPushButton("📸 Take Snapshot")
-        self.btn_take_snap.clicked.connect(self._take_snapshot)
+        self.btn_take_snap.clicked.connect(lambda _checked=False: self._take_snapshot())
         snap_btns.addWidget(self.btn_take_snap)
         snap_layout.addLayout(snap_btns)
 
@@ -474,9 +479,9 @@ class InspectorPanel(QDockWidget):
 
         action_btns = QHBoxLayout()
         self.btn_restore_snap = QPushButton("Restore")
-        self.btn_restore_snap.clicked.connect(self._restore_snapshot)
+        self.btn_restore_snap.clicked.connect(lambda _checked=False: self._restore_snapshot())
         self.btn_diff_snap = QPushButton("Compare Diff")
-        self.btn_diff_snap.clicked.connect(self._compare_snapshot)
+        self.btn_diff_snap.clicked.connect(lambda _checked=False: self._compare_snapshot())
         action_btns.addWidget(self.btn_diff_snap)
         action_btns.addWidget(self.btn_restore_snap)
         snap_layout.addLayout(action_btns)
@@ -484,10 +489,26 @@ class InspectorPanel(QDockWidget):
         self.tabs.addTab(tab_snaps, "Snapshots")
 
         layout.addWidget(self.tabs)
+        self._container = container
         self.setWidget(container)
 
-    def apply_theme(self, dark: bool) -> None:
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        qss = (
+            f"QDockWidget, QWidget {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QLineEdit, QTextEdit, QComboBox, QSpinBox, QListWidget {{ "
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+            f"QProgressBar {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+            f"QProgressBar::chunk {{ background-color: {t['accent']}; border-radius: 4px; }}"
+        )
+        self.setStyleSheet(qss)
+        if hasattr(self, "_container") and self._container is not None:
+            self._container.setStyleSheet(qss)
 
     def _all_bound_widgets(self):
         return (

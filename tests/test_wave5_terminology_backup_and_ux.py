@@ -20,11 +20,17 @@ Verifies:
 import hashlib
 import os
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.qt_test_helpers import cleanup_mainwindow, ensure_qapplication
 
 
 class TestWave5TerminologyAuditor(unittest.TestCase):
@@ -176,7 +182,13 @@ class TestWave5VerifiedProjectBackup(unittest.TestCase):
 class TestWave5MainWindowAndWebStudioIntegration(unittest.TestCase):
     """Tests reading/speaking status chip, MainWindow backup/terminology commands, and Web Studio parity."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_mainwindow_stats_chip_terminology_and_backup_commands(self):
+        from multi_writer.ui import main_window as main_window_mod
         from multi_writer.ui.main_window import MultiWriterApp
 
         with tempfile.TemporaryDirectory(prefix="mw_w5_mw_") as tmp_dir:
@@ -193,17 +205,17 @@ class TestWave5MainWindowAndWebStudioIntegration(unittest.TestCase):
                 self.assertIn("tool:terminology", cmd_ids)
                 self.assertIn("file:backup", cmd_ids)
 
-                term_rep = win.show_terminology_audit()
-                self.assertIn("documents_scanned", term_rep)
+                with mock.patch.object(main_window_mod.QMessageBox, "information"):
+                    term_rep = win.show_terminology_audit()
+                    self.assertIn("documents_scanned", term_rep)
 
-                bkp_path = os.path.join(tmp_dir, "exported.mwbackup.zip")
-                bkp_res = win.export_verified_project_backup(output_zip_path=bkp_path)
-                self.assertIsNotNone(bkp_res)
-                self.assertTrue(bkp_res["verified"])
-                self.assertTrue(os.path.isfile(bkp_path))
+                    bkp_path = os.path.join(tmp_dir, "exported.mwbackup.zip")
+                    bkp_res = win.export_verified_project_backup(output_zip_path=bkp_path)
+                    self.assertIsNotNone(bkp_res)
+                    self.assertTrue(bkp_res["verified"])
+                    self.assertTrue(os.path.isfile(bkp_path))
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
     def test_web_studio_reading_speaking_time_and_terminology_audit_mirror_parity(self):
         docs_html = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")

@@ -210,8 +210,11 @@ else:
         def isVisible(self) -> bool:
             return self._visible
 
-        def setStyleSheet(self, *a):
-            pass
+        def setStyleSheet(self, ss: str = ""):
+            self._stylesheet = str(ss)
+
+        def styleSheet(self) -> str:
+            return getattr(self, "_stylesheet", "")
 
         def viewport(self):
             class _VP:
@@ -285,6 +288,7 @@ else:
 
 from ..core.project import MultiWriterProject, BinderItem
 from ..core.chronology import hydrate_project_metadata, persist_project_metadata
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 
 
 class BinderTreeWidget(QTreeWidget):
@@ -1082,9 +1086,18 @@ class BinderTreeWidget(QTreeWidget):
         self.project_changed.emit()
         return True
 
-    def apply_theme(self, dark: bool) -> None:
-        """Hook for global theme propagation (styling governed by application QSS)."""
-        self._is_dark_theme = bool(dark)
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        """Apply cohesive Light, Dark, or Book Sepia palette tokens to the Binder tree."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QTreeWidget {{ background-color: {t['surface']}; color: {t['text']}; "
+            f"border: none; outline: none; }}"
+            f"QTreeWidget::item {{ padding: 5px 8px; border-radius: 5px; color: {t['text']}; }}"
+            f"QTreeWidget::item:hover {{ background-color: {t['hover_bg']}; }}"
+            f"QTreeWidget::item:selected {{ background-color: {t['selection_bg']}; color: {t['selection_text']}; }}"
+        )
 
     def _on_item_clicked(self, tree_item: QTreeWidgetItem, col: int):
         item_id = tree_item.data(0, Qt.ItemDataRole.UserRole)

@@ -12,11 +12,18 @@ import os
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 import unittest
 import zipfile
 import xml.etree.ElementTree as ET
 from unittest import mock
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+from tests.qt_test_helpers import ensure_qapplication
 
 from multi_writer.core.security import (
     HTMLSanitizer, PathSecurity, VaultEncryption, SecurityError
@@ -50,18 +57,10 @@ _QT_APP = None
 
 
 def _ensure_qt_app():
-    """Initialize and retain a singleton offscreen QApplication when PyQt6 is installed."""
+    """Initialize and retain a singleton offscreen QApplication via qt_compat (PySide6/PyQt6 safe)."""
     global _QT_APP
-    try:
-        from PyQt6.QtWidgets import QApplication
-    except ImportError:
-        return None
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    _QT_APP = app
-    return app
+    _QT_APP = ensure_qapplication()
+    return _QT_APP
 
 
 class TestSecuritySanitizerAndCryptoHardening(unittest.TestCase):

@@ -21,6 +21,7 @@ Purpose:
 """
 
 import os
+import re
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,11 +33,15 @@ from ..core.chronology import (
     WritingLogTracker,
 )
 from ..core.knowledge_graph import KnowledgeGraphEngine
+from ..core.logging_utils import get_logger, log_suppressed
 from ..core.project import MultiWriterProject
 from ..core.review_comments import ReviewManager
 from ..core.snowflake_wizard import SnowflakeWizard
 from .headless_qt import (
     QT_AVAILABLE,
+    QTSVG_AVAILABLE,
+    QtCore,
+    QtGui,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -49,7 +54,10 @@ from .headless_qt import (
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
+    QSvgRenderer,
+    QSvgWidget,
     Qt,
     QTextBrowser,
     QtWebEngineWidgets,
@@ -57,7 +65,9 @@ from .headless_qt import (
     QWidget,
     can_use_webengine,
 )
-from .theme import get_theme_tokens
+from .theme import get_theme_tokens, normalize_theme_mode
+
+_logger = get_logger("ui.studio_dialogs")
 
 
 class _FallbackScriveningsWidget(QWidget):
@@ -100,7 +110,8 @@ class _FallbackScriveningsWidget(QWidget):
         self._is_dirty = False
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None):
-        self.last_theme_dark = bool(dark)
+        self.last_theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self.last_theme_dark = (self.last_theme_mode == "dark")
 
 
 class SnowflakeWizardDialog(QDialog):
@@ -110,18 +121,23 @@ class SnowflakeWizardDialog(QDialog):
         self,
         project: Optional[MultiWriterProject],
         on_synced: Optional[Any] = None,
+        dark: bool = False,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
         self.project = project
         self._on_synced = on_synced
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
         self.snowflake_path = (
             os.path.join(project.root_dir, "snowflake.json") if project else ""
         )
         if self.snowflake_path and os.path.isfile(self.snowflake_path):
             try:
                 self.wizard = SnowflakeWizard.load(self.snowflake_path)
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, f"Failed loading snowflake.json from {self.snowflake_path}", exc)
                 self.wizard = SnowflakeWizard()
         else:
             self.wizard = SnowflakeWizard()
@@ -130,6 +146,7 @@ class SnowflakeWizardDialog(QDialog):
         self.resize(680, 560)
         self._init_ui()
         self._load_fields()
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -176,7 +193,7 @@ class SnowflakeWizardDialog(QDialog):
         self.txt_char_goal = QLineEdit()
         self.txt_char_goal.setPlaceholderText("Story goal...")
         btn_add_char = QPushButton("+ Character")
-        btn_add_char.clicked.connect(self._add_character)
+        btn_add_char.clicked.connect(lambda _checked=False: self._add_character())
         char_row.addWidget(self.txt_char_name, 1)
         char_row.addWidget(self.txt_char_goal, 1)
         char_row.addWidget(btn_add_char)
@@ -189,7 +206,7 @@ class SnowflakeWizardDialog(QDialog):
         self.txt_scene_title = QLineEdit()
         self.txt_scene_title.setPlaceholderText("Scene title...")
         btn_add_scene = QPushButton("+ Scene")
-        btn_add_scene.clicked.connect(self._add_scene)
+        btn_add_scene.clicked.connect(lambda _checked=False: self._add_scene())
         scene_row.addWidget(self.txt_scene_ch, 1)
         scene_row.addWidget(self.txt_scene_title, 1)
         scene_row.addWidget(btn_add_scene)
@@ -202,11 +219,11 @@ class SnowflakeWizardDialog(QDialog):
         btn_row.addStretch(1)
         self.btn_sync = QPushButton("Save & Sync to Binder")
         self.btn_sync.setProperty("variant", "primary")
-        self.btn_sync.clicked.connect(lambda: self.sync_to_binder())
+        self.btn_sync.clicked.connect(lambda _checked=False: self.sync_to_binder())
         btn_row.addWidget(self.btn_sync)
 
         btn_close = QPushButton("Close")
-        btn_close.clicked.connect(self.close)
+        btn_close.clicked.connect(lambda _checked=False: self.close())
         btn_row.addWidget(btn_close)
         layout.addLayout(btn_row)
 
@@ -264,19 +281,174 @@ class SnowflakeWizardDialog(QDialog):
         )
         return True
 
+    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+            f"QLineEdit, QPlainTextEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 8px; }}"
+        )
+        self.lbl_counts.setStyleSheet(f"color: {t['text_muted']}; font-size: 11px; font-weight: 600;")
+
+
+_INLINE_SVG_RE = re.compile(r"<svg\b[\s\S]*?</svg>", re.IGNORECASE)
+
+
+def _extract_inline_svg(html_text: str) -> Optional[str]:
+    """Return the first embedded `<svg>...</svg>` block inside an HTML document, if any."""
+    if not html_text:
+        return None
+    m = _INLINE_SVG_RE.search(html_text)
+    return m.group(0) if m else None
+
+
+def _apply_sepia_html_override(html_text: str, tokens: Dict[str, str]) -> str:
+    """Tint light-mode HTML/SVG viewer documents to warm Book Sepia parchment tokens."""
+    if not html_text:
+        return html_text
+    override = (
+        "<style id=\"mw-sepia-override\">"
+        f"html, body {{ background: {tokens['bg']} !important; color: {tokens['text']} !important; }}"
+        f".bar, .header, .panel, .card, .lane, table, th, td {{ "
+        f"background-color: {tokens['surface']} !important; color: {tokens['text']} !important; "
+        f"border-color: {tokens['border']} !important; }}"
+        f".stage, svg {{ background: {tokens['editor_bg']} !important; }}"
+        "</style>"
+    )
+    if "</head>" in html_text:
+        return html_text.replace("</head>", override + "</head>", 1)
+    return override + html_text
+
+
+class _SvgCapableHtmlView(QWidget):
+    """
+    WebEngine-free HTML/SVG viewer widget.
+    When an HTML document embeds `<svg>...</svg>` and `QtSvg` (`QSvgWidget` or
+    `QSvgRenderer` -> `QPixmap`) is available, renders vector SVG crisply instead
+    of falling back to Qt's SVG-stripping `QTextBrowser`. Pure HTML documents
+    continue to render in the internal `QTextBrowser`.
+    """
+
+    def __init__(self, parent: Any = None):
+        super().__init__(parent)
+        self._last_html: str = ""
+        self._last_svg: Optional[str] = None
+        self._render_backend: str = "text_browser"
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        self._svg_scroll = QScrollArea(self)
+        if hasattr(self._svg_scroll, "setWidgetResizable"):
+            self._svg_scroll.setWidgetResizable(True)
+        self._svg_widget: Any = None
+        self._svg_label: Any = None
+        if QTSVG_AVAILABLE and QSvgWidget is not None:
+            try:
+                self._svg_widget = QSvgWidget()
+                self._svg_scroll.setWidget(self._svg_widget)
+            except Exception as exc:
+                log_suppressed(_logger, "QSvgWidget initialization failed; falling back to QSvgRenderer/QLabel", exc)
+                self._svg_widget = None
+        if self._svg_widget is None:
+            self._svg_label = QLabel()
+            if hasattr(self._svg_label, "setAlignment") and hasattr(Qt, "AlignmentFlag"):
+                self._svg_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._svg_scroll.setWidget(self._svg_label)
+        self._svg_scroll.setVisible(False)
+        layout.addWidget(self._svg_scroll, 1)
+
+        self._text_browser = QTextBrowser(self)
+        if hasattr(self._text_browser, "setOpenExternalLinks"):
+            self._text_browser.setOpenExternalLinks(False)
+        layout.addWidget(self._text_browser, 1)
+
+    def _try_render_svg(self, svg_markup: str) -> bool:
+        svg_bytes = svg_markup.encode("utf-8")
+        if self._svg_widget is not None and hasattr(self._svg_widget, "load"):
+            try:
+                payload = QtCore.QByteArray(svg_bytes) if (QT_AVAILABLE and QtCore is not None and hasattr(QtCore, "QByteArray")) else svg_bytes
+                self._svg_widget.load(payload)
+                self._svg_scroll.setVisible(True)
+                self._text_browser.setVisible(False)
+                self._render_backend = "qtsvg_widget"
+                return True
+            except Exception as exc:
+                log_suppressed(_logger, "QSvgWidget.load failed; attempting QSvgRenderer fallback", exc)
+
+        if QTSVG_AVAILABLE and QSvgRenderer is not None and QT_AVAILABLE and QtGui is not None and QtCore is not None:
+            try:
+                qbytes = QtCore.QByteArray(svg_bytes) if hasattr(QtCore, "QByteArray") else svg_bytes
+                renderer = QSvgRenderer(qbytes)
+                if hasattr(renderer, "isValid") and renderer.isValid():
+                    size = renderer.defaultSize() if hasattr(renderer, "defaultSize") else None
+                    w = max(640, int(size.width())) if (size is not None and hasattr(size, "width") and size.width() > 0) else 900
+                    h = max(420, int(size.height())) if (size is not None and hasattr(size, "height") and size.height() > 0) else 600
+                    pixmap = QtGui.QPixmap(w, h)
+                    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+                    painter = QtGui.QPainter(pixmap)
+                    try:
+                        renderer.render(painter)
+                    finally:
+                        painter.end()
+                    if self._svg_label is not None and hasattr(self._svg_label, "setPixmap"):
+                        self._svg_label.setPixmap(pixmap)
+                    self._svg_scroll.setVisible(True)
+                    self._text_browser.setVisible(False)
+                    self._render_backend = "qtsvg_renderer"
+                    return True
+            except Exception as exc:
+                log_suppressed(_logger, "QSvgRenderer -> QPixmap fallback failed", exc)
+        return False
+
+    def setHtml(self, html_text: str) -> None:
+        self._last_html = str(html_text or "")
+        svg_markup = _extract_inline_svg(self._last_html)
+        self._last_svg = svg_markup
+        if svg_markup and self._try_render_svg(svg_markup):
+            return
+        self._svg_scroll.setVisible(False)
+        self._text_browser.setVisible(True)
+        self._text_browser.setHtml(self._last_html)
+        self._render_backend = "text_browser"
+
+    def setPlainText(self, text: str) -> None:
+        self._last_html = str(text or "")
+        self._last_svg = None
+        self._svg_scroll.setVisible(False)
+        self._text_browser.setVisible(True)
+        self._text_browser.setPlainText(self._last_html)
+        self._render_backend = "text_browser"
+
+    def toHtml(self) -> str:
+        return self._last_html
+
+    def toPlainText(self) -> str:
+        return self._text_browser.toPlainText() if hasattr(self._text_browser, "toPlainText") else self._last_html
+
+    def setStyleSheet(self, ss: str) -> None:
+        super().setStyleSheet(ss)
+        if hasattr(self._text_browser, "setStyleSheet"):
+            self._text_browser.setStyleSheet(ss)
+        if hasattr(self._svg_scroll, "setStyleSheet"):
+            self._svg_scroll.setStyleSheet(ss)
+
 
 def _create_html_view_widget(parent: Any = None) -> Tuple[Any, bool]:
     """
     Creates a QWebEngineView ONLY when `can_use_webengine()` is True (never under
-    `QT_QPA_PLATFORM=offscreen` or headless mode); otherwise returns QTextBrowser.
+    `QT_QPA_PLATFORM=offscreen` or headless mode); otherwise returns `_SvgCapableHtmlView`
+    which renders inline `<svg>` via `QtSvg` (`QSvgWidget` / `QSvgRenderer` -> `QPixmap`)
+    whenever QtSvg is installed and falls back cleanly to `QTextBrowser` for pure HTML.
     """
     if QT_AVAILABLE and can_use_webengine() and QtWebEngineWidgets is not None:
         view = QtWebEngineWidgets.QWebEngineView(parent)
         return view, True
-    browser = QTextBrowser(parent)
-    if hasattr(browser, "setOpenExternalLinks"):
-        browser.setOpenExternalLinks(False)
-    return browser, False
+    return _SvgCapableHtmlView(parent), False
 
 
 def _set_html_view_content(view: Any, is_webengine: bool, html_text: str) -> None:
@@ -394,8 +566,9 @@ class DualSplitEditorPane(QFrame):
         return self.editor.toPlainText()
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
         self.setStyleSheet(
             f"QFrame#DualSplitEditorPane {{ background-color: {t['surface']}; border-left: 1px solid {t['divider']}; }}"
         )
@@ -418,6 +591,7 @@ class KnowledgeGraphDialog(QDialog):
         ref_manager: Any = None,
         initial_mode: str = "graph",
         dark: bool = True,
+        theme_mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
@@ -425,14 +599,14 @@ class KnowledgeGraphDialog(QDialog):
         self.ref_manager = ref_manager
         self.engine = KnowledgeGraphEngine(project, ref_manager=ref_manager)
         self.mode: str = "canvas" if str(initial_mode).lower() == "canvas" else "graph"
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=theme_mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
         self.last_html: str = ""
 
         self.setWindowTitle("Knowledge Graph & Visual Canvas")
         self.resize(960, 680)
         self._init_ui()
-        self.refresh_view()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -444,19 +618,19 @@ class KnowledgeGraphDialog(QDialog):
         bar.addWidget(self.lbl_summary, 1)
 
         self.btn_mode_graph = QPushButton("Knowledge Graph")
-        self.btn_mode_graph.clicked.connect(lambda: self.set_mode("graph"))
+        self.btn_mode_graph.clicked.connect(lambda _checked=False: self.set_mode("graph"))
         bar.addWidget(self.btn_mode_graph)
 
         self.btn_mode_canvas = QPushButton("Visual Canvas")
-        self.btn_mode_canvas.clicked.connect(lambda: self.set_mode("canvas"))
+        self.btn_mode_canvas.clicked.connect(lambda _checked=False: self.set_mode("canvas"))
         bar.addWidget(self.btn_mode_canvas)
 
         self.btn_populate_canvas = QPushButton("Populate Canvas")
-        self.btn_populate_canvas.clicked.connect(self.populate_and_save_canvas)
+        self.btn_populate_canvas.clicked.connect(lambda _checked=False: self.populate_and_save_canvas())
         bar.addWidget(self.btn_populate_canvas)
 
         self.btn_close = QPushButton("Close")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(lambda _checked=False: self.close())
         bar.addWidget(self.btn_close)
         layout.addLayout(bar)
 
@@ -489,6 +663,8 @@ class KnowledgeGraphDialog(QDialog):
             html_doc = self.engine.render_canvas_html(dark=self._is_dark_theme)
         else:
             html_doc = self.engine.render_graph_html(dark=self._is_dark_theme)
+        if getattr(self, "_theme_mode", "light") == "sepia":
+            html_doc = _apply_sepia_html_override(html_doc, get_theme_tokens(False, mode="sepia"))
         self.last_html = html_doc
         _set_html_view_content(self.viewer, self._uses_webengine, html_doc)
         self.lbl_summary.setText(
@@ -498,9 +674,15 @@ class KnowledgeGraphDialog(QDialog):
         return html_doc
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}")
         self.lbl_summary.setStyleSheet(f"color: {t['text']}; font-weight: 600;")
+        if hasattr(self.viewer, "setStyleSheet"):
+            self.viewer.setStyleSheet(
+                f"background-color: {t['editor_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
+            )
         self.refresh_view()
 
 
@@ -511,20 +693,21 @@ class ChronologyTimelineDialog(QDialog):
         self,
         project: MultiWriterProject,
         dark: bool = True,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
         self.project = project
         self.engine = ChronologyEngine(project)
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
         self.last_html: str = ""
         self.last_paradoxes: List[Dict[str, Any]] = []
 
         self.setWindowTitle("Aeon Chronology Timeline & Paradox Checker")
         self.resize(960, 680)
         self._init_ui()
-        self.refresh_timeline()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -555,7 +738,7 @@ class ChronologyTimelineDialog(QDialog):
 
         self.btn_add_event = QPushButton("+ Add Event")
         self.btn_add_event.setProperty("variant", "primary")
-        self.btn_add_event.clicked.connect(self._on_add_event_clicked)
+        self.btn_add_event.clicked.connect(lambda _checked=False: self._on_add_event_clicked())
         add_row.addWidget(self.btn_add_event)
         layout.addLayout(add_row)
 
@@ -567,11 +750,11 @@ class ChronologyTimelineDialog(QDialog):
 
         footer = QHBoxLayout()
         self.btn_check_paradoxes = QPushButton("Re-Check Paradoxes")
-        self.btn_check_paradoxes.clicked.connect(self.refresh_timeline)
+        self.btn_check_paradoxes.clicked.connect(lambda _checked=False: self.refresh_timeline())
         footer.addWidget(self.btn_check_paradoxes)
         footer.addStretch(1)
         self.btn_close = QPushButton("Close")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(lambda _checked=False: self.close())
         footer.addWidget(self.btn_close)
         layout.addLayout(footer)
 
@@ -626,6 +809,8 @@ class ChronologyTimelineDialog(QDialog):
             dark=self._is_dark_theme,
             title=f"{self.project.title} — Chronology Timeline",
         )
+        if getattr(self, "_theme_mode", "light") == "sepia":
+            html_doc = _apply_sepia_html_override(html_doc, get_theme_tokens(False, mode="sepia"))
         self.last_html = html_doc
         _set_html_view_content(self.viewer, self._uses_webengine, html_doc)
         self.lbl_paradox_summary.setText(
@@ -635,8 +820,18 @@ class ChronologyTimelineDialog(QDialog):
         return html_doc
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLineEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 8px; }}"
+        )
+        if hasattr(self.viewer, "setStyleSheet"):
+            self.viewer.setStyleSheet(
+                f"background-color: {t['editor_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
+            )
         self.lbl_paradox_summary.setStyleSheet(
             f"color: {t['danger'] if self.last_paradoxes else t['success']}; font-weight: 600;"
         )
@@ -650,19 +845,20 @@ class WordFrequencyDialog(QDialog):
         self,
         project: MultiWriterProject,
         dark: bool = True,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
         self.project = project
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
         self.last_analysis: Dict[str, Any] = {}
         self.last_html: str = ""
 
         self.setWindowTitle("Manuskript Word-Frequency & Repetition Heatmap")
         self.resize(860, 620)
         self._init_ui()
-        self.refresh_analysis()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -679,11 +875,12 @@ class WordFrequencyDialog(QDialog):
         ctrl.addWidget(self.chk_stopwords)
 
         self.btn_refresh = QPushButton("Refresh")
-        self.btn_refresh.clicked.connect(self.refresh_analysis)
+        # Wrap clicked(bool=False) so Qt never passes top_n=False (0) and wipes the heatmap!
+        self.btn_refresh.clicked.connect(lambda _checked=False: self.refresh_analysis())
         ctrl.addWidget(self.btn_refresh)
 
         self.btn_close = QPushButton("Close")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(lambda _checked=False: self.close())
         ctrl.addWidget(self.btn_close)
         layout.addLayout(ctrl)
 
@@ -696,10 +893,13 @@ class WordFrequencyDialog(QDialog):
             top_n=top_n,
             include_stopwords=bool(self.chk_stopwords.isChecked()),
         )
-        self.last_html = WordFrequencyAnalyzer.render_heatmap_html(
+        html_doc = WordFrequencyAnalyzer.render_heatmap_html(
             self.last_analysis,
             dark=self._is_dark_theme,
         )
+        if getattr(self, "_theme_mode", "light") == "sepia":
+            html_doc = _apply_sepia_html_override(html_doc, get_theme_tokens(False, mode="sepia"))
+        self.last_html = html_doc
         _set_html_view_content(self.viewer, self._uses_webengine, self.last_html)
         self.lbl_stats.setText(
             f"Total Words: {self.last_analysis.get('total_words', 0):,} • "
@@ -710,10 +910,16 @@ class WordFrequencyDialog(QDialog):
         return self.last_analysis
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}")
         self.lbl_stats.setStyleSheet(f"color: {t['text']}; font-weight: 600;")
         self.chk_stopwords.setStyleSheet(f"color: {t['text']};")
+        if hasattr(self.viewer, "setStyleSheet"):
+            self.viewer.setStyleSheet(
+                f"background-color: {t['editor_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
+            )
         self.refresh_analysis()
 
 
@@ -726,6 +932,7 @@ class ReviewCommentsDialog(QDialog):
         doc_id: Optional[str] = None,
         dark: bool = True,
         default_author: Optional[str] = None,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
@@ -733,13 +940,14 @@ class ReviewCommentsDialog(QDialog):
         self.doc_id = doc_id
         self.default_author = (default_author or "").strip() or None
         self.manager = ReviewManager(project.root_dir)
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
 
         self.setWindowTitle("Margin Comments & Track Changes")
         self.resize(740, 580)
         self._init_ui()
         self.refresh_lists()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -760,7 +968,7 @@ class ReviewCommentsDialog(QDialog):
 
         self.btn_add_comment = QPushButton("+ Comment")
         self.btn_add_comment.setProperty("variant", "primary")
-        self.btn_add_comment.clicked.connect(self._on_add_comment_clicked)
+        self.btn_add_comment.clicked.connect(lambda _checked=False: self._on_add_comment_clicked())
         add_cmt_row.addWidget(self.btn_add_comment)
         layout.addLayout(add_cmt_row)
 
@@ -769,7 +977,7 @@ class ReviewCommentsDialog(QDialog):
 
         cmt_actions = QHBoxLayout()
         self.btn_resolve_comment = QPushButton("Resolve Selected")
-        self.btn_resolve_comment.clicked.connect(self._on_resolve_selected_comment)
+        self.btn_resolve_comment.clicked.connect(lambda _checked=False: self._on_resolve_selected_comment())
         cmt_actions.addWidget(self.btn_resolve_comment)
         cmt_actions.addStretch(1)
         layout.addLayout(cmt_actions)
@@ -782,16 +990,16 @@ class ReviewCommentsDialog(QDialog):
 
         chg_actions = QHBoxLayout()
         self.btn_accept_change = QPushButton("Accept Change")
-        self.btn_accept_change.clicked.connect(self._on_accept_selected_change)
+        self.btn_accept_change.clicked.connect(lambda _checked=False: self._on_accept_selected_change())
         chg_actions.addWidget(self.btn_accept_change)
 
         self.btn_reject_change = QPushButton("Reject Change")
-        self.btn_reject_change.clicked.connect(self._on_reject_selected_change)
+        self.btn_reject_change.clicked.connect(lambda _checked=False: self._on_reject_selected_change())
         chg_actions.addWidget(self.btn_reject_change)
 
         chg_actions.addStretch(1)
         self.btn_close = QPushButton("Close")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(lambda _checked=False: self.close())
         chg_actions.addWidget(self.btn_close)
         layout.addLayout(chg_actions)
 
@@ -895,8 +1103,14 @@ class ReviewCommentsDialog(QDialog):
             self.list_changes.addItem(li)
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLineEdit {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 8px; }}"
+        )
         list_css = f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
         self.list_comments.setStyleSheet(list_css)
         self.list_changes.setStyleSheet(list_css)
@@ -912,6 +1126,7 @@ class ReadabilityLinterDialog(QDialog):
         project: Optional[MultiWriterProject],
         text: str = "",
         dark: bool = True,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
@@ -921,13 +1136,14 @@ class ReadabilityLinterDialog(QDialog):
             project_root=getattr(project, "root_dir", None) if project else None
         )
         self.last_report: Dict[str, Any] = {}
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
 
         self.setWindowTitle("Hemingway / Vale Readability & Style Linter")
         self.resize(720, 560)
         self._init_ui()
         self.run_lint()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -997,8 +1213,13 @@ class ReadabilityLinterDialog(QDialog):
         return report
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QComboBox {{ background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']}; }}"
+        )
         self.lbl_metrics.setStyleSheet(f"color: {t['text']}; font-weight: 600;")
         self.txt_report.setStyleSheet(
             f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
@@ -1016,13 +1237,15 @@ class DeadlineSchedulerDialog(QDialog):
         writing_days_per_week: int = 5,
         on_updated: Optional[Any] = None,
         dark: bool = True,
+        mode: Optional[str] = None,
         parent: Any = None,
     ):
         super().__init__(parent)
         self.project = project
         self.tracker = tracker or WritingLogTracker(project.root_dir)
         self._on_updated = on_updated
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
         self.last_plan: Dict[str, Any] = {}
 
         default_deadline = deadline_iso or (date.today() + timedelta(days=30)).isoformat()
@@ -1030,7 +1253,7 @@ class DeadlineSchedulerDialog(QDialog):
         self.resize(560, 420)
         self._init_ui(default_deadline, writing_days_per_week)
         self.compute_plan()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _init_ui(self, default_deadline: str, writing_days_per_week: int) -> None:
         layout = QVBoxLayout(self)
@@ -1116,8 +1339,14 @@ class DeadlineSchedulerDialog(QDialog):
             return {}
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        self._is_dark_theme = bool(dark)
-        t = get_theme_tokens(self._is_dark_theme, mode=mode)
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(self._is_dark_theme, mode=self._theme_mode)
+        self.setStyleSheet(
+            f"QDialog {{ background-color: {t['surface']}; color: {t['text']}; }}"
+            f"QLineEdit, QSpinBox {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; }}"
+        )
         self.txt_plan.setStyleSheet(
             f"background-color: {t['input_bg']}; color: {t['text']}; border: 1px solid {t['border']};"
         )

@@ -16,14 +16,19 @@ Purpose:
 Key Invariants & Design Notes:
     - PySide6-first via qt_compat with zero direct PyQt6 imports and full
       headless dummy-widget shims.
-    - Intercepts QTableWidget.sortItems() to run a pure-Python typed sort that
-      re-populates rows and keeps `self.item_id_map` plus cell widgets 100%
-      synchronized; suppresses Qt's implicit sort on `setSortingEnabled(True)`
-      so initial Binder hierarchy order is never scrambled.
+    - Native C++ QTableWidget sorting is kept permanently disabled so Qt6's
+      non-virtual QTableWidget::sortItems / QTableModel::sort never shuffles
+      rows out of sync with `self.item_id_map`; horizontal header clicks
+      (`sectionClicked`) drive pure-Python typed sorting in both real Qt and
+      headless modes while updating the header sort indicator.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()`.
 """
 
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -48,6 +53,7 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QMenu = QtWidgets.QMenu
     QAbstractItemView = QtWidgets.QAbstractItemView
     Qt = QtCore.Qt
+    QTimer = QtCore.QTimer
     QAction = QtGui.QAction
 else:
 
@@ -162,9 +168,21 @@ else:
     class _DummyHeader:
         def __init__(self):
             self.sectionClicked = _DummySignal()
+            self._clickable = False
+            self._sort_indicator_shown = False
+            self._sort_col = -1
+            self._sort_order = 0
 
         def setSectionResizeMode(self, *a, **k): pass
-        def setSectionsClickable(self, *a, **k): pass
+        def setSectionsClickable(self, clickable=True): self._clickable = bool(clickable)
+        def sectionsClickable(self): return self._clickable
+        def setSortIndicatorShown(self, show=True): self._sort_indicator_shown = bool(show)
+        def isSortIndicatorShown(self): return self._sort_indicator_shown
+        def setSortIndicator(self, col, order):
+            self._sort_col = int(col)
+            self._sort_order = order
+        def sortIndicatorSection(self): return self._sort_col
+        def sortIndicatorOrder(self): return self._sort_order
 
     class QHeaderView:
         class ResizeMode:
@@ -173,10 +191,21 @@ else:
 
     class QAbstractItemView:
         class DragDropMode:
-            InternalMove = 1
+            DragDrop = 3
+            InternalMove = 4
 
         class SelectionMode:
             SingleSelection = 1
+
+        class State:
+            NoState = 0
+            EditingState = 3
+
+    class QTimer:
+        @staticmethod
+        def singleShot(_ms, callback):
+            if callable(callback):
+                callback()
 
     class QTableWidget(QWidget):
         class SelectionBehavior:
@@ -192,6 +221,8 @@ else:
             self._hidden_cols: Dict[int, bool] = {}
             self._sorting_enabled = False
             self._current_row = -1
+            self._drag_drop_mode = None
+            self._default_drop_action = None
             self._header = _DummyHeader()
             self.itemDoubleClicked = _DummySignal()
             self.itemChanged = _DummySignal()
@@ -205,8 +236,11 @@ else:
         def setAlternatingRowColors(self, *a): pass
         def setDragEnabled(self, *a): pass
         def setAcceptDrops(self, *a): pass
-        def setDragDropMode(self, *a): pass
-        def setDefaultDropAction(self, *a): pass
+        def setDragDropMode(self, mode): self._drag_drop_mode = mode
+        def dragDropMode(self): return self._drag_drop_mode
+        def setDefaultDropAction(self, action): self._default_drop_action = action
+        def defaultDropAction(self): return self._default_drop_action
+        def rowAt(self, y): return int(y)
         def setSortingEnabled(self, enabled: bool): self._sorting_enabled = bool(enabled)
         def isSortingEnabled(self): return self._sorting_enabled
         def setColumnHidden(self, col: int, hidden: bool): self._hidden_cols[int(col)] = bool(hidden)
@@ -232,6 +266,7 @@ else:
             return self._cell_widgets.get((int(r), int(c)))
         def currentRow(self): return self._current_row
         def selectRow(self, r): self._current_row = int(r)
+        def state(self): return QAbstractItemView.State.NoState
 
     class QTableWidgetItem:
         def __init__(self, text=""):
@@ -262,11 +297,17 @@ else:
             UserRole = 256
 
         class DropAction:
-            MoveAction = 1
+            IgnoreAction = 0
+            CopyAction = 1
+            MoveAction = 2
 
         class SortOrder:
             AscendingOrder = 0
             DescendingOrder = 1
+
+        class Key:
+            Key_Return = 16777220
+            Key_Enter = 16777221
 
 from ..core.project import MultiWriterProject, BinderItem
 from ..core.chronology import (
@@ -276,17 +317,35 @@ from ..core.chronology import (
     persist_project_metadata,
 )
 
+_logger = get_logger("scrivener.outliner")
+
 
 class _ReorderableTableWidget(QTableWidget):
-    """QTableWidget subclass that forwards internal row drops and column sorts to OutlinerView."""
+    """QTableWidget subclass that keeps C++ native sort disabled and forwards drops/sorts/Enter to OutlinerView."""
     row_dropped = pyqtSignal(int, int)  # source_row, target_row
+    enter_pressed = pyqtSignal(int)  # selected_row
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._sort_callback = None
+        self._python_sorting_enabled: bool = False
+        # Keep Qt6 C++ native sorting permanently disabled because QTableWidget::sortItems
+        # is non-virtual and C++ QTableModel::sort scrambles rows out of sync with item_id_map.
+        super().setSortingEnabled(False)
+
+    def setSortingEnabled(self, enabled: bool) -> None:
+        self._python_sorting_enabled = bool(enabled)
+        super().setSortingEnabled(False)
+
+    def isSortingEnabled(self) -> bool:
+        return bool(self._python_sorting_enabled)
+
+    def is_native_qt_sorting_enabled(self) -> bool:
+        """Returns the underlying QTableWidget native C++ sorting flag (strictly False)."""
+        return bool(super().isSortingEnabled())
 
     def sortItems(self, column: int, order=None):
-        # Intercept Qt's native lexicographic sort so pure-Python typed sorting keeps item_id_map and cell widgets aligned
+        # Forward programmatic sortItems calls to pure-Python typed sorting
         if self._sort_callback is not None:
             ascending = True
             if order is not None and hasattr(Qt, "SortOrder"):
@@ -296,17 +355,44 @@ class _ReorderableTableWidget(QTableWidget):
         if PYQT_AVAILABLE:
             super().sortItems(column, order)
 
+    def keyPressEvent(self, event):
+        if PYQT_AVAILABLE and event is not None:
+            try:
+                key = event.key()
+                is_enter = key in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                editing = self.state() == QAbstractItemView.State.EditingState
+                if is_enter and not editing:
+                    row = self.currentRow()
+                    if row >= 0:
+                        self.enter_pressed.emit(row)
+                        event.accept()
+                        return
+            except Exception as exc:
+                log_suppressed(_logger, "Outliner keyPressEvent Enter dispatch failed", exc)
+            super().keyPressEvent(event)
+
+    def startDrag(self, supportedActions):  # pragma: no cover - real Qt6 drag path
+        # Use CopyAction so Qt6 QAbstractItemView::startDrag never runs clearOrRemove() after dropEvent
+        if PYQT_AVAILABLE:
+            super().startDrag(Qt.DropAction.CopyAction)
+
     def dropEvent(self, event):
-        if not PYQT_AVAILABLE:
-            return
         src_row = self.currentRow()
         pos = event.position().toPoint() if hasattr(event, "position") else event.pos()
         tgt_row = self.rowAt(pos.y())
         if src_row >= 0 and tgt_row >= 0 and src_row != tgt_row:
-            self.row_dropped.emit(src_row, tgt_row)
+            # Set CopyAction and defer row_dropped -> populate() via QTimer.singleShot(0, ...)
+            # under real Qt6 so QAbstractItemView never clears/corrupts rows mid-drop.
+            if hasattr(Qt, "DropAction") and hasattr(event, "setDropAction"):
+                event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
+            if PYQT_AVAILABLE:
+                QTimer.singleShot(0, lambda s=src_row, t=tgt_row: self.row_dropped.emit(s, t))
+            else:
+                self.row_dropped.emit(src_row, tgt_row)
             return
-        event.ignore()
+        if hasattr(event, "ignore"):
+            event.ignore()
 
 
 class OutlinerView(QWidget):
@@ -338,6 +424,7 @@ class OutlinerView(QWidget):
         self.root_folder_id: Optional[str] = None
         self.item_id_map: List[str] = []
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._visible_columns: Dict[str, bool] = {key: True for key, _ in self.ALL_COLUMNS}
         self._sort_state: Tuple[Optional[int], bool] = (None, True)
         self._is_sorting: bool = False
@@ -376,7 +463,7 @@ class OutlinerView(QWidget):
         self.btn_columns.setMenu(self._columns_menu)
         header.addWidget(self.btn_columns)
 
-        self.lbl_hint = QLabel("Double-click any row to open in editor")
+        self.lbl_hint = QLabel("Double-click Title (or press Enter) to open • Double-click editable cells to edit")
         header.addWidget(self.lbl_hint)
         layout.addLayout(header)
 
@@ -400,12 +487,12 @@ class OutlinerView(QWidget):
         if hasattr(self.table, "setAcceptDrops"):
             self.table.setAcceptDrops(True)
         if hasattr(self.table, "setDragDropMode") and hasattr(QAbstractItemView, "DragDropMode"):
-            self.table.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+            self.table.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
         if hasattr(self.table, "setDefaultDropAction") and hasattr(Qt, "DropAction"):
-            self.table.setDefaultDropAction(Qt.DropAction.MoveAction)
+            self.table.setDefaultDropAction(Qt.DropAction.CopyAction)
 
-        # Sorting enabled via sortItems -> pure-Python sort_by_column (keeps item_id_map synced!)
-        # Guard setSortingEnabled(True) because Qt immediately triggers an implicit sort on column 0 otherwise
+        # Keep native C++ Qt sorting permanently disabled; wire header sectionClicked in BOTH real Qt and headless
+        # so pure-Python typed sorting keeps item_id_map and QComboBox/QProgressBar cell widgets 100% aligned.
         self.table._sort_callback = self._on_table_sort_items
         self._suppress_auto_sort = True
         try:
@@ -415,16 +502,18 @@ class OutlinerView(QWidget):
         hdr = self.table.horizontalHeader()
         if hasattr(hdr, "setSectionsClickable"):
             hdr.setSectionsClickable(True)
-        # In headless mode Qt's header-to-sortItems link doesn't exist, so wire sectionClicked directly
-        if not PYQT_AVAILABLE and hasattr(hdr, "sectionClicked"):
+        if hasattr(hdr, "setSortIndicatorShown"):
+            hdr.setSortIndicatorShown(True)
+        if hasattr(hdr, "sectionClicked"):
             hdr.sectionClicked.connect(self._on_header_clicked)
 
         self.table.row_dropped.connect(self.reorder_row)
+        self.table.enter_pressed.connect(self._on_enter_pressed)
         self.table.itemDoubleClicked.connect(self._on_double_click)
         self.table.itemChanged.connect(self._on_item_changed)
 
         layout.addWidget(self.table)
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     # ------------------------------------------------------------------
     # Column Resolution & Column Chooser
@@ -476,87 +565,68 @@ class OutlinerView(QWidget):
     # ------------------------------------------------------------------
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies cohesive Dark, Light, or Book Sepia styling to the outliner header and table."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies cohesive Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
         if self._theme_mode == "sepia":
-            self.lbl_title.setStyleSheet("color: #2f251b; font-size: 13px;")
-            self.lbl_hint.setStyleSheet("color: #7c6d5a; font-size: 11px;")
-            self.table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #faf4e6;
-                    alternate-background-color: #f5eedf;
-                    color: #2f251b;
-                    gridline-color: #d4c6ab;
-                    border: 1px solid #d4c6ab;
-                    border-radius: 6px;
-                    selection-background-color: #e6d8be;
-                    selection-color: #2f251b;
-                }
-                QHeaderView::section {
-                    background-color: #eee6d4;
-                    color: #2f251b;
-                    border: 1px solid #d4c6ab;
-                    padding: 5px 8px;
-                    font-weight: bold;
-                }
-                QTableCornerButton::section {
-                    background-color: #eee6d4;
-                    border: 1px solid #d4c6ab;
-                }
-            """)
+            table_bg = t["editor_bg"]
+            alt_bg = t["surface"]
+            hdr_bg = t["bg"]
+            grid_c = t["border"]
+            sel_bg = t["selection_bg"]
+            sel_fg = t["selection_text"]
         elif self._is_dark_theme:
-            self.lbl_title.setStyleSheet("color: #f8fafc; font-size: 13px;")
-            self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
-            self.table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #0f172a;
-                    alternate-background-color: #162033;
-                    color: #f8fafc;
-                    gridline-color: #334155;
-                    border: 1px solid #334155;
-                    border-radius: 6px;
-                    selection-background-color: #3730a3;
-                    selection-color: #ffffff;
-                }
-                QHeaderView::section {
-                    background-color: #1e293b;
-                    color: #e2e8f0;
-                    border: 1px solid #334155;
-                    padding: 5px 8px;
-                    font-weight: bold;
-                }
-                QTableCornerButton::section {
-                    background-color: #1e293b;
-                    border: 1px solid #334155;
-                }
-            """)
+            table_bg = "#0f172a"
+            alt_bg = t["surface_alt"]
+            hdr_bg = t["surface"]
+            grid_c = t["border"]
+            sel_bg = t["selection_bg"]
+            sel_fg = t["selection_text"]
         else:
-            self.lbl_title.setStyleSheet("color: #0f172a; font-size: 13px;")
-            self.lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
-            self.table.setStyleSheet("""
-                QTableWidget {
-                    background-color: #ffffff;
-                    alternate-background-color: #f8fafc;
-                    color: #0f172a;
-                    gridline-color: #e2e8f0;
-                    border: 1px solid #cbd5e1;
-                    border-radius: 6px;
-                    selection-background-color: #dbeafe;
-                    selection-color: #0f172a;
-                }
-                QHeaderView::section {
-                    background-color: #f1f5f9;
-                    color: #1e293b;
-                    border: 1px solid #cbd5e1;
-                    padding: 5px 8px;
-                    font-weight: bold;
-                }
-                QTableCornerButton::section {
-                    background-color: #f1f5f9;
-                    border: 1px solid #cbd5e1;
-                }
-            """)
+            table_bg = "#ffffff"
+            alt_bg = t["surface"]
+            hdr_bg = t["surface_alt"]
+            grid_c = t["border"]
+            sel_bg = t["selection_bg"]
+            sel_fg = t["selection_text"]
+
+        self.setStyleSheet(
+            f"OutlinerView, QWidget {{ background-color: {t['bg']}; color: {t['text']}; }}"
+        )
+        self.lbl_title.setStyleSheet(f"color: {t['text']}; background: transparent; font-size: 13px;")
+        self.lbl_hint.setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        btn_css = (
+            f"QPushButton {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 3px 9px; font-size: 11px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
+        )
+        for btn in (self.btn_move_up, self.btn_move_down, self.btn_columns):
+            btn.setStyleSheet(btn_css)
+        self.table.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: {table_bg};
+                alternate-background-color: {alt_bg};
+                color: {t['text']};
+                gridline-color: {grid_c};
+                border: 1px solid {t['border']};
+                border-radius: 6px;
+                selection-background-color: {sel_bg};
+                selection-color: {sel_fg};
+            }}
+            QHeaderView::section {{
+                background-color: {hdr_bg};
+                color: {t['text']};
+                border: 1px solid {t['border']};
+                padding: 5px 8px;
+                font-weight: bold;
+            }}
+            QTableCornerButton::section {{
+                background-color: {hdr_bg};
+                border: 1px solid {t['border']};
+            }}
+        """)
 
     # ------------------------------------------------------------------
     # Populate & Inline Cell Widgets
@@ -786,12 +856,16 @@ class OutlinerView(QWidget):
 
         sorted_ids = sorted(self.item_id_map, key=_key_fn, reverse=not bool(ascending))
         self._sort_state = (idx, bool(ascending))
-        # Guard against re-entrant sort callbacks while populate() re-enables table sorting
+        # Guard against re-entrant sort callbacks while populate() re-enables logical sorting
         self._is_sorting = True
         try:
             self.populate(self.project, root_folder_id=self.root_folder_id, explicit_item_ids=sorted_ids)
         finally:
             self._is_sorting = False
+        hdr = self.table.horizontalHeader()
+        if hasattr(hdr, "setSortIndicator") and hasattr(Qt, "SortOrder"):
+            order = Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder
+            hdr.setSortIndicator(idx, order)
         return list(self.item_id_map)
 
     # ------------------------------------------------------------------
@@ -963,10 +1037,24 @@ class OutlinerView(QWidget):
         if persist_ext:
             persist_project_metadata(self.project)
 
-    def _on_double_click(self, table_item):
-        row = table_item.row()
+    def _open_document_for_row(self, row: int) -> bool:
         if 0 <= row < len(self.item_id_map):
             doc_id = self.item_id_map[row]
             if self.project and doc_id in self.project.items and self.project.items[doc_id].type == "folder":
-                return
+                return False
             self.open_document_requested.emit(doc_id)
+            return True
+        return False
+
+    def _on_enter_pressed(self, row: int) -> None:
+        self._open_document_for_row(row)
+
+    def _on_double_click(self, table_item):
+        if table_item is None:
+            return
+        # Only Column 0 (Title) opens the document; editable columns (Synopsis, POV,
+        # Location, Tension, Story Date, Goal, etc.) stay in Outliner for inline editing.
+        col = table_item.column() if hasattr(table_item, "column") else 0
+        if col != 0:
+            return
+        self._open_document_for_row(table_item.row())

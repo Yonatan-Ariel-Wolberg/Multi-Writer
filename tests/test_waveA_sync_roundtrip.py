@@ -13,10 +13,15 @@ Covers Data Loss P0s #2, #5, and #6 across:
 import io
 import os
 import struct
+import sys
 import tempfile
 import unittest
 import zipfile
 from unittest import mock
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 from multi_writer.core.project import MultiWriterProject
 from multi_writer.editors.docx_editor import (
@@ -28,6 +33,7 @@ from multi_writer.editors.docx_editor import (
 from multi_writer.export.docx_export import DocxEngine
 from multi_writer.export.exporter import ManuscriptExporter
 from multi_writer.scrivener.scrivenings import ScriveningsEditor, ScriveningsEngine
+from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
 
 
 def _build_zip_with_spoofed_header_size(zip_path: str, member_name: str, real_payload: bytes, claimed_size: int = 10) -> None:
@@ -62,50 +68,61 @@ def _build_zip_with_spoofed_header_size(zip_path: str, member_name: str, real_pa
 class TestDocxEditorStandaloneUnbindAndCleanMarkdown(unittest.TestCase):
     """P0 #2: Standalone .docx save unbinds Binder chapter; WYSIWYG never bakes 💬/🔖 prose."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_write_docx_clears_binder_binding_and_stops_document_edited_emission(self):
         tab = DocxEditorTab()
-        emitted = []
-        tab.document_edited.connect(lambda item_id, text: emitted.append((item_id, text)))
+        try:
+            emitted = []
+            tab.document_edited.connect(lambda item_id, text: emitted.append((item_id, text)))
 
-        # 1. Bind to Binder chapter Doc A
-        tab.set_document_text("# Chapter A\n\nOriginal Binder prose.", title="Chapter A", binder_item_id="doc_A")
-        self.assertEqual(tab._bound_binder_item_id, "doc_A")
-        self.assertIsNone(tab.current_filepath)
+            # 1. Bind to Binder chapter Doc A
+            tab.set_document_text("# Chapter A\n\nOriginal Binder prose.", title="Chapter A", binder_item_id="doc_A")
+            self.assertEqual(tab._bound_binder_item_id, "doc_A")
+            self.assertIsNone(tab.current_filepath)
 
-        # Editing while bound emits document_edited for doc_A
-        tab.editor.setPlainText("# Chapter A\n\nEdited while bound.")
-        if not emitted:
-            tab._on_text_modified()
-        self.assertGreaterEqual(len(emitted), 1)
-        self.assertEqual(emitted[-1][0], "doc_A")
+            # Editing while bound emits document_edited for doc_A
+            tab.editor.setPlainText("# Chapter A\n\nEdited while bound.")
+            if not emitted:
+                tab._on_text_modified()
+            self.assertGreaterEqual(len(emitted), 1)
+            self.assertEqual(emitted[-1][0], "doc_A")
 
-        # 2. Save As standalone external .docx -> MUST clear _bound_binder_item_id
-        with tempfile.TemporaryDirectory() as td:
-            out_path = os.path.join(td, "external_contract.docx")
-            with mock.patch("multi_writer.editors.docx_editor.QMessageBox.information"):
-                tab._write_docx(out_path)
+            # 2. Save As standalone external .docx -> MUST clear _bound_binder_item_id
+            with tempfile.TemporaryDirectory() as td:
+                out_path = os.path.join(td, "external_contract.docx")
+                with mock.patch("multi_writer.editors.docx_editor.QMessageBox.information"):
+                    tab._write_docx(out_path)
 
-            self.assertEqual(tab.current_filepath, out_path)
-            self.assertIsNone(tab._bound_binder_item_id)
-            self.assertFalse(tab._is_dirty)
+                self.assertEqual(tab.current_filepath, out_path)
+                self.assertIsNone(tab._bound_binder_item_id)
+                self.assertFalse(tab._is_dirty)
 
-            # 3. Subsequent edits to standalone .docx MUST NEVER emit document_edited for doc_A!
-            emitted.clear()
-            tab.editor.setPlainText("# External Contract\n\nConfidential standalone edits.")
-            tab._on_text_modified()
-            self.assertEqual(emitted, [])
+                # 3. Subsequent edits to standalone .docx MUST NEVER emit document_edited for doc_A!
+                emitted.clear()
+                tab.editor.setPlainText("# External Contract\n\nConfidential standalone edits.")
+                tab._on_text_modified()
+                self.assertEqual(emitted, [])
+        finally:
+            cleanup_widget(tab)
 
     def test_current_filepath_guard_blocks_emission_even_if_bound_id_set(self):
         tab = DocxEditorTab()
-        emitted = []
-        tab.document_edited.connect(lambda item_id, text: emitted.append((item_id, text)))
+        try:
+            emitted = []
+            tab.document_edited.connect(lambda item_id, text: emitted.append((item_id, text)))
 
-        tab.set_document_text("Doc A", title="Doc A", binder_item_id="doc_A")
-        # Simulate external caller setting current_filepath directly
-        tab.current_filepath = "/tmp/external_only.docx"
-        tab.editor.setPlainText("External edit")
-        tab._on_text_modified()
-        self.assertEqual(emitted, [])
+            tab.set_document_text("Doc A", title="Doc A", binder_item_id="doc_A")
+            # Simulate external caller setting current_filepath directly
+            tab.current_filepath = "/tmp/external_only.docx"
+            tab.editor.setPlainText("External edit")
+            tab._on_text_modified()
+            self.assertEqual(emitted, [])
+        finally:
+            cleanup_widget(tab)
 
     def test_wysiwyg_roundtrip_preserves_comments_bookmarks_code_lang_math_without_emoji_baking(self):
         src_md = (
@@ -164,6 +181,11 @@ class TestDocxEditorStandaloneUnbindAndCleanMarkdown(unittest.TestCase):
 class TestScriveningsDirtyTrackingAndUnattributedRescue(unittest.TestCase):
     """P0 #5: Dirty scene tracking protects untouched LaTeX scenes; unattributed prose never lost."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_modified_scene_tracking_never_clobbers_untouched_latex_scene(self):
         with tempfile.TemporaryDirectory() as td:
             proj = MultiWriterProject(td)
@@ -185,46 +207,50 @@ class TestScriveningsDirtyTrackingAndUnattributedRescue(unittest.TestCase):
             proj.save()
 
             scriv = ScriveningsEditor()
-            self.assertEqual(scriv.load_folder(proj, folder_id=ms.id), 2)
-            self.assertEqual(scriv.get_modified_scene_ids(), [])
+            try:
+                self.assertEqual(scriv.load_folder(proj, folder_id=ms.id), 2)
+                self.assertEqual(scriv.get_modified_scene_ids(), [])
 
-            # Edit ONLY Scene 2
-            comp = scriv.get_text()
-            scriv.set_text(comp.replace("Scene 2 original text.", "Scene 2 updated cleanly."))
-            self.assertEqual(scriv.get_modified_scene_ids(), [s_md.id])
-            self.assertNotIn(s_tex.id, scriv.get_modified_scene_ids())
+                # Edit ONLY Scene 2
+                comp = scriv.get_text()
+                scriv.set_text(comp.replace("Scene 2 original text.", "Scene 2 updated cleanly."))
+                self.assertEqual(scriv.get_modified_scene_ids(), [s_md.id])
+                self.assertNotIn(s_tex.id, scriv.get_modified_scene_ids())
 
-            # Spy on project.save_text to prove Scene 1 (LaTeX) is NEVER written on save_changes()
-            saved_calls = []
-            orig_save_text = proj.save_text
+                # Spy on project.save_text to prove Scene 1 (LaTeX) is NEVER written on save_changes()
+                saved_calls = []
+                orig_save_text = proj.save_text
 
-            def _spy_save_text(item_id, text, *args, **kwargs):
-                saved_calls.append(item_id)
-                return orig_save_text(item_id, text, *args, **kwargs)
+                def _spy_save_text(item_id, text, *args, **kwargs):
+                    saved_calls.append(item_id)
+                    return orig_save_text(item_id, text, *args, **kwargs)
 
-            with mock.patch.object(proj, "save_text", side_effect=_spy_save_text):
-                res = scriv.save_changes()
+                with mock.patch.object(proj, "save_text", side_effect=_spy_save_text):
+                    res = scriv.save_changes()
 
-            self.assertTrue(res["success"])
-            self.assertEqual(res["updated_count"], 1)
-            self.assertEqual(res["modified_scene_ids"], [s_md.id])
-            self.assertEqual(saved_calls, [s_md.id])
-            # Untouched LaTeX scene on disk is 100% intact!
-            self.assertEqual(proj.get_text(s_tex.id), raw_latex)
-            self.assertEqual(proj.get_text(s_md.id), "Scene 2 updated cleanly.")
-            self.assertEqual(scriv.get_modified_scene_ids(), [])
-            self.assertFalse(scriv._is_dirty)
+                self.assertTrue(res["success"])
+                self.assertEqual(res["updated_count"], 1)
+                self.assertEqual(res["modified_scene_ids"], [s_md.id])
+                self.assertEqual(saved_calls, [s_md.id])
+                # Untouched LaTeX scene on disk is 100% intact!
+                self.assertEqual(proj.get_text(s_tex.id), raw_latex)
+                self.assertEqual(proj.get_text(s_md.id), "Scene 2 updated cleanly.")
+                self.assertEqual(scriv.get_modified_scene_ids(), [])
+                self.assertFalse(scriv._is_dirty)
 
-            # Partial mark_clean & update_scene_content keep baselines synchronized
-            scriv.update_scene_content(s_md.id, "External sync update.")
-            self.assertEqual(scriv.get_modified_scene_ids(), [])
+                # Partial mark_clean & update_scene_content keep baselines synchronized
+                scriv.update_scene_content(s_md.id, "External sync update.")
+                self.assertEqual(scriv.get_modified_scene_ids(), [])
 
-            comp2 = scriv.get_text()
-            scriv.set_text(comp2.replace("External sync update.", "Manual edit 2."))
-            self.assertEqual(scriv.get_modified_scene_ids(), [s_md.id])
-            scriv.mark_clean([s_md.id])
-            self.assertEqual(scriv.get_modified_scene_ids(), [])
-            self.assertFalse(scriv._is_dirty)
+                comp2 = scriv.get_text()
+                scriv.set_text(comp2.replace("External sync update.", "Manual edit 2."))
+                self.assertEqual(scriv.get_modified_scene_ids(), [s_md.id])
+                scriv.mark_clean([s_md.id])
+                self.assertEqual(scriv.get_modified_scene_ids(), [])
+                self.assertFalse(scriv._is_dirty)
+            finally:
+                cleanup_widget(scriv)
+                proj.release_lock()
 
     def test_unattributed_prose_is_rescued_into_nearest_scene_on_save_and_survives_reload(self):
         with tempfile.TemporaryDirectory() as td:
@@ -238,52 +264,56 @@ class TestScriveningsDirtyTrackingAndUnattributedRescue(unittest.TestCase):
             proj.save()
 
             scriv = ScriveningsEditor()
-            scriv.load_folder(proj, folder_id=ms.id)
-            comp = scriv.get_text()
+            try:
+                scriv.load_folder(proj, folder_id=ms.id)
+                comp = scriv.get_text()
 
-            # Inject preamble BEFORE first marker, inter-scene prose BETWEEN scenes, and postscript AFTER final marker
-            modified_comp = (
-                "Preamble thought before scene 1.\n\n"
-                + comp.replace(
-                    f'<!-- MW_SCENE_END id="{s1.id}" -->',
-                    f'<!-- MW_SCENE_END id="{s1.id}" -->\n\nBridge paragraph between scenes.',
+                # Inject preamble BEFORE first marker, inter-scene prose BETWEEN scenes, and postscript AFTER final marker
+                modified_comp = (
+                    "Preamble thought before scene 1.\n\n"
+                    + comp.replace(
+                        f'<!-- MW_SCENE_END id="{s1.id}" -->',
+                        f'<!-- MW_SCENE_END id="{s1.id}" -->\n\nBridge paragraph between scenes.',
+                    )
+                    + "\n\nTrailing postscript after scene 2."
                 )
-                + "\n\nTrailing postscript after scene 2."
-            )
-            scriv.set_text(modified_comp)
+                scriv.set_text(modified_comp)
 
-            # Backwards-compat check: raw ScriveningsEngine.decompose still reports unattributed separately
-            raw_decomp = ScriveningsEngine.decompose(modified_comp)
-            self.assertEqual(len(raw_decomp["unattributed"]), 3)
-            # get_modified_scene_ids() AND get_scene_content() BOTH include rescued unattributed prose
-            # so MainWindow's debounced sync flush never drops prose typed outside markers!
-            self.assertEqual(scriv.get_modified_scene_ids(), [s1.id, s2.id])
-            s1_live = scriv.get_scene_content(s1.id)
-            s2_live = scriv.get_scene_content(s2.id)
-            self.assertIn("Preamble thought before scene 1.", s1_live)
-            self.assertIn("Bridge paragraph between scenes.", s1_live)
-            self.assertIn("Trailing postscript after scene 2.", s2_live)
+                # Backwards-compat check: raw ScriveningsEngine.decompose still reports unattributed separately
+                raw_decomp = ScriveningsEngine.decompose(modified_comp)
+                self.assertEqual(len(raw_decomp["unattributed"]), 3)
+                # get_modified_scene_ids() AND get_scene_content() BOTH include rescued unattributed prose
+                # so MainWindow's debounced sync flush never drops prose typed outside markers!
+                self.assertEqual(scriv.get_modified_scene_ids(), [s1.id, s2.id])
+                s1_live = scriv.get_scene_content(s1.id)
+                s2_live = scriv.get_scene_content(s2.id)
+                self.assertIn("Preamble thought before scene 1.", s1_live)
+                self.assertIn("Bridge paragraph between scenes.", s1_live)
+                self.assertIn("Trailing postscript after scene 2.", s2_live)
 
-            res = scriv.save_changes()
-            self.assertTrue(res["success"])
-            self.assertEqual(res["updated_count"], 2)
-            self.assertEqual(len(scriv.last_unattributed_text), 3)
+                res = scriv.save_changes()
+                self.assertTrue(res["success"])
+                self.assertEqual(res["updated_count"], 2)
+                self.assertEqual(len(scriv.last_unattributed_text), 3)
 
-            # All three unattributed fragments are persisted on disk (ZERO dropped prose!)
-            s1_disk = proj.get_text(s1.id)
-            s2_disk = proj.get_text(s2.id)
-            self.assertIn("Preamble thought before scene 1.", s1_disk)
-            self.assertIn("Body of scene one.", s1_disk)
-            self.assertIn("Bridge paragraph between scenes.", s1_disk)
-            self.assertIn("Body of scene two.", s2_disk)
-            self.assertIn("Trailing postscript after scene 2.", s2_disk)
+                # All three unattributed fragments are persisted on disk (ZERO dropped prose!)
+                s1_disk = proj.get_text(s1.id)
+                s2_disk = proj.get_text(s2.id)
+                self.assertIn("Preamble thought before scene 1.", s1_disk)
+                self.assertIn("Body of scene one.", s1_disk)
+                self.assertIn("Bridge paragraph between scenes.", s1_disk)
+                self.assertIn("Body of scene two.", s2_disk)
+                self.assertIn("Trailing postscript after scene 2.", s2_disk)
 
-            # Reloading Scrivenings preserves 100% of rescued prose inside valid markers
-            scriv.reload()
-            reloaded_comp = scriv.get_text()
-            self.assertIn("Preamble thought before scene 1.", reloaded_comp)
-            self.assertIn("Bridge paragraph between scenes.", reloaded_comp)
-            self.assertIn("Trailing postscript after scene 2.", reloaded_comp)
+                # Reloading Scrivenings preserves 100% of rescued prose inside valid markers
+                scriv.reload()
+                reloaded_comp = scriv.get_text()
+                self.assertIn("Preamble thought before scene 1.", reloaded_comp)
+                self.assertIn("Bridge paragraph between scenes.", reloaded_comp)
+                self.assertIn("Trailing postscript after scene 2.", reloaded_comp)
+            finally:
+                cleanup_widget(scriv)
+                proj.release_lock()
 
     def test_wiped_markers_never_overwrite_disk_and_preserve_last_unattributed_text(self):
         with tempfile.TemporaryDirectory() as td:
@@ -295,14 +325,18 @@ class TestScriveningsDirtyTrackingAndUnattributedRescue(unittest.TestCase):
             proj.save()
 
             scriv = ScriveningsEditor()
-            scriv.load_folder(proj, folder_id=ms.id)
-            scriv.set_text("Author accidentally deleted all HTML markers.")
-            res = scriv.save_changes()
+            try:
+                scriv.load_folder(proj, folder_id=ms.id)
+                scriv.set_text("Author accidentally deleted all HTML markers.")
+                res = scriv.save_changes()
 
-            self.assertFalse(res["success"])
-            self.assertEqual(res["updated_count"], 0)
-            self.assertEqual(proj.get_text(s1.id), "Precious scene text.")
-            self.assertEqual(scriv.last_unattributed_text, ["Author accidentally deleted all HTML markers."])
+                self.assertFalse(res["success"])
+                self.assertEqual(res["updated_count"], 0)
+                self.assertEqual(proj.get_text(s1.id), "Precious scene text.")
+                self.assertEqual(scriv.last_unattributed_text, ["Author accidentally deleted all HTML markers."])
+            finally:
+                cleanup_widget(scriv)
+                proj.release_lock()
 
 
 class TestLaTeXExportAndImportRoundtripSafety(unittest.TestCase):

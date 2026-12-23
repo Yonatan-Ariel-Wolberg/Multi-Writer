@@ -8,7 +8,13 @@ Tests:
 """
 
 import os
+import sys
 import unittest
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
 from multi_writer.editors.latex_editor import (
     LaTeXPreambleManager,
     TableCorrectionEngine,
@@ -21,9 +27,15 @@ from multi_writer.editors.latex_editor import (
     CompileResult
 )
 from multi_writer.export.exporter import ManuscriptExporter
+from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
 
 
 class TestLaTeXEditorModule(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_preamble_manager_packages_and_generation(self):
         """Validates that LaTeXPreambleManager includes standard Overleaf packages and builds clean preambles."""
@@ -514,23 +526,20 @@ class TestLaTeXEditorModule(unittest.TestCase):
 
     def test_overleaf_taskbar_symbols_and_diagnostics_pills(self):
         """Tests Overleaf taskbar operations: quick symbol insertions, lists, code, and mock editor parity."""
-        try:
-            from PyQt6.QtWidgets import QApplication
-            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            if QApplication.instance() is None:
-                self.__class__._qt_app = QApplication([])
-        except ImportError:
-            pass
+        ensure_qapplication()
 
         from multi_writer.editors.latex_editor import OverleafLaTeXEditor
 
         editor = OverleafLaTeXEditor()
-        editor.set_text("\\section{Introduction}\nHello world.")
-        self.assertIn("Introduction", editor.get_text())
+        try:
+            editor.set_text("\\section{Introduction}\nHello world.")
+            self.assertIn("Introduction", editor.get_text())
 
-        # Test cursor insertion
-        editor.insert_text_at_cursor("\n\\alpha + \\beta = \\gamma\n")
-        self.assertIn(r"\alpha + \beta = \gamma", editor.get_text())
+            # Test cursor insertion
+            editor.insert_text_at_cursor("\n\\alpha + \\beta = \\gamma\n")
+            self.assertIn(r"\alpha + \beta = \gamma", editor.get_text())
+        finally:
+            cleanup_widget(editor)
 
 
 if __name__ == '__main__':

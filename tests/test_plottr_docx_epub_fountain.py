@@ -15,10 +15,15 @@ Comprehensive Clean-Room Parity Tests for:
 
 import os
 import re
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 from pypdf import PdfReader
 
@@ -44,9 +49,15 @@ from multi_writer.export.epub_fountain import (
     FountainParser,
     render_book_device_preview_html,
 )
+from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
 
 
 class TestPlottrPro(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     EXPECTED_TEMPLATES = [
         "Three-Act Structure",
         "Save the Cat (15 Beats)",
@@ -122,21 +133,24 @@ class TestPlottrPro(unittest.TestCase):
         self.assertEqual(len(tl.filter_cards(search="exon 4")), 1)
 
         tab = PlottrTimelineTab(data=tl)
-        tab.apply_theme(True)
-        tab.apply_theme(False)
-        self.assertEqual(len(tab.get_visible_cards()), 2)
+        try:
+            tab.apply_theme(True)
+            tab.apply_theme(False)
+            self.assertEqual(len(tab.get_visible_cards()), 2)
 
-        vis_tag = tab.set_filters(tag="Breakthrough")
-        self.assertEqual([c.title for c in vis_tag], ["Lab Discovery"])
+            vis_tag = tab.set_filters(tag="Breakthrough")
+            self.assertEqual([c.title for c in vis_tag], ["Lab Discovery"])
 
-        vis_plot = tab.set_filters(plotline="Main Plot")
-        self.assertEqual([c.title for c in vis_plot], ["Vault Break-In"])
+            vis_plot = tab.set_filters(plotline="Main Plot")
+            self.assertEqual([c.title for c in vis_plot], ["Vault Break-In"])
 
-        vis_search = tab.set_filters(search="vault")
-        self.assertEqual([c.title for c in vis_search], ["Vault Break-In"])
+            vis_search = tab.set_filters(search="vault")
+            self.assertEqual([c.title for c in vis_search], ["Vault Break-In"])
 
-        tab.clear_filters()
-        self.assertEqual(len(tab.get_visible_cards()), 2)
+            tab.clear_filters()
+            self.assertEqual(len(tab.get_visible_cards()), 2)
+        finally:
+            cleanup_widget(tab)
 
     def test_move_card_across_plotlines_and_beats_and_custom_plotline_color(self):
         tl = PlotTimelineData()
@@ -166,17 +180,22 @@ class TestPlottrPro(unittest.TestCase):
 
         # PlottrTimelineTab custom plotline color + card move UI wrapper
         tab = PlottrTimelineTab(data=tl)
-        self.assertTrue(tab.set_plotline_color(p2.id, "#db2777"))
-        self.assertEqual(tl.get_plotline(p2.id).color, "#db2777")
-        self.assertTrue(tab.move_card("card-a", p1.id, b1.id))
-        self.assertEqual(tl.get_card(p1.id, b1.id).id, "card-a")
+        dlg = None
+        try:
+            self.assertTrue(tab.set_plotline_color(p2.id, "#db2777"))
+            self.assertEqual(tl.get_plotline(p2.id).color, "#db2777")
+            self.assertTrue(tab.move_card("card-a", p1.id, b1.id))
+            self.assertEqual(tl.get_card(p1.id, b1.id).id, "card-a")
 
-        # SceneCardDialog preserves tags, act, and color
-        dlg = SceneCardDialog(SceneCard(title="Test", tags=["Arc"], act="Act 3", color="#ea580c"))
-        res_card = dlg.get_card()
-        self.assertEqual(res_card.tags, ["Arc"])
-        self.assertEqual(res_card.act, "Act 3")
-        self.assertEqual(res_card.color, "#ea580c")
+            # SceneCardDialog preserves tags, act, and color
+            dlg = SceneCardDialog(SceneCard(title="Test", tags=["Arc"], act="Act 3", color="#ea580c"))
+            res_card = dlg.get_card()
+            self.assertEqual(res_card.tags, ["Arc"])
+            self.assertEqual(res_card.act, "Act 3")
+            self.assertEqual(res_card.color, "#ea580c")
+        finally:
+            cleanup_widget(dlg)
+            cleanup_widget(tab)
 
     def test_series_bible_roundtrip_and_html_svg_markdown_timeline_export(self):
         tl_book1 = PlotTimelineData.create_template("Three-Act Structure")
@@ -235,6 +254,11 @@ class TestPlottrPro(unittest.TestCase):
 
 
 class TestWordDocxPro(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
+
     def test_native_ooxml_track_changes_comments_footnotes_headers_margins_roundtrip(self):
         md_doc = (
             "# Clinical Validation Study\n\n"
@@ -391,50 +415,53 @@ class TestWordDocxPro(unittest.TestCase):
 
         # 2. DocxEditorTab WYSIWYG mode toggle, rich-text formatting & page setup bar
         tab = DocxEditorTab()
-        tab.set_text(src_md)
-        self.assertEqual(tab.get_edit_mode(), "Markdown Source")
-        self.assertFalse(tab.is_wysiwyg_mode())
+        try:
+            tab.set_text(src_md)
+            self.assertEqual(tab.get_edit_mode(), "Markdown Source")
+            self.assertFalse(tab.is_wysiwyg_mode())
 
-        tab.set_edit_mode("WYSIWYG Rich Text")
-        self.assertTrue(tab.is_wysiwyg_mode())
-        self.assertIn("Methods Overview", tab.get_text())
-        self.assertIn("#ffffff", tab.editor.styleSheet())
+            tab.set_edit_mode("WYSIWYG Rich Text")
+            self.assertTrue(tab.is_wysiwyg_mode())
+            self.assertIn("Methods Overview", tab.get_text())
+            self.assertIn("#ffffff", tab.editor.styleSheet())
 
-        # Rich-text formatting calls work cleanly headless & in real Qt6
-        tab._wrap_selection("**", "**")
-        tab._wrap_selection("*", "*")
-        tab._wrap_selection("__", "__")
-        tab.set_paragraph_alignment("center")
-        tab.set_text_color("#1e3a8a")
-        tab._apply_style("Heading 2")
+            # Rich-text formatting calls work cleanly headless & in real Qt6
+            tab._wrap_selection("**", "**")
+            tab._wrap_selection("*", "*")
+            tab._wrap_selection("__", "__")
+            tab.set_paragraph_alignment("center")
+            tab.set_text_color("#1e3a8a")
+            tab._apply_style("Heading 2")
 
-        # Toggle back to Markdown Source preserves prose cleanly
-        tab.set_edit_mode("Markdown Source")
-        self.assertFalse(tab.is_wysiwyg_mode())
-        self.assertIn("Methods Overview", tab.get_text())
-        self.assertIn("**CatBoost**", tab.get_text())
+            # Toggle back to Markdown Source preserves prose cleanly
+            tab.set_edit_mode("Markdown Source")
+            self.assertFalse(tab.is_wysiwyg_mode())
+            self.assertIn("Methods Overview", tab.get_text())
+            self.assertIn("**CatBoost**", tab.get_text())
 
-        # Header/Footer/Margins bar + WordPreviewRenderer integration
-        tab.set_header_text("{TITLE} — Draft")
-        tab.set_footer_text("Page {PAGE} of {NUMPAGES}")
-        tab.set_page_margins({"top": 0.75, "bottom": 0.75, "left": 1.25, "right": 1.25})
-        self.assertEqual(tab.get_header_text(), "{TITLE} — Draft")
-        self.assertEqual(tab.get_footer_text(), "Page {PAGE} of {NUMPAGES}")
-        self.assertAlmostEqual(tab.get_page_margins()["left"], 1.25)
+            # Header/Footer/Margins bar + WordPreviewRenderer integration
+            tab.set_header_text("{TITLE} — Draft")
+            tab.set_footer_text("Page {PAGE} of {NUMPAGES}")
+            tab.set_page_margins({"top": 0.75, "bottom": 0.75, "left": 1.25, "right": 1.25})
+            self.assertEqual(tab.get_header_text(), "{TITLE} — Draft")
+            self.assertEqual(tab.get_footer_text(), "Page {PAGE} of {NUMPAGES}")
+            self.assertAlmostEqual(tab.get_page_margins()["left"], 1.25)
 
-        preview_html = WordPreviewRenderer.render(
-            src_md,
-            title="Thesis Ch4",
-            header_text=tab.get_header_text(),
-            footer_text=tab.get_footer_text(),
-            page_margins_in=tab.get_page_margins(),
-        )
-        self.assertIn("Thesis Ch4 — Draft", preview_html)
-        self.assertIn("Page 1 of 1", preview_html)
+            preview_html = WordPreviewRenderer.render(
+                src_md,
+                title="Thesis Ch4",
+                header_text=tab.get_header_text(),
+                footer_text=tab.get_footer_text(),
+                page_margins_in=tab.get_page_margins(),
+            )
+            self.assertIn("Thesis Ch4 — Draft", preview_html)
+            self.assertIn("Page 1 of 1", preview_html)
 
-        # Dark/Light theme toggle stays safe with new page setup bar
-        tab.apply_theme(True)
-        tab.apply_theme(False)
+            # Dark/Light theme toggle stays safe with new page setup bar
+            tab.apply_theme(True)
+            tab.apply_theme(False)
+        finally:
+            cleanup_widget(tab)
 
 
 class TestEpub3AndFountain(unittest.TestCase):

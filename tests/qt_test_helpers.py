@@ -1,0 +1,184 @@
+"""
+Shared Qt6 (PySide6 / PyQt6) Offscreen Test Lifecycle Helpers.
+==============================================================
+Provides deterministic singleton ``QApplication`` bootstrapping, event draining,
+cross-binding ``QCloseEvent`` construction, and clean ``MultiWriterApp`` /
+``QWidget`` teardown so every GUI test module can run standalone in an isolated
+subprocess under BOTH real PySide6 (``QT_QPA_PLATFORM=offscreen``) and headless
+stub mode (``QT_AVAILABLE=False``) without ``SIGABRT``, leaked ``QTimer``s,
+dangling ``QThread``s, or modal-dialog deadlocks.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from multi_writer.ui import qt_compat
+
+# Module-level reference keeps the singleton QApplication alive for process lifetime.
+_QT_APP: Any = None
+
+
+def ensure_qapplication() -> Any:
+    """Ensure a singleton offscreen ``QApplication`` exists when Qt is available.
+
+    Sets ``QT_QPA_PLATFORM=offscreen`` by default, checks ``QT_AVAILABLE`` from
+    ``multi_writer.ui.qt_compat``, and returns ``QApplication.instance()`` or a
+    newly constructed ``QApplication(["multi-writer-test"])`` (retained in a
+    module-level ref so it is never garbage-collected prematurely). Returns
+    ``None`` in headless mode.
+    """
+    global _QT_APP
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if not qt_compat.QT_AVAILABLE or qt_compat.QtWidgets is None:
+        return None
+    qapp_cls = getattr(qt_compat.QtWidgets, "QApplication", None)
+    if qapp_cls is None:
+        return None
+    app = qapp_cls.instance()
+    if app is None:
+        app = qapp_cls(["multi-writer-test"])
+    _QT_APP = app
+    return app
+
+
+def process_qt_events() -> None:
+    """Drain pending Qt events cleanly; safe no-op in headless mode."""
+    if not qt_compat.QT_AVAILABLE or qt_compat.QtWidgets is None:
+        return
+    qapp_cls = getattr(qt_compat.QtWidgets, "QApplication", None)
+    app = qapp_cls.instance() if qapp_cls is not None else _QT_APP
+    if app is None:
+        app = _QT_APP
+    if app is not None and hasattr(app, "processEvents"):
+        app.processEvents()
+
+
+class FakeCloseEvent:
+    """Headless ``QCloseEvent`` stand-in mirroring Qt6 ``accept/ignore/isAccepted``."""
+
+    def __init__(self) -> None:
+        self._accepted = True
+
+    def accept(self) -> None:
+        self._accepted = True
+
+    def ignore(self) -> None:
+        self._accepted = False
+
+    def isAccepted(self) -> bool:
+        return self._accepted
+
+    @property
+    def accepted(self) -> bool:
+        return self._accepted
+
+    @property
+    def ignored(self) -> bool:
+        return not self._accepted
+
+
+def make_close_event() -> Any:
+    """Return a real ``QtGui.QCloseEvent`` when Qt is available, else ``FakeCloseEvent``."""
+    if qt_compat.QT_AVAILABLE and qt_compat.QtGui is not None:
+        close_ev_cls = getattr(qt_compat.QtGui, "QCloseEvent", None)
+        if close_ev_cls is not None:
+            return close_ev_cls()
+    return FakeCloseEvent()
+
+
+def cleanup_widget(widget: Any) -> None:
+    """Safely shut down, close, and ``deleteLater()`` a standalone Qt widget or dock."""
+    if widget is None:
+        return
+    if hasattr(widget, "shutdown"):
+        widget.shutdown()
+    elif hasattr(widget, "shutdown_runtime"):
+        widget.shutdown_runtime()
+    if hasattr(widget, "close"):
+        widget.close()
+    if qt_compat.QT_AVAILABLE and hasattr(widget, "deleteLater"):
+        widget.deleteLater()
+    process_qt_events()
+
+
+def cleanup_mainwindow(win: Any) -> None:
+    """Safely stop timers, clear dirty state, release locks, shut down docks, and destroy ``MultiWriterApp``."""
+    if win is None:
+        return
+
+    # 1. Stop all background timers before tearing down state
+    if hasattr(win, "_stop_all_background_timers"):
+        win._stop_all_background_timers()
+    else:
+        for timer_attr in (
+            "recovery_timer",
+            "save_debounce_timer",
+            "split_save_debounce_timer",
+            "_save_status_timer",
+            "nlp_timer",
+            "auto_version_timer",
+        ):
+            tmr = getattr(win, timer_attr, None)
+            if tmr is not None and hasattr(tmr, "stop"):
+                tmr.stop()
+
+    # 2. Clear all dirty / pending write flags so close() never opens a blocking modal prompt
+    if hasattr(win, "_dirty"):
+        win._dirty = False
+    for pending_attr in (
+        "_pending_save_doc_id",
+        "_pending_save_text",
+        "_pending_split_save_doc_id",
+        "_pending_split_save_text",
+        "_docx_dirty_doc_id",
+    ):
+        if hasattr(win, pending_attr):
+            setattr(win, pending_attr, None)
+    for map_attr in ("_pending_scrivenings_edits", "_docx_latest_text"):
+        mapping = getattr(win, map_attr, None)
+        if isinstance(mapping, dict):
+            mapping.clear()
+
+    proj = getattr(win, "project", None)
+    if proj is not None:
+        if hasattr(proj, "_dirty"):
+            proj._dirty = False
+        if hasattr(proj, "release_lock"):
+            proj.release_lock()
+
+    for attr in ("data_studio_tab", "docx_tab", "scrivenings_tab"):
+        tab = getattr(win, attr, None)
+        if tab is not None and hasattr(tab, "_is_dirty"):
+            tab._is_dirty = False
+    chars = getattr(win, "chars_tab", None)
+    if chars is not None and hasattr(chars, "_dirty_form"):
+        chars._dirty_form = False
+
+    # 3. Shut down any background QThread docks cleanly
+    for dock_attr in ("assistant_dock", "local_context_dock"):
+        dock = getattr(win, dock_attr, None)
+        if dock is None:
+            continue
+        if hasattr(dock, "shutdown"):
+            dock.shutdown()
+        elif hasattr(dock, "shutdown_runtime"):
+            dock.shutdown_runtime()
+
+    # 4. Close and schedule Qt deletion, then flush event queue
+    if hasattr(win, "close"):
+        win.close()
+    if qt_compat.QT_AVAILABLE and hasattr(win, "deleteLater"):
+        win.deleteLater()
+    process_qt_events()
+
+
+__all__ = [
+    "ensure_qapplication",
+    "process_qt_events",
+    "FakeCloseEvent",
+    "make_close_event",
+    "cleanup_widget",
+    "cleanup_mainwindow",
+]

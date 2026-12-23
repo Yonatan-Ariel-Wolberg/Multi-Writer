@@ -21,11 +21,14 @@ Key Invariants & Design Notes:
       synopsis editors to prevent HTML injection; debounces synopsis saves
       (400 ms) and flushes pending edits before folder switches; isolates
       card drags with a dedicated MIME type.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()`, propagating `mode` into every IndexCardWidget.
 """
 
 import html
 from typing import List, Optional
 
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -198,6 +201,40 @@ from ..core.project import MultiWriterProject, BinderItem
 CARD_MIME_TYPE = "application/x-multiwriter-card-id"
 
 
+class _StatusStampOverlay(QWidget):
+    """Click-through translucent diagonal status watermark painted over child widgets so txt_synopsis never occludes it."""
+
+    def __init__(self, card: "IndexCardWidget"):
+        super().__init__(card)
+        self._card = card
+        if PYQT_AVAILABLE:
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.setStyleSheet("background: transparent;")
+
+    def paintEvent(self, event):
+        if not PYQT_AVAILABLE:
+            return
+        if not self._card.show_status_stamp or not self._card._stamp_text:
+            return
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            color = QColor(self._card._status_color)
+            color.setAlpha(46 if self._card._is_dark_theme else 38)
+            painter.setPen(color)
+            font = QFont("Sans Serif", max(11, int(15 * self._card._scale)), QFont.Weight.Bold)
+            painter.setFont(font)
+            painter.save()
+            painter.translate(self.width() / 2.0, self.height() / 2.0)
+            painter.rotate(-22.0)
+            painter.drawText(-110, -14, 220, 28, int(Qt.AlignmentFlag.AlignCenter), self._card._stamp_text)
+            painter.restore()
+        finally:
+            painter.end()
+
+
 class IndexCardWidget(QFrame):
     """Visual index card for a manuscript scene or chapter with diagonal status stamp and drag-reorder."""
     card_clicked = pyqtSignal(str)
@@ -220,18 +257,21 @@ class IndexCardWidget(QFrame):
         word_count: int,
         parent=None,
         dark: bool = True,
+        mode: Optional[str] = None,
         scale: float = 1.0,
         show_stamp: bool = True,
     ):
         super().__init__(parent)
         self.item = item
-        self._is_dark_theme: bool = bool(dark)
+        self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
+        self._is_dark_theme: bool = (self._theme_mode == "dark")
         self._scale: float = 1.0
         self.card_width: int = self.BASE_WIDTH
         self.card_height: int = self.BASE_HEIGHT
         self.show_status_stamp: bool = bool(show_stamp)
         self._stamp_text: str = (item.status or "To Do").strip().upper()
         self._drag_start_pos = None
+        self._stamp_overlay: Optional[_StatusStampOverlay] = None
 
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -278,8 +318,13 @@ class IndexCardWidget(QFrame):
         footer.addWidget(self.lbl_status)
         layout.addLayout(footer)
 
+        self._stamp_overlay = _StatusStampOverlay(self)
+        if PYQT_AVAILABLE:
+            self._stamp_overlay.setGeometry(self.rect())
+            self._stamp_overlay.raise_()
+
         self.apply_scale(scale)
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def apply_scale(self, scale: float) -> None:
         """Resizes index card cleanly within [0.6, 1.8] zoom bounds."""
@@ -288,140 +333,102 @@ class IndexCardWidget(QFrame):
         self.card_width = int(round(self.BASE_WIDTH * self._scale))
         self.card_height = int(round(self.BASE_HEIGHT * self._scale))
         self.setFixedSize(self.card_width, self.card_height)
+        if PYQT_AVAILABLE and self._stamp_overlay is not None:
+            self._stamp_overlay.setGeometry(0, 0, self.card_width, self.card_height)
+            self._stamp_overlay.raise_()
+            self._stamp_overlay.update()
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies Dark Slate, Light Ivory, or Book Sepia index card styling."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies Dark Slate, Light Ivory, or Book Sepia (#faf4e6 / #f5eedf) index card styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
         status_color = self._status_color
+
         if self._theme_mode == "sepia":
-            self.setStyleSheet(f"""
-                IndexCardWidget {{
-                    background-color: #faf4e6;
-                    border: 1px solid #d4c6ab;
-                    border-top: 5px solid {status_color};
-                    border-radius: 6px;
-                }}
-                IndexCardWidget:hover {{
-                    border-color: #994c24;
-                    background-color: #fffaf0;
-                }}
-                QLabel {{
-                    color: #2f251b;
-                    background: transparent;
-                }}
-            """)
-            self.lbl_title.setStyleSheet("color: #2f251b; background: transparent; font-size: 13px;")
-            self.lbl_stamp.setStyleSheet(
-                f"color: {status_color}; border: 1px solid {status_color}; "
-                "border-radius: 3px; padding: 1px 5px; font-size: 9px; font-weight: 700; "
-                "letter-spacing: 0.6px; background: rgba(245, 238, 223, 0.85);"
-            )
-            self.txt_synopsis.setStyleSheet("""
-                QTextEdit {
-                    background-color: #f5eedf;
-                    border: 1px solid #d4c6ab;
-                    border-radius: 4px;
-                    color: #2f251b;
-                    font-size: 12px;
-                    padding: 4px;
-                }
-            """)
-            self.lbl_words.setStyleSheet("color: #7c6d5a; background: transparent;")
-            self.lbl_status.setStyleSheet(f"color: {status_color}; background: transparent;")
+            card_bg = t["card_bg"]
+            card_hover = t["input_bg"]
+            card_border = t["card_border"]
+            hover_border = t["accent"]
+            stamp_bg = "rgba(245, 238, 223, 0.85)"
+            syn_bg = "rgba(245, 238, 223, 0.72)"
+            syn_fg = t["text"]
+            syn_border = t["border"]
         elif self._is_dark_theme:
-            self.setStyleSheet(f"""
-                IndexCardWidget {{
-                    background-color: #1e293b;
-                    border: 1px solid #334155;
-                    border-top: 5px solid {status_color};
-                    border-radius: 6px;
-                }}
-                IndexCardWidget:hover {{
-                    border-color: #6366f1;
-                    background-color: #253349;
-                }}
-                QLabel {{
-                    color: #f8fafc;
-                    background: transparent;
-                }}
-            """)
-            self.lbl_title.setStyleSheet("color: #f8fafc; background: transparent; font-size: 13px;")
-            self.lbl_stamp.setStyleSheet(
-                f"color: {status_color}; border: 1px solid {status_color}; "
-                "border-radius: 3px; padding: 1px 5px; font-size: 9px; font-weight: 700; "
-                "letter-spacing: 0.6px; background: rgba(15, 23, 42, 0.55);"
-            )
-            self.txt_synopsis.setStyleSheet("""
-                QTextEdit {
-                    background-color: #0f172a;
-                    border: 1px solid #334155;
-                    border-radius: 4px;
-                    color: #cbd5e1;
-                    font-size: 12px;
-                    padding: 4px;
-                }
-            """)
-            self.lbl_words.setStyleSheet("color: #94a3b8; background: transparent;")
-            self.lbl_status.setStyleSheet(f"color: {status_color}; background: transparent;")
+            card_bg = "#1e293b"
+            card_hover = t["surface_alt"]
+            card_border = t["card_border"]
+            hover_border = t["accent"]
+            stamp_bg = "rgba(15, 23, 42, 0.55)"
+            syn_bg = "rgba(15, 23, 42, 0.72)"
+            syn_fg = t["text"]
+            syn_border = t["border"]
         else:
-            self.setStyleSheet(f"""
-                IndexCardWidget {{
-                    background-color: #fffdf5;
-                    border: 1px solid #d1d5db;
-                    border-top: 5px solid {status_color};
-                    border-radius: 6px;
-                }}
-                IndexCardWidget:hover {{
-                    border-color: #3b82f6;
-                    background-color: #ffffff;
-                }}
-                QLabel {{
-                    color: #0f172a;
-                    background: transparent;
-                }}
-            """)
-            self.lbl_title.setStyleSheet("color: #0f172a; background: transparent; font-size: 13px;")
-            self.lbl_stamp.setStyleSheet(
-                f"color: {status_color}; border: 1px solid {status_color}; "
-                "border-radius: 3px; padding: 1px 5px; font-size: 9px; font-weight: 700; "
-                "letter-spacing: 0.6px; background: rgba(255, 255, 255, 0.7);"
-            )
-            self.txt_synopsis.setStyleSheet("""
-                QTextEdit {
-                    background-color: #ffffff;
-                    border: 1px solid #e5e7eb;
-                    border-radius: 4px;
-                    color: #334155;
-                    font-size: 12px;
-                    padding: 4px;
-                }
-            """)
-            self.lbl_words.setStyleSheet("color: #64748b; background: transparent;")
-            self.lbl_status.setStyleSheet(f"color: {status_color}; background: transparent;")
+            card_bg = "#fffdf5"
+            card_hover = t["input_bg"]
+            card_border = t["card_border"]
+            hover_border = t["accent"]
+            stamp_bg = "rgba(255, 255, 255, 0.75)"
+            syn_bg = "rgba(255, 255, 255, 0.72)"
+            syn_fg = t["text"]
+            syn_border = t["border"]
+
+        self.setStyleSheet(f"""
+            IndexCardWidget {{
+                background-color: {card_bg};
+                border: 1px solid {card_border};
+                border-top: 5px solid {status_color};
+                border-radius: 6px;
+            }}
+            IndexCardWidget:hover {{
+                border-color: {hover_border};
+                background-color: {card_hover};
+            }}
+            QLabel {{
+                color: {t['text']};
+                background: transparent;
+            }}
+        """)
+        self.lbl_title.setStyleSheet(f"color: {t['text']}; background: transparent; font-size: 13px;")
+        self.lbl_stamp.setStyleSheet(
+            f"color: {status_color}; border: 1px solid {status_color}; "
+            f"border-radius: 3px; padding: 1px 5px; font-size: 9px; font-weight: 700; "
+            f"letter-spacing: 0.6px; background: {stamp_bg};"
+        )
+        # Use translucent background on txt_synopsis so the diagonal status stamp remains visible
+        self.txt_synopsis.setStyleSheet(f"""
+            QTextEdit {{
+                background-color: {syn_bg};
+                border: 1px solid {syn_border};
+                border-radius: 4px;
+                color: {syn_fg};
+                font-size: 12px;
+                padding: 4px;
+            }}
+        """)
+        self.lbl_words.setStyleSheet(f"color: {t['text_muted']}; background: transparent;")
+        self.lbl_status.setStyleSheet(f"color: {status_color}; background: transparent;")
+        if PYQT_AVAILABLE and self._stamp_overlay is not None:
+            self._stamp_overlay.raise_()
+            self._stamp_overlay.update()
+
+    def resizeEvent(self, event):
+        if PYQT_AVAILABLE:
+            super().resizeEvent(event)
+            if self._stamp_overlay is not None:
+                self._stamp_overlay.setGeometry(self.rect())
+                self._stamp_overlay.raise_()
 
     def paintEvent(self, event):
         if not PYQT_AVAILABLE:
             return
         super().paintEvent(event)
-        if not self.show_status_stamp or not self._stamp_text:
-            return
-        # Paint translucent diagonal watermark over card; always end() QPainter in finally to prevent Qt warnings
-        painter = QPainter(self)
-        try:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            color = QColor(self._status_color)
-            color.setAlpha(34 if self._is_dark_theme else 30)
-            painter.setPen(color)
-            font = QFont("Sans Serif", max(11, int(15 * self._scale)), QFont.Weight.Bold)
-            painter.setFont(font)
-            painter.save()
-            painter.translate(self.width() / 2.0, self.height() / 2.0)
-            painter.rotate(-22.0)
-            painter.drawText(-110, -14, 220, 28, int(Qt.AlignmentFlag.AlignCenter), self._stamp_text)
-            painter.restore()
-        finally:
-            painter.end()
+        # Diagonal status stamp is painted by click-through _StatusStampOverlay above txt_synopsis;
+        # keep overlay synced and raised whenever card repaints.
+        if self._stamp_overlay is not None and self.show_status_stamp and self._stamp_text:
+            if self._stamp_overlay.geometry() != self.rect():
+                self._stamp_overlay.setGeometry(self.rect())
+            self._stamp_overlay.raise_()
 
     def mousePressEvent(self, event):
         if PYQT_AVAILABLE and event.button() == Qt.MouseButton.LeftButton:
@@ -479,6 +486,7 @@ class CorkboardView(QWidget):
         self.project: Optional[MultiWriterProject] = None
         self.current_parent_id: Optional[str] = None
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._card_scale: float = 1.0
         self._status_filter: str = "All Statuses"
         self._label_filter: str = "All Labels"
@@ -544,19 +552,15 @@ class CorkboardView(QWidget):
         self._show_empty_state(
             "Select a folder in the Binder or add child documents to view them as index cards."
         )
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def _style_empty_label(self) -> None:
         if self._empty_label is None:
             return
-        if self._is_dark_theme:
-            self._empty_label.setStyleSheet(
-                "color: #94a3b8; background: transparent; padding: 24px; font-size: 13px;"
-            )
-        else:
-            self._empty_label.setStyleSheet(
-                "color: #64748b; background: transparent; padding: 24px; font-size: 13px;"
-            )
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
+        self._empty_label.setStyleSheet(
+            f"color: {t['text_muted']}; background: transparent; padding: 24px; font-size: 13px;"
+        )
 
     def _show_empty_state(self, message: str) -> None:
         self._empty_label = QLabel(f"<i>{html.escape(message)}</i>")
@@ -565,33 +569,26 @@ class CorkboardView(QWidget):
         self.grid.addWidget(self._empty_label, 0, 0)
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies cohesive Dark, Light, or Book Sepia styling to the corkboard surface and all index cards."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies cohesive Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
-        if self._theme_mode == "sepia":
-            self.lbl_folder.setStyleSheet("color: #2f251b; font-size: 13px;")
-            self.lbl_zoom.setStyleSheet("color: #7c6d5a; font-size: 11px;")
-            self.lbl_hint.setStyleSheet("color: #7c6d5a; font-size: 11px;")
-            self.scroll.setStyleSheet(
-                "QScrollArea { background-color: #f5eedf; border: 1px solid #d4c6ab; border-radius: 6px; }"
-            )
-            self.container.setStyleSheet("background-color: #f5eedf;")
-        elif self._is_dark_theme:
-            self.lbl_folder.setStyleSheet("color: #f8fafc; font-size: 13px;")
-            self.lbl_zoom.setStyleSheet("color: #cbd5e1; font-size: 11px;")
-            self.lbl_hint.setStyleSheet("color: #94a3b8; font-size: 11px;")
-            self.scroll.setStyleSheet(
-                "QScrollArea { background-color: #0f172a; border: 1px solid #334155; border-radius: 6px; }"
-            )
-            self.container.setStyleSheet("background-color: #0f172a;")
-        else:
-            self.lbl_folder.setStyleSheet("color: #0f172a; font-size: 13px;")
-            self.lbl_zoom.setStyleSheet("color: #475569; font-size: 11px;")
-            self.lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
-            self.scroll.setStyleSheet(
-                "QScrollArea { background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; }"
-            )
-            self.container.setStyleSheet("background-color: #f8fafc;")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
+        surface_bg = t["surface"] if self._theme_mode == "sepia" else (t["bg"] if self._is_dark_theme else t["surface"])
+        self.setStyleSheet(f"CorkboardView, QWidget {{ background-color: {t['bg']}; color: {t['text']}; }}")
+        self.lbl_folder.setStyleSheet(f"color: {t['text']}; background: transparent; font-size: 13px;")
+        self.lbl_zoom.setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        self.lbl_hint.setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        self.scroll.setStyleSheet(
+            f"QScrollArea {{ background-color: {surface_bg}; border: 1px solid {t['border']}; border-radius: 6px; }}"
+        )
+        self.container.setStyleSheet(f"background-color: {surface_bg};")
+        ctrl_css = (
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; padding: 2px 6px;"
+        )
+        for ctrl in (self.cb_filter_status, self.cb_filter_label, self.btn_zoom_out, self.btn_zoom_in):
+            ctrl.setStyleSheet(ctrl_css)
 
         self._style_empty_label()
         for card in self._cards:
@@ -732,6 +729,7 @@ class CorkboardView(QWidget):
                 child,
                 words,
                 dark=self._is_dark_theme,
+                mode=self._theme_mode,
                 scale=self._card_scale,
             )
             card.card_clicked.connect(self.open_document_requested.emit)

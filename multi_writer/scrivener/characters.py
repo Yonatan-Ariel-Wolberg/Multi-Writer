@@ -20,10 +20,13 @@ Key Invariants & Design Notes:
       imports, and native sheets; autosaves or prompts before switching
       entities and resets role widgets cleanly so character roles never leak
       onto Location sheets.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()`.
 """
 
 import re
 from typing import Optional, Dict, Any, List
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -175,6 +178,7 @@ class CharacterDossierTab(QWidget):
         self._dirty_form: bool = False
         self.auto_save_on_switch: bool = auto_save_on_switch
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
@@ -187,11 +191,11 @@ class CharacterDossierTab(QWidget):
         tb.addWidget(self.lbl_head)
 
         self.btn_new_char = QPushButton("➕ New Character")
-        self.btn_new_char.clicked.connect(self._add_character)
+        self.btn_new_char.clicked.connect(lambda _checked=False: self._add_character())
         self.btn_new_place = QPushButton("🏰 New Location")
-        self.btn_new_place.clicked.connect(self._add_location)
+        self.btn_new_place.clicked.connect(lambda _checked=False: self._add_location())
         self.btn_save_sheet = QPushButton("💾 Save Sheet")
-        self.btn_save_sheet.clicked.connect(self._save_sheet)
+        self.btn_save_sheet.clicked.connect(lambda _checked=False: self._save_sheet(show_popup=True))
 
         tb.addWidget(self.btn_new_char)
         tb.addWidget(self.btn_new_place)
@@ -247,44 +251,52 @@ class CharacterDossierTab(QWidget):
         splitter.addWidget(form_widget)
         splitter.setSizes([260, 640])
         layout.addWidget(splitter)
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies cohesive Dark, Light, or Book Sepia styling across the Character Bible."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies cohesive Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
-        if self._theme_mode == "sepia":
-            self.lbl_head.setStyleSheet("color: #2f251b; font-size: 13px;")
-            self.list_entities.setStyleSheet(
-                "QListWidget { background-color: #faf4e6; color: #2f251b; "
-                "border: 1px solid #d4c6ab; border-radius: 6px; padding: 4px; }"
-            )
-            field_style = (
-                "background-color: #faf4e6; color: #2f251b; "
-                "border: 1px solid #d4c6ab; border-radius: 4px; padding: 4px 6px;"
-            )
-        elif self._is_dark_theme:
-            self.lbl_head.setStyleSheet("color: #f8fafc; font-size: 13px;")
-            self.list_entities.setStyleSheet(
-                "QListWidget { background-color: #0f172a; color: #f8fafc; "
-                "border: 1px solid #334155; border-radius: 6px; padding: 4px; }"
-            )
-            field_style = (
-                "background-color: #0f172a; color: #f8fafc; "
-                "border: 1px solid #334155; border-radius: 4px; padding: 4px 6px;"
-            )
-        else:
-            self.lbl_head.setStyleSheet("color: #0f172a; font-size: 13px;")
-            self.list_entities.setStyleSheet(
-                "QListWidget { background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; }"
-            )
-            field_style = (
-                "background-color: #ffffff; color: #0f172a; "
-                "border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 6px;"
-            )
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
+
+        self.setStyleSheet(
+            f"CharacterDossierTab, QWidget {{ background-color: {t['bg']}; color: {t['text']}; }}"
+            f"QLabel {{ color: {t['text']}; background: transparent; }}"
+        )
+        self.lbl_head.setStyleSheet(f"color: {t['text']}; background: transparent; font-size: 13px;")
+        self.list_entities.setStyleSheet(
+            f"QListWidget {{ background-color: {t['editor_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 6px; padding: 4px; }}"
+            f"QListWidget::item:selected {{ background-color: {t['selection_bg']}; color: {t['selection_text']}; }}"
+        )
+        field_style = (
+            f"background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; padding: 4px 6px;"
+        )
+        combo_style = (
+            f"QComboBox {{ background-color: {t['input_bg']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; padding: 4px 6px; }}"
+            f"QComboBox QAbstractItemView {{ background-color: {t['surface']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; selection-background-color: {t['selection_bg']}; "
+            f"selection-color: {t['selection_text']}; }}"
+        )
+        btn_style = (
+            f"QPushButton {{ background-color: {t['surface_alt']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 5px; padding: 4px 10px; }}"
+            f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
+        )
+        self.role_in.setStyleSheet(combo_style)
         for field in (self.name_in, self.goal_in, self.flaw_in, self.bio_in, self.relations_in):
             field.setStyleSheet(field_style)
+        for btn in (self.btn_new_char, self.btn_new_place, self.btn_save_sheet):
+            btn.setStyleSheet(btn_style)
+
+    def save_current_if_dirty(self) -> bool:
+        """Persists unsaved character/location dossier edits silently (for Ctrl+S / closeEvent)."""
+        if not self._dirty_form or not self.project or not self.current_char_id:
+            return False
+        self._save_sheet(show_popup=False, reload_list=False)
+        return True
 
     def _mark_form_dirty(self, *args):
         self._dirty_form = True

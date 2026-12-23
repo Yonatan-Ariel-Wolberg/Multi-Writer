@@ -19,10 +19,16 @@ Verifies:
 
 import os
 import pathlib
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.qt_test_helpers import cleanup_mainwindow, ensure_qapplication
 
 
 def _read(rel_path: str) -> str:
@@ -31,6 +37,11 @@ def _read(rel_path: str) -> str:
 
 class TestWave4MultiTurnAICopilot(unittest.TestCase):
     """Tests multi-turn Offline AI conversation memory and 1-click Insert-to-Editor."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_format_chat_history_bounds_turns_and_chars(self):
         from multi_writer.ai.offline_ai import OfflineAIEngine
@@ -71,12 +82,16 @@ class TestWave4MultiTurnAICopilot(unittest.TestCase):
                 self.assertEqual(dock.last_assistant_response, "")
                 self.assertFalse(dock.btn_insert_ai.isEnabled())
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
 
 class TestWave4DocumentOutlineNavigator(unittest.TestCase):
     """Tests Markdown & LaTeX heading extraction, Outline Panel theming, and Command Palette integration."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_extract_document_headings_markdown_and_latex_ignores_code_and_comments(self):
         from multi_writer.ui.document_outline import extract_document_headings
@@ -133,12 +148,16 @@ class TestWave4DocumentOutlineNavigator(unittest.TestCase):
                 outline_labels = [e["label"] for e in entries if e["category"] == "Outline"]
                 self.assertTrue(any("Consensus Merging" in lbl for lbl in outline_labels))
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
 
 class TestWave4ProjectHealthAndReleasePolish(unittest.TestCase):
     """Tests read-only Project Health Check, tex_bundle uninstaller hygiene, CHANGELOG, and CI lock gate."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        ensure_qapplication()
 
     def test_project_health_check_detects_healthy_warnings_and_missing_files(self):
         from multi_writer.core.project import MultiWriterProject
@@ -175,6 +194,7 @@ class TestWave4ProjectHealthAndReleasePolish(unittest.TestCase):
             proj.release_lock()
 
     def test_mainwindow_health_command_and_tex_bundle_uninstaller_and_release_gate(self):
+        from multi_writer.ui import main_window as main_window_mod
         from multi_writer.ui.main_window import MultiWriterApp
 
         with tempfile.TemporaryDirectory(prefix="mw_w4_mwhealth_") as tmp_dir:
@@ -182,11 +202,11 @@ class TestWave4ProjectHealthAndReleasePolish(unittest.TestCase):
             try:
                 cmd_ids = {e["id"] for e in win.build_command_palette_entries()}
                 self.assertIn("tool:health", cmd_ids)
-                rep = win.show_project_health_check()
+                with mock.patch.object(main_window_mod.QMessageBox, "information"):
+                    rep = win.show_project_health_check()
                 self.assertIn(rep["status"], ("HEALTHY", "WARNINGS", "ISSUES"))
             finally:
-                win._dirty = False
-                win.close()
+                cleanup_mainwindow(win)
 
         # Verify clean tex_bundle deletion in all installers/uninstallers
         for rel in (

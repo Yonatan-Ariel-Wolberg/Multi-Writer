@@ -1,17 +1,29 @@
 const CACHE_NAME = 'multiwriter-v3';
-const ASSETS = [
+const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icon.png',
+  './icon.png'
+];
+const OPTIONAL_ASSETS = [
   './assets/icon-192.png',
-  './assets/icon-512.png'
+  './assets/icon-512.png',
+  './docs/assets/icon-192.png',
+  './docs/assets/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(ASSETS))
+      .then((cache) =>
+        cache.addAll(CORE_ASSETS).then(() =>
+          Promise.all(
+            OPTIONAL_ASSETS.map((assetUrl) =>
+              cache.add(assetUrl).catch(() => null)
+            )
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -51,34 +63,67 @@ self.addEventListener('fetch', (event) => {
           if (response && response.ok) {
             if (response.type === 'basic') {
               const clone = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
             }
             return response;
           }
           return caches.match(event.request).then((cached) => cached || response);
         })
         .catch(() =>
-          caches.match(event.request).then(
-            (cached) => cached || caches.match('./index.html') || caches.match('./')
-          )
+          caches.match(event.request)
+            .then((cached) => cached || caches.match('./index.html'))
+            .then((cached) => cached || caches.match('./'))
+            .then((cached) => cached || new Response('Offline', { status: 503, statusText: 'Offline' }))
         )
     );
     return;
   }
 
-  // Cache-first with network fallback for static assets (icons, manifest, etc.).
+  let isSameOrigin = true;
+  try {
+    isSameOrigin = new URL(event.request.url).origin === self.location.origin;
+  } catch (_) {
+    isSameOrigin = false;
+  }
+
+  // Optional cross-origin assets (e.g. SRI-pinned KaTeX CDN): serve cached copy
+  // when available, cache verified CORS responses online, and degrade cleanly
+  // without throwing when air-gapped so the built-in offline math engine takes over.
+  if (!isSameOrigin) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) {
+          return cached;
+        }
+        return fetch(event.request)
+          .then((response) => {
+            if (response && response.ok && (response.type === 'cors' || response.type === 'basic')) {
+              const clone = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
+      })
+    );
+    return;
+  }
+
+  // Cache-first with network fallback for same-origin static assets (icons, manifest, etc.).
   event.respondWith(
     caches.match(event.request).then((cached) => {
       if (cached) {
         return cached;
       }
-      return fetch(event.request).then((response) => {
-        if (response && response.ok && response.type === 'basic') {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      });
+      return fetch(event.request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
 });

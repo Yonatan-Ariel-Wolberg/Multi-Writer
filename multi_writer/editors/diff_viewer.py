@@ -16,6 +16,8 @@ Key Invariants & Design Notes:
       offscreen/headless test runs fall back cleanly to `QTextBrowser` without
       crashing Chromium's GPU process; disables remote URLs and popup windows.
     - Traverses Binder chapters in deterministic DFS order while excluding Trash.
+    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
+      `get_theme_tokens()` with zero hardcoded accents over Sepia.
 """
 
 import difflib
@@ -23,6 +25,8 @@ import html
 import os
 from typing import Any, List, Optional, Tuple
 
+from ..core.logging_utils import get_logger, log_suppressed
+from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from ..ui.qt_compat import (
     QT_AVAILABLE,
     PYQT_AVAILABLE,
@@ -41,6 +45,7 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QHBoxLayout = QtWidgets.QHBoxLayout
     QPushButton = QtWidgets.QPushButton
     QFileDialog = QtWidgets.QFileDialog
+    QMessageBox = QtWidgets.QMessageBox
     QLabel = QtWidgets.QLabel
     QTextBrowser = QtWidgets.QTextBrowser
     QScrollArea = QtWidgets.QScrollArea
@@ -150,6 +155,15 @@ else:
     QHBoxLayout = _DummyWidget
     QPushButton = _DummyWidget
     QFileDialog = _DummyWidget
+
+    class QMessageBox(_DummyWidget):
+        @staticmethod
+        def information(*a, **k): pass
+        @staticmethod
+        def warning(*a, **k): pass
+        @staticmethod
+        def critical(*a, **k): pass
+
     QLabel = _DummyWidget
     QTextBrowser = _DummyWidget
     QScrollArea = _DummyWidget
@@ -180,13 +194,16 @@ QWebEngineSettings = (
     else None
 )
 
+_logger = get_logger("editors.diff_viewer")
+
 
 class ManuscriptDiffViewer(QWidget):
-    """Side-by-side HTML manuscript revision diff viewer with project chapter/snapshot awareness and dark/light theme support."""
+    """Side-by-side HTML manuscript revision diff viewer with project chapter/snapshot awareness and 3-theme support."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._is_dark_theme: bool = True
+        self._theme_mode: str = "dark"
         self._has_diff: bool = False
         self._last_html: str = ""
         self._project: Any = None
@@ -234,12 +251,12 @@ class ManuscriptDiffViewer(QWidget):
         self.btn_compare_selected = QPushButton("⇄ Compare Selected")
         self.btn_compare_selected.setObjectName("DiffCompareButton")
         self.btn_compare_selected.setToolTip("Compare the selected project chapters, snapshots, or external drafts")
-        self.btn_compare_selected.clicked.connect(self.compare_selected)
+        self.btn_compare_selected.clicked.connect(lambda _checked=False: self.compare_selected())
         pb.addWidget(self.btn_compare_selected)
 
         self.btn_refresh_sources = QPushButton("↻ Refresh")
         self.btn_refresh_sources.setToolTip("Refresh project chapters and snapshots list")
-        self.btn_refresh_sources.clicked.connect(self.refresh_sources)
+        self.btn_refresh_sources.clicked.connect(lambda _checked=False: self.refresh_sources())
         pb.addWidget(self.btn_refresh_sources)
 
         pb.addStretch()
@@ -266,14 +283,14 @@ class ManuscriptDiffViewer(QWidget):
         tb.addWidget(self.lbl_info)
 
         self.btn_load_orig = QPushButton("📂 Select Original Draft")
-        self.btn_load_orig.clicked.connect(self._select_original)
+        self.btn_load_orig.clicked.connect(lambda _checked=False: self._select_original())
 
         self.btn_load_rev = QPushButton("📂 Select Revised Draft")
-        self.btn_load_rev.clicked.connect(self._select_revised)
+        self.btn_load_rev.clicked.connect(lambda _checked=False: self._select_revised())
 
         self.btn_compare = QPushButton("⚡ Compare Files")
         self.btn_compare.setObjectName("DiffCompareButton")
-        self.btn_compare.clicked.connect(self._compare_files)
+        self.btn_compare.clicked.connect(lambda _checked=False: self._compare_files())
 
         tb.addWidget(self.btn_load_orig)
         tb.addWidget(self.btn_load_rev)
@@ -289,7 +306,8 @@ class ManuscriptDiffViewer(QWidget):
         if use_webengine:
             try:
                 self.viewer = QWebEngineView()
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "DiffViewer QWebEngineView init failed; falling back to QTextBrowser", exc)
                 self.viewer = QTextBrowser()
             else:
                 try:
@@ -299,14 +317,14 @@ class ManuscriptDiffViewer(QWidget):
                         settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
                         settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    log_suppressed(_logger, "DiffViewer QWebEngineSettings hardening failed", exc)
         else:
             self.viewer = QTextBrowser()
 
         layout.addWidget(self.viewer)
         self.refresh_sources()
-        self.apply_theme(self._is_dark_theme)
+        self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
 
     # ------------------------------------------------------------------
     # Project & Snapshot Source Integration
@@ -463,40 +481,27 @@ class ManuscriptDiffViewer(QWidget):
     # ------------------------------------------------------------------
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
-        """Applies Dark, Light, or Book Sepia styling to toolbar, diff viewer surface, and rendered HTML."""
-        self._theme_mode = "sepia" if str(mode or "").strip().lower() == "sepia" else ("dark" if dark else "light")
+        """Applies Dark, Light, or Book Sepia (#faf4e6 / #f5eedf) styling via get_theme_tokens."""
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme = (self._theme_mode == "dark")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
 
-        if self._theme_mode == "sepia":
-            bar_bg = "#f5eedf"
-            bar_alt = "#eee6d4"
-            bar_border = "#d4c6ab"
-            btn_bg = "#faf4e6"
-            btn_hover = "#e6d8be"
-            btn_border = "#d4c6ab"
-            text_fg = "#2f251b"
-            viewer_bg = "#faf4e6"
-            scroll_handle = "#bda988"
-        elif self._is_dark_theme:
-            bar_bg = "#111827"
-            bar_alt = "#1e293b"
-            bar_border = "#1f2937"
-            btn_bg = "#1f2937"
-            btn_hover = "#374151"
-            btn_border = "#334155"
-            text_fg = "#f8fafc"
-            viewer_bg = "#0f172a"
-            scroll_handle = "#334155"
-        else:
-            bar_bg = "#f8fafc"
-            bar_alt = "#f1f5f9"
-            bar_border = "#e2e8f0"
-            btn_bg = "#ffffff"
-            btn_hover = "#e2e8f0"
-            btn_border = "#cbd5e1"
-            text_fg = "#0f172a"
-            viewer_bg = "#ffffff"
-            scroll_handle = "#cbd5e1"
+        bar_bg = t["surface"]
+        bar_alt = t["bg"] if self._theme_mode == "sepia" else t["surface_alt"]
+        bar_border = t["border"]
+        btn_bg = t["input_bg"]
+        btn_hover = t["hover_bg"]
+        btn_border = t["border"]
+        text_fg = t["text"]
+        viewer_bg = t["editor_bg"] if self._theme_mode == "sepia" else ("#0f172a" if self._is_dark_theme else "#ffffff")
+        scroll_handle = t["scroll_handle"]
+        accent = t["accent"]
+        accent_hover = t["accent_hover"]
+        accent_pressed = t["accent_pressed"]
+
+        self.setStyleSheet(
+            f"ManuscriptDiffViewer, QWidget {{ background-color: {t['bg']}; color: {text_fg}; }}"
+        )
 
         self.project_bar_scroll.setStyleSheet(
             f"QScrollArea#DiffProjectBarScroll {{ background-color: {bar_alt}; border: none; border-bottom: 1px solid {bar_border}; }}"
@@ -506,8 +511,8 @@ class ManuscriptDiffViewer(QWidget):
         if hasattr(self.project_bar_scroll, "viewport"):
             try:
                 self.project_bar_scroll.viewport().setStyleSheet(f"background-color: {bar_alt};")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "DiffViewer project_bar_scroll viewport theme failed", exc)
         self.project_bar_widget.setStyleSheet(
             f"QWidget#DiffProjectBar {{ background-color: {bar_alt}; color: {text_fg}; }}"
             f"QWidget#DiffProjectBar QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
@@ -516,9 +521,9 @@ class ManuscriptDiffViewer(QWidget):
             f"QWidget#DiffProjectBar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
             f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; max-height: 25px; }}"
             f"QWidget#DiffProjectBar QPushButton:hover {{ background-color: {btn_hover}; }}"
-            f"QWidget#DiffProjectBar QPushButton#DiffCompareButton {{ background-color: #4f46e5; color: #ffffff; "
-            f"border: 1px solid #4338ca; font-weight: 600; }}"
-            f"QWidget#DiffProjectBar QPushButton#DiffCompareButton:hover {{ background-color: #4338ca; }}"
+            f"QWidget#DiffProjectBar QPushButton#DiffCompareButton {{ background-color: {accent}; color: #ffffff; "
+            f"border: 1px solid {accent_pressed}; font-weight: 600; }}"
+            f"QWidget#DiffProjectBar QPushButton#DiffCompareButton:hover {{ background-color: {accent_hover}; }}"
         )
 
         self.toolbar_scroll.setStyleSheet(
@@ -529,24 +534,24 @@ class ManuscriptDiffViewer(QWidget):
         if hasattr(self.toolbar_scroll, "viewport"):
             try:
                 self.toolbar_scroll.viewport().setStyleSheet(f"background-color: {bar_bg};")
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "DiffViewer toolbar_scroll viewport theme failed", exc)
         self.toolbar_widget.setStyleSheet(
             f"QWidget#DiffToolbar {{ background-color: {bar_bg}; color: {text_fg}; }}"
             f"QWidget#DiffToolbar QLabel {{ color: {text_fg}; background: transparent; font-size: 11px; }}"
             f"QWidget#DiffToolbar QPushButton {{ background-color: {btn_bg}; color: {text_fg}; "
             f"border: 1px solid {btn_border}; border-radius: 5px; padding: 3px 9px; font-size: 11px; max-height: 25px; }}"
             f"QWidget#DiffToolbar QPushButton:hover {{ background-color: {btn_hover}; }}"
-            f"QWidget#DiffToolbar QPushButton#DiffCompareButton {{ background-color: #4f46e5; color: #ffffff; "
-            f"border: 1px solid #4338ca; font-weight: 600; }}"
-            f"QWidget#DiffToolbar QPushButton#DiffCompareButton:hover {{ background-color: #4338ca; }}"
+            f"QWidget#DiffToolbar QPushButton#DiffCompareButton {{ background-color: {accent}; color: #ffffff; "
+            f"border: 1px solid {accent_pressed}; font-weight: 600; }}"
+            f"QWidget#DiffToolbar QPushButton#DiffCompareButton:hover {{ background-color: {accent_hover}; }}"
         )
 
         if QWebEngineView is not None and isinstance(self.viewer, QWebEngineView):
             try:
                 self.viewer.page().setBackgroundColor(QColor(viewer_bg))
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "DiffViewer WebEngine setBackgroundColor failed", exc)
         else:
             self.viewer.setStyleSheet(
                 f"QTextBrowser {{ background-color: {viewer_bg}; color: {text_fg}; border: none; }}"
@@ -558,33 +563,35 @@ class ManuscriptDiffViewer(QWidget):
             self._render_empty_state()
 
     def _render_empty_state(self) -> None:
-        if getattr(self, "_theme_mode", None) == "sepia":
-            page_bg = "#faf4e6"
-            card_bg = "#f5eedf"
-            card_border = "#d4c6ab"
-            title_fg = "#2f251b"
-            body_fg = "#524333"
-            muted_fg = "#7c6d5a"
-            badge_bg = "#eee6d4"
-            badge_fg = "#994c24"
+        theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=theme_mode)
+        if theme_mode == "sepia":
+            page_bg = t["editor_bg"]
+            card_bg = t["surface"]
+            card_border = t["border"]
+            title_fg = t["text"]
+            body_fg = t["text"]
+            muted_fg = t["text_muted"]
+            badge_bg = t["accent_subtle"]
+            badge_fg = t["accent"]
         elif self._is_dark_theme:
             page_bg = "#0f172a"
-            card_bg = "#1e293b"
-            card_border = "#334155"
-            title_fg = "#f8fafc"
-            body_fg = "#cbd5e1"
-            muted_fg = "#94a3b8"
-            badge_bg = "#1e1b4b"
-            badge_fg = "#a5b4fc"
+            card_bg = t["surface"]
+            card_border = t["border"]
+            title_fg = t["text"]
+            body_fg = t["text"]
+            muted_fg = t["text_muted"]
+            badge_bg = t["accent_subtle"]
+            badge_fg = t["accent_hover"]
         else:
             page_bg = "#ffffff"
-            card_bg = "#f8fafc"
-            card_border = "#e2e8f0"
-            title_fg = "#0f172a"
-            body_fg = "#334155"
-            muted_fg = "#64748b"
-            badge_bg = "#eef2ff"
-            badge_fg = "#4338ca"
+            card_bg = t["surface"]
+            card_border = t["border"]
+            title_fg = t["text"]
+            body_fg = t["text"]
+            muted_fg = t["text_muted"]
+            badge_bg = t["accent_subtle"]
+            badge_fg = t["accent"]
 
         status_parts = []
         if self.orig_text:
@@ -667,57 +674,59 @@ class ManuscriptDiffViewer(QWidget):
             context=False,
         )
 
-        if getattr(self, "_theme_mode", None) == "sepia":
-            page_bg = "#faf4e6"
-            text_fg = "#2f251b"
-            table_border = "#d4c6ab"
-            row_border = "#eee6d4"
-            header_bg = "#eee6d4"
-            header_fg = "#2f251b"
-            lineno_fg = "#7c6d5a"
-            next_bg = "#f5eedf"
-            next_fg = "#7c6d5a"
+        theme_mode = getattr(self, "_theme_mode", "dark" if self._is_dark_theme else "light")
+        t = get_theme_tokens(dark=self._is_dark_theme, mode=theme_mode)
+        if theme_mode == "sepia":
+            page_bg = t["editor_bg"]
+            text_fg = t["text"]
+            table_border = t["border"]
+            row_border = t["bg"]
+            header_bg = t["bg"]
+            header_fg = t["text"]
+            lineno_fg = t["text_muted"]
+            next_bg = t["surface"]
+            next_fg = t["text_muted"]
             add_bg = "#e4efe5"
-            add_fg = "#245c3c"
+            add_fg = t["success"]
             chg_bg = "#f6ebd2"
-            chg_fg = "#7a5315"
+            chg_fg = t["warning"]
             sub_bg = "#f5dfdf"
-            sub_fg = "#8f2c2c"
-            legend_bg = "#eee6d4"
+            sub_fg = t["danger"]
+            legend_bg = t["bg"]
         elif self._is_dark_theme:
             page_bg = "#0f172a"
-            text_fg = "#e2e8f0"
-            table_border = "#334155"
-            row_border = "#1e293b"
-            header_bg = "#1e293b"
-            header_fg = "#f8fafc"
-            lineno_fg = "#94a3b8"
-            next_bg = "#1e293b"
-            next_fg = "#64748b"
+            text_fg = t["text"]
+            table_border = t["border"]
+            row_border = t["surface"]
+            header_bg = t["surface"]
+            header_fg = t["text"]
+            lineno_fg = t["text_muted"]
+            next_bg = t["surface"]
+            next_fg = t["text_muted"]
             add_bg = "#064e3b"
             add_fg = "#a7f3d0"
             chg_bg = "#713f12"
             chg_fg = "#fef08a"
             sub_bg = "#7f1d1d"
             sub_fg = "#fecaca"
-            legend_bg = "#1e293b"
+            legend_bg = t["surface"]
         else:
             page_bg = "#ffffff"
-            text_fg = "#1e293b"
-            table_border = "#cbd5e1"
-            row_border = "#f1f5f9"
-            header_bg = "#f1f5f9"
-            header_fg = "#0f172a"
-            lineno_fg = "#64748b"
-            next_bg = "#f8fafc"
-            next_fg = "#64748b"
+            text_fg = t["text"]
+            table_border = t["border"]
+            row_border = t["surface_alt"]
+            header_bg = t["surface_alt"]
+            header_fg = t["text"]
+            lineno_fg = t["text_muted"]
+            next_bg = t["surface"]
+            next_fg = t["text_muted"]
             add_bg = "#dcfce7"
             add_fg = "#166534"
             chg_bg = "#fef9c3"
             chg_fg = "#854d0e"
             sub_bg = "#fee2e2"
             sub_fg = "#991b1b"
-            legend_bg = "#f8fafc"
+            legend_bg = t["surface"]
 
         styled_html = f"""<!DOCTYPE html>
 <html>
@@ -841,22 +850,30 @@ class ManuscriptDiffViewer(QWidget):
     def _select_original(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Original Draft")
         if p:
-            with open(p, "r", encoding="utf-8", errors="replace") as f:
-                self.orig_text = f.read()
-            self.orig_title = self._display_filename(p)
-            self.btn_load_orig.setText(f"Original: {self.orig_title}")
-            if not self._has_diff:
-                self._render_empty_state()
+            try:
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    self.orig_text = f.read()
+                self.orig_title = self._display_filename(p)
+                self.btn_load_orig.setText(f"Original: {self.orig_title}")
+                if not self._has_diff:
+                    self._render_empty_state()
+            except Exception as exc:
+                log_suppressed(_logger, f"DiffViewer failed to open original draft {p}", exc)
+                QMessageBox.critical(self, "File Read Error", f"Could not read original draft:\n{exc}")
 
     def _select_revised(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Revised Draft")
         if p:
-            with open(p, "r", encoding="utf-8", errors="replace") as f:
-                self.rev_text = f.read()
-            self.rev_title = self._display_filename(p)
-            self.btn_load_rev.setText(f"Revised: {self.rev_title}")
-            if not self._has_diff:
-                self._render_empty_state()
+            try:
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    self.rev_text = f.read()
+                self.rev_title = self._display_filename(p)
+                self.btn_load_rev.setText(f"Revised: {self.rev_title}")
+                if not self._has_diff:
+                    self._render_empty_state()
+            except Exception as exc:
+                log_suppressed(_logger, f"DiffViewer failed to open revised draft {p}", exc)
+                QMessageBox.critical(self, "File Read Error", f"Could not read revised draft:\n{exc}")
 
     def _compare_files(self):
         if self.orig_text and self.rev_text:
