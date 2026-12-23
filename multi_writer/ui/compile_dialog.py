@@ -406,6 +406,9 @@ COMPILE_FORMATS: List[Tuple[str, str, str]] = [
     ("Overleaf LaTeX Package (.zip)", "overleaf_zip", ".zip"),
     ("Dual-Engine Parity (Overleaf .zip + Audited .docx)", "dual_parity", ""),
     ("LaTeX Source (.tex)", "latex", ".tex"),
+    ("PowerPoint Slides (.pptx)", "pptx", ".pptx"),
+    ("Excel Workbook (.xlsx)", "xlsx", ".xlsx"),
+    ("Jupyter Notebook (.ipynb)", "ipynb", ".ipynb"),
     ("EPUB 3 Book (.epub)", "epub", ".epub"),
     ("Fountain Screenplay PDF (.pdf)", "fountain_pdf", ".pdf"),
     ("LaTeX Beamer Slides (.tex)", "beamer", ".tex"),
@@ -423,6 +426,17 @@ _FORMAT_ALIASES = {
     "overleaf_zip": "overleaf_zip",
     "overleaf": "overleaf_zip",
     "zip": "overleaf_zip",
+    "pptx": "pptx",
+    "powerpoint": "pptx",
+    "slides": "pptx",
+    "slides_pptx": "pptx",
+    "xlsx": "xlsx",
+    "excel": "xlsx",
+    "workbook": "xlsx",
+    "spreadsheet": "xlsx",
+    "ipynb": "ipynb",
+    "jupyter": "ipynb",
+    "notebook": "ipynb",
     "epub": "epub",
     "epub3": "epub",
     "epub_3": "epub",
@@ -743,6 +757,49 @@ def _resolve_markdown_citations_and_bibliography(
     return resolved_md, bib_str
 
 
+def _extract_markdown_tables_for_xlsx(md_text: str) -> Dict[str, Dict[str, Any]]:
+    """Parse Markdown pipe tables from `md_text` into Excel sheet specs."""
+    sheets: Dict[str, Dict[str, Any]] = {}
+    lines = (md_text or "").replace("\r\n", "\n").splitlines()
+    idx = 0
+    table_num = 0
+    while idx < len(lines):
+        line = lines[idx].strip()
+        if line.startswith("|") and line.endswith("|") and line.count("|") >= 2:
+            block: List[str] = []
+            while idx < len(lines):
+                cur = lines[idx].strip()
+                if cur.startswith("|") and cur.endswith("|"):
+                    block.append(cur)
+                    idx += 1
+                else:
+                    break
+            if len(block) >= 2:
+                headers = [c.strip() for c in block[0].strip("|").split("|")]
+                rows: List[List[Any]] = []
+                for row_line in block[1:]:
+                    if re.match(r"^\|\s*[:\-]+\s*(\|\s*[:\-]+\s*)+\|?$", row_line):
+                        continue
+                    raw_cells = [c.strip() for c in row_line.strip("|").split("|")]
+                    coerced: List[Any] = []
+                    for cell in raw_cells:
+                        cleaned = cell.replace(",", "")
+                        try:
+                            val: Any = int(cleaned) if re.fullmatch(r"-?\d+", cleaned) else float(cleaned)
+                        except ValueError:
+                            val = cell
+                        coerced.append(val)
+                    while len(coerced) < len(headers):
+                        coerced.append("")
+                    rows.append(coerced[: len(headers)])
+                if headers and rows:
+                    table_num += 1
+                    sheets[f"Table_{table_num}"] = {"columns": headers, "rows": rows}
+            continue
+        idx += 1
+    return sheets
+
+
 def compile_project(
     project: MultiWriterProject,
     selected_item_ids: Sequence[str],
@@ -756,11 +813,13 @@ def compile_project(
     epub_drop_caps: bool = True,
     slide_theme: str = "dark",
     typst_compile_pdf: bool = False,
+    data_studio: Any = None,
 ) -> Dict[str, Any]:
     """
     Compile selected Binder items into one of:
-      'docx', 'latex', 'overleaf_zip', 'epub', 'fountain_pdf', 'beamer',
-      'reveal_html', 'typst', 'markdown', 'html', or 'dual_parity'.
+      'docx', 'latex', 'overleaf_zip', 'pptx', 'xlsx', 'ipynb', 'epub',
+      'fountain_pdf', 'beamer', 'reveal_html', 'typst', 'markdown', 'html',
+      or 'dual_parity'.
     Quarto `{python}`/`{r}` chunk execution is strictly OPT-IN (`execute_quarto_chunks=False`
     by default) and delegates to `execute_code_chunks(..., allow_execute=...)`.
     Returns a structured status & audit report dictionary.
@@ -929,6 +988,149 @@ def compile_project(
             "summary": (
                 f"Compiled {len(valid_ids)} section(s) ({word_count:,} words, ~{est_pages} pages) "
                 f"to Fountain Screenplay PDF: {pdf_out}"
+            ),
+        }
+
+    if fmt_key == "pptx":
+        from ..export.pptx_export import PptxExporter
+
+        theme_norm = str(slide_theme or "").strip().lower()
+        pptx_theme_map = {
+            "academic_light": "academic_light",
+            "midnight_dark": "midnight_dark",
+            "editorial_sepia": "editorial_sepia",
+            "light": "academic_light",
+            "dark": "midnight_dark",
+            "sepia": "editorial_sepia",
+        }
+        pptx_theme = pptx_theme_map.get(theme_norm, "academic_light")
+        slides_md = _to_markdown_if_latex(assembled)
+        exporter = PptxExporter()
+        pptx_out = exporter.export_markdown_to_pptx(
+            slides_md,
+            abs_out,
+            title=title,
+            author=author,
+            theme=pptx_theme,
+            base_dir=project_root,
+        )
+        return {
+            **quarto_meta,
+            "format": "pptx",
+            "slide_theme": pptx_theme,
+            "output_path": pptx_out,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(pptx_out) and zipfile.is_zipfile(pptx_out),
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words) "
+                f"to PowerPoint Slides (theme={pptx_theme}): {pptx_out}"
+            ),
+        }
+
+    if fmt_key == "xlsx":
+        from ..data_studio.xlsx_export import XlsxExporter
+
+        wb = None
+        ds_map = None
+        if data_studio is not None:
+            wb = getattr(data_studio, "workbook", None) or getattr(data_studio, "calc_workbook", None)
+            raw_ds = getattr(data_studio, "_loaded_datasets", None)
+            if not isinstance(raw_ds, dict):
+                raw_ds = getattr(data_studio, "datasets", None)
+            if isinstance(raw_ds, dict) and raw_ds and all(
+                isinstance(getattr(v, "columns", None), list) and isinstance(getattr(v, "rows", None), list)
+                for v in raw_ds.values()
+            ):
+                ds_map = raw_ds
+            else:
+                single_ds = getattr(data_studio, "dataset", None)
+                if (
+                    single_ds is not None
+                    and isinstance(getattr(single_ds, "columns", None), list)
+                    and isinstance(getattr(single_ds, "rows", None), list)
+                ):
+                    ds_map = {"Active_Dataset": single_ds}
+
+        wb_sheets = getattr(wb, "sheets", None) if wb is not None else None
+
+        def _sheet_has_data(sh: Any) -> bool:
+            grid = getattr(sh, "_grid", None)
+            if isinstance(grid, dict) and bool(grid):
+                return True
+            cells = getattr(sh, "cells", None)
+            return isinstance(cells, dict) and bool(cells)
+
+        wb_has_cells = bool(
+            isinstance(wb_sheets, dict)
+            and any(_sheet_has_data(sh) for sh in wb_sheets.values())
+        )
+        if wb_has_cells:
+            xlsx_out = XlsxExporter.export_workbook_to_xlsx(wb, abs_out)
+            sheet_count = len(wb_sheets)
+        elif ds_map:
+            xlsx_out = XlsxExporter.export_datasets_to_xlsx(ds_map, abs_out)
+            sheet_count = len(ds_map)
+        else:
+            summary_rows: List[List[Any]] = []
+            for iid in valid_ids:
+                item = project.items[iid]
+                sec_txt = (project.get_text(iid) or "").strip()
+                summary_rows.append([item.title, len(sec_txt.split()), len(sec_txt)])
+            if not summary_rows:
+                summary_rows = [[title, word_count, len(assembled)]]
+            total_idx = len(summary_rows)
+            summary_rows.append([
+                "Total",
+                sum(r[1] for r in summary_rows),
+                sum(r[2] for r in summary_rows),
+            ])
+            sheets_payload: Dict[str, Dict[str, Any]] = {
+                "Manuscript_Summary": {
+                    "columns": ["Section", "Words", "Characters"],
+                    "rows": summary_rows,
+                    "formulas": {
+                        (total_idx, 1): f"=SUM(B2:B{total_idx + 1})",
+                        (total_idx, 2): f"=SUM(C2:C{total_idx + 1})",
+                    },
+                }
+            }
+            extracted_tables = _extract_markdown_tables_for_xlsx(_to_markdown_if_latex(assembled))
+            sheets_payload.update(extracted_tables)
+            xlsx_out = XlsxExporter.export_sheets_to_xlsx(sheets_payload, abs_out, freeze_header=True)
+            sheet_count = len(sheets_payload)
+
+        return {
+            **quarto_meta,
+            "format": "xlsx",
+            "output_path": xlsx_out,
+            "sheets_exported": sheet_count,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(xlsx_out) and zipfile.is_zipfile(xlsx_out),
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) into Excel Workbook ({sheet_count} sheet(s)): {xlsx_out}"
+            ),
+        }
+
+    if fmt_key == "ipynb":
+        from ..data_studio.notebook_kernel import NotebookDocument
+
+        nb_md = _to_markdown_if_latex(assembled)
+        nb_doc = NotebookDocument.from_markdown(nb_md)
+        ipynb_out = nb_doc.save_ipynb(abs_out)
+        cells_count = len(getattr(nb_doc, "cells", []) or [])
+        return {
+            **quarto_meta,
+            "format": "ipynb",
+            "output_path": ipynb_out,
+            "cells_count": cells_count,
+            "items_compiled": len(valid_ids),
+            "words": word_count,
+            "passed": os.path.isfile(ipynb_out) and os.path.getsize(ipynb_out) > 0,
+            "summary": (
+                f"Compiled {len(valid_ids)} section(s) ({word_count:,} words, {cells_count} cell(s)) "
+                f"to Jupyter Notebook (.ipynb): {ipynb_out}"
             ),
         }
 
@@ -1354,6 +1556,11 @@ class CompileDialog(QDialog):
         ("Copenhagen", "Copenhagen"),
         ("Metropolis", "metropolis"),
     ]
+    PPTX_THEME_OPTIONS: List[Tuple[str, str]] = [
+        ("Academic Light", "academic_light"),
+        ("Midnight Dark", "midnight_dark"),
+        ("Editorial Sepia", "editorial_sepia"),
+    ]
 
     def __init__(
         self,
@@ -1362,10 +1569,12 @@ class CompileDialog(QDialog):
         dark: bool = True,
         mode: Optional[str] = None,
         parent: Any = None,
+        data_studio: Any = None,
     ):
         super().__init__(parent)
         self.project: Optional[MultiWriterProject] = project
         self.ref_manager: Any = ref_manager
+        self.data_studio: Any = data_studio
         self.last_result: Optional[Dict[str, Any]] = None
         self._theme_mode: str = normalize_theme_mode(mode=mode, dark=dark)
         self._is_dark_theme: bool = (self._theme_mode == "dark")
@@ -1529,10 +1738,15 @@ class CompileDialog(QDialog):
         if hasattr(self, "epub_opts_widget"):
             self.epub_opts_widget.setVisible(fmt_key == "epub")
         if hasattr(self, "slide_opts_widget"):
-            is_slides = fmt_key in ("beamer", "reveal_html")
+            is_slides = fmt_key in ("beamer", "reveal_html", "pptx")
             self.slide_opts_widget.setVisible(is_slides)
             if is_slides and hasattr(self, "cb_slide_theme"):
-                desired_opts = self.BEAMER_THEME_OPTIONS if fmt_key == "beamer" else self.REVEAL_THEME_OPTIONS
+                if fmt_key == "pptx":
+                    desired_opts = self.PPTX_THEME_OPTIONS
+                elif fmt_key == "beamer":
+                    desired_opts = self.BEAMER_THEME_OPTIONS
+                else:
+                    desired_opts = self.REVEAL_THEME_OPTIONS
                 existing_vals = [self.cb_slide_theme.itemData(i) for i in range(self.cb_slide_theme.count())]
                 target_vals = [val for _lbl, val in desired_opts]
                 if existing_vals != target_vals:
@@ -1601,6 +1815,9 @@ class CompileDialog(QDialog):
             "docx": "Word Documents (*.docx)",
             "overleaf_zip": "ZIP Archives (*.zip)",
             "latex": "LaTeX Files (*.tex)",
+            "pptx": "PowerPoint Presentations (*.pptx)",
+            "xlsx": "Excel Workbooks (*.xlsx)",
+            "ipynb": "Jupyter Notebooks (*.ipynb)",
             "epub": "EPUB 3 Books (*.epub)",
             "fountain_pdf": "Fountain Screenplay PDF (*.pdf)",
             "beamer": "LaTeX Beamer Slides (*.tex)",
@@ -1689,6 +1906,7 @@ class CompileDialog(QDialog):
             "epub_drop_caps": self.is_epub_drop_caps_enabled(),
             "slide_theme": self.get_slide_theme(),
             "typst_compile_pdf": self.is_typst_compile_pdf_enabled(),
+            "data_studio": self.data_studio,
         }
 
     def _set_compiling_ui_state(self, compiling: bool) -> None:

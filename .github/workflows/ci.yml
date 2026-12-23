@@ -254,7 +254,10 @@ jobs:
             tests/test_waveD_editor_templates_ui.py \
             tests/test_waveD_multipanel_composer.py \
             tests/test_waveE_mermaid.py \
-            tests/test_waveE_sections_and_docx.py -v
+            tests/test_waveE_sections_and_docx.py \
+            tests/test_waveF_pptx_studio.py \
+            tests/test_waveF_notebook_studio.py \
+            tests/test_waveF_sql_excel_tableau.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -276,6 +279,9 @@ jobs:
             tests/test_waveD_editor_templates_ui.py \
             tests/test_waveD_multipanel_composer.py \
             tests/test_waveE_sections_and_docx.py \
+            tests/test_waveF_pptx_studio.py \
+            tests/test_waveF_notebook_studio.py \
+            tests/test_waveF_sql_excel_tableau.py \
             tests/test_datastudio_persistence.py \
             tests/test_latex_editor_module.py \
             tests/test_phase0_core_hardening.py \

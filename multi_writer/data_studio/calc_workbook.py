@@ -1267,37 +1267,99 @@ class CalcWorkbook:
 
     def export_xlsx(self, filepath: str) -> str:
         """
-        Exports workbook to Microsoft Excel (.xlsx).
-        Uses openpyxl if installed, otherwise exports companion XML workbook.
+        Exports workbook to native Microsoft Excel (``.xlsx``) using Multi-Writer's
+        pure-Python MIT OOXML exporter (zero ``openpyxl`` dependency), preserving
+        every sheet, live ``<f>`` formula, cached ``<v>`` value, freeze panes,
+        column widths, and conditional formatting rules.
         """
-        if not filepath.lower().endswith(".xlsx"):
-            filepath += ".xlsx"
+        from .xlsx_export import XlsxExporter
 
-        try:
-            import openpyxl
-            wb = openpyxl.Workbook()
-            first = True
-            for s_name, sheet in self.sheets.items():
-                ws = wb.active if first else wb.create_sheet(title=s_name)
-                if first:
-                    ws.title = s_name
-                    first = False
-                for (r, c), cell in sheet._grid.items():
-                    if cell.formula:
-                        # Avoid double '==' prefix when stored formula already starts with '='.
-                        target_val = cell.formula if cell.formula.startswith("=") else f"={cell.formula}"
-                    else:
-                        target_val = cell.value
-                    ws.cell(row=r+1, column=c+1, value=target_val)
-            wb.save(filepath)
-            return filepath
-        except ImportError:
-            # Fallback to pure-Python ODS which Excel natively opens
-            return self.export_ods(filepath.replace(".xlsx", ".ods"))
+        return XlsxExporter.export_workbook_to_xlsx(self, filepath)
+
+    @classmethod
+    def import_xlsx(cls, filepath: str, workbook_name: Optional[str] = None) -> "CalcWorkbook":
+        """
+        Imports a multi-sheet ``.xlsx`` workbook into a ``CalcWorkbook``,
+        preserving every sheet, cell value, live formula string, and freeze pane.
+        """
+        from .xlsx_export import XlsxExporter
+
+        raw_sheets = XlsxExporter.import_xlsx_raw(filepath)
+        wb_name = workbook_name or os.path.splitext(os.path.basename(filepath))[0] or "Workbook"
+        wb = cls(name=wb_name)
+        if not raw_sheets:
+            return wb
+
+        wb.sheets.clear()
+        first_name: Optional[str] = None
+        for s_name, entry in raw_sheets.items():
+            sheet = wb.add_sheet(s_name)
+            if first_name is None:
+                first_name = s_name
+            sheet.freeze_row = int(entry.get("freeze_row", 0) or 0)
+            sheet.freeze_col = int(entry.get("freeze_col", 0) or 0)
+            cells = entry.get("cells") or {}
+            formulas = entry.get("formulas") or {}
+            all_coords = set(cells.keys()) | set(formulas.keys())
+            for (r, c) in sorted(all_coords):
+                val = cells.get((r, c))
+                form = formulas.get((r, c))
+                sheet.set_cell(r, c, val, formula=form)
+
+        wb.active_sheet_name = first_name or "Sheet1"
+        return wb
 
     # -------------------------------------------------------------------------
     # Pivot Table Engine (LibreOffice Calc & Excel Parity)
     # -------------------------------------------------------------------------
+    def build_pivot_table(
+        self,
+        source_sheet_name: str,
+        index_col: str,
+        values_col: str,
+        columns_col: Optional[str] = None,
+        agg: str = "sum",
+        pivot_sheet_name: Optional[str] = None,
+        include_totals: bool = True,
+    ) -> CalcSheet:
+        """
+        Builds a Pivot Table ``CalcSheet`` from ``source_sheet_name`` using
+        ``TabularDataset.build_pivot_table`` across all 6 aggregations
+        (``sum``, ``mean``, ``count``, ``min``, ``max``, ``median``).
+        """
+        if source_sheet_name not in self.sheets:
+            raise KeyError(f"Source sheet not found: {source_sheet_name}")
+
+        ds = self.sheets[source_sheet_name].to_dataset()
+        pivot_ds = ds.build_pivot_table(
+            index_col=index_col,
+            values_col=values_col,
+            columns_col=columns_col,
+            agg=agg,
+            include_totals=include_totals,
+        )
+
+        p_name = pivot_sheet_name or f"Pivot_{source_sheet_name}"
+        pivot_sheet = self.add_sheet(p_name)
+        pivot_sheet._grid.clear()
+        pivot_sheet.max_row = 0
+        pivot_sheet.max_col = 0
+        pivot_sheet.freeze_row = 1
+
+        for c_idx, col_name in enumerate(pivot_ds.columns):
+            cell = pivot_sheet.set_cell(0, c_idx, col_name)
+            cell.bold = True
+            cell.bg_color = "#1e293b"
+
+        for r_idx, row in enumerate(pivot_ds.rows, start=1):
+            is_total_row = include_totals and r_idx == len(pivot_ds.rows)
+            for c_idx, val in enumerate(row):
+                cell = pivot_sheet.set_cell(r_idx, c_idx, val)
+                if is_total_row:
+                    cell.bold = True
+
+        return pivot_sheet
+
     def create_pivot_table(
         self,
         source_sheet_name: str,
@@ -1367,6 +1429,10 @@ class CalcWorkbook:
             af = agg_func.upper()
             if af == "SUM": return sum(vals)
             if af in ("AVERAGE", "MEAN"): return sum(vals) / len(vals)
+            if af == "MEDIAN":
+                s_vals = sorted(vals)
+                n_vals = len(s_vals)
+                return s_vals[n_vals // 2] if n_vals % 2 == 1 else 0.5 * (s_vals[n_vals // 2 - 1] + s_vals[n_vals // 2])
             if af == "COUNT": return len(vals)
             if af == "MAX": return max(vals)
             if af == "MIN": return min(vals)

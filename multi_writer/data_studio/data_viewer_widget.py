@@ -75,6 +75,8 @@ from .stat_engine import (
 from .math_prog import MatrixEngine, SimplexLPSolver, OptimizeEngine
 from .calc_workbook import CalcWorkbook, CalcSheet
 from .dashboard_engine import ReactiveDashboard
+from .sql_studio import OfflineSqlEngine, SqlStudioPanel
+from .xlsx_export import XlsxExporter
 from .knime_pipeline import (
     KnimePipeline,
     CSVReaderNode,
@@ -166,10 +168,12 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     Qt = QtCore.Qt
     QThread = QtCore.QThread
     QByteArray = QtCore.QByteArray
+    QMimeData = QtCore.QMimeData
     QFont = QtGui.QFont
     QColor = QtGui.QColor
     QPixmap = QtGui.QPixmap
     QPainter = QtGui.QPainter
+    QDrag = QtGui.QDrag
 else:
     # Headless Qt compatibility shims: mirror signal-blocking, cell storage, and
     # combo/tab state so CI tests and non-GUI scripts can instantiate and exercise
@@ -296,8 +300,17 @@ else:
             return len(getattr(self, "_tabs", []))
         def setCurrentIndex(self, idx, *a):
             self._current_index = int(idx)
+        def setCurrentWidget(self, widget):
+            tabs = getattr(self, "_tabs", [])
+            for idx, (w, _lbl) in enumerate(tabs):
+                if w is widget:
+                    self._current_index = idx
+                    return
         def currentIndex(self):
             return getattr(self, "_current_index", 0)
+        def widget(self, idx):
+            tabs = getattr(self, "_tabs", [])
+            return tabs[idx][0] if 0 <= idx < len(tabs) else None
         def addRow(self, *a, **k): pass
         def setToolTip(self, *a): pass
         def setTextAlignment(self, *a): pass
@@ -316,23 +329,37 @@ else:
     class _DummyListItem:
         def __init__(self, text: str = ""):
             self._text = str(text)
+            self._data = {}
         def text(self) -> str:
             return self._text
+        def setData(self, role, value):
+            self._data[role] = value
+        def data(self, role):
+            return self._data.get(role)
 
     class QListWidget(_DummyWidget):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._current_row = -1
+            self._item_objs = []
         def clear(self):
             super().clear()
             self._current_row = -1
+            self._item_objs.clear()
         def addItem(self, item, *a, **k):
-            txt = item.text() if hasattr(item, "text") else str(item)
-            self._items.append(txt)
+            if isinstance(item, _DummyListItem):
+                self._item_objs.append(item)
+                self._items.append(item.text())
+            else:
+                txt = item.text() if hasattr(item, "text") else str(item)
+                self._item_objs.append(_DummyListItem(txt))
+                self._items.append(txt)
         def item(self, row, col=None):
-            if 0 <= int(row) < len(self._items):
-                return _DummyListItem(self._items[int(row)])
+            if 0 <= int(row) < len(self._item_objs):
+                return self._item_objs[int(row)]
             return None
+        def currentItem(self):
+            return self.item(self._current_row)
         def currentRow(self):
             return self._current_row
         def setCurrentRow(self, row):
@@ -343,11 +370,16 @@ else:
                 if changed and not self._signals_blocked and "currentRowChanged" in self._signals:
                     self._signals["currentRowChanged"].emit(r)
 
+    class QTabWidget(_DummyWidget):
+        def count(self):
+            return len(getattr(self, "_tabs", []))
+
     QComboBox = _DummyWidget
     QLineEdit = _DummyWidget
     QSplitter = _DummyWidget
-    QTabWidget = _DummyWidget
     QFileDialog = _DummyWidget
+    QMimeData = None
+    QDrag = None
     class QMessageBox(_DummyWidget):
         class StandardButton:
             Yes = 1
@@ -818,6 +850,111 @@ class _SvgHtmlPreviewWidget(QWidget):
         return self._svg
 
 
+_FIELD_PILL_MIME = "application/x-mw-field-pill"
+
+
+class _FieldPillListWidget(QListWidget):
+    """Draggable column pill list for Tableau-style shelves (with keyboard/headless fallback)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._column_names: List[str] = []
+        if QT_AVAILABLE:
+            self.setDragEnabled(True)
+            self.setMaximumHeight(96)
+
+    def set_columns(self, columns: List[str], col_types: Optional[Dict[str, str]] = None) -> None:
+        self._column_names = list(columns)
+        self.clear()
+        types_map = col_types or {}
+        for col in self._column_names:
+            ctype = types_map.get(col, "text")
+            badge = "#" if ctype == "numeric" else ("D" if ctype == "date" else "Abc")
+            self.addItem(f"[{badge}] {col}")
+        if self._column_names:
+            self.setCurrentRow(0)
+
+    def selected_column(self) -> str:
+        row = self.currentRow()
+        if 0 <= row < len(self._column_names):
+            return self._column_names[row]
+        return self._column_names[0] if self._column_names else ""
+
+    def startDrag(self, supportedActions):  # noqa: N802 (Qt override)
+        if not QT_AVAILABLE or QDrag is None or QMimeData is None:
+            return
+        col_name = self.selected_column()
+        if not col_name:
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(_FIELD_PILL_MIME, QByteArray(col_name.encode("utf-8")))
+        mime.setText(col_name)
+        drag.setMimeData(mime)
+        drag.exec()
+
+
+class _FieldShelfDropBox(QWidget):
+    """Tableau-style pill shelf accepting drag-and-drop column pills and click clear."""
+
+    def __init__(self, shelf_key: str, label: str, on_assign, parent=None):
+        super().__init__(parent)
+        self.shelf_key: str = shelf_key
+        self.label: str = label
+        self._on_assign = on_assign
+        self._assigned_col: str = ""
+        if QT_AVAILABLE:
+            self.setAcceptDrops(True)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 2, 4, 2)
+        lay.setSpacing(4)
+        self.lbl_name = QLabel(f"<b>{label}:</b>")
+        lay.addWidget(self.lbl_name)
+        self.lbl_pill = QLabel("(Drop field pill or click →)")
+        lay.addWidget(self.lbl_pill)
+        lay.addStretch()
+        self.btn_clear = QPushButton("×")
+        self.btn_clear.setToolTip(f"Clear {label} shelf")
+        self.btn_clear.clicked.connect(lambda _checked=False: self.clear_pill())
+        lay.addWidget(self.btn_clear)
+
+    def set_pill(self, col_name: str) -> None:
+        clean = str(col_name or "").strip()
+        if clean in ("", "(None)"):
+            self._assigned_col = ""
+            self.lbl_pill.setText("(Drop field pill or click →)")
+        else:
+            self._assigned_col = clean
+            self.lbl_pill.setText(f"[ {clean} ]")
+
+    def get_pill(self) -> str:
+        return self._assigned_col
+
+    def clear_pill(self) -> None:
+        self.set_pill("")
+        if callable(self._on_assign):
+            self._on_assign(self.shelf_key, "")
+
+    def dragEnterEvent(self, event):  # noqa: N802 (Qt override)
+        if QT_AVAILABLE and event.mimeData().hasFormat(_FIELD_PILL_MIME):
+            event.acceptProposedAction()
+        elif QT_AVAILABLE and event.mimeData().hasText():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):  # noqa: N802 (Qt override)
+        if not QT_AVAILABLE:
+            return
+        md = event.mimeData()
+        if md.hasFormat(_FIELD_PILL_MIME):
+            col_name = bytes(md.data(_FIELD_PILL_MIME)).decode("utf-8", errors="replace").strip()
+        else:
+            col_name = md.text().strip()
+        if col_name and callable(self._on_assign):
+            self._on_assign(self.shelf_key, col_name)
+            event.acceptProposedAction()
+
+
 class DataStudioWidget(QWidget):
     """
     Main Data Studio component.
@@ -889,6 +1026,9 @@ class DataStudioWidget(QWidget):
         self._last_script_result: Optional[Dict[str, Any]] = None
         self._script_worker: Optional[Any] = None
         self._retired_script_workers: List[Any] = []
+        self._loaded_datasets: Dict[str, TabularDataset] = {}
+        self._last_pivot_dataset: Optional[TabularDataset] = None
+        self._shelf_assignments: Dict[str, str] = {"x": "", "y": "", "color": "", "size": "", "filter": ""}
         self._init_ui()
         self.apply_theme(self._is_dark_theme, mode=self._theme_mode)
         self._is_dirty = False
@@ -947,6 +1087,11 @@ class DataStudioWidget(QWidget):
         btn_insert_latex.setToolTip("Insert publication-grade booktabs table into LaTeX editor")
         btn_insert_latex.clicked.connect(lambda _checked=False: self._on_insert_as_latex())
         ribbon_row2.addWidget(btn_insert_latex)
+
+        self.btn_export_xlsx = QPushButton("📊 Export Multi-Sheet .xlsx")
+        self.btn_export_xlsx.setToolTip("Export workbook/datasets/pivot tables to native multi-sheet OOXML .xlsx with live formulas")
+        self.btn_export_xlsx.clicked.connect(lambda _checked=False: self._on_export_multisheet_xlsx_dialog())
+        ribbon_row2.addWidget(self.btn_export_xlsx)
 
         ribbon_row2.addStretch()
         main_layout.addLayout(ribbon_row2)
@@ -1097,6 +1242,15 @@ class DataStudioWidget(QWidget):
         self.cb_color_col.currentTextChanged.connect(self._on_plot_config_changed)
         form.addRow("Color / Breakdown:", self.cb_color_col)
 
+        self.cb_size_col = QComboBox()
+        self.cb_size_col.currentTextChanged.connect(self._on_plot_config_changed)
+        form.addRow("Size:", self.cb_size_col)
+
+        self.txt_plot_filter = QLineEdit()
+        self.txt_plot_filter.setPlaceholderText("e.g. Cohort == DDD-UK  or  Score > 0.8")
+        self.txt_plot_filter.textChanged.connect(self._on_plot_config_changed)
+        form.addRow("Filter:", self.txt_plot_filter)
+
         self.cb_agg = QComboBox()
         self.cb_agg.addItems(["Sum", "Mean", "Median", "Count", "Min", "Max"])
         self.cb_agg.currentTextChanged.connect(self._on_plot_config_changed)
@@ -1127,6 +1281,74 @@ class DataStudioWidget(QWidget):
         form.addRow("", self.chk_error_bars)
 
         shelf_layout.addWidget(form_box)
+
+        # Tableau-Style Draggable Field Pills & Drop Shelves (plus click-to-assign for keyboard/headless users)
+        self.pill_shelves_group = QGroupBox("Tableau Field Pills & Drop Shelves")
+        ps_layout = QVBoxLayout(self.pill_shelves_group)
+        ps_layout.setContentsMargins(6, 6, 6, 6)
+        ps_layout.setSpacing(4)
+
+        self.lst_field_pills = _FieldPillListWidget()
+        ps_layout.addWidget(self.lst_field_pills)
+
+        pill_assign_row = QHBoxLayout()
+        pill_assign_row.setSpacing(4)
+        self.btn_assign_x = QPushButton("→ X")
+        self.btn_assign_x.setToolTip("Assign selected field pill to Columns (X) shelf")
+        self.btn_assign_x.clicked.connect(lambda _checked=False: self._assign_selected_pill("x"))
+        pill_assign_row.addWidget(self.btn_assign_x)
+
+        self.btn_assign_y = QPushButton("→ Y")
+        self.btn_assign_y.setToolTip("Assign selected field pill to Rows (Y) shelf")
+        self.btn_assign_y.clicked.connect(lambda _checked=False: self._assign_selected_pill("y"))
+        pill_assign_row.addWidget(self.btn_assign_y)
+
+        self.btn_assign_color = QPushButton("→ Color")
+        self.btn_assign_color.setToolTip("Assign selected field pill to Color / Group shelf")
+        self.btn_assign_color.clicked.connect(lambda _checked=False: self._assign_selected_pill("color"))
+        pill_assign_row.addWidget(self.btn_assign_color)
+
+        self.btn_assign_size = QPushButton("→ Size")
+        self.btn_assign_size.setToolTip("Assign selected field pill to Size shelf")
+        self.btn_assign_size.clicked.connect(lambda _checked=False: self._assign_selected_pill("size"))
+        pill_assign_row.addWidget(self.btn_assign_size)
+
+        self.btn_assign_filter = QPushButton("→ Filter")
+        self.btn_assign_filter.setToolTip("Assign selected field pill to Filter shelf")
+        self.btn_assign_filter.clicked.connect(lambda _checked=False: self._assign_selected_pill("filter"))
+        pill_assign_row.addWidget(self.btn_assign_filter)
+        ps_layout.addLayout(pill_assign_row)
+
+        self.shelf_x = _FieldShelfDropBox("x", "Columns (X)", self.assign_field_to_shelf)
+        self.shelf_y = _FieldShelfDropBox("y", "Rows (Y)", self.assign_field_to_shelf)
+        self.shelf_color = _FieldShelfDropBox("color", "Color / Group", self.assign_field_to_shelf)
+        self.shelf_size = _FieldShelfDropBox("size", "Size", self.assign_field_to_shelf)
+        self.shelf_filter = _FieldShelfDropBox("filter", "Filter", self.assign_field_to_shelf)
+        for sh in (self.shelf_x, self.shelf_y, self.shelf_color, self.shelf_size, self.shelf_filter):
+            ps_layout.addWidget(sh)
+        shelf_layout.addWidget(self.pill_shelves_group)
+
+        # Safe AST Calculated Field Editor (zero eval/exec)
+        self.calc_field_group = QGroupBox("Calculated Field Editor")
+        cf_layout = QVBoxLayout(self.calc_field_group)
+        cf_layout.setContentsMargins(6, 6, 6, 6)
+        cf_layout.setSpacing(4)
+        self.txt_calc_field_name = QLineEdit()
+        self.txt_calc_field_name.setPlaceholderText("New field name (e.g. MarginPct)")
+        cf_layout.addWidget(self.txt_calc_field_name)
+
+        self.txt_calc_field_formula = QLineEdit()
+        self.txt_calc_field_formula.setPlaceholderText("IF([Sales] > 0, ROUND(([Sales]-[Cost])/[Sales]*100, 2), 0)")
+        cf_layout.addWidget(self.txt_calc_field_formula)
+
+        self.btn_add_calc_field = QPushButton("➕ Add Calculated Field")
+        self.btn_add_calc_field.setToolTip("Evaluate safe AST calculated field (supports IF, ABS, ROUND, LOG, LOG10, SQRT, MIN, MAX, LEN, UPPER, LOWER, COALESCE)")
+        self.btn_add_calc_field.clicked.connect(lambda _checked=False: self._on_add_calculated_field_clicked())
+        cf_layout.addWidget(self.btn_add_calc_field)
+
+        self.lbl_calc_field_status = QLabel("Safe AST evaluator (zero eval/exec). Reference columns as [Name] or Name.")
+        cf_layout.addWidget(self.lbl_calc_field_status)
+        shelf_layout.addWidget(self.calc_field_group)
 
         # Plot Action Buttons
         self.btn_plot_insert = QPushButton("📊 Insert Plot into Manuscript")
@@ -1376,6 +1598,11 @@ class DataStudioWidget(QWidget):
         self.btn_wb_export_ods.clicked.connect(lambda _checked=False: self._on_wb_export_ods())
         wb_bar.addWidget(self.btn_wb_export_ods)
 
+        self.btn_wb_export_xlsx = QPushButton("📊 Export .xlsx")
+        self.btn_wb_export_xlsx.setToolTip("Export multi-sheet workbook to native OOXML .xlsx preserving live formulas")
+        self.btn_wb_export_xlsx.clicked.connect(lambda _checked=False: self._on_wb_export_xlsx())
+        wb_bar.addWidget(self.btn_wb_export_xlsx)
+
         wb_bar.addStretch()
         wb_layout.addLayout(wb_bar)
 
@@ -1516,6 +1743,80 @@ class DataStudioWidget(QWidget):
         scr_layout.addWidget(scr_split)
         self.tabs.addTab(self.tab_script_runner, "🐍 Python / R Runner")
 
+        # Tab 8: Offline SQL Studio (Strict Read-Only SQLite + In-Memory Datasets)
+        self.sql_studio_panel = SqlStudioPanel(self)
+        self.sql_studio_panel.dataset_created.connect(self._on_sql_dataset_created)
+        self.sql_studio_panel.insert_table_requested.connect(self.insert_latex_requested.emit)
+        self.tabs.addTab(self.sql_studio_panel, "🗄 SQL Studio")
+
+        # Tab 9: Interactive Visual Pivot Table Builder
+        self.tab_pivot = QWidget()
+        piv_layout = QVBoxLayout(self.tab_pivot)
+        piv_layout.setContentsMargins(4, 4, 4, 4)
+        piv_layout.setSpacing(6)
+
+        piv_bar1 = QHBoxLayout()
+        piv_bar1.setSpacing(6)
+        piv_bar1.addWidget(QLabel("<b>Rows:</b>"))
+        self.cb_pivot_rows = QComboBox()
+        self.cb_pivot_rows.currentTextChanged.connect(self._on_pivot_config_changed)
+        piv_bar1.addWidget(self.cb_pivot_rows)
+
+        piv_bar1.addWidget(QLabel("<b>Columns:</b>"))
+        self.cb_pivot_cols = QComboBox()
+        self.cb_pivot_cols.currentTextChanged.connect(self._on_pivot_config_changed)
+        piv_bar1.addWidget(self.cb_pivot_cols)
+
+        piv_bar1.addWidget(QLabel("<b>Values:</b>"))
+        self.cb_pivot_vals = QComboBox()
+        self.cb_pivot_vals.currentTextChanged.connect(self._on_pivot_config_changed)
+        piv_bar1.addWidget(self.cb_pivot_vals)
+
+        piv_bar1.addWidget(QLabel("<b>Aggregation:</b>"))
+        self.cb_pivot_agg = QComboBox()
+        self.cb_pivot_agg.addItems(["sum", "mean", "count", "min", "max", "median"])
+        self.cb_pivot_agg.currentTextChanged.connect(self._on_pivot_config_changed)
+        piv_bar1.addWidget(self.cb_pivot_agg)
+
+        self.chk_pivot_totals = QCheckBox("Totals")
+        self.chk_pivot_totals.setChecked(True)
+        self.chk_pivot_totals.stateChanged.connect(self._on_pivot_config_changed)
+        piv_bar1.addWidget(self.chk_pivot_totals)
+        piv_bar1.addStretch()
+        piv_layout.addLayout(piv_bar1)
+
+        piv_bar2 = QHBoxLayout()
+        piv_bar2.setSpacing(6)
+        self.btn_pivot_build = QPushButton("▶ Build Pivot")
+        self.btn_pivot_build.clicked.connect(lambda _checked=False: self.build_visual_pivot())
+        piv_bar2.addWidget(self.btn_pivot_build)
+
+        self.btn_pivot_plot = QPushButton("🎨 Plot Pivot")
+        self.btn_pivot_plot.setToolTip("Send Pivot Table into Tableau Plot Studio for immediate charting")
+        self.btn_pivot_plot.clicked.connect(lambda _checked=False: self.plot_pivot_table())
+        piv_bar2.addWidget(self.btn_pivot_plot)
+
+        self.btn_pivot_export_xlsx = QPushButton("📊 Export .xlsx")
+        self.btn_pivot_export_xlsx.setToolTip("Export Pivot Table to native OOXML .xlsx")
+        self.btn_pivot_export_xlsx.clicked.connect(lambda _checked=False: self._on_pivot_export_xlsx_dialog())
+        piv_bar2.addWidget(self.btn_pivot_export_xlsx)
+
+        self.btn_pivot_export_booktabs = QPushButton("📄 Export Booktabs")
+        self.btn_pivot_export_booktabs.setToolTip("Insert Pivot Table as publication booktabs LaTeX")
+        self.btn_pivot_export_booktabs.clicked.connect(lambda _checked=False: self.export_pivot_booktabs())
+        piv_bar2.addWidget(self.btn_pivot_export_booktabs)
+        piv_bar2.addStretch()
+        piv_layout.addLayout(piv_bar2)
+
+        self.lbl_pivot_status = QLabel("Load a dataset and select Rows, Columns, Values, and Aggregation.")
+        piv_layout.addWidget(self.lbl_pivot_status)
+
+        self.pivot_grid = QTableWidget()
+        self.pivot_grid.setAlternatingRowColors(True)
+        self.pivot_grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        piv_layout.addWidget(self.pivot_grid)
+        self.tabs.addTab(self.tab_pivot, "🔀 Pivot Table Builder")
+
         main_layout.addWidget(self.tabs)
 
     def _on_script_editor_changed(self, *_args):
@@ -1587,9 +1888,12 @@ class DataStudioWidget(QWidget):
             f"</body></html>"
         )
 
-    def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
+    def apply_theme(self, dark: Any = True, mode: Optional[str] = None) -> None:
         """Synchronizes Data Studio surfaces, grids, inputs, buttons, and previews via get_theme_tokens (Light/Dark/Book Sepia #faf4e6 / #f5eedf)."""
-        self._theme_mode = normalize_theme_mode(mode=mode, dark=dark)
+        if isinstance(dark, str) and mode is None:
+            mode = dark
+            dark = (mode.strip().lower() == "dark")
+        self._theme_mode = normalize_theme_mode(mode=mode, dark=bool(dark))
         self._is_dark_theme = (self._theme_mode == "dark")
         t = get_theme_tokens(dark=self._is_dark_theme, mode=self._theme_mode)
 
@@ -1641,7 +1945,20 @@ class DataStudioWidget(QWidget):
             f"background-color: {input_bg}; color: {t['text']}; "
             f"border: 1px solid {t['border']}; border-radius: 4px; padding: 3px 6px;"
         )
-        for attr in ("txt_search", "txt_title", "txt_wb_formula", "txt_knime_config"):
+        for attr in (
+            "txt_search",
+            "txt_title",
+            "txt_wb_formula",
+            "txt_knime_config",
+            "txt_plot_filter",
+            "txt_calc_field_name",
+            "txt_calc_field_formula",
+            "cb_size_col",
+            "cb_pivot_rows",
+            "cb_pivot_cols",
+            "cb_pivot_vals",
+            "cb_pivot_agg",
+        ):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(input_css)
 
@@ -1652,7 +1969,7 @@ class DataStudioWidget(QWidget):
             f"QHeaderView::section {{ background-color: {hdr_bg}; color: {t['text']}; "
             f"border: 1px solid {t['border']}; padding: 4px 8px; font-weight: bold; }}"
         )
-        for attr in ("grid", "wb_grid"):
+        for attr in ("grid", "wb_grid", "pivot_grid"):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(table_css)
 
@@ -1674,7 +1991,7 @@ class DataStudioWidget(QWidget):
             f"border: 1px solid {t['border']}; padding: 4px 10px; border-radius: 4px; }}"
             f"QPushButton:hover {{ background-color: {t['hover_bg']}; border-color: {t['accent']}; }}"
         )
-        for attr in ("btn_open", "btn_save", "btn_composer_add"):
+        for attr in ("btn_open", "btn_save", "btn_composer_add", "btn_export_xlsx", "btn_add_calc_field"):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(primary_btn)
         for attr in (
@@ -1685,6 +2002,14 @@ class DataStudioWidget(QWidget):
             "btn_composer_down",
             "btn_composer_remove",
             "btn_composer_clear",
+            "btn_wb_export_xlsx",
+            "btn_pivot_export_xlsx",
+            "btn_pivot_export_booktabs",
+            "btn_assign_x",
+            "btn_assign_y",
+            "btn_assign_color",
+            "btn_assign_size",
+            "btn_assign_filter",
         ):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(subtle_btn)
@@ -1695,6 +2020,8 @@ class DataStudioWidget(QWidget):
             "btn_run_script",
             "btn_composer_compose",
             "btn_composer_insert_latex",
+            "btn_pivot_build",
+            "btn_pivot_plot",
         ):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(success_btn)
@@ -1702,24 +2029,37 @@ class DataStudioWidget(QWidget):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(warn_btn)
 
-        if hasattr(self, "composer_group"):
-            self.composer_group.setStyleSheet(
-                f"QGroupBox {{ background-color: {t['surface']}; color: {t['text']}; "
-                f"border: 1px solid {t['border']}; border-radius: 6px; margin-top: 8px; padding-top: 10px; font-weight: 600; }}"
-                f"QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 4px; color: {t['text']}; }}"
-            )
-        if hasattr(self, "lst_composer_panels"):
-            self.lst_composer_panels.setStyleSheet(
-                f"QListWidget {{ background-color: {grid_bg}; color: {t['text']}; "
-                f"border: 1px solid {t['border']}; border-radius: 4px; }}"
-                f"QListWidget::item:selected {{ background-color: {t['selection_bg']}; color: {t['selection_text']}; }}"
-            )
+        group_css = (
+            f"QGroupBox {{ background-color: {t['surface']}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 6px; margin-top: 8px; padding-top: 10px; font-weight: 600; }}"
+            f"QGroupBox::title {{ subcontrol-origin: margin; left: 8px; padding: 0 4px; color: {t['text']}; }}"
+        )
+        for grp_attr in ("composer_group", "pill_shelves_group", "calc_field_group"):
+            if hasattr(self, grp_attr):
+                getattr(self, grp_attr).setStyleSheet(group_css)
+        list_css = (
+            f"QListWidget {{ background-color: {grid_bg}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px; }}"
+            f"QListWidget::item:selected {{ background-color: {t['selection_bg']}; color: {t['selection_text']}; }}"
+        )
+        for lst_attr in ("lst_composer_panels", "lst_field_pills"):
+            if hasattr(self, lst_attr):
+                getattr(self, lst_attr).setStyleSheet(list_css)
+        shelf_css = (
+            f"background-color: {input_bg}; color: {t['text']}; "
+            f"border: 1px solid {t['border']}; border-radius: 4px;"
+        )
+        for sh_attr in ("shelf_x", "shelf_y", "shelf_color", "shelf_size", "shelf_filter"):
+            if hasattr(self, sh_attr):
+                getattr(self, sh_attr).setStyleSheet(shelf_css)
         for attr in ("cb_composer_layout", "cb_composer_size"):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(input_css)
-        for attr in ("lbl_composer_count", "lbl_composer_status"):
+        for attr in ("lbl_composer_count", "lbl_composer_status", "lbl_calc_field_status", "lbl_pivot_status"):
             if hasattr(self, attr):
                 getattr(self, attr).setStyleSheet(f"color: {t['text_muted']}; background: transparent; font-size: 11px;")
+        if hasattr(self, "sql_studio_panel"):
+            self.sql_studio_panel.apply_theme(self._theme_mode)
         if hasattr(self, "_shelf_scroll"):
             self._shelf_scroll.setStyleSheet(f"QScrollArea {{ background-color: {t['bg']}; border: none; }}")
 
@@ -1935,6 +2275,13 @@ class DataStudioWidget(QWidget):
             self._knime_steps = []
             self._last_knime_output = None
             self.knime_pipeline = KnimePipeline("Data Studio DAG")
+            self._loaded_datasets = {}
+            self._last_pivot_dataset = None
+            self._shelf_assignments = {"x": "", "y": "", "color": "", "size": "", "filter": ""}
+            if hasattr(self, "sql_studio_panel"):
+                self.sql_studio_panel.engine.clear_datasets()
+                self.sql_studio_panel._datasets_cache.clear()
+                self.sql_studio_panel.refresh_schema_tree()
 
             if hasattr(self, "grid"):
                 self.grid.blockSignals(True)
@@ -1983,12 +2330,38 @@ class DataStudioWidget(QWidget):
             if hasattr(self, "lbl_sheet"):
                 self.lbl_sheet.setVisible(False)
 
-            for cb_name in ("cb_x_col", "cb_y_col", "cb_color_col"):
+            for cb_name in (
+                "cb_x_col",
+                "cb_y_col",
+                "cb_color_col",
+                "cb_size_col",
+                "cb_pivot_rows",
+                "cb_pivot_cols",
+                "cb_pivot_vals",
+            ):
                 cb = getattr(self, cb_name, None)
                 if cb is not None:
                     cb.blockSignals(True)
                     cb.clear()
                     cb.blockSignals(False)
+
+            if hasattr(self, "txt_plot_filter"):
+                self.txt_plot_filter.blockSignals(True)
+                self.txt_plot_filter.setText("")
+                self.txt_plot_filter.blockSignals(False)
+            if hasattr(self, "lst_field_pills"):
+                self.lst_field_pills.set_columns([])
+            for sh_attr in ("shelf_x", "shelf_y", "shelf_color", "shelf_size", "shelf_filter"):
+                if hasattr(self, sh_attr):
+                    getattr(self, sh_attr).set_pill("")
+            if hasattr(self, "pivot_grid"):
+                self.pivot_grid.blockSignals(True)
+                self.pivot_grid.clear()
+                self.pivot_grid.setRowCount(0)
+                self.pivot_grid.setColumnCount(0)
+                self.pivot_grid.blockSignals(False)
+            if hasattr(self, "lbl_pivot_status"):
+                self.lbl_pivot_status.setText("Load a dataset and select Rows, Columns, Values, and Aggregation.")
 
             self._apply_plot_config({
                 "chart_type": "Bar Chart",
@@ -2286,6 +2659,12 @@ class DataStudioWidget(QWidget):
         # Update Tableau shelves
         self._update_shelves(dataset)
 
+        # Track and auto-sync into Offline SQL Studio
+        ds_key = dataset.name or "Dataset"
+        self._loaded_datasets[ds_key] = dataset
+        if hasattr(self, "sql_studio_panel"):
+            self.sql_studio_panel.sync_datasets(self._loaded_datasets)
+
         # Render default plot
         self._render_current_plot()
 
@@ -2481,30 +2860,191 @@ class DataStudioWidget(QWidget):
 
     def _update_shelves(self, dataset: TabularDataset):
         cols = dataset.columns
-        for cb in (self.cb_x_col, self.cb_y_col, self.cb_color_col):
+        all_cbs = [self.cb_x_col, self.cb_y_col, self.cb_color_col]
+        for extra_attr in ("cb_size_col", "cb_pivot_rows", "cb_pivot_cols", "cb_pivot_vals"):
+            cb_extra = getattr(self, extra_attr, None)
+            if cb_extra is not None:
+                all_cbs.append(cb_extra)
+        for cb in all_cbs:
             cb.blockSignals(True)
             cb.clear()
 
         self.cb_x_col.addItems(cols)
         self.cb_y_col.addItems(["(None)"] + cols)
         self.cb_color_col.addItems(["(None)"] + cols)
+        if hasattr(self, "cb_size_col"):
+            self.cb_size_col.addItems(["(None)"] + cols)
+        if hasattr(self, "cb_pivot_rows"):
+            self.cb_pivot_rows.addItems(cols)
+        if hasattr(self, "cb_pivot_cols"):
+            self.cb_pivot_cols.addItems(["(None)"] + cols)
+        if hasattr(self, "cb_pivot_vals"):
+            self.cb_pivot_vals.addItems(cols)
 
-        # Smart defaults: first categorical for X, first numeric for Y
+        # Smart defaults: first categorical for X/Rows, first numeric for Y/Values
         num_cols = [c for c in cols if dataset.col_types.get(c) == "numeric"]
         cat_cols = [c for c in cols if dataset.col_types.get(c) != "numeric"]
 
-        if cat_cols:
-            self.cb_x_col.setCurrentText(cat_cols[0])
-        elif cols:
-            self.cb_x_col.setCurrentText(cols[0])
+        default_x = cat_cols[0] if cat_cols else (cols[0] if cols else "")
+        default_y = num_cols[0] if num_cols else (cols[1] if len(cols) > 1 else "(None)")
 
-        if num_cols:
-            self.cb_y_col.setCurrentText(num_cols[0])
-        elif len(cols) > 1:
-            self.cb_y_col.setCurrentText(cols[1])
+        if default_x:
+            self.cb_x_col.setCurrentText(default_x)
+            if hasattr(self, "cb_pivot_rows"):
+                self.cb_pivot_rows.setCurrentText(default_x)
 
-        for cb in (self.cb_x_col, self.cb_y_col, self.cb_color_col):
+        if default_y and default_y != "(None)":
+            self.cb_y_col.setCurrentText(default_y)
+            if hasattr(self, "cb_pivot_vals"):
+                self.cb_pivot_vals.setCurrentText(default_y)
+        elif cols and hasattr(self, "cb_pivot_vals"):
+            self.cb_pivot_vals.setCurrentText(cols[0])
+
+        if hasattr(self, "cb_pivot_cols"):
+            self.cb_pivot_cols.setCurrentText("(None)")
+
+        for cb in all_cbs:
             cb.blockSignals(False)
+
+        if hasattr(self, "lst_field_pills"):
+            self.lst_field_pills.set_columns(cols, dataset.col_types)
+        self._sync_shelf_badges()
+
+    def _sync_shelf_badges(self) -> None:
+        """Synchronizes Tableau pill shelf badges with current combo/filter selections."""
+        mapping = (
+            ("x", "shelf_x", self._safe_combo_text("cb_x_col", "")),
+            ("y", "shelf_y", self._safe_combo_text("cb_y_col", "")),
+            ("color", "shelf_color", self._safe_combo_text("cb_color_col", "")),
+            ("size", "shelf_size", self._safe_combo_text("cb_size_col", "")),
+            ("filter", "shelf_filter", self._safe_line_text("txt_plot_filter", "")),
+        )
+        for key, attr, val in mapping:
+            clean = "" if val in ("", "(None)") else val
+            self._shelf_assignments[key] = clean
+            if hasattr(self, attr):
+                getattr(self, attr).set_pill(clean)
+
+    def _assign_selected_pill(self, shelf_key: str) -> bool:
+        if not hasattr(self, "lst_field_pills"):
+            return False
+        col_name = self.lst_field_pills.selected_column()
+        if not col_name:
+            return False
+        return self.assign_field_to_shelf(shelf_key, col_name)
+
+    def assign_field_to_shelf(self, shelf: str, column: str) -> bool:
+        """Assigns (or clears) a dataset field on Tableau shelf 'x'|'y'|'color'|'size'|'filter'."""
+        key = str(shelf or "").strip().lower()
+        col = str(column or "").strip()
+        if key not in ("x", "y", "color", "size", "filter"):
+            return False
+        if col and self.dataset is not None and col not in self.dataset.columns and key != "filter":
+            return False
+
+        if key == "x":
+            if col:
+                self.cb_x_col.setCurrentText(col)
+        elif key == "y":
+            self.cb_y_col.setCurrentText(col or "(None)")
+        elif key == "color":
+            self.cb_color_col.setCurrentText(col or "(None)")
+        elif key == "size" and hasattr(self, "cb_size_col"):
+            self.cb_size_col.setCurrentText(col or "(None)")
+        elif key == "filter" and hasattr(self, "txt_plot_filter"):
+            if not col:
+                self.txt_plot_filter.setText("")
+            elif any(op in col for op in ("==", "!=", ">=", "<=", ">", "<")):
+                self.txt_plot_filter.setText(col)
+            else:
+                sample_val = ""
+                if self.dataset is not None and col in self.dataset.columns:
+                    vals = [v for v in self.dataset.get_column_values(col) if not TabularDataset._is_missing_value(v)]
+                    if vals:
+                        sample_val = str(vals[0])
+                self.txt_plot_filter.setText(f"{col} == {sample_val}" if sample_val else col)
+
+        self._sync_shelf_badges()
+        self._render_current_plot()
+        return True
+
+    def _filter_dataset_for_plot(self, dataset: TabularDataset) -> TabularDataset:
+        """Applies optional Plot Studio Filter shelf expression without mutating self.dataset."""
+        expr = self._safe_line_text("txt_plot_filter", "").strip()
+        if not expr:
+            return dataset
+
+        for op_sym in ("==", "!=", ">=", "<=", ">", "<"):
+            if op_sym in expr:
+                left, right = [p.strip() for p in expr.split(op_sym, 1)]
+                col_name = left.strip("[]")
+                if col_name not in dataset.columns:
+                    return dataset
+                rhs_clean = right.strip().strip('"').strip("'")
+                rhs_num = TabularDataset._to_float_or_none(rhs_clean)
+
+                def _pred(row_dict: Dict[str, Any], _c=col_name, _op=op_sym, _rs=rhs_clean, _rn=rhs_num) -> bool:
+                    raw = row_dict.get(_c)
+                    if _rn is not None:
+                        lv = TabularDataset._to_float_or_none(raw)
+                        if lv is None:
+                            return False
+                        if _op == "==": return lv == _rn
+                        if _op == "!=": return lv != _rn
+                        if _op == ">=": return lv >= _rn
+                        if _op == "<=": return lv <= _rn
+                        if _op == ">": return lv > _rn
+                        if _op == "<": return lv < _rn
+                    ls = "" if raw is None else str(raw).strip()
+                    if _op == "==": return ls.lower() == _rs.lower()
+                    if _op == "!=": return ls.lower() != _rs.lower()
+                    if _op == ">=": return ls >= _rs
+                    if _op == "<=": return ls <= _rs
+                    if _op == ">": return ls > _rs
+                    if _op == "<": return ls < _rs
+                    return True
+
+                filtered = dataset.filter_rows(_pred)
+                return filtered if filtered.row_count > 0 else dataset
+
+        q_low = expr.lower()
+        filtered = dataset.filter_rows(
+            lambda rd: any(q_low in str(v).lower() for v in rd.values() if v is not None)
+        )
+        return filtered if filtered.row_count > 0 else dataset
+
+    def add_calculated_field(self, name: str, formula: str) -> TabularDataset:
+        """Adds a safe AST-evaluated calculated field to the active dataset and refreshes all studio panels."""
+        if not self.dataset:
+            raise ValueError("No active dataset loaded.")
+        self.dataset.add_calculated_field(name, formula, inplace=True)
+        self._populate_grid(self.dataset)
+        self._update_shelves(self.dataset)
+        ds_key = self.dataset.name or "Dataset"
+        self._loaded_datasets[ds_key] = self.dataset
+        if hasattr(self, "sql_studio_panel"):
+            self.sql_studio_panel.sync_datasets(self._loaded_datasets)
+        self._render_current_plot()
+        self._mark_dirty()
+        if hasattr(self, "lbl_calc_field_status"):
+            self.lbl_calc_field_status.setText(f"Added calculated field '{name}' ({self.dataset.row_count:,} rows).")
+        return self.dataset
+
+    def _on_add_calculated_field_clicked(self) -> None:
+        if not self.dataset:
+            if hasattr(self, "lbl_calc_field_status"):
+                self.lbl_calc_field_status.setText("Load a dataset first before adding a calculated field.")
+            return
+        name = self._safe_line_text("txt_calc_field_name", "").strip()
+        formula = self._safe_line_text("txt_calc_field_formula", "").strip()
+        try:
+            self.add_calculated_field(name, formula)
+        except Exception as exc:
+            log_suppressed(logger, f"Calculated field '{name}' rejected", exc)
+            if hasattr(self, "lbl_calc_field_status"):
+                self.lbl_calc_field_status.setText(f"Error: {exc}")
+            if hasattr(self, "isVisible") and self.isVisible():
+                QMessageBox.warning(self, "Calculated Field Error", str(exc))
 
     def _render_current_plot(self):
         if not self.dataset:
@@ -2536,6 +3076,15 @@ class DataStudioWidget(QWidget):
         x_c = self.cb_x_col.currentText()
         y_c = self.cb_y_col.currentText()
         color_c = self.cb_color_col.currentText()
+        size_c = self._safe_combo_text("cb_size_col", "(None)")
+        extra_opts: Dict[str, Any] = {}
+        if size_c not in ("(None)", ""):
+            extra_opts["size_col"] = size_c
+        filter_expr = self._safe_line_text("txt_plot_filter", "").strip()
+        if filter_expr:
+            extra_opts["filter_expr"] = filter_expr
+
+        plot_ds = self._filter_dataset_for_plot(self.dataset)
 
         config = PlotConfig(
             chart_type=chart_key,
@@ -2549,10 +3098,12 @@ class DataStudioWidget(QWidget):
             show_labels=self.chk_labels.isChecked(),
             show_error_bars=self._safe_check_state("chk_error_bars", False),
             width=680,
-            height=400
+            height=400,
+            extra_options=extra_opts,
         )
 
-        svg = TableauPlotterEngine.render_svg(self.dataset, config)
+        self._sync_shelf_badges()
+        svg = TableauPlotterEngine.render_svg(plot_ds, config)
         self._last_rendered_svg = svg
         self.plot_preview.set_svg(svg, html_wrapper=self._wrap_plot_html(svg))
 
@@ -3869,6 +4420,186 @@ class DataStudioWidget(QWidget):
                 log_suppressed(logger, f"Failed exporting workbook ODS to {path}", exc)
                 QMessageBox.critical(self, "Export Error", f"Failed to export workbook:\n{exc}")
 
+    def _on_wb_export_xlsx(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export Workbook (.xlsx)", "workbook.xlsx", "Excel Workbook (*.xlsx)")
+        if path:
+            try:
+                saved = XlsxExporter.export_workbook_to_xlsx(self.workbook, path)
+                QMessageBox.information(self, "Exported", f"Native formula workbook exported to:\n{saved}")
+            except Exception as exc:
+                log_suppressed(logger, f"Failed exporting workbook XLSX to {path}", exc)
+                QMessageBox.critical(self, "Export Error", f"Failed to export .xlsx:\n{exc}")
+
+    def export_multisheet_xlsx(self, output_path: str) -> str:
+        """
+        Exports active multi-sheet Data Studio state to native OOXML ``.xlsx``:
+        preserves live ``CalcWorkbook`` formulas when workbook content exists,
+        or exports all loaded datasets and latest Pivot Table as separate sheets.
+        """
+        if self._has_workbook_content():
+            return XlsxExporter.export_workbook_to_xlsx(self.workbook, output_path)
+        ds_map: Dict[str, TabularDataset] = {}
+        if self._loaded_datasets:
+            ds_map.update(self._loaded_datasets)
+        elif self.dataset is not None:
+            ds_map[self.dataset.name or "Dataset"] = self.dataset
+        if self._last_pivot_dataset is not None:
+            ds_map["Pivot_Table"] = self._last_pivot_dataset
+        if not ds_map:
+            return XlsxExporter.export_workbook_to_xlsx(self.workbook, output_path)
+        return XlsxExporter.export_datasets_to_xlsx(ds_map, output_path)
+
+    def _on_export_multisheet_xlsx_dialog(self):
+        default_name = f"{(self.dataset.name if self.dataset else 'data_studio').replace(' ', '_')}.xlsx"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Multi-Sheet Excel Workbook", default_name, "Excel Workbooks (*.xlsx)"
+        )
+        if path:
+            try:
+                saved = self.export_multisheet_xlsx(path)
+                QMessageBox.information(self, "Exported .xlsx", f"Multi-sheet Excel workbook saved to:\n{saved}")
+            except Exception as exc:
+                log_suppressed(logger, f"Failed exporting multi-sheet .xlsx to {path}", exc)
+                QMessageBox.critical(self, "Export Error", f"Failed to export multi-sheet .xlsx:\n{exc}")
+
+    # ==========================================================================
+    # Tab 8 & 9: Offline SQL Studio & Visual Pivot Table Builder Helpers
+    # ==========================================================================
+    def open_sql_studio(self) -> None:
+        """Switches active Data Studio sub-tab to Offline SQL Studio and syncs loaded datasets."""
+        if hasattr(self, "sql_studio_panel"):
+            if self._loaded_datasets:
+                self.sql_studio_panel.sync_datasets(self._loaded_datasets)
+            self.tabs.setCurrentWidget(self.sql_studio_panel)
+
+    def _on_sql_dataset_created(self, name: str, dataset: Any) -> None:
+        """Receives a SQL query result dataset from SqlStudioPanel and routes it into Plot Studio."""
+        if not isinstance(dataset, TabularDataset):
+            return
+        if name and not dataset.name:
+            dataset.name = str(name)
+        self.load_dataset(dataset, file_path=None)
+        self.tabs.setCurrentIndex(1)
+        self._render_current_plot()
+
+    def _on_pivot_config_changed(self, *_args) -> None:
+        if getattr(self, "_is_populating", False) or getattr(self, "_is_restoring", False):
+            return
+        if self.dataset is not None:
+            self.build_visual_pivot()
+
+    def build_visual_pivot(
+        self,
+        index_col: Optional[str] = None,
+        values_col: Optional[str] = None,
+        columns_col: Optional[str] = None,
+        agg: Optional[str] = None,
+        include_totals: Optional[bool] = None,
+    ) -> Optional[TabularDataset]:
+        """Builds a live visual Pivot Table from the active dataset and populates ``self.pivot_grid``."""
+        if not self.dataset:
+            if hasattr(self, "lbl_pivot_status"):
+                self.lbl_pivot_status.setText("Load a dataset before building a Pivot Table.")
+            return None
+
+        idx_c = index_col or self._safe_combo_text("cb_pivot_rows", "")
+        val_c = values_col or self._safe_combo_text("cb_pivot_vals", "")
+        col_c = (
+            self._safe_combo_text("cb_pivot_cols", "(None)")
+            if columns_col is None
+            else columns_col
+        )
+        agg_fn = agg or self._safe_combo_text("cb_pivot_agg", "sum")
+        totals = self._safe_check_state("chk_pivot_totals", True) if include_totals is None else bool(include_totals)
+
+        if not idx_c or idx_c not in self.dataset.columns or not val_c or val_c not in self.dataset.columns:
+            return None
+        eff_col = None if col_c in ("", "(None)") else col_c
+
+        try:
+            piv_ds = self.dataset.build_pivot_table(
+                index_col=idx_c,
+                values_col=val_c,
+                columns_col=eff_col,
+                agg=agg_fn,
+                include_totals=totals,
+            )
+        except Exception as exc:
+            log_suppressed(logger, "Visual pivot build failed", exc)
+            if hasattr(self, "lbl_pivot_status"):
+                self.lbl_pivot_status.setText(f"Pivot Error: {exc}")
+            return None
+
+        self._last_pivot_dataset = piv_ds
+        if hasattr(self, "pivot_grid"):
+            self.pivot_grid.blockSignals(True)
+            self.pivot_grid.clear()
+            self.pivot_grid.setColumnCount(piv_ds.col_count)
+            self.pivot_grid.setRowCount(piv_ds.row_count)
+            self.pivot_grid.setHorizontalHeaderLabels(piv_ds.columns)
+            for r_i, row in enumerate(piv_ds.rows):
+                for c_i, val in enumerate(row):
+                    txt = "" if val is None else (f"{val:.4g}" if isinstance(val, float) else str(val))
+                    self.pivot_grid.setItem(r_i, c_i, QTableWidgetItem(txt))
+            self.pivot_grid.blockSignals(False)
+
+        if hasattr(self, "lbl_pivot_status"):
+            col_desc = f" × {eff_col}" if eff_col else ""
+            self.lbl_pivot_status.setText(
+                f"Pivot ({agg_fn.upper()} of {val_c} by {idx_c}{col_desc}): "
+                f"{piv_ds.row_count:,} row(s) × {piv_ds.col_count} col(s)."
+            )
+        return piv_ds
+
+    def plot_pivot_table(self) -> Optional[TabularDataset]:
+        """Sends the active Pivot Table (excluding Grand Total row) into Tableau Plot Studio."""
+        piv = self._last_pivot_dataset or self.build_visual_pivot()
+        if piv is None:
+            return None
+        plot_rows = [r for r in piv.rows if not (r and str(r[0]) == "Grand Total")]
+        plot_cols = [c for c in piv.columns if c != "Grand Total"]
+        keep_indices = [piv.columns.index(c) for c in plot_cols]
+        clean_rows = [[r[i] if i < len(r) else None for i in keep_indices] for r in plot_rows]
+        plot_ds = TabularDataset(piv.name, plot_cols, clean_rows)
+        self.load_dataset(plot_ds, file_path=None)
+        self.tabs.setCurrentIndex(1)
+        self._render_current_plot()
+        return plot_ds
+
+    def export_pivot_xlsx(self, output_path: str) -> Optional[str]:
+        """Exports the active Pivot Table to native OOXML ``.xlsx``."""
+        piv = self._last_pivot_dataset or self.build_visual_pivot()
+        if piv is None:
+            return None
+        return XlsxExporter.export_datasets_to_xlsx({"Pivot_Table": piv}, output_path)
+
+    def _on_pivot_export_xlsx_dialog(self) -> None:
+        piv = self._last_pivot_dataset or self.build_visual_pivot()
+        if piv is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Pivot Table (.xlsx)", "pivot_table.xlsx", "Excel Files (*.xlsx)")
+        if path:
+            try:
+                saved = self.export_pivot_xlsx(path)
+                QMessageBox.information(self, "Exported Pivot", f"Pivot table exported to:\n{saved}")
+            except Exception as exc:
+                log_suppressed(logger, f"Failed exporting pivot XLSX to {path}", exc)
+                QMessageBox.critical(self, "Export Error", str(exc))
+
+    def export_pivot_booktabs(self) -> str:
+        """Converts the active Pivot Table to Booktabs LaTeX and emits ``insert_latex_requested``."""
+        piv = self._last_pivot_dataset or self.build_visual_pivot()
+        if piv is None:
+            return ""
+        latex = TableExporter.to_latex(
+            piv,
+            max_rows=50,
+            caption=f"Pivot Table Summary ({piv.name})",
+            label="tab:pivot_summary",
+        )
+        self.insert_latex_requested.emit(latex)
+        return latex
+
     # ==========================================================================
     # Tab 5: Interactive ReactiveDashboard Integration
     # ==========================================================================
@@ -4122,6 +4853,8 @@ class DataStudioWidget(QWidget):
                 log_suppressed(logger, "DataStudio script worker shutdown wait warning", exc)
         self._script_worker = None
         self._retired_script_workers.clear()
+        if hasattr(self, "sql_studio_panel"):
+            self.sql_studio_panel.shutdown()
 
     def run_local_script(
         self,

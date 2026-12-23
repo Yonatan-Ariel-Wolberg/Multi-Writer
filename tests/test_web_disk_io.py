@@ -2668,6 +2668,498 @@ class TestWebDiskIO(unittest.TestCase):
                 if os.path.exists(p):
                     os.unlink(p)
 
+    def test_waveF_web_studio_slides_pptx_notebook_ipynb_sql_pivot_xlsx_and_parity(self):
+        """Verify Wave F Web Studio Offline Suite:
+        1. 100% byte-identical SHA-256 mirror parity between docs/index.html and index.html.
+        2. Slide Deck Studio (.pptx) Markdown splitter, speaker notes, CRUD, 3 themes & valid OOXML .pptx ZIP.
+        3. Offline Notebook Studio (.ipynb v4.5) zero-eval sandboxed JS/Stat/SQL cells, env state & round-trip.
+        4. Offline SQL Engine (SELECT/WHERE/GROUP BY/ORDER BY/LIMIT/JOIN + read-only mutation guard).
+        5. Live Pivot Table across all 6 aggregations & multi-sheet OOXML .xlsx ZIP with live <f> formulas.
+        """
+        # 1. Byte-identical SHA-256 mirror parity
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be 100% byte-identical SHA-256",
+        )
+
+        # 2. Required Wave F UI controls, self-diagnostic rows & zero-eval hygiene
+        for token in (
+            'id="tab-slides"',
+            'id="tab-notebook"',
+            'id="web-sql-pivot-workbench"',
+            'id="web-slide-stage"',
+            'id="web-slide-theme-select"',
+            'id="btn-export-web-pptx"',
+            'id="btn-export-web-xlsx"',
+            'id="btn-export-web-ipynb"',
+            'id="web-notebook-cells"',
+            'id="web-notebook-env-table"',
+            'id="web-sql-input"',
+            'id="web-pivot-agg-select"',
+            'id="test-row-33"',
+            'id="test-row-34"',
+            'id="test-row-35"',
+            'id="test-row-36"',
+            "function buildWebPptxBytes(",
+            "function executeWebOfflineSql(",
+            "function buildWebPivotTable(",
+            "function buildWebXlsxBytes(",
+            "function runSafeNotebookStatements(",
+            "function exportWebNotebookToIpynbJson(",
+            "function importWebNotebookFromIpynbJson(",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave F Web Studio token in docs/index.html: {token}")
+
+        inline_scripts = _extract_inline_scripts(self.html)
+        inline_js = "\n".join(inline_scripts)
+        self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is strictly forbidden in Web Studio inline JS")
+        self.assertNotRegex(inline_js, r"\bnew\s+Function\s*\(", "new Function() is strictly forbidden in Web Studio inline JS")
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const pptxOutPath = process.argv[3];
+            const ipynbOutPath = process.argv[4];
+            const xlsxOutPath = process.argv[5];
+
+            function makeClassList(initial = []) {
+                const set = new Set(initial);
+                return {
+                    add: (...cls) => cls.forEach(c => set.add(c)),
+                    remove: (...cls) => cls.forEach(c => set.delete(c)),
+                    contains: (c) => set.has(c),
+                    toggle: (c, force) => {
+                        if (force === undefined) {
+                            if (set.has(c)) { set.delete(c); return false; }
+                            set.add(c); return true;
+                        }
+                        if (force) set.add(c); else set.delete(c);
+                        return !!force;
+                    }
+                };
+            }
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    className: (extra.classes || []).join(' '),
+                    style: {},
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: makeClassList(extra.classes || []),
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    removeAttribute(k) { delete this.attrs[k]; },
+                    appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                    removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                    querySelector() { return null; }
+                };
+            }
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', {
+                    value: '# Executive Overview\n- Offline suite\n- Zero CDN\n<!-- notes: Opening remarks -->\n\n---\n\n## Performance Metrics\n| Model | Recall | Precision |\n| :--- | :---: | :---: |\n| Baseline | 0.84 | 0.81 |\n| Multi-Writer | 0.96 | 0.95 |\nNote: Emphasize precision gain'
+                }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'editor-stats': makeEl('editor-stats', 'span'),
+                'web-slide-list': makeEl('web-slide-list', 'div'),
+                'web-slide-stage': makeEl('web-slide-stage', 'div'),
+                'web-slide-title-input': makeEl('web-slide-title-input', 'input'),
+                'web-slide-body-input': makeEl('web-slide-body-input', 'textarea'),
+                'web-slide-notes-input': makeEl('web-slide-notes-input', 'textarea'),
+                'web-slide-theme-select': makeEl('web-slide-theme-select', 'select', { value: 'academic_light' }),
+                'web-slide-counter': makeEl('web-slide-counter', 'span'),
+                'web-notebook-cells': makeEl('web-notebook-cells', 'div'),
+                'web-notebook-env-body': makeEl('web-notebook-env-body', 'tbody'),
+                'web-notebook-status': makeEl('web-notebook-status', 'span'),
+                'web-sql-input': makeEl('web-sql-input', 'textarea', {
+                    value: 'SELECT Department, Budget, Growth_Pct FROM financials WHERE Budget >= 800000 ORDER BY Budget DESC LIMIT 3'
+                }),
+                'web-sql-results': makeEl('web-sql-results', 'div'),
+                'web-sql-status': makeEl('web-sql-status', 'span'),
+                'web-pivot-row-col': makeEl('web-pivot-row-col', 'select', { value: 'Department' }),
+                'web-pivot-col-col': makeEl('web-pivot-col-col', 'select', { value: '' }),
+                'web-pivot-val-col': makeEl('web-pivot-val-col', 'select', { value: 'Budget' }),
+                'web-pivot-agg-select': makeEl('web-pivot-agg-select', 'select', { value: 'sum' }),
+                'web-pivot-output': makeEl('web-pivot-output', 'div'),
+                'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                'tab-slides': makeEl('tab-slides', 'div', { classes: ['studio-tab-content'] }),
+                'tab-notebook': makeEl('tab-notebook', 'div', { classes: ['studio-tab-content'] }),
+                'tab-datastudio': makeEl('tab-datastudio', 'div', { classes: ['studio-tab-content'] })
+            };
+
+            const storageMap = new Map();
+            const docEl = makeEl('html', 'html');
+            const doc = {
+                documentElement: docEl,
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (tag) => makeEl('', tag),
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') {
+                        return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                    }
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                    return [];
+                },
+                addEventListener: () => {}
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                },
+                navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+
+            // 1. Slide Deck Studio: Markdown splitting, speaker notes, CRUD, themes & OOXML .pptx ZIP
+            const slideCount = sandbox.syncSlidesFromMarkdown(true);
+            assert.strictEqual(slideCount, 2);
+            assert.ok(elements['web-slide-stage'].innerHTML.includes('Executive Overview'));
+            assert.strictEqual(elements['web-slide-notes-input'].value, 'Opening remarks');
+
+            assert.strictEqual(sandbox.addWebSlide(), 3);
+            assert.strictEqual(sandbox.duplicateWebSlide(), 4);
+            assert.strictEqual(sandbox.moveWebSlide(-1), 1);
+            assert.strictEqual(sandbox.deleteWebSlide(), 3);
+            sandbox.selectWebSlide(1);
+            assert.strictEqual(sandbox.deleteWebSlide(), 2);
+            assert.strictEqual(sandbox.syncSlidesFromMarkdown(true), 2);
+
+            for (const theme of ['academic_light', 'midnight_dark', 'editorial_sepia']) {
+                elements['web-slide-theme-select'].value = theme;
+                sandbox.renderWebSlideStudio();
+                assert.ok(elements['web-slide-stage'].className.includes(`slide-theme-${theme}`));
+            }
+            const pptxBytes = sandbox.buildWebPptxBytes(null, { title: 'Wave F Web Deck', theme: 'editorial_sepia' });
+            assert.ok(ArrayBuffer.isView(pptxBytes), 'PPTX exporter must emit binary Uint8Array');
+            fs.writeFileSync(pptxOutPath, Buffer.from(Uint8Array.from(pptxBytes)));
+
+            // 2. Offline Notebook Studio: stateful JS/Stat + SQL cells, sandbox security & .ipynb v4.5 round-trip
+            sandbox.resetWebNotebookKernel();
+            const nbRes = sandbox.runAllWebNotebookCells();
+            assert.strictEqual(nbRes.length, 3);
+            assert.strictEqual(nbRes[1].ok, true);
+            assert.ok(Math.abs(nbRes[1].result - 0.932) < 1e-3, `Expected mean ~0.932, got ${nbRes[1].result}`);
+            assert.strictEqual(nbRes[2].ok, true);
+            assert.ok(nbRes[2].rowCount >= 3);
+
+            // Verify stateful reuse in a new cell
+            const newCellCount = sandbox.addWebNotebookCell('code', 'javascript', 'round(mu * 100, 1)');
+            const cell4Res = sandbox.executeWebNotebookCell(newCellCount - 1);
+            assert.strictEqual(cell4Res.ok, true);
+            assert.strictEqual(cell4Res.result, 93.2);
+
+            // Verify sandbox blocks restricted globals / prototype traversal
+            const badEnv = {};
+            const blocked1 = sandbox.runSafeNotebookStatements('window', badEnv);
+            const blocked2 = sandbox.runSafeNotebookStatements('document', badEnv);
+            const blocked3 = sandbox.runSafeNotebookStatements('let a = [1]; a.__proto__', badEnv);
+            assert.strictEqual(blocked1.ok, false);
+            assert.strictEqual(blocked2.ok, false);
+            assert.strictEqual(blocked3.ok, false);
+
+            const ipynbJson = sandbox.exportWebNotebookToIpynbJson();
+            fs.writeFileSync(ipynbOutPath, ipynbJson, 'utf8');
+            sandbox.resetWebNotebookKernel();
+            const reimportedCount = sandbox.importWebNotebookFromIpynbJson(ipynbJson);
+            assert.strictEqual(reimportedCount, 4);
+
+            // 3. Offline SQL Studio: SELECT / WHERE / GROUP BY / ORDER BY / LIMIT / INNER & LEFT JOIN / Read-Only Guard
+            const qUi = sandbox.runWebSqlQueryUi();
+            assert.strictEqual(qUi.ok, true);
+            assert.strictEqual(qUi.rowCount, 3);
+            assert.strictEqual(qUi.rows[0][0], 'Engineering');
+
+            const customTables = {
+                samples: {
+                    headers: ['sample_id', 'cohort', 'depth'],
+                    rows: [
+                        ['S1', 'AFR', 62],
+                        ['S2', 'AFR', 58],
+                        ['S3', 'EUR', 70],
+                        ['S4', 'EUR', 80]
+                    ]
+                },
+                calls: {
+                    headers: ['sample_id', 'cnv_count'],
+                    rows: [
+                        ['S1', 4],
+                        ['S2', 6],
+                        ['S3', 3]
+                    ]
+                }
+            };
+            const qGroup = sandbox.executeWebOfflineSql(
+                'SELECT cohort, COUNT(*) AS n, AVG(depth) AS mean_depth, SUM(depth) AS sum_depth FROM samples GROUP BY cohort ORDER BY mean_depth DESC',
+                customTables
+            );
+            assert.strictEqual(qGroup.ok, true);
+            assert.strictEqual(qGroup.rowCount, 2);
+            assert.strictEqual(qGroup.rows[0][0], 'EUR');
+            assert.strictEqual(qGroup.rows[0][2], 75);
+
+            const qInner = sandbox.executeWebOfflineSql(
+                'SELECT s.sample_id, s.cohort, c.cnv_count FROM samples AS s INNER JOIN calls AS c ON s.sample_id = c.sample_id ORDER BY c.cnv_count DESC',
+                customTables
+            );
+            assert.strictEqual(qInner.ok, true);
+            assert.strictEqual(qInner.rowCount, 3);
+            assert.strictEqual(qInner.rows[0][0], 'S2');
+
+            const qLeft = sandbox.executeWebOfflineSql(
+                'SELECT s.sample_id, c.cnv_count FROM samples s LEFT JOIN calls c ON s.sample_id = c.sample_id',
+                customTables
+            );
+            assert.strictEqual(qLeft.ok, true);
+            assert.strictEqual(qLeft.rowCount, 4);
+            assert.strictEqual(qLeft.rows[3][1], null);
+
+            for (const mutSql of [
+                'DROP TABLE financials',
+                'DELETE FROM financials WHERE Budget > 0',
+                'INSERT INTO financials VALUES ("X", 1, 2, 3)',
+                'UPDATE financials SET Budget = 0'
+            ]) {
+                const rMut = sandbox.executeWebOfflineSql(mutSql);
+                assert.strictEqual(rMut.ok, false, `Mutating SQL must be rejected: ${mutSql}`);
+            }
+
+            // 4. Live Pivot Table across all 6 aggregations + 2D column pivot + Multi-Sheet OOXML .xlsx ZIP
+            const pivotDs = {
+                headers: ['Cohort', 'Caller', 'F1'],
+                rows: [
+                    ['AFR', 'ExomeDepth', 0.90],
+                    ['AFR', 'GATK', 0.94],
+                    ['AFR', 'ExomeDepth', 0.92],
+                    ['EUR', 'ExomeDepth', 0.88],
+                    ['EUR', 'GATK', 0.96]
+                ]
+            };
+            const pSum = sandbox.buildWebPivotTable(pivotDs, 'Cohort', 'F1', 'Caller', 'sum');
+            assert.deepStrictEqual(Array.from(pSum.headers), ['Cohort', 'ExomeDepth', 'GATK', 'Row_Total']);
+            assert.strictEqual(pSum.rows.length, 2);
+            assert.ok(Math.abs(pSum.rows[0][1] - 1.82) < 1e-4);
+
+            for (const agg of ['sum', 'mean', 'count', 'min', 'max', 'median']) {
+                const p = sandbox.buildWebPivotTable(pivotDs, 'Cohort', 'F1', '', agg);
+                assert.strictEqual(p.rows.length, 2, `Pivot failed for agg=${agg}`);
+                assert.strictEqual(p.totalsRow[0], 'Grand Total');
+            }
+            const pCount = sandbox.buildWebPivotTable(pivotDs, 'Cohort', 'F1', '', 'count');
+            assert.strictEqual(pCount.rows[0][1], 3);
+            assert.strictEqual(pCount.rows[1][1], 2);
+
+            sandbox.renderWebPivotTable();
+            assert.ok(elements['web-pivot-output'].innerHTML.includes('Grand Total'));
+
+            const xlsxBytes = sandbox.buildWebXlsxBytes();
+            assert.ok(ArrayBuffer.isView(xlsxBytes), 'XLSX exporter must emit binary Uint8Array');
+            fs.writeFileSync(xlsxOutPath, Buffer.from(Uint8Array.from(xlsxBytes)));
+
+            console.log('ALL_WAVEF_WEB_STUDIO_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".pptx", delete=False) as pptx_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".ipynb", encoding="utf-8", delete=False) as ipynb_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".xlsx", delete=False) as xlsx_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            pptx_path = pptx_tmp.name
+            ipynb_path = ipynb_tmp.name
+            xlsx_path = xlsx_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, pptx_path, ipynb_path, xlsx_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave F Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEF_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
+
+            # Strictly validate exported .pptx ZIP and every XML part
+            self.assertTrue(zipfile.is_zipfile(pptx_path))
+            with zipfile.ZipFile(pptx_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                for req in (
+                    "[Content_Types].xml",
+                    "_rels/.rels",
+                    "docProps/core.xml",
+                    "docProps/app.xml",
+                    "ppt/presentation.xml",
+                    "ppt/_rels/presentation.xml.rels",
+                    "ppt/theme/theme1.xml",
+                    "ppt/slideMasters/slideMaster1.xml",
+                    "ppt/slideLayouts/slideLayout1.xml",
+                    "ppt/notesMasters/notesMaster1.xml",
+                    "ppt/slides/slide1.xml",
+                    "ppt/slides/slide2.xml",
+                    "ppt/notesSlides/notesSlide1.xml",
+                    "ppt/notesSlides/notesSlide2.xml",
+                ):
+                    self.assertIn(req, names, f"Exported Web .pptx missing {req}")
+                for member in names:
+                    if member.endswith((".xml", ".rels")):
+                        ET.fromstring(zf.read(member))
+                slide2_xml = zf.read("ppt/slides/slide2.xml").decode("utf-8")
+                self.assertIn("<a:tbl>", slide2_xml)
+                self.assertIn("Multi-Writer", slide2_xml)
+                notes1_xml = zf.read("ppt/notesSlides/notesSlide1.xml").decode("utf-8")
+                self.assertIn("Opening remarks", notes1_xml)
+
+            # Strictly validate exported .ipynb v4.5 JSON
+            with open(ipynb_path, "r", encoding="utf-8") as fh:
+                nb_obj = json.load(fh)
+            self.assertEqual(nb_obj.get("nbformat"), 4)
+            self.assertEqual(nb_obj.get("nbformat_minor"), 5)
+            self.assertEqual(len(nb_obj.get("cells", [])), 4)
+            self.assertEqual(nb_obj["cells"][0]["cell_type"], "markdown")
+            self.assertEqual(nb_obj["cells"][1]["cell_type"], "code")
+            self.assertGreaterEqual(len(nb_obj["cells"][1]["outputs"]), 1)
+
+            # Strictly validate exported multi-sheet .xlsx ZIP, live <f> formulas & freeze panes
+            self.assertTrue(zipfile.is_zipfile(xlsx_path))
+            with zipfile.ZipFile(xlsx_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                for req in (
+                    "[Content_Types].xml",
+                    "_rels/.rels",
+                    "xl/workbook.xml",
+                    "xl/_rels/workbook.xml.rels",
+                    "xl/styles.xml",
+                    "xl/sharedStrings.xml",
+                    "xl/worksheets/sheet1.xml",
+                    "xl/worksheets/sheet2.xml",
+                    "xl/worksheets/sheet3.xml",
+                ):
+                    self.assertIn(req, names, f"Exported Web .xlsx missing {req}")
+                for member in names:
+                    if member.endswith((".xml", ".rels")):
+                        ET.fromstring(zf.read(member))
+                wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+                self.assertIn("Data_Sheet", wb_xml)
+                self.assertIn("Pivot_Summary", wb_xml)
+                self.assertIn("SQL_Result", wb_xml)
+                s1_xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+                self.assertIn("<f>SUM(", s1_xml)
+                self.assertIn("<f>AVERAGE(", s1_xml)
+                self.assertIn('state="frozen"', s1_xml)
+                s2_xml = zf.read("xl/worksheets/sheet2.xml").decode("utf-8")
+                self.assertIn("<f>SUM(", s2_xml)
+        finally:
+            for p in (js_path, runner_path, pptx_path, ipynb_path, xlsx_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveF_desktop_calc_workbook_xlsx_export_via_compile_and_shell(self):
+        """Regression test: a populated CalcWorkbook (using CalcSheet._grid) passed via
+        data_studio.workbook exports its sheets and live <f> formulas through BOTH
+        compile_project(fmt='xlsx') and MainWindow._export_xlsx()."""
+        import types
+        from multi_writer.data_studio.calc_workbook import CalcWorkbook
+        from multi_writer.ui.compile_dialog import compile_project
+        from multi_writer.ui.main_window import MultiWriterApp
+        from tests.qt_test_helpers import cleanup_mainwindow, ensure_qapplication
+
+        ensure_qapplication()
+        with tempfile.TemporaryDirectory(prefix="mw_wavef_wb_xlsx_") as tmp_dir:
+            wb = CalcWorkbook("MetricsBook")
+            sheet = wb.add_sheet("Metrics")
+            sheet.set_cell(0, 0, "Metric")
+            sheet.set_cell(0, 1, "Value")
+            sheet.set_cell(1, 0, "Sensitivity")
+            sheet.set_cell(1, 1, 0.94)
+            sheet.set_cell(2, 0, "Specificity")
+            sheet.set_cell(2, 1, 0.98)
+            sheet.set_cell(3, 0, "Total")
+            sheet.set_cell(3, 1, "=SUM(B2:B3)")
+            wb.evaluate_all()
+
+            fake_ds = types.SimpleNamespace(workbook=wb, _loaded_datasets={}, dataset=None)
+
+            win = MultiWriterApp(project_path=tmp_dir)
+            try:
+                proj = win.project
+                doc = proj.add_item("Chapter 1", item_type="text")
+                proj.save_text(doc.id, "# Chapter 1\n\nSummary text.")
+                proj.save()
+
+                # 1. compile_project(fmt="xlsx", data_studio=...)
+                out_compile = os.path.join(tmp_dir, "compiled_wb.xlsx")
+                res = compile_project(proj, [doc.id], "xlsx", out_compile, data_studio=fake_ds)
+                self.assertTrue(res["passed"])
+                self.assertTrue(zipfile.is_zipfile(out_compile))
+                with zipfile.ZipFile(out_compile, "r") as zf:
+                    wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+                    self.assertIn("Metrics", wb_xml)
+                    self.assertNotIn("Manuscript_Summary", wb_xml)
+                    all_sheets_xml = "\n".join(
+                        zf.read(n).decode("utf-8")
+                        for n in zf.namelist()
+                        if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+                    )
+                    self.assertIn("<f>SUM(B2:B3)</f>", all_sheets_xml)
+
+                # 2. MainWindow._export_xlsx() with populated data_studio_tab.workbook
+                win.data_studio_tab = fake_ds
+                out_shell = os.path.join(tmp_dir, "shell_wb.xlsx")
+                written = win._export_xlsx(out_shell)
+                self.assertEqual(written, out_shell)
+                self.assertTrue(zipfile.is_zipfile(out_shell))
+                with zipfile.ZipFile(out_shell, "r") as zf:
+                    wb_xml = zf.read("xl/workbook.xml").decode("utf-8")
+                    self.assertIn("Metrics", wb_xml)
+                    self.assertNotIn("Manuscript_Summary", wb_xml)
+                    all_sheets_xml = "\n".join(
+                        zf.read(n).decode("utf-8")
+                        for n in zf.namelist()
+                        if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")
+                    )
+                    self.assertIn("<f>SUM(B2:B3)</f>", all_sheets_xml)
+            finally:
+                cleanup_mainwindow(win)
+
 
 if __name__ == "__main__":
     unittest.main()

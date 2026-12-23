@@ -206,6 +206,7 @@ def _coerce_int(value: Any, default: int = 0) -> int:
 
 from .command_palette import CommandPaletteDialog
 from .document_sync_mixin import DocumentSyncMixin
+from .suite_tabs_mixin import SuiteTabsMixin
 from .template_gallery_dialog import TemplateGalleryDialog
 from .studio_dialogs import (
     _FallbackScriveningsWidget,
@@ -222,7 +223,7 @@ from .studio_dialogs import (
 )
 
 
-class MultiWriterApp(DocumentSyncMixin, QMainWindow):
+class MultiWriterApp(SuiteTabsMixin, DocumentSyncMixin, QMainWindow):
     WORKSPACES: List[Tuple[str, str, str, str]] = [
         ("write", "Write", "✎", "Write & Edit — Markdown, LaTeX, Word, Scrivenings (Ctrl+1)"),
         ("plan", "Plan", "⊞", "Plan & Organize — Corkboard, Outliner, Timeline, Characters (Ctrl+2)"),
@@ -680,6 +681,8 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         for ws_key, widgets in self._workspace_tabs.items():
             for w in widgets:
                 self._tab_to_workspace[id(w)] = ws_key
+
+        self._init_suite_tabs()
 
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
@@ -1367,6 +1370,8 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
                             log_suppressed(_logger, "Failed marking Scrivenings clean after programmatic sync", exc)
         elif dest in (getattr(self, "editor_tab", None), getattr(self, "latex_editor_tab", None)):
             self._refresh_active_editor_from_disk_if_synced(dest)
+        else:
+            self._sync_suite_tab_on_activated(dest)
 
     def _get_default_manuscript_folder_id(self) -> Optional[str]:
         """Return the root Manuscript/Paper Draft/Draft folder ID, or the first non-trash folder."""
@@ -2009,6 +2014,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_export_ywriter = QAction("yWriter Project (.yw7)...", self)
         act_export_ywriter.triggered.connect(self._export_ywriter_project)
         menu_export.addAction(act_export_ywriter)
+        self._populate_suite_export_menu(menu_export)
 
         # Encrypted Vault & Air-Gap Security submenu
         menu_vault = menu_file.addMenu("Encrypted Vault & Security")
@@ -2295,6 +2301,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         act_diag_log = QAction("Diagnostic Log...", self)
         act_diag_log.triggered.connect(lambda _c=False: self.show_diagnostic_log())
         menu_tools.addAction(act_diag_log)
+        self._populate_suite_tools_menu(menu_tools)
 
     def _rebuild_recent_projects_menu(self) -> None:
         menu = getattr(self, "recent_projects_menu", None)
@@ -2492,6 +2499,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             dark=self.is_dark_theme,
             mode=self.theme_mode,
             parent=self,
+            data_studio=getattr(self, "data_studio_tab", None),
         )
         dlg.apply_theme(self.is_dark_theme, mode=self.theme_mode)
         if exec_dialog:
@@ -3900,6 +3908,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
             {"id": "tool:health", "category": "Tools", "label": "Run Project Health & Integrity Self-Check", "shortcut": "", "keywords": "health integrity audit backup lockfile wikilinks citations", "callback": self.show_project_health_check},
             {"id": "tool:log", "category": "Tools", "label": "View Local Diagnostic Log Path", "shortcut": "", "keywords": "log debug diagnostics errors", "callback": self.show_diagnostic_log},
         ]
+        entries.extend(self._build_suite_command_palette_entries())
 
         # Append active-document headings from the live Outline Navigator
         outline = getattr(self, "document_outline", None)
@@ -4063,6 +4072,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
                     widget.apply_theme(self.is_dark_theme, mode=self.theme_mode)
                 except TypeError:
                     widget.apply_theme(self.is_dark_theme)
+        self._apply_suite_tabs_theme()
 
     # ------------------------------------------------------------------
     # Encrypted Vault & Clean Shutdown (Recovery lives in DocumentSyncMixin)
@@ -4215,6 +4225,7 @@ class MultiWriterApp(DocumentSyncMixin, QMainWindow):
         self._save_preferences()
         if ds_tab is not None and hasattr(ds_tab, "shutdown"):
             ds_tab.shutdown()
+        self._shutdown_suite_tabs()
         seen_ctx_docks = set()
         for ctx_attr in ("local_context_dock", "context_dock"):
             ctx_dock = getattr(self, ctx_attr, None)

@@ -62,6 +62,23 @@ _SAFE_ARITH_UNARY_OPS = {
     ast.UAdd: operator.pos,
     ast.USub: operator.neg,
 }
+_CALC_FIELD_FUNCTIONS = frozenset({
+    "IF",
+    "ABS",
+    "ROUND",
+    "LOG",
+    "LOG10",
+    "SQRT",
+    "MIN",
+    "MAX",
+    "LEN",
+    "UPPER",
+    "LOWER",
+    "COALESCE",
+})
+_CALC_FIELD_MAX_DEPTH = 64
+_CALC_FIELD_MAX_EXP = 1000.0
+_CALC_FIELD_MAX_LOG10 = 308.0
 _INFER_SAMPLE_MAX = 2000
 _NULL_SENTINELS = frozenset((None, "", "NA", "NaN", "null"))
 _BOOL_STRS = frozenset(("true", "false", "yes", "no"))
@@ -1022,6 +1039,530 @@ class TabularDataset:
                 r.append(val)
         target._infer_column_types()
         return target
+
+    @staticmethod
+    def _rewrite_bracket_column_refs(
+        formula: str,
+        columns: List[str],
+    ) -> Tuple[str, Dict[str, int]]:
+        """
+        Replaces ``[Column Name]`` references outside string literals with safe
+        synthetic AST identifiers, rejecting unknown bracketed names while leaving
+        subscript attempts (e.g. ``x[0]``) intact for AST rejection.
+        """
+        col_to_idx = {c: i for i, c in enumerate(columns)}
+        placeholder_map: Dict[str, int] = {}
+        out: List[str] = []
+        n = len(formula)
+        i = 0
+        in_quote: Optional[str] = None
+        last_nonspace: str = ""
+
+        while i < n:
+            ch = formula[i]
+            if in_quote is not None:
+                out.append(ch)
+                if ch == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(formula[i])
+                elif ch == in_quote:
+                    in_quote = None
+                i += 1
+                continue
+
+            if ch in ("'", '"'):
+                in_quote = ch
+                out.append(ch)
+                last_nonspace = ch
+                i += 1
+                continue
+
+            if ch == "[":
+                # If preceded by an identifier or closing delimiter, treat as Python subscript
+                # so the strict AST validator rejects it cleanly with ValueError.
+                if last_nonspace and (last_nonspace.isalnum() or last_nonspace in ("_", ")", "]")):
+                    out.append(ch)
+                    last_nonspace = ch
+                    i += 1
+                    continue
+                close_idx = formula.find("]", i + 1)
+                if close_idx == -1:
+                    raise ValueError("Unclosed '[' in column reference.")
+                col_ref = formula[i + 1 : close_idx]
+                if col_ref not in col_to_idx:
+                    raise ValueError(f"Unknown column reference: [{col_ref}]")
+                c_idx = col_to_idx[col_ref]
+                placeholder = f"_mwcol_{c_idx}"
+                placeholder_map[placeholder] = c_idx
+                out.append(placeholder)
+                last_nonspace = "0"
+                i = close_idx + 1
+                continue
+
+            out.append(ch)
+            if not ch.isspace():
+                last_nonspace = ch
+            i += 1
+
+        return "".join(out), placeholder_map
+
+    def add_calculated_field(
+        self,
+        name: str,
+        formula: str,
+        *,
+        inplace: bool = True,
+    ) -> "TabularDataset":
+        """
+        Evaluates a safe Tableau-style calculated field row-by-row using a strict
+        Python ``ast.parse(mode='eval')`` whitelist evaluator (ZERO ``eval()``,
+        ZERO ``exec()``, ZERO attribute/dunder/import/lambda access).
+
+        Supports:
+            - ``[Column Name]`` bracketed references and bare column identifiers
+            - Arithmetic: ``+``, ``-``, ``*``, ``/``, ``//``, ``%``, ``**`` (bounded)
+            - Comparisons: ``==``, ``!=``, ``<``, ``<=``, ``>``, ``>=``
+            - Boolean logic: ``and``, ``or``, ``not``
+            - Pure functions: ``IF``, ``ABS``, ``ROUND``, ``LOG``, ``LOG10``,
+              ``SQRT``, ``MIN``, ``MAX``, ``LEN``, ``UPPER``, ``LOWER``, ``COALESCE``
+        """
+        col_name = (name or "").strip()
+        if not col_name:
+            raise ValueError("Calculated field name cannot be empty.")
+        if not isinstance(formula, str) or not formula.strip():
+            raise ValueError("Calculated field formula cannot be empty.")
+
+        raw_formula = formula.strip()
+        if raw_formula.startswith("=") and not raw_formula.startswith("=="):
+            raw_formula = raw_formula[1:].strip()
+        if not raw_formula or len(raw_formula) > 4096:
+            raise ValueError("Calculated field formula is empty or exceeds maximum length.")
+
+        rewritten, placeholder_map = self._rewrite_bracket_column_refs(raw_formula, self.columns)
+        bare_col_map: Dict[str, int] = {c: i for i, c in enumerate(self.columns)}
+        all_col_map: Dict[str, int] = dict(bare_col_map)
+        all_col_map.update(placeholder_map)
+
+        # Pre-check parenthesis depth before parsing
+        paren_depth = 0
+        for ch in rewritten:
+            if ch == "(":
+                paren_depth += 1
+                if paren_depth > _CALC_FIELD_MAX_DEPTH:
+                    raise ValueError("Calculated field formula exceeds maximum parenthesis depth.")
+            elif ch == ")":
+                paren_depth -= 1
+                if paren_depth < 0:
+                    raise ValueError("Unbalanced parentheses in calculated field formula.")
+        if paren_depth != 0:
+            raise ValueError("Unbalanced parentheses in calculated field formula.")
+
+        try:
+            tree = ast.parse(rewritten, mode="eval")
+        except SyntaxError as exc:
+            raise ValueError(f"Invalid calculated field syntax: {exc}") from exc
+
+        # Strict static AST whitelist validation BEFORE inspecting any rows
+        def _validate_ast(node: ast.AST, depth: int) -> None:
+            if depth > _CALC_FIELD_MAX_DEPTH:
+                raise ValueError("Calculated field formula exceeds maximum AST depth.")
+            if isinstance(node, ast.Expression):
+                _validate_ast(node.body, depth + 1)
+                return
+            if isinstance(node, ast.Constant):
+                if isinstance(node.value, (bool, int, str)) or node.value is None:
+                    return
+                if isinstance(node.value, float):
+                    if not math.isfinite(node.value):
+                        raise ValueError("Non-finite numeric literal is disallowed.")
+                    return
+                raise ValueError(f"Unsupported literal type: {type(node.value).__name__}")
+            if isinstance(node, ast.Name):
+                if not isinstance(node.ctx, ast.Load):
+                    raise ValueError("Assignments are disallowed in calculated fields.")
+                if "__" in node.id:
+                    raise ValueError(f"Disallowed dunder identifier: {node.id!r}")
+                if node.id not in all_col_map:
+                    raise ValueError(f"Unknown or disallowed identifier: {node.id!r}")
+                return
+            if isinstance(node, ast.UnaryOp):
+                if not isinstance(node.op, (ast.UAdd, ast.USub, ast.Not)):
+                    raise ValueError(f"Unsupported unary operator: {type(node.op).__name__}")
+                _validate_ast(node.operand, depth + 1)
+                return
+            if isinstance(node, ast.BinOp):
+                if not isinstance(
+                    node.op,
+                    (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow),
+                ):
+                    raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
+                _validate_ast(node.left, depth + 1)
+                _validate_ast(node.right, depth + 1)
+                return
+            if isinstance(node, ast.BoolOp):
+                if not isinstance(node.op, (ast.And, ast.Or)):
+                    raise ValueError(f"Unsupported boolean operator: {type(node.op).__name__}")
+                for v in node.values:
+                    _validate_ast(v, depth + 1)
+                return
+            if isinstance(node, ast.Compare):
+                _validate_ast(node.left, depth + 1)
+                for op in node.ops:
+                    if not isinstance(op, (ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                        raise ValueError(f"Unsupported comparison operator: {type(op).__name__}")
+                for comp in node.comparators:
+                    _validate_ast(comp, depth + 1)
+                return
+            if isinstance(node, ast.Call):
+                if not isinstance(node.func, ast.Name):
+                    raise ValueError("Attribute or dynamic function calls are disallowed.")
+                if "__" in node.func.id:
+                    raise ValueError(f"Disallowed function name: {node.func.id!r}")
+                fn_upper = node.func.id.upper()
+                if fn_upper not in _CALC_FIELD_FUNCTIONS:
+                    raise ValueError(f"Disallowed function call: {node.func.id!r}")
+                if node.keywords:
+                    raise ValueError("Keyword arguments are disallowed in calculated fields.")
+                for arg in node.args:
+                    if isinstance(arg, ast.Starred):
+                        raise ValueError("Starred arguments are disallowed in calculated fields.")
+                    _validate_ast(arg, depth + 1)
+                argc = len(node.args)
+                if fn_upper == "IF" and argc != 3:
+                    raise ValueError("IF() requires exactly 3 arguments: IF(cond, true_val, false_val).")
+                if fn_upper in ("ABS", "LOG10", "SQRT", "LEN", "UPPER", "LOWER") and argc != 1:
+                    raise ValueError(f"{fn_upper}() requires exactly 1 argument.")
+                if fn_upper in ("ROUND", "LOG") and argc not in (1, 2):
+                    raise ValueError(f"{fn_upper}() requires 1 or 2 arguments.")
+                if fn_upper in ("MIN", "MAX", "COALESCE") and argc < 1:
+                    raise ValueError(f"{fn_upper}() requires at least 1 argument.")
+                return
+            raise ValueError(f"Disallowed construct in calculated field: {type(node).__name__}")
+
+        _validate_ast(tree, 0)
+
+        def _num_val(v: Any) -> float:
+            if v is None or isinstance(v, bool):
+                raise TypeError("Numeric operation received missing or boolean value")
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise OverflowError("Non-finite numeric value")
+            return fv
+
+        def _safe_pow(base_v: Any, exp_v: Any) -> float:
+            b = _num_val(base_v)
+            e = _num_val(exp_v)
+            if abs(e) > _CALC_FIELD_MAX_EXP:
+                raise OverflowError("Exponent exceeds safe limit")
+            if b == 0.0 and e < 0.0:
+                raise ZeroDivisionError("Zero raised to negative power")
+            if b < 0.0 and not e.is_integer():
+                raise ValueError("Negative base with fractional exponent")
+            abs_b = abs(b)
+            if abs_b > 1.0 and e > 0.0 and (e * math.log10(abs_b)) > _CALC_FIELD_MAX_LOG10:
+                raise OverflowError("Exponentiation overflow")
+            if 0.0 < abs_b < 1.0 and e < 0.0 and (abs(e) * abs(math.log10(abs_b))) > _CALC_FIELD_MAX_LOG10:
+                raise OverflowError("Exponentiation overflow")
+            res = math.pow(abs_b, e)
+            if b < 0.0 and int(e) % 2 != 0:
+                res = -res
+            if not math.isfinite(res):
+                raise OverflowError("Exponentiation overflow")
+            return res
+
+        def _compare_pair(op: ast.cmpop, left: Any, right: Any) -> bool:
+            if isinstance(op, ast.Eq):
+                return left == right
+            if isinstance(op, ast.NotEq):
+                return left != right
+            if left is None or right is None:
+                return False
+            if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
+                a_cmp: Any = float(left)
+                b_cmp: Any = float(right)
+            else:
+                a_cmp = str(left)
+                b_cmp = str(right)
+            if isinstance(op, ast.Lt):
+                return a_cmp < b_cmp
+            if isinstance(op, ast.LtE):
+                return a_cmp <= b_cmp
+            if isinstance(op, ast.Gt):
+                return a_cmp > b_cmp
+            if isinstance(op, ast.GtE):
+                return a_cmp >= b_cmp
+            return False
+
+        def _eval_node(node: ast.AST, env: Dict[str, Any]) -> Any:
+            if isinstance(node, ast.Expression):
+                return _eval_node(node.body, env)
+            if isinstance(node, ast.Constant):
+                return node.value
+            if isinstance(node, ast.Name):
+                return env[node.id]
+            if isinstance(node, ast.UnaryOp):
+                val = _eval_node(node.operand, env)
+                if isinstance(node.op, ast.Not):
+                    return not bool(val)
+                fv = _num_val(val)
+                return fv if isinstance(node.op, ast.UAdd) else -fv
+            if isinstance(node, ast.BoolOp):
+                if isinstance(node.op, ast.And):
+                    res: Any = True
+                    for v_node in node.values:
+                        res = _eval_node(v_node, env)
+                        if not res:
+                            return False
+                    return bool(res)
+                res = False
+                for v_node in node.values:
+                    res = _eval_node(v_node, env)
+                    if res:
+                        return True
+                return False
+            if isinstance(node, ast.Compare):
+                left = _eval_node(node.left, env)
+                for op, comp_node in zip(node.ops, node.comparators):
+                    right = _eval_node(comp_node, env)
+                    if not _compare_pair(op, left, right):
+                        return False
+                    left = right
+                return True
+            if isinstance(node, ast.BinOp):
+                left = _eval_node(node.left, env)
+                right = _eval_node(node.right, env)
+                if isinstance(node.op, ast.Add) and isinstance(left, str) and isinstance(right, str):
+                    return left + right
+                if isinstance(node.op, ast.Pow):
+                    return _safe_pow(left, right)
+                a = _num_val(left)
+                b = _num_val(right)
+                if isinstance(node.op, ast.Add):
+                    res_num = a + b
+                elif isinstance(node.op, ast.Sub):
+                    res_num = a - b
+                elif isinstance(node.op, ast.Mult):
+                    res_num = a * b
+                elif isinstance(node.op, ast.Div):
+                    if b == 0.0:
+                        raise ZeroDivisionError("Division by zero")
+                    res_num = a / b
+                elif isinstance(node.op, ast.FloorDiv):
+                    if b == 0.0:
+                        raise ZeroDivisionError("Floor division by zero")
+                    res_num = a // b
+                elif isinstance(node.op, ast.Mod):
+                    if b == 0.0:
+                        raise ZeroDivisionError("Modulo by zero")
+                    res_num = a % b
+                else:
+                    raise ValueError(f"Unsupported binary operator: {type(node.op).__name__}")
+                if not math.isfinite(res_num):
+                    raise OverflowError("Arithmetic overflow")
+                return res_num
+            if isinstance(node, ast.Call):
+                if not isinstance(node.func, ast.Name):
+                    raise ValueError("Attribute or dynamic function calls are disallowed.")
+                fn = node.func.id.upper()
+                if fn == "IF":
+                    cond = _eval_node(node.args[0], env)
+                    return _eval_node(node.args[1], env) if bool(cond) else _eval_node(node.args[2], env)
+                args_vals = [_eval_node(a_node, env) for a_node in node.args]
+                if fn == "COALESCE":
+                    for av in args_vals:
+                        if av is not None and av != "":
+                            return av
+                    return None
+                if fn == "LEN":
+                    return 0 if args_vals[0] is None else len(str(args_vals[0]))
+                if fn == "UPPER":
+                    return "" if args_vals[0] is None else str(args_vals[0]).upper()
+                if fn == "LOWER":
+                    return "" if args_vals[0] is None else str(args_vals[0]).lower()
+                if fn == "ABS":
+                    return abs(_num_val(args_vals[0]))
+                if fn == "ROUND":
+                    v = _num_val(args_vals[0])
+                    if len(args_vals) == 1:
+                        return round(v)
+                    return round(v, int(_num_val(args_vals[1])))
+                if fn == "LOG":
+                    v = _num_val(args_vals[0])
+                    if v <= 0.0:
+                        raise ValueError("LOG domain error: x must be > 0")
+                    if len(args_vals) == 1:
+                        return math.log(v)
+                    base = _num_val(args_vals[1])
+                    if base <= 0.0 or base == 1.0:
+                        raise ValueError("LOG base domain error")
+                    return math.log(v, base)
+                if fn == "LOG10":
+                    v = _num_val(args_vals[0])
+                    if v <= 0.0:
+                        raise ValueError("LOG10 domain error: x must be > 0")
+                    return math.log10(v)
+                if fn == "SQRT":
+                    v = _num_val(args_vals[0])
+                    if v < 0.0:
+                        raise ValueError("SQRT domain error: x must be >= 0")
+                    return math.sqrt(v)
+                if fn in ("MIN", "MAX"):
+                    present = [v for v in args_vals if v is not None]
+                    if not present:
+                        return None
+                    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in present):
+                        nums = [float(v) for v in present]
+                        return min(nums) if fn == "MIN" else max(nums)
+                    strs = [str(v) for v in present]
+                    return min(strs) if fn == "MIN" else max(strs)
+            raise ValueError(f"Unsupported AST node during evaluation: {type(node).__name__}")
+
+        # Precompute column binding metadata for fast per-row evaluation
+        referenced_keys = [
+            (key, c_idx, self.col_types.get(self.columns[c_idx], "text"))
+            for key, c_idx in all_col_map.items()
+        ]
+
+        computed_vals: List[Any] = []
+        for row in self.rows:
+            row_env: Dict[str, Any] = {}
+            for key, ci, ctype in referenced_keys:
+                raw_v = row[ci] if ci < len(row) else None
+                if self._is_missing_value(raw_v):
+                    row_env[key] = None
+                elif isinstance(raw_v, bool):
+                    row_env[key] = raw_v
+                elif ctype == "numeric":
+                    fv = self._to_float_or_none(raw_v)
+                    row_env[key] = fv if fv is not None else raw_v
+                else:
+                    row_env[key] = raw_v
+            try:
+                computed_vals.append(_eval_node(tree, row_env))
+            except (ValueError, TypeError, ZeroDivisionError, OverflowError) as exc:
+                log_suppressed(_logger, f"Calculated field '{col_name}' row evaluation produced null", exc)
+                computed_vals.append(None)
+
+        target = self if inplace else TabularDataset(self.name, list(self.columns), [list(r) for r in self.rows])
+        if inplace:
+            target._push_undo_state()
+        if col_name in target.columns:
+            c_idx = target.columns.index(col_name)
+            for r, val in zip(target.rows, computed_vals):
+                while len(r) <= c_idx:
+                    r.append(None)
+                r[c_idx] = val
+        else:
+            target.columns.append(col_name)
+            for r, val in zip(target.rows, computed_vals):
+                r.append(val)
+        target._infer_column_types()
+        return target
+
+    def build_pivot_table(
+        self,
+        index_col: str,
+        values_col: str,
+        columns_col: Optional[str] = None,
+        agg: str = "sum",
+        include_totals: bool = True,
+    ) -> "TabularDataset":
+        """
+        Builds a Pivot Table ``TabularDataset`` grouped by ``index_col`` (and
+        optionally pivoted across ``columns_col``), aggregating ``values_col``
+        using ``sum``, ``mean``, ``count``, ``min``, ``max``, or ``median``,
+        with optional row/column Grand Totals.
+        """
+        if index_col not in self.columns:
+            raise KeyError(f"Pivot index column {index_col!r} not found in dataset.")
+        if values_col not in self.columns:
+            raise KeyError(f"Pivot values column {values_col!r} not found in dataset.")
+        has_col_dim = bool(columns_col and str(columns_col).strip() and str(columns_col).strip() != "(None)")
+        if has_col_dim and columns_col not in self.columns:
+            raise KeyError(f"Pivot columns dimension {columns_col!r} not found in dataset.")
+
+        agg_norm = (agg or "sum").strip().lower()
+        if agg_norm in ("avg", "average"):
+            agg_norm = "mean"
+        if agg_norm not in ("sum", "mean", "count", "min", "max", "median"):
+            raise ValueError(
+                f"Unsupported pivot aggregation {agg!r}; expected one of sum, mean, count, min, max, median."
+            )
+
+        idx_i = self.columns.index(index_col)
+        val_i = self.columns.index(values_col)
+        col_i = self.columns.index(columns_col) if has_col_dim else -1
+
+        def _agg_bucket(raw_vals: List[Any], num_vals: List[float]) -> Optional[float]:
+            if agg_norm == "count":
+                return float(sum(1 for v in raw_vals if not self._is_missing_value(v)))
+            if not num_vals:
+                return 0.0 if agg_norm == "sum" else None
+            return self._aggregate_list(num_vals, agg_norm)
+
+        row_keys_set = set()
+        col_keys_set = set()
+        raw_buckets: Dict[Tuple[str, str], List[Any]] = {}
+        num_buckets: Dict[Tuple[str, str], List[float]] = {}
+        row_raw_all: Dict[str, List[Any]] = {}
+        row_num_all: Dict[str, List[float]] = {}
+        col_raw_all: Dict[str, List[Any]] = {}
+        col_num_all: Dict[str, List[float]] = {}
+        grand_raw_all: List[Any] = []
+        grand_num_all: List[float] = []
+
+        single_col_label = f"{values_col}_{agg_norm}"
+
+        for r in self.rows:
+            rk_raw = r[idx_i] if idx_i < len(r) else None
+            rk = "(Blank)" if self._is_missing_value(rk_raw) else str(rk_raw)
+            row_keys_set.add(rk)
+
+            if has_col_dim:
+                ck_raw = r[col_i] if col_i < len(r) else None
+                ck = "(Blank)" if self._is_missing_value(ck_raw) else str(ck_raw)
+            else:
+                ck = single_col_label
+            col_keys_set.add(ck)
+
+            v_raw = r[val_i] if val_i < len(r) else None
+            v_num = self._to_float_or_none(v_raw)
+
+            raw_buckets.setdefault((rk, ck), []).append(v_raw)
+            row_raw_all.setdefault(rk, []).append(v_raw)
+            col_raw_all.setdefault(ck, []).append(v_raw)
+            grand_raw_all.append(v_raw)
+            if v_num is not None:
+                num_buckets.setdefault((rk, ck), []).append(v_num)
+                row_num_all.setdefault(rk, []).append(v_num)
+                col_num_all.setdefault(ck, []).append(v_num)
+                grand_num_all.append(v_num)
+
+        sorted_rows = sorted(row_keys_set)
+        sorted_cols = sorted(col_keys_set) if has_col_dim else [single_col_label]
+
+        out_cols = [index_col] + sorted_cols
+        if has_col_dim and include_totals:
+            out_cols.append("Grand Total")
+
+        out_rows: List[List[Any]] = []
+        for rk in sorted_rows:
+            row_out: List[Any] = [rk]
+            for ck in sorted_cols:
+                row_out.append(_agg_bucket(raw_buckets.get((rk, ck), []), num_buckets.get((rk, ck), [])))
+            if has_col_dim and include_totals:
+                row_out.append(_agg_bucket(row_raw_all.get(rk, []), row_num_all.get(rk, [])))
+            out_rows.append(row_out)
+
+        if include_totals and sorted_rows:
+            total_row: List[Any] = ["Grand Total"]
+            for ck in sorted_cols:
+                total_row.append(_agg_bucket(col_raw_all.get(ck, []), col_num_all.get(ck, [])))
+            if has_col_dim:
+                total_row.append(_agg_bucket(grand_raw_all, grand_num_all))
+            out_rows.append(total_row)
+
+        return TabularDataset(f"{self.name}_pivot", out_cols, out_rows)
 
     def impute_missing(
         self,

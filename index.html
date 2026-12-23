@@ -2331,6 +2331,207 @@
                 overflow-x: auto;
             }
         }
+
+        /* Wave F: Slide Deck Studio, Offline Notebook Studio, SQL & Pivot Workbench */
+        .web-slide-studio-grid {
+            display: grid;
+            grid-template-columns: 220px 1fr;
+            gap: 12px;
+            padding: 12px;
+            min-height: 460px;
+        }
+        .web-slide-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 520px;
+            overflow-y: auto;
+            padding-right: 4px;
+        }
+        .web-slide-thumb {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 10px;
+            text-align: left;
+            cursor: pointer;
+            color: var(--text-main);
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .web-slide-thumb:hover {
+            border-color: var(--primary);
+        }
+        .web-slide-thumb.active {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+            box-shadow: 0 0 0 1px var(--primary-border);
+        }
+        .web-slide-stage-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .web-slide-canvas {
+            aspect-ratio: 16 / 9;
+            width: 100%;
+            max-height: 310px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            padding: 22px 28px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-start;
+            gap: 10px;
+            overflow: auto;
+            box-shadow: var(--shadow-soft);
+        }
+        .web-slide-canvas.slide-theme-academic_light {
+            background: #fdfcf9;
+            color: #171a20;
+            border-color: #cbd5e1;
+        }
+        .web-slide-canvas.slide-theme-midnight_dark {
+            background: #0f172a;
+            color: #f1f5f9;
+            border-color: #334155;
+        }
+        .web-slide-canvas.slide-theme-editorial_sepia {
+            background: #faf4e6;
+            color: #2f251b;
+            border-color: #d6c8ad;
+        }
+        .web-slide-canvas h2 {
+            margin: 0;
+            font-size: 1.35rem;
+            line-height: 1.25;
+            border-bottom: 2px solid var(--primary);
+            padding-bottom: 6px;
+        }
+        .web-slide-canvas ul {
+            margin: 4px 0 0 18px;
+            padding: 0;
+            font-size: 0.9rem;
+            line-height: 1.5;
+        }
+        .web-slide-canvas table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.78rem;
+            margin-top: 6px;
+        }
+        .web-slide-canvas th, .web-slide-canvas td {
+            border: 1px solid currentColor;
+            padding: 4px 8px;
+            opacity: 0.9;
+        }
+        .web-slide-editor-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        .web-slide-field {
+            width: 100%;
+            background: var(--bg-surface);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 7px 10px;
+            font-family: inherit;
+            font-size: 0.84rem;
+        }
+        .web-notebook-grid {
+            display: grid;
+            grid-template-columns: 1fr 250px;
+            gap: 12px;
+            padding: 12px;
+        }
+        .web-nb-cells-col {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-height: 540px;
+            overflow-y: auto;
+        }
+        .web-nb-cell {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .web-nb-cell-hdr {
+            background: var(--bg-surface-alt);
+            padding: 5px 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.76rem;
+        }
+        .web-nb-code {
+            width: 100%;
+            min-height: 68px;
+            background: var(--bg-canvas);
+            color: var(--code-accent);
+            border: none;
+            padding: 8px 10px;
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-size: 0.84rem;
+            resize: vertical;
+        }
+        .web-nb-out {
+            padding: 8px 10px;
+            border-top: 1px dashed var(--border);
+            background: var(--bg-surface);
+            font-size: 0.8rem;
+            color: var(--text-main);
+            overflow-x: auto;
+        }
+        .web-nb-env-panel {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            max-height: 540px;
+            overflow-y: auto;
+        }
+        .web-sql-pivot-grid {
+            display: grid;
+            grid-template-columns: 1.15fr 1fr;
+            gap: 12px;
+            padding: 12px;
+            border-top: 1px solid var(--border);
+            background: var(--bg-surface);
+        }
+        .web-sql-box, .web-pivot-box {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .web-sql-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.78rem;
+        }
+        .web-sql-table th, .web-sql-table td {
+            border: 1px solid var(--border);
+            padding: 4px 7px;
+            text-align: left;
+            color: var(--text-main);
+        }
+        .web-sql-table th {
+            background: var(--bg-surface-alt);
+            font-weight: 700;
+            color: var(--text-strong);
+        }
+        @media (max-width: 960px) {
+            .web-slide-studio-grid, .web-slide-editor-row, .web-notebook-grid, .web-sql-pivot-grid {
+                grid-template-columns: 1fr;
+            }
+        }
     </style>
 </head>
 <body>
@@ -2586,11 +2787,13 @@
                         <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('latex')">LaTeX / Overleaf</button>
                         <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('docx')">Word (.docx)</button>
                         <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('chapters')">Scrivenings &amp; Scenes</button>
+                        <button class="studio-tab-btn" data-ws="write" role="tab" aria-selected="false" onclick="showStudioTab('slides')">Slides (.pptx)</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('corkboard')">Corkboard</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('plottr')">Plottr Timeline</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="plan" role="tab" aria-selected="false" onclick="showStudioTab('snowflake')">Snowflake</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="cite" role="tab" aria-selected="false" onclick="showStudioTab('zotero')">Zotero / BibTeX Library</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('datastudio')">Data Studio &amp; Plots</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('notebook')">Notebook (.ipynb)</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('knime')">KNIME DAG Pipeline</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="data" role="tab" aria-selected="false" onclick="showStudioTab('assetshelf')">Figures &amp; Tables Shelf</button>
                         <button class="studio-tab-btn ws-hidden" data-ws="review" role="tab" aria-selected="false" onclick="showStudioTab('diff')">Diff &amp; Version History</button>
@@ -2854,6 +3057,7 @@ This document outlines the operational deployment of our air-gapped quantum tele
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(16,185,129,0.2); border:1px solid rgba(16,185,129,0.4);" onclick="exportDataToMarkdown()">📋 Export Markdown Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4);" onclick="exportDataToLatex()">📋 Export LaTeX Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:rgba(6,182,212,0.2); border:1px solid rgba(6,182,212,0.4);" onclick="copyChartSvg()">🖼️ Copy Chart SVG</button>
+                        <button type="button" id="btn-export-web-xlsx" class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebWorkbookXlsx()">⬇ Export .xlsx (Formulas)</button>
                         <span style="font-size:0.8rem; color:var(--emerald); margin-left:auto; font-weight:600;">● Zero-Dependency OpenXML .xlsx Engine</span>
                     </div>
 
@@ -2923,6 +3127,47 @@ This document outlines the operational deployment of our air-gapped quantum tele
                             <div class="plotter-canvas" id="tableau-plot-container">
                                 <!-- Dynamic SVG chart rendered here -->
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- Offline SQL Studio & Live Pivot Table Builder -->
+                    <div id="web-sql-pivot-workbench" class="web-sql-pivot-grid">
+                        <div class="web-sql-box">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                                <span style="font-weight:700; font-size:0.84rem; color:var(--text-strong);">🗄️ Offline SQL Studio (Read-Only)</span>
+                                <span style="font-size:0.72rem; color:var(--text-muted);">Tables: <code>financials</code>, <code>lab</code>, <code>physics</code>, <code>active</code></span>
+                            </div>
+                            <textarea id="web-sql-input" class="web-slide-field" rows="3" style="font-family:'Consolas',monospace; font-size:0.8rem;">SELECT Department, Employees, Budget, Growth_Pct FROM financials WHERE Budget >= 450000 ORDER BY Budget DESC LIMIT 5</textarea>
+                            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                                <button type="button" id="web-sql-run-btn" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="runWebSqlQueryUi()">▶ Run SQL Query</button>
+                                <button type="button" class="copy-btn" style="padding:4px 8px; font-size:0.76rem;" onclick="resetWebSqlSample()">Reset Query</button>
+                                <span id="web-sql-status" style="font-size:0.74rem; color:var(--emerald); margin-left:auto;">Ready</span>
+                            </div>
+                            <div id="web-sql-results" style="max-height:170px; overflow:auto;"></div>
+                        </div>
+
+                        <div class="web-pivot-box">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                                <span style="font-weight:700; font-size:0.84rem; color:var(--text-strong);">🔀 Live Pivot Table Builder</span>
+                                <button type="button" class="copy-btn" style="padding:3px 8px; font-size:0.74rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary);" onclick="exportWebWorkbookXlsx()">⬇ Multi-Sheet .xlsx</button>
+                            </div>
+                            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:0.76rem;">
+                                <label style="display:flex; align-items:center; gap:4px;">Rows: <select id="web-pivot-row-col" class="word-select" onchange="renderWebPivotTable()"></select></label>
+                                <label style="display:flex; align-items:center; gap:4px;">Cols: <select id="web-pivot-col-col" class="word-select" onchange="renderWebPivotTable()"></select></label>
+                                <label style="display:flex; align-items:center; gap:4px;">Values: <select id="web-pivot-val-col" class="word-select" onchange="renderWebPivotTable()"></select></label>
+                                <label style="display:flex; align-items:center; gap:4px;">Agg:
+                                    <select id="web-pivot-agg-select" class="word-select" onchange="renderWebPivotTable()">
+                                        <option value="sum">SUM</option>
+                                        <option value="mean">MEAN</option>
+                                        <option value="count">COUNT</option>
+                                        <option value="min">MIN</option>
+                                        <option value="max">MAX</option>
+                                        <option value="median">MEDIAN</option>
+                                    </select>
+                                </label>
+                                <button type="button" class="copy-btn" style="padding:3px 9px; font-size:0.76rem;" onclick="renderWebPivotTable()">Build Pivot</button>
+                            </div>
+                            <div id="web-pivot-output" style="max-height:170px; overflow:auto;"></div>
                         </div>
                     </div>
                 </div>
@@ -3403,6 +3648,73 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     </div>
                 </div>
             </div>
+
+            <!-- Tab 13: Offline Slide Deck Studio (.pptx) -->
+            <div id="tab-slides" class="studio-tab-content">
+                <div style="background:var(--bg-canvas); border:1px solid var(--border); border-radius:12px; overflow:hidden;">
+                    <div style="background:var(--bg-surface-alt); padding:8px 14px; border-bottom:1px solid var(--border); display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="syncSlidesFromMarkdown()">⟳ Sync from Markdown</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="addWebSlide()">+ Slide</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="duplicateWebSlide()">Duplicate</button>
+                        <button type="button" class="copy-btn" style="padding:4px 8px; font-size:0.78rem;" onclick="moveWebSlide(-1)" title="Move slide up">↑</button>
+                        <button type="button" class="copy-btn" style="padding:4px 8px; font-size:0.78rem;" onclick="moveWebSlide(1)" title="Move slide down">↓</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="deleteWebSlide()">Delete</button>
+                        <select id="web-slide-theme-select" class="word-select" onchange="renderWebSlideStudio()">
+                            <option value="academic_light">Academic Light</option>
+                            <option value="midnight_dark">Midnight Dark</option>
+                            <option value="editorial_sepia">Editorial Sepia</option>
+                        </select>
+                        <button type="button" id="btn-export-web-pptx" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebSlidesPptx()">⬇ Export .pptx</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="pushWebSlidesToMarkdown()">📝 Push to Markdown</button>
+                        <span id="web-slide-counter" style="font-size:0.76rem; color:var(--text-muted); margin-left:auto;">Slide 1 / 1</span>
+                    </div>
+                    <div class="web-slide-studio-grid">
+                        <div id="web-slide-list" class="web-slide-list" aria-label="Slide Thumbnails"></div>
+                        <div class="web-slide-stage-wrap">
+                            <div id="web-slide-stage" class="web-slide-canvas slide-theme-academic_light"></div>
+                            <div class="web-slide-editor-row">
+                                <div>
+                                    <label for="web-slide-title-input" style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Slide Title &amp; Markdown Body</label>
+                                    <input type="text" id="web-slide-title-input" class="web-slide-field" style="margin-top:4px; margin-bottom:6px; font-weight:600;" oninput="onWebSlideFieldEdited()" placeholder="Slide heading...">
+                                    <textarea id="web-slide-body-input" class="web-slide-field" rows="4" oninput="onWebSlideFieldEdited()" placeholder="- Bullet point 1&#10;- Bullet point 2"></textarea>
+                                </div>
+                                <div>
+                                    <label for="web-slide-notes-input" style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Speaker Notes (Exported to ppt/notesSlides/)</label>
+                                    <textarea id="web-slide-notes-input" class="web-slide-field" rows="6" style="margin-top:4px;" oninput="onWebSlideFieldEdited()" placeholder="Presenter talking points..."></textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 14: Offline Notebook Studio (.ipynb v4) -->
+            <div id="tab-notebook" class="studio-tab-content">
+                <div style="background:var(--bg-canvas); border:1px solid var(--border); border-radius:12px; overflow:hidden;">
+                    <div style="background:var(--bg-surface-alt); padding:8px 14px; border-bottom:1px solid var(--border); display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="addWebNotebookCell('code', 'javascript')">+ JS / Stat Cell</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="addWebNotebookCell('code', 'sql')">+ SQL Cell</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="addWebNotebookCell('markdown', 'markdown')">+ Markdown</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.42); color:var(--emerald); font-weight:600;" onclick="runAllWebNotebookCells()">▶ Run All</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="resetWebNotebookKernel()">↺ Reset Kernel</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="triggerWebNotebookImport()">📂 Import .ipynb</button>
+                        <input type="file" id="web-ipynb-import-input" accept=".ipynb,.json" style="display:none;" onchange="handleWebIpynbInputChange(event)">
+                        <button type="button" id="btn-export-web-ipynb" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebNotebookIpynb()">⬇ Export .ipynb</button>
+                        <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="pushWebNotebookToMarkdown()">📝 Push to Markdown</button>
+                        <span id="web-notebook-status" style="font-size:0.76rem; color:var(--emerald); margin-left:auto;">Sandboxed Offline Kernel Ready</span>
+                    </div>
+                    <div class="web-notebook-grid">
+                        <div id="web-notebook-cells" class="web-nb-cells-col"></div>
+                        <aside class="web-nb-env-panel" aria-label="Notebook Variable Environment">
+                            <div style="font-weight:700; font-size:0.82rem; color:var(--text-strong); margin-bottom:8px;">📊 Environment Explorer</div>
+                            <table class="web-sql-table" id="web-notebook-env-table">
+                                <thead><tr><th>Name</th><th>Type</th><th>Value</th></tr></thead>
+                                <tbody id="web-notebook-env-body"></tbody>
+                            </table>
+                        </aside>
+                    </div>
+                </div>
+            </div>
                 </div>
 
                 <!-- 4. Collapsible Right Inspector / Entities / Offline AI / Assets Dock (collapsed by default) -->
@@ -3646,6 +3958,22 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 <div class="test-item-row" id="test-row-32">
                     <span>test_landscape_portrait_section_breaks_and_slash_cmds (Wide landscape containers, pdflscape sync &amp; /landscape /portrait)</span>
                     <span class="test-status-badge status-pending" id="badge-32">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-33">
+                    <span>test_waveF_slide_deck_studio_and_ooxml_pptx (Slide splitter, speaker notes &amp; client-side OOXML .pptx ZIP export)</span>
+                    <span class="test-status-badge status-pending" id="badge-33">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-34">
+                    <span>test_waveF_offline_notebook_studio_and_ipynb_v4 (Sandboxed JS/Stat/SQL cells, env state &amp; nbformat 4.5 .ipynb round-trip)</span>
+                    <span class="test-status-badge status-pending" id="badge-34">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-35">
+                    <span>test_waveF_offline_sql_engine_join_groupby_readonly (SELECT/WHERE/GROUP BY/ORDER BY/LIMIT/JOIN &amp; read-only mutation guard)</span>
+                    <span class="test-status-badge status-pending" id="badge-35">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-36">
+                    <span>test_waveF_pivot_table_and_ooxml_xlsx_formulas (Multi-agg Pivot Table &amp; multi-sheet OOXML .xlsx ZIP with live &lt;f&gt; formulas)</span>
+                    <span class="test-status-badge status-pending" id="badge-36">PENDING</span>
                 </div>
             </div>
         </div>
@@ -7098,10 +7426,10 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 
         // Desktop UI Preview Workspace Grouping & Progressive Disclosure
         const WEB_WORKSPACE_TABS = {
-            write: ["editor", "latex", "docx", "chapters"],
+            write: ["editor", "latex", "docx", "chapters", "slides"],
             plan: ["corkboard", "plottr", "snowflake"],
             cite: ["zotero"],
-            data: ["datastudio", "knime", "assetshelf"],
+            data: ["datastudio", "notebook", "knime", "assetshelf"],
             review: ["diff"]
         };
 
@@ -7618,7 +7946,13 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             { id: "tpl-openletter", cat: "Templates", label: "Apply Template: Open Letter / Press Release (Professional)", run: () => applyCrossEditorTemplate("prof_open_letter") },
             { id: "tpl-newsletter", cat: "Templates", label: "Apply Template: Newsletter (Professional)", run: () => applyCrossEditorTemplate("prof_newsletter") },
             { id: "ds-composer-add", cat: "Data", label: "Multi-Panel Composer: Add Chart to Composite", run: () => { showStudioTab("datastudio"); addWebChartToComposer(); } },
-            { id: "ds-composer-compose", cat: "Data", label: "Multi-Panel Composer: Render Composite (A/B/C/D)", run: () => { showStudioTab("datastudio"); composeWebMultiPanelSvg(); } }
+            { id: "ds-composer-compose", cat: "Data", label: "Multi-Panel Composer: Render Composite (A/B/C/D)", run: () => { showStudioTab("datastudio"); composeWebMultiPanelSvg(); } },
+            { id: "ws-slides", cat: "Slides", label: "Open Slide Studio (.pptx)", run: () => { showStudioTab("slides"); syncSlidesFromMarkdown(true); } },
+            { id: "ws-notebook", cat: "Notebook", label: "Open Notebook Studio (.ipynb)", run: () => { showStudioTab("notebook"); renderWebNotebookStudio(); } },
+            { id: "ws-sql", cat: "Data", label: "Open Offline SQL & Pivot Studio", run: () => { showStudioTab("datastudio"); runWebSqlQueryUi(); renderWebPivotTable(); } },
+            { id: "export-pptx", cat: "Export", label: "Export PowerPoint Slides (.pptx)", run: () => exportWebSlidesPptx() },
+            { id: "export-xlsx", cat: "Export", label: "Export Excel Workbook (.xlsx with Formulas)", run: () => exportWebWorkbookXlsx() },
+            { id: "export-ipynb", cat: "Export", label: "Export Jupyter Notebook (.ipynb)", run: () => exportWebNotebookIpynb() }
         ];
 
         let webCmdFiltered = WEB_COMMAND_PALETTE_ITEMS.slice();
@@ -10572,6 +10906,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
             renderSpreadsheet();
             evaluateFormula();
             renderTableauChart();
+            if (typeof refreshWebPivotSelectors === "function") refreshWebPivotSelectors();
+            if (typeof renderWebPivotTable === "function") renderWebPivotTable();
             saveDataStudioState();
         }
 
@@ -12082,6 +12418,59 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         lxHtml.includes("landscape-section-container") &&
                         slashL === "\n<!-- section:landscape -->\n" &&
                         slashP === "\n\\end{landscape}\n";
+                }},
+                { id: 33, run: () => {
+                    const slides = parseMarkdownToWebSlides("# Intro\n- Point A\n<!-- notes: Welcome remarks -->\n---\n## Metrics\n| Model | F1 |\n|---|---|\n| Ensemble | 0.96 |\nNote: Highlight gain");
+                    const pptxBytes = buildWebPptxBytes(slides, { title: "Diag Deck", theme: "academic_light" });
+                    const isZip = pptxBytes instanceof Uint8Array && pptxBytes.length > 200 &&
+                        pptxBytes[0] === 0x50 && pptxBytes[1] === 0x4B && pptxBytes[2] === 0x03 && pptxBytes[3] === 0x04;
+                    const ascii = Array.from(pptxBytes).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : "")).join("");
+                    return slides.length === 2 &&
+                        slides[0].notes.includes("Welcome remarks") &&
+                        isZip &&
+                        ascii.includes("ppt/presentation.xml") &&
+                        ascii.includes("ppt/slides/slide1.xml") &&
+                        ascii.includes("ppt/notesSlides/notesSlide1.xml") &&
+                        ascii.includes("<a:tbl>");
+                }},
+                { id: 34, run: () => {
+                    const env = {};
+                    const r1 = runSafeNotebookStatements("let vals = [10, 20, 30, 40]\nlet avg_v = mean(vals)", env);
+                    const r2 = runSafeNotebookStatements("round(avg_v * 2, 1)", env);
+                    const nbJson = exportWebNotebookToIpynbJson([
+                        { id: "c1", cell_type: "markdown", language: "markdown", source: "# Notebook Check", outputs: [], execution_count: null },
+                        { id: "c2", cell_type: "code", language: "javascript", source: "let x = 21\nx * 2", outputs: [{ output_type: "execute_result", execution_count: 1, data: { "text/plain": ["42"] }, metadata: {} }], execution_count: 1 }
+                    ]);
+                    const parsedNb = JSON.parse(nbJson);
+                    return r1.ok && r2.ok && r2.result === 50 && parsedNb.nbformat === 4 && parsedNb.nbformat_minor === 5 && parsedNb.cells.length === 2;
+                }},
+                { id: 35, run: () => {
+                    const q1 = executeWebOfflineSql("SELECT Department, Budget FROM financials WHERE Budget >= 800000 ORDER BY Budget DESC LIMIT 2");
+                    const q2 = executeWebOfflineSql("SELECT Department, SUM(Budget) AS TotalBudget FROM financials GROUP BY Department ORDER BY TotalBudget DESC");
+                    const qMut = executeWebOfflineSql("DROP TABLE financials");
+                    const joinTbls = {
+                        a: { headers: ["id", "dept"], rows: [[1, "Eng"], [2, "Sci"]] },
+                        b: { headers: ["id", "score"], rows: [[1, 95], [2, 88]] }
+                    };
+                    const qJoin = executeWebOfflineSql("SELECT a.dept, b.score FROM a INNER JOIN b ON a.id = b.id ORDER BY b.score DESC", joinTbls);
+                    return q1.ok && q1.rows.length === 2 && q1.rows[0][0] === "Engineering" &&
+                        q2.ok && q2.rows.length === 5 &&
+                        !qMut.ok &&
+                        qJoin.ok && qJoin.rows.length === 2 && qJoin.rows[0][1] === 95;
+                }},
+                { id: 36, run: () => {
+                    const piv = buildWebPivotTable(datasets.financials, "Department", "Budget", "", "sum");
+                    const xlsxBytes = buildWebXlsxBytes();
+                    const isZip = xlsxBytes instanceof Uint8Array && xlsxBytes.length > 200 &&
+                        xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4B && xlsxBytes[2] === 0x03 && xlsxBytes[3] === 0x04;
+                    const ascii = Array.from(xlsxBytes).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : "")).join("");
+                    return piv && piv.rows.length === 5 &&
+                        isZip &&
+                        ascii.includes("xl/workbook.xml") &&
+                        ascii.includes("xl/worksheets/sheet1.xml") &&
+                        ascii.includes("xl/worksheets/sheet2.xml") &&
+                        ascii.includes("<f>SUM(") &&
+                        ascii.includes('state="frozen"');
                 }}
             ];
 
@@ -12476,6 +12865,1860 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return ok;
         }
 
+        // =====================================================================
+        // Wave F: Offline Slide Deck Studio & Pure-JS OOXML .pptx ZIP Exporter
+        // =====================================================================
+        const WEB_SLIDE_THEMES = {
+            academic_light: { name: "Academic Light", bg: "FDFCF9", title: "1E3A8A", body: "171A20", accent: "2B64A8", muted: "64748B", tblHdrBg: "E2E8F0", tblBorder: "CBD5E1" },
+            midnight_dark: { name: "Midnight Dark", bg: "0F172A", title: "93C5FD", body: "F1F5F9", accent: "3B82F6", muted: "94A3B8", tblHdrBg: "1E293B", tblBorder: "334155" },
+            editorial_sepia: { name: "Editorial Sepia", bg: "FAF4E6", title: "7C2D12", body: "2F251B", accent: "994C24", muted: "78634E", tblHdrBg: "E7DEC8", tblBorder: "C9B99B" }
+        };
+
+        let webSlidesState = [
+            {
+                title: "The Quantum Horizon",
+                body: "- Offline Markdown-to-PowerPoint studio\n- Native OOXML .pptx ZIP with speaker notes\n- Light, Dark, and Book Sepia themes",
+                notes: "Introduce the offline Multi-Writer Slide Deck Studio."
+            },
+            {
+                title: "Benchmark Summary",
+                body: "| Metric | Baseline | Multi-Writer |\n| :--- | :---: | :---: |\n| Recall | 0.88 | 0.96 |\n| Latency | 45 ms | 12 ms |",
+                notes: "Walk through key benchmark metrics from the comparison table."
+            }
+        ];
+        let webActiveSlideIdx = 0;
+
+        function extractSlideTableRows(bodyText) {
+            const lines = String(bodyText || "").replace(/\r\n/g, "\n").split("\n");
+            const tableRows = [];
+            const nonTableLines = [];
+            let i = 0;
+            while (i < lines.length) {
+                const tr = lines[i].trim();
+                if (tr.startsWith("|") && tr.endsWith("|") && tr.split("|").length >= 3) {
+                    const block = [];
+                    while (i < lines.length && lines[i].trim().startsWith("|") && lines[i].trim().endsWith("|")) {
+                        const rowLine = lines[i].trim();
+                        if (!/^\|\s*[:\-]+\s*(\|\s*[:\-]+\s*)+\|?$/.test(rowLine)) {
+                            block.push(rowLine.slice(1, -1).split("|").map((c) => c.trim()));
+                        }
+                        i++;
+                    }
+                    if (block.length > 0 && tableRows.length === 0) {
+                        block.forEach((r) => tableRows.push(r));
+                    }
+                    continue;
+                }
+                nonTableLines.push(lines[i]);
+                i++;
+            }
+            return { tableRows, bodyLines: nonTableLines };
+        }
+
+        function parseMarkdownToWebSlides(mdText) {
+            const raw = String(mdText == null ? "" : mdText).replace(/\r\n/g, "\n").trim();
+            if (!raw) {
+                return [{ title: "Untitled Presentation", body: "- Add slide bullet points here", notes: "" }];
+            }
+            const lines = raw.split("\n");
+            const rawChunks = [];
+            let cur = [];
+            let inFence = false;
+            let sawRule = false;
+            for (let i = 0; i < lines.length; i++) {
+                const ln = lines[i];
+                if (/^\s*```/.test(ln)) inFence = !inFence;
+                if (!inFence && /^\s*---+\s*$/.test(ln)) {
+                    sawRule = true;
+                    rawChunks.push(cur.join("\n"));
+                    cur = [];
+                } else {
+                    cur.push(ln);
+                }
+            }
+            if (cur.length) rawChunks.push(cur.join("\n"));
+
+            let blocks = rawChunks.map((c) => c.trim()).filter(Boolean);
+            if (!sawRule && blocks.length <= 1) {
+                // Split on top-level # / ## headings when no --- slide rules are present
+                const hBlocks = [];
+                let hCur = [];
+                let hFence = false;
+                for (let i = 0; i < lines.length; i++) {
+                    const ln = lines[i];
+                    if (/^\s*```/.test(ln)) hFence = !hFence;
+                    if (!hFence && /^#{1,2}\s+/.test(ln) && hCur.some((x) => x.trim() !== "")) {
+                        hBlocks.push(hCur.join("\n").trim());
+                        hCur = [ln];
+                    } else {
+                        hCur.push(ln);
+                    }
+                }
+                if (hCur.some((x) => x.trim() !== "")) hBlocks.push(hCur.join("\n").trim());
+                if (hBlocks.length > 0) blocks = hBlocks;
+            }
+
+            const slides = blocks.map((blk, idx) => {
+                const notesParts = [];
+                let cleaned = blk.replace(/<!--\s*notes?\s*:([\s\S]*?)-->/gi, (_m, g1) => {
+                    const nt = String(g1 || "").trim();
+                    if (nt) notesParts.push(nt);
+                    return "";
+                });
+                const bLines = cleaned.split("\n");
+                let title = "";
+                const kept = [];
+                for (let j = 0; j < bLines.length; j++) {
+                    const ln = bLines[j];
+                    const trimmed = ln.trim();
+                    const noteM = trimmed.match(/^notes?:\s*(.+)$/i);
+                    if (noteM) {
+                        notesParts.push(noteM[1].trim());
+                        continue;
+                    }
+                    if (!title && /^#{1,3}\s+/.test(trimmed)) {
+                        title = trimmed.replace(/^#{1,3}\s+/, "").trim();
+                        continue;
+                    }
+                    kept.push(ln);
+                }
+                if (!title) {
+                    const firstText = kept.find((l) => l.trim().length > 0);
+                    title = firstText ? firstText.trim().replace(/^[-*]\s+/, "").slice(0, 64) : `Slide ${idx + 1}`;
+                }
+                return {
+                    title,
+                    body: kept.join("\n").trim(),
+                    notes: notesParts.join("\n").trim()
+                };
+            });
+            return slides.length ? slides : [{ title: "Untitled Slide", body: "", notes: "" }];
+        }
+
+        function webSlidesToMarkdown(slidesOverride) {
+            const list = Array.isArray(slidesOverride) ? slidesOverride : webSlidesState;
+            return list.map((s) => {
+                const parts = [`# ${s.title || "Slide"}`];
+                if (s.body && s.body.trim()) parts.push(s.body.trim());
+                if (s.notes && s.notes.trim()) parts.push(`<!-- notes: ${s.notes.trim()} -->`);
+                return parts.join("\n\n");
+            }).join("\n\n---\n\n");
+        }
+
+        function getWebSlideThemeKey() {
+            const sel = document.getElementById("web-slide-theme-select");
+            const val = sel ? sel.value : "academic_light";
+            return WEB_SLIDE_THEMES[val] ? val : "academic_light";
+        }
+
+        function renderWebSlideStudio() {
+            if (!Array.isArray(webSlidesState) || webSlidesState.length === 0) {
+                webSlidesState = [{ title: "Slide 1", body: "- Key takeaway", notes: "" }];
+            }
+            webActiveSlideIdx = Math.max(0, Math.min(webActiveSlideIdx, webSlidesState.length - 1));
+            const active = webSlidesState[webActiveSlideIdx];
+            const themeKey = getWebSlideThemeKey();
+
+            const listEl = document.getElementById("web-slide-list");
+            if (listEl) {
+                listEl.innerHTML = webSlidesState.map((s, idx) => {
+                    const activeCls = idx === webActiveSlideIdx ? " active" : "";
+                    const snippet = String(s.body || "").replace(/\s+/g, " ").slice(0, 48);
+                    return `<button type="button" class="web-slide-thumb${activeCls}" onclick="selectWebSlide(${idx})">` +
+                        `<div style="font-size:0.7rem; color:var(--text-muted); font-weight:700;">Slide ${idx + 1}</div>` +
+                        `<div style="font-size:0.82rem; font-weight:700; margin-top:2px;">${escapeHtml(s.title || "Untitled")}</div>` +
+                        `<div style="font-size:0.72rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(snippet)}</div>` +
+                        `</button>`;
+                }).join("");
+            }
+
+            const stageEl = document.getElementById("web-slide-stage");
+            if (stageEl) {
+                stageEl.className = `web-slide-canvas slide-theme-${themeKey}`;
+                const parsed = extractSlideTableRows(active.body);
+                const bullets = parsed.bodyLines.map((l) => l.trim()).filter(Boolean);
+                const listHtml = bullets.length
+                    ? `<ul>${bullets.map((b) => `<li>${escapeHtml(b.replace(/^[-*]\s+/, ""))}</li>`).join("")}</ul>`
+                    : "";
+                let tblHtml = "";
+                if (parsed.tableRows.length > 0) {
+                    const hdr = parsed.tableRows[0].map((c) => `<th>${escapeHtml(c)}</th>`).join("");
+                    const rows = parsed.tableRows.slice(1).map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`).join("");
+                    tblHtml = `<table><thead><tr>${hdr}</tr></thead><tbody>${rows}</tbody></table>`;
+                }
+                const notesBadge = active.notes
+                    ? `<div style="margin-top:auto; font-size:0.72rem; opacity:0.72;">🗒 Notes: ${escapeHtml(active.notes.slice(0, 90))}</div>`
+                    : "";
+                stageEl.innerHTML = `<h2>${escapeHtml(active.title || "Untitled Slide")}</h2>${listHtml}${tblHtml}${notesBadge}`;
+            }
+
+            const tIn = document.getElementById("web-slide-title-input");
+            const bIn = document.getElementById("web-slide-body-input");
+            const nIn = document.getElementById("web-slide-notes-input");
+            if (tIn && tIn.value !== active.title) tIn.value = active.title || "";
+            if (bIn && bIn.value !== active.body) bIn.value = active.body || "";
+            if (nIn && nIn.value !== active.notes) nIn.value = active.notes || "";
+
+            const ctr = document.getElementById("web-slide-counter");
+            if (ctr) ctr.textContent = `Slide ${webActiveSlideIdx + 1} / ${webSlidesState.length}`;
+        }
+
+        function selectWebSlide(idx) {
+            webActiveSlideIdx = Math.max(0, Math.min(Number(idx) || 0, webSlidesState.length - 1));
+            renderWebSlideStudio();
+        }
+
+        function onWebSlideFieldEdited() {
+            const active = webSlidesState[webActiveSlideIdx];
+            if (!active) return;
+            const tIn = document.getElementById("web-slide-title-input");
+            const bIn = document.getElementById("web-slide-body-input");
+            const nIn = document.getElementById("web-slide-notes-input");
+            if (tIn) active.title = tIn.value;
+            if (bIn) active.body = bIn.value;
+            if (nIn) active.notes = nIn.value;
+            renderWebSlideStudio();
+        }
+
+        function addWebSlide() {
+            webSlidesState.splice(webActiveSlideIdx + 1, 0, {
+                title: `Slide ${webSlidesState.length + 1}`,
+                body: "- New key insight",
+                notes: ""
+            });
+            webActiveSlideIdx += 1;
+            renderWebSlideStudio();
+            return webSlidesState.length;
+        }
+
+        function duplicateWebSlide() {
+            const cur = webSlidesState[webActiveSlideIdx];
+            if (!cur) return webSlidesState.length;
+            webSlidesState.splice(webActiveSlideIdx + 1, 0, {
+                title: `${cur.title} (Copy)`,
+                body: cur.body,
+                notes: cur.notes
+            });
+            webActiveSlideIdx += 1;
+            renderWebSlideStudio();
+            return webSlidesState.length;
+        }
+
+        function moveWebSlide(delta) {
+            const target = webActiveSlideIdx + (Number(delta) || 0);
+            if (target < 0 || target >= webSlidesState.length) return webActiveSlideIdx;
+            const tmp = webSlidesState[webActiveSlideIdx];
+            webSlidesState[webActiveSlideIdx] = webSlidesState[target];
+            webSlidesState[target] = tmp;
+            webActiveSlideIdx = target;
+            renderWebSlideStudio();
+            return webActiveSlideIdx;
+        }
+
+        function deleteWebSlide() {
+            if (webSlidesState.length <= 1) return 1;
+            webSlidesState.splice(webActiveSlideIdx, 1);
+            webActiveSlideIdx = Math.max(0, Math.min(webActiveSlideIdx, webSlidesState.length - 1));
+            renderWebSlideStudio();
+            return webSlidesState.length;
+        }
+
+        function syncSlidesFromMarkdown(silent = false) {
+            const mdEl = document.getElementById("live-markdown-input");
+            const mdText = mdEl ? mdEl.value : "";
+            if (mdText && mdText.trim()) {
+                webSlidesState = parseMarkdownToWebSlides(mdText);
+                webActiveSlideIdx = 0;
+            }
+            renderWebSlideStudio();
+            if (!silent) {
+                showStudioToast("Slides Synced", `Loaded ${webSlidesState.length} slide(s) from active Markdown draft.`);
+            }
+            return webSlidesState.length;
+        }
+
+        function pushWebSlidesToMarkdown() {
+            const md = webSlidesToMarkdown(webSlidesState);
+            const mdEl = document.getElementById("live-markdown-input");
+            if (mdEl) {
+                mdEl.value = md;
+                updateLivePreview();
+                showStudioTab("editor");
+            }
+            showStudioToast("Pushed Slides to Markdown", `Synced ${webSlidesState.length} slide(s) back to Markdown editor.`);
+            return md;
+        }
+
+        function buildWebPptxBytes(slidesOverride, opts = {}) {
+            const slides = (Array.isArray(slidesOverride) && slidesOverride.length > 0) ? slidesOverride : webSlidesState;
+            const themeKey = WEB_SLIDE_THEMES[opts.theme] ? opts.theme : getWebSlideThemeKey();
+            const pal = WEB_SLIDE_THEMES[themeKey] || WEB_SLIDE_THEMES.academic_light;
+            const presTitle = String(opts.title || "Multi-Writer Presentation");
+            const author = String(opts.author || "Multi-Writer Studio");
+            const isoNow = new Date().toISOString();
+
+            const entries = [];
+            const contentOverrides = [
+                `<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>`,
+                `<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>`,
+                `<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>`,
+                `<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml"/>`,
+                `<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>`,
+                `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`,
+                `<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>`
+            ];
+            const presRels = [
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>`,
+                `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="notesMasters/notesMaster1.xml"/>`,
+                `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>`
+            ];
+            const sldIdLst = [];
+
+            slides.forEach((slide, idx) => {
+                const n = idx + 1;
+                const rId = `rId${idx + 4}`;
+                const sldId = 256 + idx;
+                sldIdLst.push(`<p:sldId id="${sldId}" r:id="${rId}"/>`);
+                presRels.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide${n}.xml"/>`);
+                contentOverrides.push(`<Override PartName="/ppt/slides/slide${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`);
+
+                const parsed = extractSlideTableRows(slide.body || "");
+                const bodyLines = parsed.bodyLines.map((l) => l.trim()).filter(Boolean);
+                const parasXml = (bodyLines.length ? bodyLines : [""]).map((ln) => {
+                    const isBullet = /^[-*]\s+/.test(ln);
+                    const clean = ln.replace(/^[-*]\s+/, "");
+                    const buXml = isBullet ? `<a:buChar char="•"/>` : `<a:buNone/>`;
+                    return `<a:p><a:pPr marL="${isBullet ? 285750 : 0}" indent="${isBullet ? -228600 : 0}">${buXml}</a:pPr>` +
+                        `<a:r><a:rPr lang="en-US" sz="2000" dirty="0"><a:solidFill><a:srgbClr val="${pal.body}"/></a:solidFill></a:rPr>` +
+                        `<a:t>${escapeXml(clean)}</a:t></a:r></a:p>`;
+                }).join("");
+
+                let tableFrameXml = "";
+                if (parsed.tableRows.length > 0) {
+                    const colCount = Math.max(1, ...parsed.tableRows.map((r) => r.length));
+                    const totalW = 10972800;
+                    const colW = Math.floor(totalW / colCount);
+                    const gridCols = Array.from({ length: colCount }, () => `<a:gridCol w="${colW}"/>`).join("");
+                    const trsXml = parsed.tableRows.map((row, rIdx) => {
+                        const isHdr = rIdx === 0;
+                        const tcsXml = Array.from({ length: colCount }, (_u, cIdx) => {
+                            const val = row[cIdx] !== undefined ? String(row[cIdx]) : "";
+                            const fillXml = isHdr ? `<a:solidFill><a:srgbClr val="${pal.tblHdrBg}"/></a:solidFill>` : `<a:noFill/>`;
+                            return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>` +
+                                `<a:rPr lang="en-US" sz="1400" b="${isHdr ? 1 : 0}"><a:solidFill><a:srgbClr val="${pal.body}"/></a:solidFill></a:rPr>` +
+                                `<a:t>${escapeXml(val)}</a:t></a:r></a:p></a:txBody><a:tcPr>${fillXml}</a:tcPr></a:tc>`;
+                        }).join("");
+                        return `<a:tr h="370840">${tcsXml}</a:tr>`;
+                    }).join("");
+                    const tblTop = bodyLines.length ? 3600000 : 1850000;
+                    const tblH = Math.min(2800000, Math.max(800000, parsed.tableRows.length * 400000));
+                    tableFrameXml =
+                        `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table ${n}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+                        `<p:xfrm><a:off x="609600" y="${tblTop}"/><a:ext cx="${totalW}" cy="${tblH}"/></p:xfrm>` +
+                        `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">` +
+                        `<a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>${gridCols}</a:tblGrid>${trsXml}</a:tbl>` +
+                        `</a:graphicData></a:graphic></p:graphicFrame>`;
+                }
+
+                const bodyHeight = parsed.tableRows.length > 0 ? 1700000 : 4500000;
+                const slideXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                    `<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+                    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+                    `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+                    `<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="${pal.bg}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` +
+                    `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+                    `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+                    `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>` +
+                    `<p:spPr><a:xfrm><a:off x="609600" y="365760"/><a:ext cx="10972800" cy="1100000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
+                    `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="3200" b="1" dirty="0"><a:solidFill><a:srgbClr val="${pal.title}"/></a:solidFill></a:rPr><a:t>${escapeXml(slide.title || `Slide ${n}`)}</a:t></a:r></a:p></p:txBody></p:sp>` +
+                    `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>` +
+                    `<p:spPr><a:xfrm><a:off x="609600" y="1600000"/><a:ext cx="10972800" cy="${bodyHeight}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
+                    `<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>${parasXml}</p:txBody></p:sp>` +
+                    `${tableFrameXml}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+
+                entries.push({ name: `ppt/slides/slide${n}.xml`, data: slideXml });
+
+                const hasNotes = !!(slide.notes && String(slide.notes).trim());
+                const slideRels = [
+                    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`
+                ];
+                if (hasNotes) {
+                    slideRels.push(`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`);
+                    contentOverrides.push(`<Override PartName="/ppt/notesSlides/notesSlide${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`);
+                    const notesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                        `<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+                        `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+                        `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+                        `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+                        `<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>` +
+                        `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>` +
+                        `<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1200"/><a:t>${escapeXml(String(slide.notes).trim())}</a:t></a:r></a:p></p:txBody></p:sp>` +
+                        `</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
+                    const notesRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster" Target="../notesMasters/notesMaster1.xml"/>` +
+                        `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide${n}.xml"/>` +
+                        `</Relationships>`;
+                    entries.push({ name: `ppt/notesSlides/notesSlide${n}.xml`, data: notesXml });
+                    entries.push({ name: `ppt/notesSlides/_rels/notesSlide${n}.xml.rels`, data: notesRelsXml });
+                }
+                entries.push({
+                    name: `ppt/slides/_rels/slide${n}.xml.rels`,
+                    data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${slideRels.join("")}</Relationships>`
+                });
+            });
+
+            const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+                `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+                `<Default Extension="xml" ContentType="application/xml"/>` +
+                `${contentOverrides.join("")}</Types>`;
+            const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>` +
+                `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
+                `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>` +
+                `</Relationships>`;
+            const coreXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ` +
+                `xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">` +
+                `<dc:title>${escapeXml(presTitle)}</dc:title><dc:creator>${escapeXml(author)}</dc:creator>` +
+                `<dcterms:created xsi:type="dcterms:W3CDTF">${escapeXml(isoNow)}</dcterms:created></cp:coreProperties>`;
+            const appXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">` +
+                `<Application>Multi-Writer Web Studio</Application><Slides>${slides.length}</Slides></Properties>`;
+            const presXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+                `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+                `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+                `<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>` +
+                `<p:notesMasterIdLst><p:notesMasterId r:id="rId2"/></p:notesMasterIdLst>` +
+                `<p:sldIdLst>${sldIdLst.join("")}</p:sldIdLst>` +
+                `<p:sldSz cx="12192000" cy="6858000" type="screen16x9"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
+            const presRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${presRels.join("")}</Relationships>`;
+            const themeXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${escapeXml(pal.name)}">` +
+                `<a:themeElements><a:clrScheme name="${escapeXml(pal.name)}">` +
+                `<a:dk1><a:srgbClr val="${pal.body}"/></a:dk1><a:lt1><a:srgbClr val="${pal.bg}"/></a:lt1>` +
+                `<a:dk2><a:srgbClr val="${pal.title}"/></a:dk2><a:lt2><a:srgbClr val="${pal.tblHdrBg}"/></a:lt2>` +
+                `<a:accent1><a:srgbClr val="${pal.accent}"/></a:accent1><a:accent2><a:srgbClr val="10B981"/></a:accent2>` +
+                `<a:accent3><a:srgbClr val="F59E0B"/></a:accent3><a:accent4><a:srgbClr val="6366F1"/></a:accent4>` +
+                `<a:accent5><a:srgbClr val="EC4899"/></a:accent5><a:accent6><a:srgbClr val="06B6D4"/></a:accent6>` +
+                `<a:hlink><a:srgbClr val="${pal.accent}"/></a:hlink><a:folHlink><a:srgbClr val="${pal.muted}"/></a:folHlink>` +
+                `</a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="Calibri Light"/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/></a:minorFont></a:fontScheme>` +
+                `<a:fmtScheme name="Office"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>` +
+                `</a:themeElements></a:theme>`;
+            const slideMasterXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+                `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>` +
+                `<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
+                `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`;
+            const slideMasterRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>` +
+                `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>` +
+                `</Relationships>`;
+            const slideLayoutXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="obj" preserve="1">` +
+                `<p:cSld name="Title and Content"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>` +
+                `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+            const slideLayoutRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>` +
+                `</Relationships>`;
+            const notesMasterXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<p:notesMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+                `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>` +
+                `<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/></p:notesMaster>`;
+            const notesMasterRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>` +
+                `</Relationships>`;
+
+            return buildStoreZipUint8Array([
+                { name: "[Content_Types].xml", data: contentTypesXml },
+                { name: "_rels/.rels", data: rootRelsXml },
+                { name: "docProps/core.xml", data: coreXml },
+                { name: "docProps/app.xml", data: appXml },
+                { name: "ppt/presentation.xml", data: presXml },
+                { name: "ppt/_rels/presentation.xml.rels", data: presRelsXml },
+                { name: "ppt/theme/theme1.xml", data: themeXml },
+                { name: "ppt/slideMasters/slideMaster1.xml", data: slideMasterXml },
+                { name: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: slideMasterRelsXml },
+                { name: "ppt/slideLayouts/slideLayout1.xml", data: slideLayoutXml },
+                { name: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: slideLayoutRelsXml },
+                { name: "ppt/notesMasters/notesMaster1.xml", data: notesMasterXml },
+                { name: "ppt/notesMasters/_rels/notesMaster1.xml.rels", data: notesMasterRelsXml },
+                ...entries
+            ]);
+        }
+
+        async function exportWebSlidesPptx() {
+            const spec = buildActiveTabExportSpec("slides");
+            const ok = await writeTextToDisk(spec, (name) => `● Exported PowerPoint (${name})`);
+            if (ok) {
+                showStudioToast("OOXML .pptx Exported", `Exported ${webSlidesState.length} slide(s) (${spec.content.length.toLocaleString()} bytes) with speaker notes.`);
+            }
+            return ok;
+        }
+
+        // =====================================================================
+        // Wave F: Offline SQL Studio, Live Pivot Table & Multi-Sheet .xlsx ZIP
+        // =====================================================================
+        let lastWebSqlResult = null;
+        let lastWebPivotResult = null;
+
+        function normalizeSqlIdentifier(name) {
+            return String(name || "").trim().replace(/^["`\[\]]+|["`\[\]]+$/g, "").toLowerCase();
+        }
+
+        function resolveWebSqlTable(tableName, extraTables) {
+            const key = normalizeSqlIdentifier(tableName);
+            if (extraTables && typeof extraTables === "object") {
+                for (const k of Object.keys(extraTables)) {
+                    if (normalizeSqlIdentifier(k) === key) return extraTables[k];
+                }
+            }
+            if (key === "active" || key === "current" || key === "dataset") return getActiveDataset();
+            if (key === "imported" && customImportedDataset) return customImportedDataset;
+            for (const k of Object.keys(datasets)) {
+                if (normalizeSqlIdentifier(k) === key) return datasets[k];
+            }
+            return null;
+        }
+
+        function splitSqlTopLevel(str, delimChar = ",") {
+            const parts = [];
+            let cur = "";
+            let depth = 0;
+            let inStr = null;
+            for (let i = 0; i < str.length; i++) {
+                const ch = str[i];
+                if (inStr) {
+                    cur += ch;
+                    if (ch === inStr && str[i + 1] === inStr) { cur += str[++i]; }
+                    else if (ch === inStr) inStr = null;
+                    continue;
+                }
+                if (ch === "'" || ch === '"') { inStr = ch; cur += ch; continue; }
+                if (ch === "(") { depth++; cur += ch; continue; }
+                if (ch === ")") { depth = Math.max(0, depth - 1); cur += ch; continue; }
+                if (depth === 0 && ch === delimChar) {
+                    parts.push(cur.trim());
+                    cur = "";
+                    continue;
+                }
+                cur += ch;
+            }
+            if (cur.trim()) parts.push(cur.trim());
+            return parts;
+        }
+
+        function lookupRowColValue(rowObj, colRef) {
+            if (!rowObj) return undefined;
+            const raw = String(colRef || "").trim().replace(/^["`\[]+|["`\]]+$/g, "");
+            if (Object.prototype.hasOwnProperty.call(rowObj, raw)) return rowObj[raw];
+            const low = raw.toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(rowObj, low)) return rowObj[low];
+            const stripped = low.includes(".") ? low.split(".").pop() : low;
+            if (Object.prototype.hasOwnProperty.call(rowObj, stripped)) return rowObj[stripped];
+            const slug = stripped.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+            for (const k of Object.keys(rowObj)) {
+                const kl = k.toLowerCase();
+                if (kl === low || kl === stripped || kl.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") === slug) {
+                    return rowObj[k];
+                }
+            }
+            return undefined;
+        }
+
+        function parseSqlLiteralOrCol(tokenStr, rowObj) {
+            const s = String(tokenStr || "").trim();
+            if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+                return s.slice(1, -1).replace(/''/g, "'");
+            }
+            if (/^-?\d+(?:\.\d+)?$/.test(s)) return Number(s);
+            if (/^true$/i.test(s)) return true;
+            if (/^false$/i.test(s)) return false;
+            if (/^null$/i.test(s)) return null;
+            return lookupRowColValue(rowObj, s);
+        }
+
+        function evaluateSqlPredicate(exprStr, rowObj) {
+            const s = String(exprStr || "").trim();
+            if (!s) return true;
+            // Strip outer balanced parentheses
+            if (s.startsWith("(") && s.endsWith(")")) {
+                let depth = 0, wrapsAll = true, inStr = null;
+                for (let i = 0; i < s.length; i++) {
+                    const ch = s[i];
+                    if (inStr) { if (ch === inStr) inStr = null; continue; }
+                    if (ch === "'" || ch === '"') { inStr = ch; continue; }
+                    if (ch === "(") depth++;
+                    else if (ch === ")") { depth--; if (depth === 0 && i < s.length - 1) { wrapsAll = false; break; } }
+                }
+                if (wrapsAll) return evaluateSqlPredicate(s.slice(1, -1), rowObj);
+            }
+
+            // Split on top-level OR, then AND
+            function splitByKeyword(text, kw) {
+                const res = [];
+                let depth = 0, inStr = null, start = 0;
+                const upper = text.toUpperCase();
+                for (let i = 0; i < text.length; i++) {
+                    const ch = text[i];
+                    if (inStr) { if (ch === inStr) inStr = null; continue; }
+                    if (ch === "'" || ch === '"') { inStr = ch; continue; }
+                    if (ch === "(") depth++;
+                    else if (ch === ")") depth = Math.max(0, depth - 1);
+                    if (depth === 0 && upper.startsWith(kw, i)) {
+                        const prevOk = i === 0 || /\s|\)/.test(text[i - 1]);
+                        const nextOk = i + kw.length >= text.length || /\s|\(/.test(text[i + kw.length]);
+                        if (prevOk && nextOk) {
+                            res.push(text.slice(start, i).trim());
+                            start = i + kw.length;
+                            i += kw.length - 1;
+                        }
+                    }
+                }
+                if (res.length > 0) {
+                    res.push(text.slice(start).trim());
+                    return res;
+                }
+                return null;
+            }
+
+            const orParts = splitByKeyword(s, "OR");
+            if (orParts) return orParts.some((p) => evaluateSqlPredicate(p, rowObj));
+            const andParts = splitByKeyword(s, "AND");
+            if (andParts) return andParts.every((p) => evaluateSqlPredicate(p, rowObj));
+            if (/^NOT\s+/i.test(s)) return !evaluateSqlPredicate(s.replace(/^NOT\s+/i, ""), rowObj);
+
+            const nullM = s.match(/^(.+?)\s+IS\s+(NOT\s+)?NULL$/i);
+            if (nullM) {
+                const v = parseSqlLiteralOrCol(nullM[1], rowObj);
+                const isN = (v === null || v === undefined || v === "");
+                return nullM[2] ? !isN : isN;
+            }
+            const inM = s.match(/^(.+?)\s+(NOT\s+)?IN\s*\(([\s\S]+)\)$/i);
+            if (inM) {
+                const lhs = parseSqlLiteralOrCol(inM[1], rowObj);
+                const listVals = splitSqlTopLevel(inM[3], ",").map((x) => parseSqlLiteralOrCol(x, rowObj));
+                const hit = listVals.some((v) => String(v) === String(lhs));
+                return inM[2] ? !hit : hit;
+            }
+            const likeM = s.match(/^(.+?)\s+(NOT\s+)?LIKE\s+(.+)$/i);
+            if (likeM) {
+                const lhs = String(parseSqlLiteralOrCol(likeM[1], rowObj) ?? "");
+                const pat = String(parseSqlLiteralOrCol(likeM[3], rowObj) ?? "");
+                const rx = new RegExp("^" + pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".") + "$", "i");
+                const hit = rx.test(lhs);
+                return likeM[2] ? !hit : hit;
+            }
+            const cmpM = s.match(/^(.+?)\s*(<=|>=|<>|!=|=|<|>)\s*(.+)$/);
+            if (cmpM) {
+                const lhs = parseSqlLiteralOrCol(cmpM[1], rowObj);
+                const op = cmpM[2];
+                const rhs = parseSqlLiteralOrCol(cmpM[3], rowObj);
+                const ln = toFiniteCellNumber(lhs);
+                const rn = toFiniteCellNumber(rhs);
+                const useNum = Number.isFinite(ln) && Number.isFinite(rn);
+                const a = useNum ? ln : String(lhs ?? "");
+                const b = useNum ? rn : String(rhs ?? "");
+                if (op === "=") return a === b;
+                if (op === "!=" || op === "<>") return a !== b;
+                if (op === "<") return a < b;
+                if (op === "<=") return a <= b;
+                if (op === ">") return a > b;
+                if (op === ">=") return a >= b;
+            }
+            return Boolean(parseSqlLiteralOrCol(s, rowObj));
+        }
+
+        function computeSqlAggregate(fnName, argExpr, groupRows) {
+            const fn = String(fnName || "").toUpperCase();
+            if (fn === "COUNT") {
+                if (argExpr.trim() === "*") return groupRows.length;
+                return groupRows.filter((r) => {
+                    const v = lookupRowColValue(r, argExpr);
+                    return v !== undefined && v !== null && v !== "";
+                }).length;
+            }
+            const nums = groupRows.map((r) => toFiniteCellNumber(lookupRowColValue(r, argExpr))).filter(Number.isFinite);
+            if (nums.length === 0) return 0;
+            if (fn === "SUM") return Number(nums.reduce((a, b) => a + b, 0).toFixed(6));
+            if (fn === "AVG" || fn === "MEAN") return Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(6));
+            if (fn === "MIN") return Math.min(...nums);
+            if (fn === "MAX") return Math.max(...nums);
+            return 0;
+        }
+
+        function executeWebOfflineSql(sqlText, extraTables) {
+            const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+            const raw = String(sqlText || "").trim().replace(/;+\s*$/, "");
+            if (!raw) return { ok: false, error: "Empty SQL query.", columns: [], rows: [], rowCount: 0, elapsedMs: 0 };
+            if (/^\s*(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE|TRUNCATE|REPLACE|ATTACH|PRAGMA)\b/i.test(raw)) {
+                return { ok: false, error: "Read-only SQL engine: only SELECT queries are permitted.", columns: [], rows: [], rowCount: 0, elapsedMs: 0 };
+            }
+
+            const qRx = /^SELECT\s+(DISTINCT\s+)?([\s\S]+?)\s+FROM\s+([A-Za-z0-9_"`\[\]]+)(?:\s+(?:AS\s+)?([A-Za-z0-9_]+))?(?:\s+(INNER|LEFT)?\s*JOIN\s+([A-Za-z0-9_"`\[\]]+)(?:\s+(?:AS\s+)?([A-Za-z0-9_]+))?\s+ON\s+([^\s]+)\s*=\s*([^\s]+))?(?:\s+WHERE\s+([\s\S]+?))?(?:\s+GROUP\s+BY\s+([\s\S]+?))?(?:\s+HAVING\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\s\S]+?))?(?:\s+LIMIT\s+(\d+)(?:\s+OFFSET\s+(\d+))?)?$/i;
+            const m = raw.match(qRx);
+            if (!m) {
+                return { ok: false, error: "Unsupported SQL syntax. Use SELECT ... FROM <table> [JOIN ... ON ...] [WHERE ...] [GROUP BY ...] [ORDER BY ...] [LIMIT n].", columns: [], rows: [], rowCount: 0, elapsedMs: 0 };
+            }
+
+            const isDistinct = Boolean(m[1]);
+            const selectClause = m[2].trim();
+            const leftTableName = m[3];
+            const leftAlias = m[4] || leftTableName;
+            const joinType = m[5] ? m[5].toUpperCase() : (m[6] ? "INNER" : null);
+            const rightTableName = m[6] || null;
+            const rightAlias = m[7] || rightTableName;
+            const joinOnLeft = m[8] || null;
+            const joinOnRight = m[9] || null;
+            const whereClause = m[10] ? m[10].trim() : null;
+            const groupByClause = m[11] ? m[11].trim() : null;
+            const havingClause = m[12] ? m[12].trim() : null;
+            const orderByClause = m[13] ? m[13].trim() : null;
+            const limitNum = m[14] !== undefined ? parseInt(m[14], 10) : null;
+            const offsetNum = m[15] !== undefined ? parseInt(m[15], 10) : 0;
+
+            const leftTbl = resolveWebSqlTable(leftTableName, extraTables);
+            if (!leftTbl || !Array.isArray(leftTbl.headers) || !Array.isArray(leftTbl.rows)) {
+                return { ok: false, error: `Unknown table '${leftTableName}'. Available: financials, lab, physics, active.`, columns: [], rows: [], rowCount: 0, elapsedMs: 0 };
+            }
+
+            const makeRowObj = (tbl, rowArr, alias) => {
+                const obj = {};
+                const aLow = normalizeSqlIdentifier(alias);
+                tbl.headers.forEach((h, i) => {
+                    const val = rowArr[i];
+                    obj[h] = val;
+                    obj[String(h).toLowerCase()] = val;
+                    obj[`${aLow}.${String(h).toLowerCase()}`] = val;
+                });
+                return obj;
+            };
+
+            let workingRows = leftTbl.rows.map((r) => makeRowObj(leftTbl, r, leftAlias));
+            let allHeaders = leftTbl.headers.slice();
+
+            if (rightTableName) {
+                const rightTbl = resolveWebSqlTable(rightTableName, extraTables);
+                if (!rightTbl || !Array.isArray(rightTbl.headers) || !Array.isArray(rightTbl.rows)) {
+                    return { ok: false, error: `Unknown JOIN table '${rightTableName}'.`, columns: [], rows: [], rowCount: 0, elapsedMs: 0 };
+                }
+                const joined = [];
+                const rightObjs = rightTbl.rows.map((r) => makeRowObj(rightTbl, r, rightAlias));
+                workingRows.forEach((lObj) => {
+                    let matched = false;
+                    const lv = lookupRowColValue(lObj, joinOnLeft);
+                    rightObjs.forEach((rObj) => {
+                        const rv = lookupRowColValue(rObj, joinOnRight);
+                        if (lv !== undefined && rv !== undefined && String(lv) === String(rv)) {
+                            matched = true;
+                            joined.push(Object.assign({}, lObj, rObj));
+                        }
+                    });
+                    if (!matched && joinType === "LEFT") {
+                        const nullRight = {};
+                        const raLow = normalizeSqlIdentifier(rightAlias);
+                        rightTbl.headers.forEach((h) => {
+                            if (!(h in lObj)) nullRight[h] = null;
+                            nullRight[`${raLow}.${String(h).toLowerCase()}`] = null;
+                        });
+                        joined.push(Object.assign({}, lObj, nullRight));
+                    }
+                });
+                workingRows = joined;
+                rightTbl.headers.forEach((h) => { if (!allHeaders.includes(h)) allHeaders.push(h); });
+            }
+
+            if (whereClause) {
+                workingRows = workingRows.filter((r) => evaluateSqlPredicate(whereClause, r));
+            }
+
+            const rawSelects = splitSqlTopLevel(selectClause, ",");
+            const aggPattern = /^(COUNT|SUM|AVG|MEAN|MIN|MAX)\s*\(\s*([^)]+)\s*\)$/i;
+            const selectSpecs = [];
+            rawSelects.forEach((item) => {
+                if (item === "*") {
+                    allHeaders.forEach((h) => selectSpecs.push({ expr: h, alias: h, agg: null }));
+                    return;
+                }
+                const asM = item.match(/^([\s\S]+?)\s+AS\s+([A-Za-z0-9_"`\[\]]+)$/i);
+                const expr = asM ? asM[1].trim() : item.trim();
+                const alias = asM ? asM[2].replace(/^["`\[]+|["`\]]+$/g, "") : expr.replace(/^[^.]+\./, "");
+                const am = expr.match(aggPattern);
+                selectSpecs.push({ expr, alias, agg: am ? { fn: am[1].toUpperCase(), arg: am[2].trim() } : null });
+            });
+
+            const hasAgg = selectSpecs.some((s) => s.agg !== null);
+            let outObjects = [];
+
+            if (groupByClause || hasAgg) {
+                const groupCols = groupByClause ? splitSqlTopLevel(groupByClause, ",") : [];
+                const groupMap = new Map();
+                if (groupCols.length === 0) {
+                    groupMap.set("__ALL__", workingRows);
+                } else {
+                    workingRows.forEach((r) => {
+                        const gKey = JSON.stringify(groupCols.map((c) => lookupRowColValue(r, c)));
+                        if (!groupMap.has(gKey)) groupMap.set(gKey, []);
+                        groupMap.get(gKey).push(r);
+                    });
+                }
+                groupMap.forEach((gRows) => {
+                    const outObj = {};
+                    const sample = gRows[0] || {};
+                    selectSpecs.forEach((sp) => {
+                        const val = sp.agg ? computeSqlAggregate(sp.agg.fn, sp.agg.arg, gRows) : lookupRowColValue(sample, sp.expr);
+                        outObj[sp.alias] = val;
+                        outObj[sp.alias.toLowerCase()] = val;
+                        outObj[sp.expr.toLowerCase()] = val;
+                    });
+                    if (!havingClause || evaluateSqlPredicate(havingClause, outObj)) {
+                        outObjects.push(outObj);
+                    }
+                });
+            } else {
+                outObjects = workingRows.map((r) => {
+                    const outObj = Object.assign({}, r);
+                    selectSpecs.forEach((sp) => {
+                        const val = lookupRowColValue(r, sp.expr);
+                        outObj[sp.alias] = val;
+                        outObj[sp.alias.toLowerCase()] = val;
+                    });
+                    return outObj;
+                });
+            }
+
+            if (orderByClause) {
+                const orderSpecs = splitSqlTopLevel(orderByClause, ",").map((part) => {
+                    const om = part.match(/^([\s\S]+?)(?:\s+(ASC|DESC))?$/i);
+                    return { col: om[1].trim(), desc: om[2] ? om[2].toUpperCase() === "DESC" : false };
+                });
+                outObjects.sort((a, b) => {
+                    for (let i = 0; i < orderSpecs.length; i++) {
+                        const sp = orderSpecs[i];
+                        const va = lookupRowColValue(a, sp.col);
+                        const vb = lookupRowColValue(b, sp.col);
+                        const na = toFiniteCellNumber(va), nb = toFiniteCellNumber(vb);
+                        let cmp = 0;
+                        if (Number.isFinite(na) && Number.isFinite(nb)) cmp = na - nb;
+                        else cmp = String(va ?? "").localeCompare(String(vb ?? ""));
+                        if (cmp !== 0) return sp.desc ? -cmp : cmp;
+                    }
+                    return 0;
+                });
+            }
+
+            const outCols = selectSpecs.map((s) => s.alias);
+            let outRows = outObjects.map((obj) => outCols.map((c) => (obj[c] !== undefined ? obj[c] : null)));
+
+            if (isDistinct) {
+                const seen = new Set();
+                outRows = outRows.filter((r) => {
+                    const k = JSON.stringify(r);
+                    if (seen.has(k)) return false;
+                    seen.add(k);
+                    return true;
+                });
+            }
+            if (offsetNum > 0) outRows = outRows.slice(offsetNum);
+            if (limitNum !== null && Number.isFinite(limitNum)) outRows = outRows.slice(0, limitNum);
+
+            const elapsedMs = Number(((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0).toFixed(2));
+            return { ok: true, columns: outCols, rows: outRows, rowCount: outRows.length, elapsedMs, error: null };
+        }
+
+        function runWebSqlQueryUi() {
+            const input = document.getElementById("web-sql-input");
+            const outEl = document.getElementById("web-sql-results");
+            const statusEl = document.getElementById("web-sql-status");
+            const sql = input ? input.value : "SELECT * FROM financials LIMIT 5";
+            const res = executeWebOfflineSql(sql);
+            lastWebSqlResult = res;
+            if (!res.ok) {
+                if (statusEl) { statusEl.textContent = `Error: ${res.error}`; statusEl.style.color = "#f43f5e"; }
+                if (outEl) outEl.innerHTML = `<div style="color:#f43f5e; font-size:0.78rem;">${escapeHtml(res.error)}</div>`;
+                return res;
+            }
+            if (statusEl) { statusEl.textContent = `${res.rowCount} row(s) · ${res.elapsedMs} ms`; statusEl.style.color = "var(--emerald)"; }
+            if (outEl) {
+                const ths = res.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
+                const trs = res.rows.map((r) => `<tr>${r.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`).join("");
+                outEl.innerHTML = `<table class="web-sql-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+            }
+            return res;
+        }
+
+        function resetWebSqlSample() {
+            const input = document.getElementById("web-sql-input");
+            if (input) {
+                input.value = "SELECT Department, Employees, Budget, Growth_Pct FROM financials WHERE Budget >= 450000 ORDER BY Budget DESC LIMIT 5";
+            }
+            return runWebSqlQueryUi();
+        }
+
+        function aggregateNumbers(vals, agg) {
+            const nums = vals.map(toFiniteCellNumber).filter(Number.isFinite);
+            const mode = String(agg || "sum").toLowerCase();
+            if (mode === "count") return vals.length;
+            if (nums.length === 0) return 0;
+            if (mode === "sum") return Number(nums.reduce((a, b) => a + b, 0).toFixed(4));
+            if (mode === "mean" || mode === "avg") return Number((nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4));
+            if (mode === "min") return Math.min(...nums);
+            if (mode === "max") return Math.max(...nums);
+            if (mode === "median") {
+                const s = nums.slice().sort((a, b) => a - b);
+                const mid = Math.floor(s.length / 2);
+                return s.length % 2 === 0 ? Number(((s[mid - 1] + s[mid]) / 2).toFixed(4)) : s[mid];
+            }
+            return Number(nums.reduce((a, b) => a + b, 0).toFixed(4));
+        }
+
+        function buildWebPivotTable(datasetOverride, rowCol, valCol, colCol = "", agg = "sum") {
+            const ds = datasetOverride || getActiveDataset();
+            if (!ds || !Array.isArray(ds.headers) || !Array.isArray(ds.rows)) {
+                return { headers: [], rows: [], totalsRow: [], agg, rowCol: "", valCol: "", colCol: "" };
+            }
+            const rIdx = ds.headers.indexOf(rowCol) >= 0 ? ds.headers.indexOf(rowCol) : 0;
+            const defaultValIdx = getNumericColumnIndex(ds);
+            const vIdx = ds.headers.indexOf(valCol) >= 0 ? ds.headers.indexOf(valCol) : defaultValIdx;
+            const cIdx = (colCol && ds.headers.indexOf(colCol) >= 0) ? ds.headers.indexOf(colCol) : -1;
+            const normAgg = String(agg || "sum").toLowerCase();
+
+            const rowKeys = [];
+            const colKeys = [];
+            const buckets = new Map();
+
+            ds.rows.forEach((r) => {
+                const rk = String(r[rIdx] ?? "(blank)");
+                const ck = cIdx >= 0 ? String(r[cIdx] ?? "(blank)") : `${normAgg.toUpperCase()}(${ds.headers[vIdx]})`;
+                if (!rowKeys.includes(rk)) rowKeys.push(rk);
+                if (!colKeys.includes(ck)) colKeys.push(ck);
+                const bKey = `${rk}\u0000${ck}`;
+                if (!buckets.has(bKey)) buckets.set(bKey, []);
+                buckets.get(bKey).push(r[vIdx]);
+            });
+
+            const headers = [ds.headers[rIdx], ...colKeys];
+            if (cIdx >= 0) headers.push("Row_Total");
+
+            const rows = rowKeys.map((rk) => {
+                const vals = colKeys.map((ck) => {
+                    const arr = buckets.get(`${rk}\u0000${ck}`) || [];
+                    return arr.length ? aggregateNumbers(arr, normAgg) : 0;
+                });
+                const rowOut = [rk, ...vals];
+                if (cIdx >= 0) rowOut.push(Number(vals.reduce((a, b) => a + (Number(b) || 0), 0).toFixed(4)));
+                return rowOut;
+            });
+
+            const totalsRow = ["Grand Total"];
+            for (let ci = 1; ci < headers.length; ci++) {
+                const colVals = rows.map((r) => Number(r[ci]) || 0);
+                totalsRow.push(Number(colVals.reduce((a, b) => a + b, 0).toFixed(4)));
+            }
+
+            return { headers, rows, totalsRow, agg: normAgg, rowCol: ds.headers[rIdx], valCol: ds.headers[vIdx], colCol: cIdx >= 0 ? ds.headers[cIdx] : "" };
+        }
+
+        function refreshWebPivotSelectors() {
+            const ds = getActiveDataset();
+            if (!ds || !Array.isArray(ds.headers)) return;
+            const rowSel = document.getElementById("web-pivot-row-col");
+            const colSel = document.getElementById("web-pivot-col-col");
+            const valSel = document.getElementById("web-pivot-val-col");
+            if (rowSel) {
+                rowSel.innerHTML = ds.headers.map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join("");
+                rowSel.value = ds.headers[0] || "";
+            }
+            if (colSel) {
+                colSel.innerHTML = `<option value="">(None)</option>` + ds.headers.map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join("");
+                colSel.value = "";
+            }
+            if (valSel) {
+                valSel.innerHTML = ds.headers.map((h) => `<option value="${escapeHtml(h)}">${escapeHtml(h)}</option>`).join("");
+                valSel.value = ds.headers[getNumericColumnIndex(ds)] || ds.headers[0] || "";
+            }
+        }
+
+        function renderWebPivotTable() {
+            const rowSel = document.getElementById("web-pivot-row-col");
+            const colSel = document.getElementById("web-pivot-col-col");
+            const valSel = document.getElementById("web-pivot-val-col");
+            const aggSel = document.getElementById("web-pivot-agg-select");
+            const outEl = document.getElementById("web-pivot-output");
+            const ds = getActiveDataset();
+            const rCol = (rowSel && rowSel.value) || ds.headers[0];
+            const cCol = (colSel && colSel.value) || "";
+            const vCol = (valSel && valSel.value) || ds.headers[getNumericColumnIndex(ds)];
+            const agg = (aggSel && aggSel.value) || "sum";
+            const piv = buildWebPivotTable(ds, rCol, vCol, cCol, agg);
+            lastWebPivotResult = piv;
+            if (outEl) {
+                const ths = piv.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
+                const trs = piv.rows.map((r) => `<tr>${r.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`).join("");
+                const tot = `<tr style="font-weight:700; background:var(--bg-surface-alt);">${piv.totalsRow.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`;
+                outEl.innerHTML = `<table class="web-sql-table"><thead><tr>${ths}</tr></thead><tbody>${trs}${tot}</tbody></table>`;
+            }
+            return piv;
+        }
+
+        function xlsxColLetter(colIdx) {
+            let n = colIdx + 1;
+            let out = "";
+            while (n > 0) {
+                const rem = (n - 1) % 26;
+                out = String.fromCharCode(65 + rem) + out;
+                n = Math.floor((n - 1) / 26);
+            }
+            return out;
+        }
+
+        function buildWebXlsxBytes(customSheets) {
+            let sheetDefs = customSheets;
+            if (!Array.isArray(sheetDefs) || sheetDefs.length === 0) {
+                const ds = getActiveDataset();
+                const dataRows = ds.rows.map((r) => r.slice());
+                const totalRowIdx = dataRows.length;
+                const meanRowIdx = dataRows.length + 1;
+                const totalRow = ["Total"];
+                const meanRow = ["Mean"];
+                const formulas = {};
+                for (let c = 1; c < ds.headers.length; c++) {
+                    const colNums = ds.rows.map((r) => toFiniteCellNumber(r[c])).filter(Number.isFinite);
+                    const colLet = xlsxColLetter(c);
+                    if (colNums.length > 0) {
+                        const s = Number(colNums.reduce((a, b) => a + b, 0).toFixed(4));
+                        const m = Number((s / colNums.length).toFixed(4));
+                        totalRow.push(s);
+                        meanRow.push(m);
+                        formulas[`${totalRowIdx}:${c}`] = `SUM(${colLet}2:${colLet}${totalRowIdx + 1})`;
+                        formulas[`${meanRowIdx}:${c}`] = `AVERAGE(${colLet}2:${colLet}${totalRowIdx + 1})`;
+                    } else {
+                        totalRow.push("");
+                        meanRow.push("");
+                    }
+                }
+                dataRows.push(totalRow, meanRow);
+
+                const piv = lastWebPivotResult || buildWebPivotTable(ds, ds.headers[0], ds.headers[getNumericColumnIndex(ds)], "", "sum");
+                const pivRows = piv.rows.map((r) => r.slice());
+                const pivTotIdx = pivRows.length;
+                const pivFormulas = {};
+                if (piv.totalsRow && piv.totalsRow.length > 0) {
+                    pivRows.push(piv.totalsRow.slice());
+                    for (let c = 1; c < piv.headers.length; c++) {
+                        const colLet = xlsxColLetter(c);
+                        pivFormulas[`${pivTotIdx}:${c}`] = `SUM(${colLet}2:${colLet}${pivTotIdx + 1})`;
+                    }
+                }
+
+                sheetDefs = [
+                    { name: "Data_Sheet", columns: ds.headers.slice(), rows: dataRows, formulas },
+                    { name: "Pivot_Summary", columns: piv.headers.slice(), rows: pivRows, formulas: pivFormulas }
+                ];
+                if (lastWebSqlResult && lastWebSqlResult.ok && lastWebSqlResult.columns.length > 0) {
+                    sheetDefs.push({ name: "SQL_Result", columns: lastWebSqlResult.columns.slice(), rows: lastWebSqlResult.rows.map((r) => r.slice()), formulas: {} });
+                }
+            }
+
+            const sharedStrings = [];
+            const sstIndex = new Map();
+            const internSharedString = (s) => {
+                const str = String(s == null ? "" : s);
+                if (sstIndex.has(str)) return sstIndex.get(str);
+                const idx = sharedStrings.length;
+                sharedStrings.push(str);
+                sstIndex.set(str, idx);
+                return idx;
+            };
+
+            const sheetEntries = [];
+            const workbookSheetsXml = [];
+            const workbookRelsXml = [
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+                `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`
+            ];
+            const ctOverrides = [
+                `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`,
+                `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`,
+                `<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>`
+            ];
+
+            sheetDefs.forEach((sh, sIdx) => {
+                const n = sIdx + 1;
+                const rId = `rId${sIdx + 3}`;
+                const cleanName = String(sh.name || `Sheet${n}`).replace(/[\\/?*\[\]:]/g, "_").slice(0, 31) || `Sheet${n}`;
+                workbookSheetsXml.push(`<sheet name="${escapeXml(cleanName)}" sheetId="${n}" r:id="${rId}"/>`);
+                workbookRelsXml.push(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/>`);
+                ctOverrides.push(`<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`);
+
+                const cols = Array.isArray(sh.columns) ? sh.columns : [];
+                const rows = Array.isArray(sh.rows) ? sh.rows : [];
+                const formulas = (sh.formulas && typeof sh.formulas === "object") ? sh.formulas : {};
+
+                const colsXml = cols.length
+                    ? `<cols>${cols.map((h, ci) => `<col min="${ci + 1}" max="${ci + 1}" width="${Math.max(12, Math.min(36, String(h).length + 6))}" customWidth="1"/>`).join("")}</cols>`
+                    : "";
+
+                const rowXmlParts = [];
+                // Row 1: Styled Header Row
+                if (cols.length > 0) {
+                    const hdrCells = cols.map((h, ci) => {
+                        const ref = `${xlsxColLetter(ci)}1`;
+                        const si = internSharedString(h);
+                        return `<c r="${ref}" t="s" s="1"><v>${si}</v></c>`;
+                    }).join("");
+                    rowXmlParts.push(`<row r="1">${hdrCells}</row>`);
+                }
+
+                // Data + Formula Rows
+                rows.forEach((rArr, rIdx) => {
+                    const excelRow = rIdx + 2;
+                    const cellXml = (Array.isArray(rArr) ? rArr : []).map((val, ci) => {
+                        const ref = `${xlsxColLetter(ci)}${excelRow}`;
+                        const fRaw = formulas[`${rIdx}:${ci}`];
+                        if (fRaw) {
+                            const fClean = String(fRaw).replace(/^=/, "");
+                            const cached = toFiniteCellNumber(val);
+                            const vTag = Number.isFinite(cached) ? `<v>${cached}</v>` : `<v>0</v>`;
+                            return `<c r="${ref}" s="2"><f>${escapeXml(fClean)}</f>${vTag}</c>`;
+                        }
+                        if (typeof val === "number" && Number.isFinite(val)) {
+                            return `<c r="${ref}"><v>${val}</v></c>`;
+                        }
+                        if (val === null || val === undefined || val === "") {
+                            return "";
+                        }
+                        const si = internSharedString(val);
+                        return `<c r="${ref}" t="s"><v>${si}</v></c>`;
+                    }).filter(Boolean).join("");
+                    rowXmlParts.push(`<row r="${excelRow}">${cellXml}</row>`);
+                });
+
+                const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+                    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+                    `${colsXml}<sheetData>${rowXmlParts.join("")}</sheetData></worksheet>`;
+                sheetEntries.push({ name: `xl/worksheets/sheet${n}.xml`, data: sheetXml });
+            });
+
+            const sstXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">` +
+                `${sharedStrings.map((s) => `<si><t xml:space="preserve">${escapeXml(s)}</t></si>`).join("")}</sst>`;
+            const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+                `<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
+                `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill></fills>` +
+                `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
+                `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+                `<cellXfs count="3">` +
+                `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
+                `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
+                `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>` +
+                `</cellXfs></styleSheet>`;
+            const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+                `<sheets>${workbookSheetsXml.join("")}</sheets></workbook>`;
+            const wbRelsStr = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRelsXml.join("")}</Relationships>`;
+            const ctXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+                `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+                `<Default Extension="xml" ContentType="application/xml"/>` +
+                `${ctOverrides.join("")}</Types>`;
+            const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+                `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+                `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+                `</Relationships>`;
+
+            return buildStoreZipUint8Array([
+                { name: "[Content_Types].xml", data: ctXml },
+                { name: "_rels/.rels", data: rootRels },
+                { name: "xl/workbook.xml", data: workbookXml },
+                { name: "xl/_rels/workbook.xml.rels", data: wbRelsStr },
+                { name: "xl/styles.xml", data: stylesXml },
+                { name: "xl/sharedStrings.xml", data: sstXml },
+                ...sheetEntries
+            ]);
+        }
+
+        async function exportWebWorkbookXlsx() {
+            const bytes = buildWebXlsxBytes();
+            const spec = {
+                handleKey: "datastudio_xlsx",
+                content: bytes,
+                suggestedName: "multi-writer-workbook.xlsx",
+                mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                pickerMime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                description: "Excel Workbook (.xlsx)",
+                extensions: [".xlsx"]
+            };
+            const ok = await writeTextToDisk(spec, (name) => `● Exported Excel Workbook (${name})`);
+            if (ok) {
+                showStudioToast("OOXML .xlsx Exported", `Generated multi-sheet Excel workbook (${bytes.length.toLocaleString()} bytes) with live <f> formulas and frozen headers.`);
+            }
+            return ok;
+        }
+
+        // =====================================================================
+        // Wave F: Offline Notebook Studio (Sandboxed Zero-Eval Runtime + .ipynb)
+        // =====================================================================
+        let webNotebookEnv = {};
+        let webNotebookExecCounter = 0;
+        let webNotebookCells = [
+            {
+                id: "nb-cell-1",
+                cell_type: "markdown",
+                language: "markdown",
+                source: "## Offline Reproducible Notebook\nRun sandboxed JavaScript/Statistics and SQL cells with zero external servers, then export standard `.ipynb` v4.5 JSON.",
+                outputs: [],
+                execution_count: null
+            },
+            {
+                id: "nb-cell-2",
+                cell_type: "code",
+                language: "javascript",
+                source: "let scores = [0.89, 0.92, 0.95, 0.96, 0.94]\nlet mu = round(mean(scores), 4)\nlet sd = round(std(scores), 4)\nprint(\"Mean F1 =\", mu, \"SD =\", sd)\nmu",
+                outputs: [],
+                execution_count: null
+            },
+            {
+                id: "nb-cell-3",
+                cell_type: "code",
+                language: "sql",
+                source: "SELECT Department, Budget, Growth_Pct FROM financials WHERE Growth_Pct >= 15 ORDER BY Budget DESC",
+                outputs: [],
+                execution_count: null
+            }
+        ];
+
+        const SAFE_NB_FORBIDDEN = new Set(["__proto__", "prototype", "constructor", "window", "document", "globalThis", "Function"]);
+
+        function tokenizeSafeNotebookExpr(src) {
+            const tokens = [];
+            let i = 0;
+            while (i < src.length) {
+                const ch = src[i];
+                if (/\s/.test(ch)) { i++; continue; }
+                const two = src.slice(i, i + 2);
+                if (["**", "<=", ">=", "==", "!=", "&&", "||"].includes(two)) {
+                    tokens.push({ type: "OP", value: two });
+                    i += 2;
+                    continue;
+                }
+                if ("+-*/%<>!?:(),[].".includes(ch)) {
+                    tokens.push({ type: "OP", value: ch });
+                    i++;
+                    continue;
+                }
+                if (ch === '"' || ch === "'") {
+                    const q = ch;
+                    let s = "";
+                    i++;
+                    while (i < src.length && src[i] !== q) {
+                        if (src[i] === "\\" && i + 1 < src.length) {
+                            const nxt = src[++i];
+                            s += nxt === "n" ? "\n" : (nxt === "t" ? "\t" : nxt);
+                        } else {
+                            s += src[i];
+                        }
+                        i++;
+                    }
+                    if (src[i] !== q) throw new Error("Unterminated string literal");
+                    i++;
+                    tokens.push({ type: "STR", value: s });
+                    continue;
+                }
+                const numM = /^(?:\d+(?:\.\d+)?|\.\d+)/.exec(src.slice(i));
+                if (numM) {
+                    tokens.push({ type: "NUM", value: Number(numM[0]) });
+                    i += numM[0].length;
+                    continue;
+                }
+                const idM = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i));
+                if (idM) {
+                    const w = idM[0];
+                    if (w === "true" || w === "false") tokens.push({ type: "BOOL", value: w === "true" });
+                    else if (w === "null") tokens.push({ type: "NULL", value: null });
+                    else tokens.push({ type: "ID", value: w });
+                    i += w.length;
+                    continue;
+                }
+                throw new Error(`Unexpected token '${ch}'`);
+            }
+            return tokens;
+        }
+
+        function runSafeNotebookStatements(code, env) {
+            const stdoutLines = [];
+            const numArray = (args) => {
+                const out = [];
+                args.forEach((a) => {
+                    if (Array.isArray(a)) a.forEach((v) => { const n = Number(v); if (Number.isFinite(n)) out.push(n); });
+                    else { const n = Number(a); if (Number.isFinite(n)) out.push(n); }
+                });
+                return out;
+            };
+            const builtins = {
+                print: (...args) => { stdoutLines.push(args.map((a) => (typeof a === "object" && a !== null ? JSON.stringify(a) : String(a))).join(" ")); return null; },
+                sum: (...args) => numArray(args).reduce((a, b) => a + b, 0),
+                mean: (...args) => { const a = numArray(args); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; },
+                avg: (...args) => { const a = numArray(args); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0; },
+                median: (...args) => {
+                    const a = numArray(args).sort((x, y) => x - y);
+                    if (!a.length) return 0;
+                    const m = Math.floor(a.length / 2);
+                    return a.length % 2 === 0 ? (a[m - 1] + a[m]) / 2 : a[m];
+                },
+                variance: (...args) => {
+                    const a = numArray(args);
+                    if (a.length < 2) return 0;
+                    const mu = a.reduce((x, y) => x + y, 0) / a.length;
+                    return a.reduce((acc, x) => acc + Math.pow(x - mu, 2), 0) / (a.length - 1);
+                },
+                std: (...args) => Math.sqrt(builtins.variance(...args)),
+                min: (...args) => { const a = numArray(args); return a.length ? Math.min(...a) : 0; },
+                max: (...args) => { const a = numArray(args); return a.length ? Math.max(...a) : 0; },
+                count: (a) => Array.isArray(a) ? a.length : (a == null ? 0 : 1),
+                len: (a) => (Array.isArray(a) || typeof a === "string") ? a.length : 0,
+                range: (start, stop, step = 1) => {
+                    let s = 0, e = Number(start) || 0, st = Number(step) || 1;
+                    if (stop !== undefined) { s = Number(start) || 0; e = Number(stop) || 0; }
+                    if (st === 0) throw new Error("range() step cannot be 0");
+                    const res = [];
+                    for (let v = s; (st > 0 ? v < e : v > e) && res.length < 2000; v += st) res.push(v);
+                    return res;
+                },
+                sqrt: (x) => Math.sqrt(Number(x)),
+                abs: (x) => Math.abs(Number(x)),
+                round: (x, d = 0) => { const f = Math.pow(10, Number(d) || 0); return Math.round(Number(x) * f) / f; },
+                log: (x) => Math.log(Number(x)),
+                log10: (x) => Math.log10(Number(x)),
+                pow: (a, b) => Math.pow(Number(a), Number(b)),
+                corr: (xs, ys) => {
+                    const a = numArray([xs]), b = numArray([ys]);
+                    const n = Math.min(a.length, b.length);
+                    if (n < 2) return 0;
+                    const ma = a.slice(0, n).reduce((p, q) => p + q, 0) / n;
+                    const mb = b.slice(0, n).reduce((p, q) => p + q, 0) / n;
+                    let num = 0, da = 0, db = 0;
+                    for (let i = 0; i < n; i++) {
+                        num += (a[i] - ma) * (b[i] - mb);
+                        da += Math.pow(a[i] - ma, 2);
+                        db += Math.pow(b[i] - mb, 2);
+                    }
+                    return (da > 0 && db > 0) ? Number((num / Math.sqrt(da * db)).toFixed(6)) : 0;
+                },
+                ols: (xs, ys) => {
+                    const a = numArray([xs]), b = numArray([ys]);
+                    const n = Math.min(a.length, b.length);
+                    if (n < 2) return { slope: 0, intercept: 0, r2: 0 };
+                    const ma = a.slice(0, n).reduce((p, q) => p + q, 0) / n;
+                    const mb = b.slice(0, n).reduce((p, q) => p + q, 0) / n;
+                    let num = 0, den = 0;
+                    for (let i = 0; i < n; i++) { num += (a[i] - ma) * (b[i] - mb); den += Math.pow(a[i] - ma, 2); }
+                    const slope = den > 0 ? num / den : 0;
+                    const intercept = mb - slope * ma;
+                    const r = builtins.corr(a.slice(0, n), b.slice(0, n));
+                    return { slope: Number(slope.toFixed(6)), intercept: Number(intercept.toFixed(6)), r2: Number((r * r).toFixed(6)) };
+                },
+                zscore: (xs) => {
+                    const a = numArray([xs]);
+                    const mu = builtins.mean(a);
+                    const sd = builtins.std(a) || 1;
+                    return a.map((v) => Number(((v - mu) / sd).toFixed(4)));
+                },
+                dataset: (tblName, colName) => {
+                    const tbl = resolveWebSqlTable(tblName || "active");
+                    if (!tbl) throw new Error(`Unknown dataset '${tblName}'`);
+                    if (!colName) return tbl.rows.length;
+                    const idx = tbl.headers.findIndex((h) => h.toLowerCase() === String(colName).toLowerCase());
+                    if (idx < 0) throw new Error(`Unknown column '${colName}'`);
+                    return tbl.rows.map((r) => r[idx]);
+                },
+                sql: (query) => {
+                    const r = executeWebOfflineSql(String(query || ""));
+                    if (!r.ok) throw new Error(r.error);
+                    return r.rows;
+                }
+            };
+
+            const safeMath = { PI: Math.PI, E: Math.E, sqrt: Math.sqrt, abs: Math.abs, round: Math.round, floor: Math.floor, ceil: Math.ceil, log: Math.log, log10: Math.log10, exp: Math.exp, pow: Math.pow, min: Math.min, max: Math.max };
+            const safeConsole = { log: builtins.print };
+
+            function evaluateTokens(tokens) {
+                let pos = 0;
+                const peek = () => tokens[pos] || null;
+                const next = () => tokens[pos++] || null;
+
+                function parseTernary() {
+                    const cond = parseOr();
+                    if (peek() && peek().type === "OP" && peek().value === "?") {
+                        next();
+                        const tVal = parseTernary();
+                        if (!peek() || peek().value !== ":") throw new Error("Expected ':' in ternary");
+                        next();
+                        const fVal = parseTernary();
+                        return cond ? tVal : fVal;
+                    }
+                    return cond;
+                }
+                function parseOr() {
+                    let left = parseAnd();
+                    while (peek() && peek().type === "OP" && peek().value === "||") { next(); const r = parseAnd(); left = left || r; }
+                    return left;
+                }
+                function parseAnd() {
+                    let left = parseEq();
+                    while (peek() && peek().type === "OP" && peek().value === "&&") { next(); const r = parseEq(); left = left && r; }
+                    return left;
+                }
+                function parseEq() {
+                    let left = parseRel();
+                    while (peek() && peek().type === "OP" && (peek().value === "==" || peek().value === "!=")) {
+                        const op = next().value;
+                        const r = parseRel();
+                        left = op === "==" ? left === r : left !== r;
+                    }
+                    return left;
+                }
+                function parseRel() {
+                    let left = parseAdd();
+                    while (peek() && peek().type === "OP" && ["<", "<=", ">", ">="].includes(peek().value)) {
+                        const op = next().value;
+                        const r = parseAdd();
+                        if (op === "<") left = left < r;
+                        else if (op === "<=") left = left <= r;
+                        else if (op === ">") left = left > r;
+                        else left = left >= r;
+                    }
+                    return left;
+                }
+                function parseAdd() {
+                    let left = parseMul();
+                    while (peek() && peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
+                        const op = next().value;
+                        const r = parseMul();
+                        left = op === "+" ? left + r : left - r;
+                    }
+                    return left;
+                }
+                function parseMul() {
+                    let left = parsePow();
+                    while (peek() && peek().type === "OP" && (peek().value === "*" || peek().value === "/" || peek().value === "%")) {
+                        const op = next().value;
+                        const r = parsePow();
+                        if (op === "/") { if (r === 0) throw new Error("Division by zero"); left = left / r; }
+                        else if (op === "%") left = left % r;
+                        else left = left * r;
+                    }
+                    return left;
+                }
+                function parsePow() {
+                    let base = parseUnary();
+                    if (peek() && peek().type === "OP" && peek().value === "**") { next(); return Math.pow(base, parsePow()); }
+                    return base;
+                }
+                function parseUnary() {
+                    if (peek() && peek().type === "OP" && (peek().value === "-" || peek().value === "+" || peek().value === "!")) {
+                        const op = next().value;
+                        const v = parseUnary();
+                        return op === "-" ? -v : (op === "!" ? !v : +v);
+                    }
+                    return parsePostfix();
+                }
+                function parsePostfix() {
+                    let val = parsePrimary();
+                    while (peek() && peek().type === "OP" && (peek().value === "(" || peek().value === "[" || peek().value === ".")) {
+                        const op = next().value;
+                        if (op === "(") {
+                            const args = [];
+                            if (!(peek() && peek().type === "OP" && peek().value === ")")) {
+                                args.push(parseTernary());
+                                while (peek() && peek().type === "OP" && peek().value === ",") {
+                                    next();
+                                    args.push(parseTernary());
+                                }
+                            }
+                            if (!peek() || peek().value !== ")") throw new Error("Expected ')'");
+                            next();
+                            if (typeof val !== "function") throw new Error("Target is not callable");
+                            val = val(...args);
+                        } else if (op === "[") {
+                            const idx = parseTernary();
+                            if (!peek() || peek().value !== "]") throw new Error("Expected ']'");
+                            next();
+                            if (val == null || SAFE_NB_FORBIDDEN.has(String(idx))) throw new Error("Blocked index access");
+                            val = val[idx];
+                        } else if (op === ".") {
+                            const propTok = next();
+                            if (!propTok || propTok.type !== "ID") throw new Error("Expected property name");
+                            if (SAFE_NB_FORBIDDEN.has(propTok.value)) throw new Error(`Blocked property '${propTok.value}'`);
+                            if (val === safeMath || val === safeConsole || (val && typeof val === "object" && Object.prototype.hasOwnProperty.call(val, propTok.value))) {
+                                val = val[propTok.value];
+                            } else if ((Array.isArray(val) || typeof val === "string") && propTok.value === "length") {
+                                val = val.length;
+                            } else {
+                                throw new Error(`Disallowed property '${propTok.value}'`);
+                            }
+                        }
+                    }
+                    return val;
+                }
+                function parsePrimary() {
+                    const tok = peek();
+                    if (!tok) throw new Error("Unexpected end of expression");
+                    if (tok.type === "NUM" || tok.type === "STR" || tok.type === "BOOL" || tok.type === "NULL") {
+                        next();
+                        return tok.value;
+                    }
+                    if (tok.type === "OP" && tok.value === "(") {
+                        next();
+                        const inner = parseTernary();
+                        if (!peek() || peek().value !== ")") throw new Error("Missing closing ')'");
+                        next();
+                        return inner;
+                    }
+                    if (tok.type === "OP" && tok.value === "[") {
+                        next();
+                        const arr = [];
+                        if (!(peek() && peek().type === "OP" && peek().value === "]")) {
+                            arr.push(parseTernary());
+                            while (peek() && peek().type === "OP" && peek().value === ",") {
+                                next();
+                                arr.push(parseTernary());
+                            }
+                        }
+                        if (!peek() || peek().value !== "]") throw new Error("Missing closing ']'");
+                        next();
+                        return arr;
+                    }
+                    if (tok.type === "ID") {
+                        next();
+                        if (SAFE_NB_FORBIDDEN.has(tok.value)) throw new Error(`Identifier '${tok.value}' is restricted in sandbox`);
+                        if (tok.value === "Math") return safeMath;
+                        if (tok.value === "console") return safeConsole;
+                        if (Object.prototype.hasOwnProperty.call(env, tok.value)) return env[tok.value];
+                        if (Object.prototype.hasOwnProperty.call(builtins, tok.value)) return builtins[tok.value];
+                        throw new Error(`Undefined variable '${tok.value}'`);
+                    }
+                    throw new Error(`Unexpected token '${tok.value}'`);
+                }
+
+                const res = parseTernary();
+                if (pos < tokens.length) throw new Error(`Unexpected trailing token '${tokens[pos].value}'`);
+                return res;
+            }
+
+            try {
+                const lines = String(code || "").replace(/\r\n/g, "\n").split("\n");
+                let lastVal = undefined;
+                for (let i = 0; i < lines.length; i++) {
+                    const rawLine = lines[i].replace(/\/\/.*$/, "").trim();
+                    if (!rawLine || rawLine.startsWith("#")) continue;
+                    const stmt = rawLine.replace(/;+\s*$/, "");
+                    if (!stmt) continue;
+                    const assignM = stmt.match(/^(?:(?:let|const|var)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^=][\s\S]*)$/);
+                    if (assignM) {
+                        const varName = assignM[1];
+                        if (SAFE_NB_FORBIDDEN.has(varName)) throw new Error(`Cannot assign restricted name '${varName}'`);
+                        const toks = tokenizeSafeNotebookExpr(assignM[2]);
+                        const val = evaluateTokens(toks);
+                        env[varName] = val;
+                        lastVal = val;
+                    } else {
+                        const toks = tokenizeSafeNotebookExpr(stmt);
+                        lastVal = evaluateTokens(toks);
+                    }
+                }
+                return { ok: true, stdout: stdoutLines.join("\n"), result: lastVal, error: null };
+            } catch (err) {
+                return { ok: false, stdout: stdoutLines.join("\n"), result: undefined, error: err && err.message ? err.message : String(err) };
+            }
+        }
+
+        function executeWebNotebookCell(index) {
+            const cell = webNotebookCells[index];
+            if (!cell) return null;
+            if (cell.cell_type === "markdown") {
+                cell.outputs = [];
+                renderWebNotebookStudio();
+                return { ok: true, cell_type: "markdown" };
+            }
+            webNotebookExecCounter += 1;
+            cell.execution_count = webNotebookExecCounter;
+            cell.outputs = [];
+            const src = String(cell.source || "").trim();
+            const isSql = cell.language === "sql" || /^%%sql\b/i.test(src);
+
+            if (isSql) {
+                const query = src.replace(/^%%sql[^\n]*\n?/i, "").trim();
+                const res = executeWebOfflineSql(query);
+                if (!res.ok) {
+                    cell.outputs.push({ output_type: "error", ename: "SQLError", evalue: res.error, traceback: [res.error] });
+                } else {
+                    const ths = res.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
+                    const trs = res.rows.map((r) => `<tr>${r.map((v) => `<td>${escapeHtml(v)}</td>`).join("")}</tr>`).join("");
+                    const htmlTbl = `<table class="web-sql-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+                    webNotebookEnv._last_sql_rows = res.rows;
+                    cell.outputs.push({
+                        output_type: "display_data",
+                        data: {
+                            "text/html": [htmlTbl],
+                            "text/plain": [`SQL Result: ${res.rowCount} row(s), ${res.columns.length} col(s)`]
+                        },
+                        metadata: {}
+                    });
+                }
+                renderWebNotebookStudio();
+                return res;
+            }
+
+            const execRes = runSafeNotebookStatements(src, webNotebookEnv);
+            if (execRes.stdout) {
+                cell.outputs.push({ output_type: "stream", name: "stdout", text: execRes.stdout.split("\n").map((l) => l + "\n") });
+            }
+            if (!execRes.ok) {
+                cell.outputs.push({ output_type: "error", ename: "SandboxError", evalue: execRes.error, traceback: [execRes.error] });
+            } else if (execRes.result !== undefined && execRes.result !== null) {
+                const formatted = typeof execRes.result === "object" ? JSON.stringify(execRes.result) : String(execRes.result);
+                cell.outputs.push({
+                    output_type: "execute_result",
+                    execution_count: cell.execution_count,
+                    data: { "text/plain": [formatted] },
+                    metadata: {}
+                });
+            }
+            renderWebNotebookStudio();
+            return execRes;
+        }
+
+        function runAllWebNotebookCells() {
+            const results = [];
+            for (let i = 0; i < webNotebookCells.length; i++) {
+                results.push(executeWebNotebookCell(i));
+            }
+            const st = document.getElementById("web-notebook-status");
+            if (st) st.textContent = `Executed ${webNotebookCells.length} cell(s) · ${Object.keys(webNotebookEnv).length} var(s)`;
+            return results;
+        }
+
+        function resetWebNotebookKernel() {
+            webNotebookEnv = {};
+            webNotebookExecCounter = 0;
+            webNotebookCells.forEach((c) => { c.execution_count = null; c.outputs = []; });
+            renderWebNotebookStudio();
+            const st = document.getElementById("web-notebook-status");
+            if (st) st.textContent = "Kernel Reset · Environment Empty";
+        }
+
+        function addWebNotebookCell(cellType = "code", language = "javascript", source = "") {
+            webNotebookCells.push({
+                id: `nb-cell-${Date.now()}-${webNotebookCells.length + 1}`,
+                cell_type: cellType === "markdown" ? "markdown" : "code",
+                language: cellType === "markdown" ? "markdown" : (language || "javascript"),
+                source: String(source || ""),
+                outputs: [],
+                execution_count: null
+            });
+            renderWebNotebookStudio();
+            return webNotebookCells.length;
+        }
+
+        function updateWebNotebookCellSource(idx, val) {
+            if (webNotebookCells[idx]) webNotebookCells[idx].source = String(val || "");
+        }
+
+        function updateWebNotebookCellLang(idx, lang) {
+            if (!webNotebookCells[idx]) return;
+            webNotebookCells[idx].language = lang;
+            webNotebookCells[idx].cell_type = lang === "markdown" ? "markdown" : "code";
+            renderWebNotebookStudio();
+        }
+
+        function moveWebNotebookCell(idx, delta) {
+            const target = idx + delta;
+            if (target < 0 || target >= webNotebookCells.length) return;
+            const tmp = webNotebookCells[idx];
+            webNotebookCells[idx] = webNotebookCells[target];
+            webNotebookCells[target] = tmp;
+            renderWebNotebookStudio();
+        }
+
+        function deleteWebNotebookCell(idx) {
+            if (webNotebookCells.length <= 1) return;
+            webNotebookCells.splice(idx, 1);
+            renderWebNotebookStudio();
+        }
+
+        function renderWebNotebookStudio() {
+            const container = document.getElementById("web-notebook-cells");
+            if (container) {
+                container.innerHTML = webNotebookCells.map((cell, idx) => {
+                    const badge = cell.cell_type === "markdown" ? "MD" : `[${cell.execution_count != null ? cell.execution_count : " "}]`;
+                    let outHtml = "";
+                    if (cell.cell_type === "markdown") {
+                        outHtml = `<div class="web-nb-out">${renderMarkdownPreviewHtml(cell.source || "")}</div>`;
+                    } else if (Array.isArray(cell.outputs) && cell.outputs.length > 0) {
+                        const chunks = cell.outputs.map((o) => {
+                            if (o.output_type === "stream") return `<pre style="margin:0; white-space:pre-wrap;">${escapeHtml((o.text || []).join(""))}</pre>`;
+                            if (o.output_type === "error") return `<div style="color:#f43f5e; font-family:monospace;">${escapeHtml(o.ename || "Error")}: ${escapeHtml(o.evalue || "")}</div>`;
+                            if (o.data && o.data["text/html"]) return (o.data["text/html"] || []).join("");
+                            if (o.data && o.data["text/plain"]) return `<pre style="margin:0; color:var(--emerald); font-weight:600;">${escapeHtml((o.data["text/plain"] || []).join(""))}</pre>`;
+                            return "";
+                        }).join("");
+                        outHtml = `<div class="web-nb-out">${chunks}</div>`;
+                    }
+                    return `<div class="web-nb-cell">` +
+                        `<div class="web-nb-cell-hdr">` +
+                        `<span style="font-family:monospace; font-weight:700; color:var(--primary);">${badge}</span>` +
+                        `<select class="word-select" style="font-size:0.74rem; padding:2px 6px;" onchange="updateWebNotebookCellLang(${idx}, this.value)">` +
+                        `<option value="javascript"${cell.language === "javascript" ? " selected" : ""}>JS / Stats</option>` +
+                        `<option value="sql"${cell.language === "sql" ? " selected" : ""}>SQL</option>` +
+                        `<option value="markdown"${cell.language === "markdown" ? " selected" : ""}>Markdown</option>` +
+                        `</select>` +
+                        `<button type="button" class="copy-btn" style="padding:2px 8px; font-size:0.74rem;" onclick="executeWebNotebookCell(${idx})">▶ Run</button>` +
+                        `<button type="button" class="copy-btn" style="padding:2px 6px; font-size:0.72rem;" onclick="moveWebNotebookCell(${idx}, -1)">↑</button>` +
+                        `<button type="button" class="copy-btn" style="padding:2px 6px; font-size:0.72rem;" onclick="moveWebNotebookCell(${idx}, 1)">↓</button>` +
+                        `<button type="button" class="copy-btn" style="padding:2px 6px; font-size:0.72rem; margin-left:auto;" onclick="deleteWebNotebookCell(${idx})">×</button>` +
+                        `</div>` +
+                        `<textarea class="web-nb-code" rows="3" oninput="updateWebNotebookCellSource(${idx}, this.value)">${escapeHtml(cell.source || "")}</textarea>` +
+                        `${outHtml}</div>`;
+                }).join("");
+            }
+
+            const envBody = document.getElementById("web-notebook-env-body");
+            if (envBody) {
+                const keys = Object.keys(webNotebookEnv);
+                envBody.innerHTML = keys.length === 0
+                    ? `<tr><td colspan="3" style="color:var(--text-muted); text-align:center;">Run a cell to inspect variables</td></tr>`
+                    : keys.map((k) => {
+                        const v = webNotebookEnv[k];
+                        const t = Array.isArray(v) ? `Array(${v.length})` : typeof v;
+                        const preview = (typeof v === "object" && v !== null) ? JSON.stringify(v).slice(0, 36) : String(v).slice(0, 36);
+                        return `<tr><td><code>${escapeHtml(k)}</code></td><td>${escapeHtml(t)}</td><td>${escapeHtml(preview)}</td></tr>`;
+                    }).join("");
+            }
+        }
+
+        function exportWebNotebookToIpynbJson(cellsOverride) {
+            const cells = (Array.isArray(cellsOverride) ? cellsOverride : webNotebookCells).map((c, idx) => {
+                const lines = String(c.source || "").replace(/\r\n/g, "\n").split("\n");
+                const srcLines = lines.map((ln, i) => (i < lines.length - 1 ? ln + "\n" : ln));
+                const base = {
+                    id: String(c.id || `cell-${idx + 1}`),
+                    cell_type: c.cell_type === "markdown" ? "markdown" : "code",
+                    metadata: { language: c.language || (c.cell_type === "markdown" ? "markdown" : "javascript") },
+                    source: srcLines
+                };
+                if (base.cell_type === "code") {
+                    base.execution_count = c.execution_count != null ? c.execution_count : null;
+                    base.outputs = Array.isArray(c.outputs) ? c.outputs : [];
+                }
+                return base;
+            });
+            const nb = {
+                cells,
+                metadata: {
+                    kernelspec: { display_name: "Multi-Writer Offline Notebook", language: "javascript", name: "multi-writer-offline" },
+                    language_info: { name: "javascript", version: "ES2022" }
+                },
+                nbformat: 4,
+                nbformat_minor: 5
+            };
+            return JSON.stringify(nb, null, 2);
+        }
+
+        function importWebNotebookFromIpynbJson(jsonText) {
+            let parsed;
+            try {
+                parsed = JSON.parse(String(jsonText || ""));
+            } catch (_e) {
+                return 0;
+            }
+            if (!parsed || !Array.isArray(parsed.cells)) return 0;
+            webNotebookCells = parsed.cells.map((c, idx) => {
+                const src = Array.isArray(c.source) ? c.source.join("") : String(c.source || "");
+                const cType = c.cell_type === "markdown" ? "markdown" : "code";
+                const lang = (c.metadata && c.metadata.language) || (cType === "markdown" ? "markdown" : (/^%%sql/i.test(src.trim()) ? "sql" : "javascript"));
+                return {
+                    id: String(c.id || `nb-imp-${idx + 1}`),
+                    cell_type: cType,
+                    language: lang,
+                    source: src,
+                    outputs: Array.isArray(c.outputs) ? c.outputs : [],
+                    execution_count: c.execution_count != null ? c.execution_count : null
+                };
+            });
+            if (webNotebookCells.length === 0) {
+                webNotebookCells = [{ id: "nb-cell-1", cell_type: "code", language: "javascript", source: "", outputs: [], execution_count: null }];
+            }
+            renderWebNotebookStudio();
+            return webNotebookCells.length;
+        }
+
+        async function exportWebNotebookIpynb() {
+            const spec = buildActiveTabExportSpec("notebook");
+            const ok = await writeTextToDisk(spec, (name) => `● Exported Notebook (${name})`);
+            if (ok) {
+                showStudioToast("Jupyter .ipynb v4.5 Exported", `Exported ${webNotebookCells.length} cell(s) to standards-compliant nbformat 4.5 JSON.`);
+            }
+            return ok;
+        }
+
+        function triggerWebNotebookImport() {
+            const el = document.getElementById("web-ipynb-import-input");
+            if (el) { el.value = ""; el.click(); return true; }
+            return false;
+        }
+
+        function handleWebIpynbInputChange(event) {
+            const inputEl = event && event.target ? event.target : document.getElementById("web-ipynb-import-input");
+            if (!inputEl || !inputEl.files || inputEl.files.length === 0) return;
+            const file = inputEl.files[0];
+            const reader = new FileReader();
+            reader.onload = () => {
+                const count = importWebNotebookFromIpynbJson(typeof reader.result === "string" ? reader.result : "");
+                if (count > 0) {
+                    setAutosaveStatus(`● Imported ${sanitizeDisplayFilename(file.name)} (${count} cells)`);
+                    showStudioTab("notebook");
+                } else {
+                    setAutosaveStatus(`● Invalid .ipynb file: ${sanitizeDisplayFilename(file.name)}`, true);
+                }
+                inputEl.value = "";
+            };
+            reader.readAsText(file, "UTF-8");
+        }
+
+        function pushWebNotebookToMarkdown() {
+            const md = webNotebookCells.map((c) => {
+                if (c.cell_type === "markdown") return c.source || "";
+                const lang = c.language || "javascript";
+                let out = `\`\`\`${lang}\n${c.source || ""}\n\`\`\``;
+                const plains = (c.outputs || []).map((o) => {
+                    if (o.output_type === "stream") return (o.text || []).join("").trim();
+                    if (o.data && o.data["text/plain"]) return (o.data["text/plain"] || []).join("").trim();
+                    return "";
+                }).filter(Boolean);
+                if (plains.length) out += `\n\n> Output: \`${plains.join(" | ")}\``;
+                return out;
+            }).join("\n\n");
+            const mdEl = document.getElementById("live-markdown-input");
+            if (mdEl) {
+                mdEl.value = `${mdEl.value.trimEnd()}\n\n${md}`;
+                updateLivePreview();
+                showStudioTab("editor");
+            }
+            showStudioToast("Notebook Inserted", `Appended ${webNotebookCells.length} notebook cell(s) to active Markdown draft.`);
+            return md;
+        }
+
         function buildFullWorkspacePayload() {
             flushActiveInlineEdits();
             saveCurrentBinderDocState();
@@ -12541,6 +14784,28 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     pickerMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     description: "Microsoft Word Document (.docx)",
                     extensions: [".docx"]
+                };
+            }
+            if (tabId === "slides") {
+                return {
+                    handleKey: "slides",
+                    content: buildWebPptxBytes(),
+                    suggestedName: "presentation.pptx",
+                    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    pickerMime: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    description: "PowerPoint Presentation (.pptx)",
+                    extensions: [".pptx"]
+                };
+            }
+            if (tabId === "notebook") {
+                return {
+                    handleKey: "notebook",
+                    content: exportWebNotebookToIpynbJson(),
+                    suggestedName: "notebook.ipynb",
+                    mimeType: "application/x-ipynb+json;charset=utf-8",
+                    pickerMime: "application/json",
+                    description: "Jupyter Notebook (.ipynb)",
+                    extensions: [".ipynb"]
                 };
             }
             if (tabId === "datastudio") {
@@ -12771,6 +15036,18 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     setAutosaveStatus(`● Opened ${safeName}`);
                     return true;
                 }
+                return false;
+            }
+
+            if (lower.endsWith(".ipynb")) {
+                const count = importWebNotebookFromIpynbJson(text);
+                if (count > 0) {
+                    showStudioTab("notebook");
+                    if (fileHandle) localFileHandles.notebook = fileHandle;
+                    setAutosaveStatus(`● Opened ${safeName}`);
+                    return true;
+                }
+                setAutosaveStatus(`● Invalid .ipynb notebook in ${safeName}`, true);
                 return false;
             }
 
@@ -13016,6 +15293,16 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (playgroundHydrated && typeof updateLiveLatexPreview === "function") {
                 try { updateLiveLatexPreview(); } catch (_) {}
             }
+            if (typeof renderWebSlideStudio === "function") {
+                try {
+                    const slSel = document.getElementById("web-slide-theme-select");
+                    if (slSel) {
+                        const themeMap = { light: "academic_light", dark: "midnight_dark", sepia: "editorial_sepia" };
+                        slSel.value = themeMap[safeMode] || "academic_light";
+                    }
+                    renderWebSlideStudio();
+                } catch (_) {}
+            }
         }
 
         function cycleWebTheme() {
@@ -13051,6 +15338,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
             renderSpreadsheet();
             evaluateFormula();
             renderTableauChart();
+            if (typeof refreshWebPivotSelectors === "function") refreshWebPivotSelectors();
+            if (typeof renderWebPivotTable === "function") renderWebPivotTable();
+            if (typeof runWebSqlQueryUi === "function") runWebSqlQueryUi();
+            if (typeof syncSlidesFromMarkdown === "function") syncSlidesFromMarkdown(true);
+            if (typeof renderWebNotebookStudio === "function") renderWebNotebookStudio();
         });
 
     </script>
